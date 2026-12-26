@@ -3309,6 +3309,8 @@ export const STEP_UNDERSTANDING_MAX_DECISIONS = 1_000
 export const STEP_UNDERSTANDING_NODE_FILE = 'step-understanding.json'
 /** The suffix after a browser recording's study id in the library directory: its step-understanding file, a sidecar owned with the study. */
 export const STEP_UNDERSTANDING_STUDY_SUFFIX = '.steps.v1.json'
+/** The suffix after a browser recording's study id in the library directory: the figures of its learning summary, a sidecar owned with the study. A Codebook that does not know it opens the study without its figures, and leaves the file when it removes the study. */
+export const STUDY_FIGURES_SUFFIX = '.explainers.v1.json'
 export const NODE_TEST_LEARNING_MATERIAL_VERSION = 1
 export const NODE_TEST_LEARNING_MATERIAL_LIMIT_BYTES =
   LEARNING_SUMMARY_LIMITS.bytes

@@ -41,7 +41,7 @@ export type RecordedStop = {
   facts: readonly NodeTestFact[]
   /** The debugger's state; its first frame is the stopped one. */
   snapshot: ReplayDebugSnapshot
-  /** Why the run attributes this stop to no test, when it does: no figure may cite it. */
+  /** Why no figure may cite this stop, in words that follow its name: `is attributed to no test (…)`. */
   withdrawal?: string
 }
 
@@ -138,7 +138,9 @@ export function recordedStopsOf(
           snapshot,
           ...(event.unattributed === undefined
             ? {}
-            : { withdrawal: event.unattributed }),
+            : {
+                withdrawal: `is attributed to no test (${event.unattributed.replace(/\.$/, '')})`,
+              }),
         },
       ]
     })

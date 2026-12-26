@@ -226,6 +226,7 @@ import {
   type NodeHistoryMomentInput,
 } from './replayDebuggerSlot'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
+import { projectBrowserReplayFigures } from './replayFigures/projectBrowserReplayFigures'
 import { projectTestReplayFigures } from './replayFigures/projectTestReplayFigures'
 import type { SavedFigure } from './replayFigures/resolveExplainer'
 import type {
@@ -12875,7 +12876,7 @@ export class StudyWorkspace {
     | 'nodeHistoryApplication'
     | 'nodeHistorySection'
     | 'nodeHistoryLearningSummary'
-    | 'nodeHistoryFigures'
+    | 'replayFigures'
   > {
     if (!history) return {}
     const serverReplay = this.selectedServerReplay
@@ -12973,7 +12974,7 @@ export class StudyWorkspace {
     | 'nodeHistoryApplication'
     | 'nodeHistorySection'
     | 'nodeHistoryLearningSummary'
-    | 'nodeHistoryFigures'
+    | 'replayFigures'
   > {
     const { views, memo } = projectServerReplayViews({
       replay,
@@ -13008,7 +13009,7 @@ export class StudyWorkspace {
     | 'nodeHistoryApplication'
     | 'nodeHistorySection'
     | 'nodeHistoryLearningSummary'
-    | 'nodeHistoryFigures'
+    | 'replayFigures'
   > {
     const { views, memo } = projectExtensionReplayViews({
       replay,
@@ -13878,6 +13879,7 @@ export class StudyWorkspace {
               : {}),
           },
       ...nodeViews,
+      ...projectBrowserReplayFigures(browserReplay, bundle, playbackState),
       ...(selectedNodeHistory && this.nodeHistoryOpenToken !== undefined
         ? { nodeHistoryScrollToken: this.nodeHistoryOpenToken }
         : {}),

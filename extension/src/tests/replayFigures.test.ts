@@ -232,7 +232,7 @@ test('what can be no stop is refused by saying what a stop number is', () => {
 
   // Assert
   const sentence =
-    "is no stop number; write the sequence of a recorded stop, as the history's citableEvents list it."
+    "is no stop number; write the sequence of a recorded stop, as the history's citableEvents list it, or in a browser run the number of the pause."
   assert.equal(
     answer,
     [
@@ -814,7 +814,7 @@ test('a long value is shown to the page and the chat by its first 80 characters 
       selected: undefined,
       shownStop: undefined,
       isPending: false,
-    }).nodeHistoryFigures?.figures ?? []
+    }).replayFigures?.figures ?? []
   const [toChat, carryToChat] = figures.map((figure) =>
     drawnFigureOf(figure, (text) => text),
   )
@@ -930,7 +930,7 @@ test('a saved record that no longer fits its recording shows a notice and no val
         recordedStopsOf(POLL_STOPS, withdrawn),
         NO_FIGURES,
       ),
-    /“retries” rows\[0\]\.stop: stop 3 is attributed to no test, so no figure may cite it \(Bun entered a second test\)\./,
+    /“retries” rows\[0\]\.stop: stop 3 is attributed to no test \(Bun entered a second test\), so no figure may cite it\./,
   )
 })
 

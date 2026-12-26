@@ -141,18 +141,18 @@ function stateOf(
  * @param figures - The figures {@link NodeHistoryStore.readFigures} drew from the history.
  * @param timeline - The replay's events and the selected moment.
  * @returns The part of the message that holds the figures with their states; nothing for a replay without figures.
- * @example projectReplayFigures(figures, timeline).nodeHistoryFigures?.states[0]?.now // => 'At row 2 of 5'
+ * @example projectReplayFigures(figures, timeline).replayFigures?.states[0]?.now // => 'At row 2 of 5'
  */
 export function projectReplayFigures(
   figures: readonly SavedFigure[] | undefined,
   timeline: FigureTimeline,
-): { nodeHistoryFigures?: ReplayFiguresView } {
+): { replayFigures?: ReplayFiguresView } {
   if (!figures || figures.length === 0) return {}
   const positions = new Map(
     timeline.events.map(({ sequence }, index) => [sequence, index]),
   )
   return {
-    nodeHistoryFigures: {
+    replayFigures: {
       figures: figures.map((figure) => figureViewOf(figure, positions)),
       states: figures.map((figure) => stateOf(figure, timeline, positions)),
     },

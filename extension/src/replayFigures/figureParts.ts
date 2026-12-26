@@ -96,7 +96,7 @@ export function stopAt(
   if (stop.withdrawal === undefined) return stop
   report.add(
     `${place}.stop`,
-    `stop ${sequence} is attributed to no test, so no figure may cite it (${stop.withdrawal.replace(/\.$/, '')}).`,
+    `stop ${sequence} ${stop.withdrawal}, so no figure may cite it.`,
   )
   return undefined
 }

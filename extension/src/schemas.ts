@@ -234,6 +234,7 @@ export const explainSchema = z.strictObject({
   valuePaths: z.array(explainValuePathSchema).min(1).max(MAX_VALUE_PATHS),
   interpretation: z.string().min(1).max(MAX_EXPLANATION_CHARS),
   learningSummary: learningSummarySchema.optional(),
+  explainers: explainersInputSchema,
 })
 export const explainNodeHistorySchema = z.strictObject({
   studyId: studyIdSchema,

@@ -1,0 +1,116 @@
+import type {
+  ConfiguredFactValue,
+  ConfiguredObservation,
+  ConfiguredStudy,
+} from '../configuredStudySchemas'
+import type { ReplayDebugSnapshot } from '../replayDebugSchemas'
+import { declaredStopOfSnapshot } from '../utils/declaredStopOfSnapshot'
+import type { NodeTestFact } from '../utils/inspectNodeTestVariables'
+import { maskSavedDebugSnapshot } from '../utils/maskSavedDebugSnapshot'
+import { maskSavedFacts } from '../utils/maskSavedFacts'
+import { stripTerminalControls } from '../utils/stripTerminalControls'
+
+import type { RecordedStop } from './recordedStops'
+
+/** What a figure reads of one stop of a browser run: the committed snapshot of a live run and the observation of a saved study both have it. */
+type BrowserStop = Pick<
+  ConfiguredObservation,
+  'id' | 'participant' | 'elapsedMs' | 'values' | 'debugger' | 'declaredIndex'
+> & {
+  pause: { sessionId: string }
+  source: { text: string; line: number; column: number; scriptId: string }
+}
+
+/** The debugger's state of a stop that recorded none: its inspected values stay readable. */
+const NO_DEBUGGER_STATE: ReplayDebugSnapshot = {
+  version: 1,
+  frames: [],
+  variables: [],
+  limitations: [],
+}
+
+/**
+ * Writes an inspected value as a debugger does, a text in quotation marks, so that a reader tells the text `"120"` from the number `120`.
+ * Called by {@link inspectedFactsOf}.
+ * @returns The text; undefined for an object or a function, of which the inspection kept nothing but its kind.
+ * @example shownValueOf('120') // => '"120"'
+ * @example shownValueOf({ type: 'undefined' }) // => 'undefined'
+ */
+function shownValueOf(value: ConfiguredFactValue): string | undefined {
+  if (typeof value !== 'object' || value === null) return JSON.stringify(value)
+  return value.type === 'undefined' ? value.type : undefined
+}
+/**
+ * Lists what the run inspected at a stop as a test history lists it. A key without a mode names a path that is hidden (`inspection:0`), so no figure can read it.
+ * Called by {@link recordedStopsOfStudy}.
+ * @example inspectedFactsOf({ 'value:amount': 120 }) // => [{ path: 'amount', mode: 'value', display: '120' }]
+ */
+const inspectedFactsOf = (values: BrowserStop['values']): NodeTestFact[] =>
+  Object.entries(values).flatMap(([key, value]) => {
+    const [, mode, path] = /^(value|type):(.+)$/s.exec(key) ?? []
+    if ((mode !== 'value' && mode !== 'type') || path === undefined) return []
+    const display =
+      mode === 'type' && typeof value === 'string' ? value : shownValueOf(value)
+    return display === undefined
+      ? []
+      : [
+          {
+            mode,
+            path: stripTerminalControls(path),
+            display: stripTerminalControls(display),
+          },
+        ]
+  })
+
+/** Names the running program a stop belongs to: the page or the server, by its debug session, and the script as it was loaded. A page that is loaded again gives its script a new id, and its variables are other ones. Called by {@link recordedStopsOfStudy}. @example contextOf(stop) // => '["browser","session-1","7"]' */
+const contextOf = ({
+  participant,
+  pause: { sessionId },
+  source: { scriptId },
+}: BrowserStop): string => JSON.stringify([participant, sessionId, scriptId])
+
+/**
+ * Reads the stops of a browser run as figures need them, in the form {@link recordedStopsOf} gives those of every other history: masked again and free of terminal controls.
+ * Called by {@link StudyService.explain} for a live run, whose figures are checked before they are saved, and by {@link LearningLibrary.readFigures} for a saved study.
+ * @param configuration - The run's configuration, which names the file of each stop.
+ * @param stops - The run's committed snapshots, or the saved study's observations, in commit order.
+ * @returns The stops in the order of the recording. A record cites them by number, 1 for the first: the run's identifiers are long, and a chat counts the pauses it went through. Of two stops at one time the replay shows the later one only, so no figure may cite the other.
+ * @example recordedStopsOfStudy(study.configuration, study.observations).map(({ sequence }) => sequence) // => [1, 2, 3]
+ */
+export function recordedStopsOfStudy(
+  configuration: ConfiguredStudy['configuration'],
+  stops: readonly BrowserStop[],
+): RecordedStop[] {
+  return stops
+    .map((stop): Omit<RecordedStop, 'sequence'> => {
+      const snapshot = maskSavedDebugSnapshot(
+        stop.debugger ?? NO_DEBUGGER_STATE,
+      )
+      const declared = declaredStopOfSnapshot(configuration, stops, stop.id)
+      return {
+        // The one playhead of a browser recording is its time.
+        moment: stop.elapsedMs,
+        elapsedMs: stop.elapsedMs,
+        path: stripTerminalControls(
+          declared?.stop.source.path ?? 'unknown source',
+        ),
+        line: stop.source.line,
+        column: stop.source.column,
+        sourceText: stop.source.text,
+        context: contextOf(stop),
+        functionName: stripTerminalControls(snapshot.frames[0]?.name ?? ''),
+        facts: maskSavedFacts(inspectedFactsOf(stop.values)),
+        snapshot,
+      }
+    })
+    .sort((one, other) => one.moment - other.moment)
+    .map((stop, index, all) => ({
+      ...stop,
+      sequence: index + 1,
+      ...(all[index + 1]?.moment === stop.moment
+        ? {
+            withdrawal: `was recorded at the same time as stop ${index + 2}, and the replay shows only that one`,
+          }
+        : {}),
+    }))
+}

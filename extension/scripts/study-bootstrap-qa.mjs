@@ -5359,6 +5359,60 @@ async function check(page, options, collected) {
       await page.screenshot({
         path: `${options.output}/saved-learning-sequence.png`,
       })
+      // The figure of a browser recording stands at times: a gap at 2.00 s, then its second step at 4.00 s.
+      const browserFigures = []
+      for (const positionMs of [2000, 4000]) {
+        await publish({
+          ...learning,
+          recording: { ...learning.recording, presentedMs: positionMs },
+          replayFigures: options.browserFigures[positionMs],
+        })
+        await page.evaluate(() => {
+          window.sent = []
+        })
+        // Forced: the step the replay stands at is aria-disabled, which the browser CLI would wait for although a learner can press it.
+        await page
+          .locator('#learning-figures .figure-press')
+          .nth(1)
+          .click({ force: true })
+        browserFigures.push(
+          await page.evaluate(() => ({
+            now: document.querySelector('#learning-figures .figure-now')
+              .textContent,
+            lit: document.querySelectorAll('#learning-figures .figure-lit')
+              .length,
+            sent: window.sent
+              .filter((entry) => entry.type === 'playback')
+              .map((entry) => [entry.action, entry.positionMs]),
+            inHistoryPlace: document.querySelectorAll(
+              '#node-learning-figures .replay-figure',
+            ).length,
+          })),
+        )
+      }
+      await publish(learning)
+      const afterFigures = await page
+        .locator('#learning-figures .replay-figure')
+        .count()
+      // Value: protects=the learner of a browser recording, whose playhead is a time: a press in a figure seeks the recording there, and the step the replay stands at sends nothing; fails_when=the figure stands in the place of another replay's, its press sends an event of a history, or a summary without figures keeps the last ones; why_new=Cycle 0209; seam=the views come from the product's projection of written values; no_claim=how the host answers a seek (browserStudyFigures.test.ts)
+      cases.push({
+        name: 'a step of a browser recording’s figure seeks the recording to its recorded time, and is lit there',
+        actual: { browserFigures, afterFigures },
+        passed:
+          JSON.stringify({ browserFigures, afterFigures }) ===
+          JSON.stringify({
+            browserFigures: [
+              {
+                now: 'Not recorded at this moment · after step 1',
+                lit: 0,
+                sent: [['seek', 4000]],
+                inHistoryPlace: 0,
+              },
+              { now: 'At step 2 of 2', lit: 1, sent: [], inHistoryPlace: 0 },
+            ],
+            afterFigures: 0,
+          }),
+      })
       const wideLearning = JSON.parse(JSON.stringify(learning))
       wideLearning.recording.learningSummary.content.participants = Array.from(
         { length: 8 },
@@ -13058,7 +13112,7 @@ async function check(page, options, collected) {
         await page.emulateMedia({ reducedMotion: 'reduce' })
         const at = (sequence, mode = 'paused') => {
           const message = regionTwoAt(sequence, {
-            nodeHistoryFigures: options.replayFigures[sequence],
+            replayFigures: options.replayFigures[sequence],
           })
           return {
             ...message,
@@ -13202,7 +13256,7 @@ async function check(page, options, collected) {
         for (const width of [300, 400, 480]) {
           await page.setViewportSize({ width, height: 900 })
           await publish(
-            regionTwoAt(4, { nodeHistoryFigures: options.replayFigures[4] }),
+            regionTwoAt(4, { replayFigures: options.replayFigures[4] }),
           )
           // The table's place in the tab order is measured in the frame after its size changed.
           await page.waitForFunction(() => {
@@ -13264,7 +13318,7 @@ async function check(page, options, collected) {
         const savedAgain = (order, changes = {}) => {
           const { figures, states } = options.replayFigures[2]
           return regionTwoAt(2, {
-            nodeHistoryFigures: {
+            replayFigures: {
               figures: order.map((index) => ({
                 ...figures[index],
                 ...changes[index],
@@ -13383,7 +13437,7 @@ async function check(page, options, collected) {
               )
           }, colours)
           await publish(
-            regionTwoAt(2, { nodeHistoryFigures: options.replayFigures[2] }),
+            regionTwoAt(2, { replayFigures: options.replayFigures[2] }),
           )
         }
         /** Reads the pixels painted in a part of the viewport: red, green, blue and alpha of each. */
@@ -13750,7 +13804,31 @@ const replayFigureViews = Object.fromEntries(
       selected,
       shownStop: [2, 4].includes(selected) ? selected : undefined,
       isPending: false,
-    }).nodeHistoryFigures,
+    }).replayFigures,
+  ]),
+)
+/** The carry figure in a browser recording, whose stops stand at 1.00 s and 4.00 s, at a position between them and at the second one. */
+const browserFigureViews = Object.fromEntries(
+  [2000, 4000].map((positionMs) => [
+    positionMs,
+    projectReplayFigures(
+      [
+        {
+          ...replayFigures[1],
+          steps: replayFigures[1].steps.map((step, index) => ({
+            ...step,
+            stop: index + 1,
+            moment: [1000, 4000][index],
+          })),
+        },
+      ],
+      {
+        events: [1000, 2000, 4000].map((sequence) => ({ sequence })),
+        selected: positionMs,
+        shownStop: positionMs === 4000 ? 4000 : undefined,
+        isPending: false,
+      },
+    ).replayFigures,
   ]),
 )
 
@@ -13799,6 +13877,7 @@ try {
       testReplayViews,
       serverReplayViews,
       replayFigures: replayFigureViews,
+      browserFigures: browserFigureViews,
       // With LF line endings, as the publisher writes a page and a browser hashes its script, also from a checkout that holds the shell with CRLF.
       wikiShell: wikiShellPage(
         (

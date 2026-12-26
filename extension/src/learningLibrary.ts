@@ -23,6 +23,7 @@ import {
   REDACTED_CITATION_STUDY_VERSION,
   STEP_UNDERSTANDING_LIMIT_BYTES,
   STEP_UNDERSTANDING_STUDY_SUFFIX,
+  STUDY_FIGURES_SUFFIX,
   STUDY_STORAGE_FORMATS,
   STUDY_METADATA_LIMIT_BYTES,
   STUDY_ARCHIVE_UNAVAILABLE_MESSAGE,
@@ -42,6 +43,10 @@ import {
   type RepositorySelection,
 } from './learnerSchemas'
 import { studyIdSchema } from './legacyStudySchemas'
+import { recordedStopsOfStudy } from './replayFigures/recordedStopsOfStudy'
+import type { SavedFigure } from './replayFigures/resolveExplainer'
+import { figuresOfSavedRecords } from './replayFigures/savedExplainers'
+import { readStudyFigures } from './replayFigures/studyFiguresFile'
 import {
   retainedStudyMetadataSchema,
   retainedStudySelectionSchema,
@@ -714,12 +719,13 @@ export class LearningLibrary {
    * @example this.sidecarStudyIds(['<id>.study.meta.v3.json', 'x.study.meta.v3.json']) // => ['<id>']
    */
   private sidecarStudyIds(names: string[]): string[] {
-    // A step-understanding file is a sidecar of its study too: left without an archive it is the rest of a study.
+    // A step-understanding file and the figures of a summary are sidecars of their study too: left without an archive they are the rest of a study.
     const suffixes = [
       ...STUDY_STORAGE_FORMATS.flatMap((format) =>
         format.metadataSuffix ? [format.metadataSuffix] : [],
       ),
       STEP_UNDERSTANDING_STUDY_SUFFIX,
+      STUDY_FIGURES_SUFFIX,
     ]
     return names.flatMap((name) => {
       const suffix = suffixes.find((candidate) => name.endsWith(candidate))
@@ -1540,6 +1546,41 @@ export class LearningLibrary {
   }
 
   /**
+   * Draws the figures saved with a browser study's learning summary, with the values of the study itself; called by the Study workspace when its replay opens.
+   * @param study - The study as its recording's context holds it, so the figures are those of the summary the replay shows.
+   * @returns The figures in the order of their records; none for a study without a summary or without figures.
+   * @throws When the file cannot be read or parsed.
+   * @example (await library.readFigures(context.study))[0]?.kind // => 'trace-table'
+   */
+  async readFigures(
+    study: Pick<
+      RetainedStudy,
+      'id' | 'configuration' | 'observations' | 'learningSummary'
+    >,
+  ): Promise<SavedFigure[]> {
+    if (!study.learningSummary) return []
+    const saved = await readStudyFigures(
+      this.figuresPath(study.id),
+      study.id,
+      study.learningSummary.explanationId,
+    )
+    return saved
+      ? figuresOfSavedRecords(
+          saved.records,
+          recordedStopsOfStudy(study.configuration, study.observations),
+          saved.version,
+        )
+      : []
+  }
+  /** Gives the file beside a study's archive that holds its figures; written by {@link commitStudyCheckpoint}. @example library.figuresPath(study.id) // => '/…/<id>.explainers.v1.json' */
+  figuresPath(studyId: string): string {
+    return join(
+      this.directory,
+      `${studyIdSchema.parse(studyId)}${STUDY_FIGURES_SUFFIX}`,
+    )
+  }
+
+  /**
    * Saves one per-step understanding decision of the learner for a saved browser recording: the file is read, changed and written back under the library's storage lock, the lock {@link removeStudy} takes, so a write never interleaves with a removal or another window's write.
    * The file is written only while the study's archive exists; a study removed meanwhile refuses the write and its step file is not recreated.
    * @param studyId - The saved study's id.
@@ -2031,6 +2072,7 @@ export class LearningLibrary {
         storage.metadataSuffix ? [`${identity}${storage.metadataSuffix}`] : [],
       ),
       `${identity}${STEP_UNDERSTANDING_STUDY_SUFFIX}`,
+      `${identity}${STUDY_FIGURES_SUFFIX}`,
       `${identity}.commit.json`,
     ])
     const directoryNames = await readdir(this.directory).catch(

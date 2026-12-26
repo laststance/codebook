@@ -17,7 +17,7 @@ A figure in a saved explanation answers one question with recorded values: how v
 | What happens to one value on its way through the code? | `carry` |
 | Who asks whom, in which order? | none: the saved `participants` and `steps` draw it already |
 
-These are all patterns this version draws in a saved replay. Studies of the profile `repository-browser` have none of them yet.
+These are all patterns this version draws in a saved replay.
 
 ## Start from the draft
 
@@ -25,9 +25,9 @@ The history's own page (`codebook://node-history/<studyId>`, where you read `cit
 
 ## Send a figure
 
-Add `"explainers": [ … ]`, a list of records, to the call of `codebook_explain_node_history`, beside `content`. The explanation and its figures are saved together or not at all.
+Add `"explainers": [ … ]`, a list of records, to the call that saves the explanation: `codebook_explain_node_history`, beside `content`, or for a browser run `codebook_explain`, beside `learningSummary`. The explanation and its figures are saved together or not at all.
 
-- Leave `explainers` out to keep the figures the replay has; send `[]` to take them away. A list replaces all of them, so send every figure you want to keep. A replay takes at most 24 figures, with at most 600 values and gaps together. The history's `learning-material` resource gives the saved records. When it says `explainersUnreadable`, a save without `explainers` is refused.
+- Leave `explainers` out to keep the figures the replay has; send `[]` to take them away. A list replaces all of them, so send every figure you want to keep. A replay takes at most 24 figures, with at most 600 values and gaps together. The history's `learning-material` resource gives the saved records, and for a browser run the `explanationUri` of the answer. When the history says `explainersUnreadable`, a save without `explainers` is refused.
 - A refusal names every place to correct and what the stop does hold. Correct all of them, then send the whole call again.
 - The answer lists under `explainers` what each figure now shows. Read it: does each row prove what `point`, `label` and `note` say? If not, save again with better words.
 
@@ -36,15 +36,15 @@ Add `"explainers": [ … ]`, a list of records, to the call of `codebook_explain
 | Field | Meaning |
 | --- | --- |
 | `id` | A letter first, then letters, digits, `-` or `_`, at most 48; no other figure of the replay has it |
-| `kind` | `trace-table` or `carry` |
+| `kind` | One of the kinds above |
 | `title` | What the figure is about, at most 80 characters |
 | `point` | The answer in one sentence, at most 200 characters |
 
 Text is plain text in the learner's language: no HTML, no Markdown. A field that is not listed here is refused.
 
-**`stop`** is the `sequence` of a recorded stop, from the history's `citableEvents`. Write rows and steps in the order of the recording. An output, a request or the end is no stop.
+**`stop`** is the `sequence` of a recorded stop, from the history's `citableEvents`. In a browser run it is the number of the pause: 1 for the first one the run made, 2 for the second. Write rows and steps in the order of the recording. An output, a request or the end is no stop.
 
-**`fact`** is the path of a value at that stop, as the history's events name it. Take it from the stop's `facts`, without the `value:` in front: `value:card.origin.x` is `card.origin.x`. The stopped function's own variables count too, with the names the stop's entry lists as `locals`. Copy the name as it stands there: `$1`, `times[0]`, `reading (line 361)`. When one name stands for several values, the refusal lists the names that tell them apart.
+**`fact`** is the path of a value at that stop, as the history's events or the pause's inspection name it. Take it without the `value:` in front: `value:card.origin.x` is `card.origin.x`. The stopped function's own variables count too, with the names the stop's entry lists as `locals`. Copy the name as it stands there: `$1`, `times[0]`, `reading (line 361)`. When one name stands for several values, the refusal lists the names that tell them apart.
 
 **A gap.** A stop often does not hold a value yet, or no longer, or the value was too long to record. Keep the row and write the gap; the figure then reads “Not recorded at this moment”. A missing value that is not marked is refused, and so is a gap for a value that is recorded.
 

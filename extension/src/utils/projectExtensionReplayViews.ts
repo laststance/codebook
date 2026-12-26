@@ -77,7 +77,7 @@ export function projectExtensionReplayViews(input: ExtensionReplayViewsInput): {
     | 'nodeHistoryApplication'
     | 'nodeHistorySection'
     | 'nodeHistoryLearningSummary'
-    | 'nodeHistoryFigures'
+    | 'replayFigures'
   >
   memo: ExtensionApplicationMemo
 } {
@@ -163,7 +163,7 @@ export function projectExtensionReplayViews(input: ExtensionReplayViewsInput): {
  * @param position - The place in the timeline of the event the replay is going to, else of the selected one, as the transport and the event list read it.
  * @param isPending - Whether the replay is still on its way to that event.
  * @returns What {@link projectReplayFigures} returns.
- * @example projectExtensionFigures(input, 0, false).nodeHistoryFigures?.states[0]?.now // => 'At row 1 of 2'
+ * @example projectExtensionFigures(input, 0, false).replayFigures?.states[0]?.now // => 'At row 1 of 2'
  */
 function projectExtensionFigures(
   { replay: { model }, figures }: ExtensionReplayViewsInput,

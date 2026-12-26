@@ -23,16 +23,18 @@ li.figure-lit .figure-value{border-color:var(--mark)}.replay-figure li.figure-li
 
 /**
  * Draws the figures of a saved replay in the Learning summary and keeps them at the replay's one playhead.
- * Why: a figure explains with recorded values, so it must show the same moment as the application, the source and the debugger, also while the replay plays, goes back or crosses a gap. It has no moment of its own: pressing a row or a step gives the page's own `node-history-event` message, by the sequence its button carries, and the host's next message says where the figure stands.
+ * Why: a figure explains with recorded values, so it must show the same moment as the application, the source and the debugger, also while the replay plays, goes back or crosses a gap. It has no moment of its own: pressing a row or a step gives the page's own click on a button that carries the moment, and the host's next message says where the figure stands.
  * A chat can save the figures again while the learner reads them or writes in the chat, so only the figures that changed are drawn again, and the keyboard's place goes to the same control of the new drawing by the page's own rules for a control that left.
- * Installed once by the Study page, which receives this function as source text, so it reads nothing outside its arguments. Every text becomes a text node; no text of a record or a recording is ever read as markup.
+ * Installed once by the Study page for each kind of replay, which receives this function as source text, so it reads nothing outside its arguments. Every text becomes a text node; no text of a record or a recording is ever read as markup.
  * @param container - The element the figures stand in.
+ * @param carries - The `data-` field by which the page's click handler knows the moment of a press: an event of a history (`nodeHistorySequence`), or a time of a browser recording (`recordedMs`).
  * @param keyboard - The page's memory of the control the keyboard stands at, also while the learner is in another part of the editor, and its rule that places the focus of a control that left.
  * @returns A function that shows the figures of a Study message, or none.
- * @example const showFigures = installReplayFigures(element('node-learning-figures'), { keyboardControl, moveFocusOf }); showFigures(message.nodeHistoryFigures)
+ * @example const showFigures = installReplayFigures(element('node-learning-figures'), 'nodeHistorySequence', { keyboardControl, moveFocusOf }); showFigures(message.replayFigures)
  */
 export function installReplayFigures(
   container: HTMLElement,
+  carries: 'nodeHistorySequence' | 'recordedMs',
   {
     keyboardControl,
     moveFocusOf,
@@ -80,14 +82,14 @@ export function installReplayFigures(
     button.type = 'button'
     return button
   }
-  /** Lets a button select an event of the replay, or keeps it focusable without one, so the keyboard's place is never lost. */
+  /** Lets a button select a moment of the replay, or keeps it focusable without one, so the keyboard's place is never lost. */
   const aimAt = (
     button: HTMLButtonElement,
     sequence: number | undefined,
     selected?: number,
   ): void => {
-    if (sequence === undefined) delete button.dataset.nodeHistorySequence
-    else button.dataset.nodeHistorySequence = String(sequence)
+    if (sequence === undefined) delete button.dataset[carries]
+    else button.dataset[carries] = String(sequence)
     button.setAttribute(
       'aria-disabled',
       String(sequence === undefined || sequence === selected),
@@ -203,7 +205,7 @@ export function installReplayFigures(
   let drawings = 0
   const drawFigure = (figure: ReplayFigureView, key: string): DrawnFigure => {
     const title = draw('strong', '', figure.title)
-    title.id = `node-learning-figure-${drawings++}`
+    title.id = `${container.id}-${drawings++}`
     const caption = draw('figcaption', '', title)
     if (figure.point !== undefined) caption.append(draw('p', '', figure.point))
     const element = draw('figure', 'replay-figure', caption)
@@ -252,12 +254,10 @@ export function installReplayFigures(
       )
       if (isCurrent) press.setAttribute('aria-current', 'step')
       else press.removeAttribute('aria-current')
-      const { nodeHistorySequence } = press.dataset
+      const moment = press.dataset[carries]
       aimAt(
         press,
-        nodeHistorySequence === undefined
-          ? undefined
-          : Number(nodeHistorySequence),
+        moment === undefined ? undefined : Number(moment),
         state.selected,
       )
     })

@@ -37,7 +37,7 @@ const stateAt = (
       selected !== undefined && STOPS.includes(selected) ? selected : undefined,
     isPending: false,
     ...timeline,
-  }).nodeHistoryFigures?.states[0]
+  }).replayFigures?.states[0]
 
 // Value: protects=the learner who plays, goes back or seeks: the figure stands where the video, the source and the debugger stand; fails_when=a figure keeps a row of its own, keeps the row of the moment left, or counts rows ahead as reached; why_new=Cycle 0199, "No second clock"; seam=none
 test('the lit row follows the playhead forward and back, and Back and Next aim at the rows around it', () => {
@@ -190,7 +190,7 @@ test('two steps of one stop are lit together, and Next leaves both', () => {
   }
 
   // Act
-  const { nodeHistoryFigures: view } = projectReplayFigures([carry], {
+  const { replayFigures: view } = projectReplayFigures([carry], {
     events: [1, 2, 3, 4, 5, 6].map((sequence) => ({ sequence })),
     selected: 4,
     shownStop: 4,
@@ -211,7 +211,7 @@ test('two steps of one stop are lit together, and Next leaves both', () => {
 // Value: protects=the learner who reads a table from top to bottom, whose rows no number of a declared stop may name out of order; their page from controls a recording or a chat put into a text, and from a row that leads nowhere; fails_when=a row carries another name than its time and line, a bidirectional control reaches a title or a label, or a row whose moment the timeline lacks can be pressed; why_new=Cycle 0199; seam=none
 test('a row is named by its time and its line, texts lose bidirectional controls, and a row without a moment in the replay has no event to select', () => {
   // Act
-  const { nodeHistoryFigures: view } = projectReplayFigures(
+  const { replayFigures: view } = projectReplayFigures(
     [{ ...RETRIES, title: 'How long\u202E each try waits' }],
     {
       events: [{ sequence: 2 }, { sequence: 4 }],
