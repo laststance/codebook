@@ -164,7 +164,7 @@ export function bundleOfViteServerModule(
   if (
     !isRanLineOfSource({
       scriptSource,
-      mappings: map.mappings,
+      map,
       sourceIndex: matches[0]!,
       sourceText,
       line: module.pausedLine,

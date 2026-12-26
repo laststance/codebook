@@ -189,3 +189,32 @@ test('a required value the stop’s own line declares keeps the self-declared-bi
     'Required inspection value:nextTheme could not be read at this stop. Line 1 declares nextTheme, so it has no value yet when the debugger pauses before that line runs; a stop that requires nextTheme must be on a line after line 1, so declare it on a later line within a citation that covers that line, or require a value that already exists before line 1.',
   )
 })
+
+// Value: protects=a chat whose required value has a name the compiler gave to another variable (`title2` for a `title` that hides an outer one) learning that nothing was read and why, instead of a cause that is not the stop's; fails_when=the plain text stands alone, or the hint or the callback sentence replaces the stored reason; no_claim=which variable the source means
+test('a required value whose variable the compiler renamed without a proof says so', async () => {
+  // Arrange
+  const missing = { mode: 'value', path: 'title' }
+  const { unavailableValues } = await inspectConfiguredValues(
+    pausedFrame({ title: 'the outer title' }),
+    'paused-frame',
+    [{ mode: 'value', path: 'title', required: true }],
+    () => {},
+    (text) => text,
+    () => ({ kind: 'uncertain' }),
+  )
+
+  // Act
+  const message = requiredInspectionReason(
+    missing,
+    [],
+    '',
+    [],
+    unavailableValues[0]?.reason,
+  )
+
+  // Assert
+  assert.equal(
+    message,
+    'Required inspection value:title could not be read at this stop. The compiler renamed a variable of this name, and nothing proves which variable stands for it at this exact frame, so none was read.',
+  )
+})

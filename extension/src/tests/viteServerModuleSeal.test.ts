@@ -14,24 +14,29 @@ import { removeTestFolder } from './utils/removeTestFolder'
 const FIXTURE = join(__dirname, '../../src/tests/fixtures/vite-server-module/')
 
 /**
- * Writes the recorded module into a repository of its own and gives what the seal is asked with, as a pause in it does.
+ * Writes a recorded module into a repository of its own and gives what the seal is asked with, as a pause in it does.
+ * @param context - The test, whose end removes the repository.
+ * @param recorded - The module's file and the text that ran for it; the one of Vite 8.4.5 unless named.
  * @returns The seal's input; a test replaces the field it is about.
  * @example (await recordedModule(context)).scriptUrl.endsWith('/src/notes.server.ts') // => true
  */
-async function recordedModule(context: TestContext) {
+async function recordedModule(
+  context: TestContext,
+  recorded = { file: 'notes.server.ts', ran: 'executed.js.txt' },
+) {
   const root = await realpath(
     await mkdtemp(join(tmpdir(), 'codebook-vite-server-module-')),
   )
   context.after(() => removeTestFolder(root))
   const sourceText = await readFile(
-    join(FIXTURE, 'notes.server.ts.txt'),
+    join(FIXTURE, `${recorded.file}.txt`),
     'utf8',
   )
-  const stopPath = join(root, 'src/notes.server.ts')
+  const stopPath = join(root, 'src', recorded.file)
   await mkdir(join(root, 'src'))
   await writeFile(stopPath, sourceText)
   return {
-    scriptSource: await readFile(join(FIXTURE, 'executed.js.txt'), 'utf8'),
+    scriptSource: await readFile(join(FIXTURE, recorded.ran), 'utf8'),
     scriptUrl: stopPath,
     stopPath,
     sourceText,
@@ -199,6 +204,68 @@ test('a pause whose line holds other words than the source line its map names is
     'bundle',
     'source-unverifiable: The line that ran does not hold the words of its source line',
   ])
+})
+
+/** A module whose functions hide outer names and use `undefined`, and the text Vite 7.3.6 (esbuild) ran for it in Codebook's launcher. */
+const COMPILED_BY_ESBUILD = {
+  file: 'drafts.ts',
+  ran: 'drafts-ran-in-vite-7.js.txt',
+}
+
+// Protects from: a run on Vite 6 or 7 that sends the learner's click and then ends at an ordinary statement, because esbuild wrote `undefined` as `void 0` or gave a variable a number.
+test('ordinary statements that esbuild writes in its own words are sealed as the lines they stand on', async (context) => {
+  // Arrange
+  const module = await recordedModule(context, COMPILED_BY_ESBUILD)
+  const ran = module.scriptSource.split('\n')
+  const statements = [
+    'if (found === void 0) return title;',
+    'const title2 = typed.trim();',
+    'found.title = title2;',
+    'const sent = { id, title: title2, sentAt: void 0 };',
+    'drafts.push({ ...sent, id: drafts.length + 1 });',
+    'const lengths = drafts.map((title3) => title3.title.length);',
+    'const seen = /* @__PURE__ */ new Set();',
+    'return `${title2} ${draft?.id}`;',
+  ]
+  // Act
+  const places = statements.map((statement) => {
+    const pausedLine = ran.findIndex((line) => line.trim() === statement)
+    const seal = bundleOfViteServerModule({ ...module, pausedLine })
+    return seal.kind === 'bundle'
+      ? createBundleVerifier(seal.bundle).originalLine({
+          lineNumber: pausedLine,
+          columnNumber: 2,
+        })
+      : outcomeOf(seal)
+  })
+  // Assert
+  assert.deepEqual(places, [11, 12, 13, 20, 21, 22, 23, 27])
+})
+
+// Protects from: a wrong map being believed again for a module of renamed variables: a plugin's line pushes every statement onto the map of its neighbour.
+test('a statement with a renamed variable is refused when its map belongs to the line before it', async (context) => {
+  // Arrange
+  const module = await recordedModule(context, COMPILED_BY_ESBUILD)
+  const lines = module.scriptSource.split('\n')
+  const sent = lines.findIndex((line) => line.includes('const sent = {'))
+  lines.splice(sent, 0, "  console.log('sending')")
+  const pushed = withMap(lines.join('\n'), (map) => ({
+    ...map,
+    x_codebook: {
+      ...Object(map.x_codebook),
+      moduleLines: Object(map.x_codebook).moduleLines + 1,
+    },
+  }))
+  // Act
+  const outcomes = [sent + 1, sent + 2, sent + 3].map((pausedLine) =>
+    outcomeOf(
+      bundleOfViteServerModule({ ...module, scriptSource: pushed, pausedLine }),
+    ),
+  )
+  // Assert
+  const refusal =
+    'source-unverifiable: The line that ran does not hold the words of its source line'
+  assert.deepEqual(outcomes, [refusal, refusal, refusal])
 })
 
 // Protects from: a script with no map, or a map of another file, being shown as the cited file.

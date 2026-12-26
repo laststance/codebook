@@ -32,7 +32,7 @@ const SEAL_VARIANT_PREFIXES: Record<SealedServer, string> = {
 /** The recovery of a refused stop in the Vite dev server's process; it names fields and never values, as {@link apiSealRecoveryOf} asks. */
 const VITE_SERVER_SEAL_RECOVERY: Record<ApiSealReason, string> = {
   'source-drift': `Tell the learner the dev server ran another version of details.file than the repository's current one (an edit after the study was declared, or a Vite plugin that rewrote the file); never edit the project. Declare the stop again from the current file, then one new start; when a plugin rewrites the file, stop in a module it leaves alone. An operation already sent may have changed the application's data. See ${viteHelpAnchor('VITE_SEAL_FAILED')}.`,
-  'source-unverifiable': `Tell the learner the script the dev server ran carries no inline source map that ties its text to details.file, so nothing proves which line ran; stop in another module the server runs, then one new start; never edit the project. An operation already sent may have changed the application's data. See ${viteHelpAnchor('VITE_SEAL_FAILED')}.`,
+  'source-unverifiable': `Tell the learner that nothing proves which line of details.file the dev server ran: its script carries no inline source map that ties its text to the file, or the line that ran holds other code than the cited one (markup, or a statement a plugin wrote anew). Stop on another statement of the same function, or, when the cited line is an ordinary statement, in another module the server runs, then one new start; never edit the project. An operation already sent may have changed the application's data. See ${viteHelpAnchor('VITE_SEAL_FAILED')}.`,
 }
 
 /**
@@ -125,7 +125,7 @@ export function viteServerSealRefusal(
     file,
     reason === 'source-drift'
       ? `The Vite dev server ran a different version of ${file} than the stop declares (the source its map carries is not the declared file), so the stop was not shown.`
-      : `Codebook cannot tell which source the Vite dev server ran for ${file} (no inline source map that ties the text it ran to the file), so the stop was not shown.`,
+      : `Codebook cannot prove which line of ${file} the Vite dev server ran (no inline source map ties the text it ran to the file, or the line that ran holds other code than the cited one), so the stop was not shown.`,
     'viteServer',
   )
 }

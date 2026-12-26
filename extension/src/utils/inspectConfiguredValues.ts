@@ -16,6 +16,7 @@ import type { RepositoryConfiguration } from '../repositoryConfigSchemas'
 import { maskLearnerSecretText } from './maskLearnerSecretText'
 import { maskStoredFact } from './maskStoredFact'
 import { redactInspectedValue } from './redactInspectedValue'
+import type { RenamedVariable } from './renamedVariableReader'
 import { reportedPropertyExpression } from './reportedPropertyExpression'
 
 /** Reason stored for a declared inspection whose evaluation threw (V8's side-effect refusal included); kept byte-for-byte, because saved studies carry it. */
@@ -26,8 +27,15 @@ const INSPECTION_REJECTED_REASON =
 const INSPECTION_UNBOUNDED_REASON =
   'No bounded primitive value is available at this exact frame.'
 
+/** Reason stored for a declared inspection whose name the compiler gave another variable, when the source map and the paused frame do not prove which one is meant ({@link renamedVariableReader}). */
+const INSPECTION_RENAMED_REASON =
+  'The compiler renamed a variable of this name, and nothing proves which variable stands for it at this exact frame, so none was read.'
+
 /** The first name of an evaluated path: `revenue` of `revenue.length`, or the module object of a compiled import path. */
 const FIRST_NAME = /^[A-Za-z_$][\w$]*/
+
+/** How the compiled code names what an inspected path begins with: the variable the source map proves ({@link renamedVariableReader}), or an import's member of its module object, read only when the pause lacks the source's own name ({@link webpackImportPathOf}). */
+type CompiledName = RenamedVariable | { name: string; compiledPath: string }
 
 /** Evaluates one expression on the paused call frame, as `Debugger.evaluateOnCallFrame` does. */
 type EvaluateOnCallFrame = (
@@ -56,16 +64,14 @@ function maskCapturedInspection(
   return maskStoredFact(redacted, maskKnownText, learnerSecrets)
 }
 
-/** Captures declared bounded facts for {@link ConfiguredBrowserRun}; an object or function is captured as its `{ type }` marker, because its members are not bounded, and explicit unavailability preserves other facts. Beside the facts it lists, only when not empty, the inspections read as the property a proxy reports (`reportedByProxy`, by index), the inspections V8 refused as a possible side effect (`sideEffectRefused`) and those whose first name the paused frame does not define (`notDefinedInFrame`); the last two only word why a required value is missing ({@link requiredInspectionReason}). @param maskKnownText - Masks the values a Vite run learned from its env files in a captured string; the identity for a run without such values. @param compiledImportOf - Rewrites a path whose first name is an import the compiler renamed ({@link webpackImportPathOf}); used only when that name is not in scope at the pause, and the fact keeps the declared path. @example await inspectConfiguredValues(evaluate, callFrameId, configuration.inspections, assertCurrent) */
+/** Captures declared bounded facts for {@link ConfiguredBrowserRun}; an object or function is captured as its `{ type }` marker, because its members are not bounded, and explicit unavailability preserves other facts. Beside the facts it lists, only when not empty, the inspections read as the property a proxy reports (`reportedByProxy`, by index), the inspections V8 refused as a possible side effect (`sideEffectRefused`) and those whose first name the paused frame does not define (`notDefinedInFrame`); the last two only word why a required value is missing ({@link requiredInspectionReason}). @param maskKnownText - Masks the values a Vite run learned from its env files in a captured string; the identity for a run without such values. @param compiledNameOf - Says how the compiled code names what a path begins with, when it is not the source's name; the fact keeps the declared path, and a path whose variable is not certain is unavailable and never read. @example await inspectConfiguredValues(evaluate, callFrameId, configuration.inspections, assertCurrent) */
 export async function inspectConfiguredValues(
   evaluate: EvaluateOnCallFrame,
   callFrameId: string,
   inspections: RepositoryConfiguration['inspections'],
   assertCurrent: () => void,
   maskKnownText: (text: string) => string = (text) => text,
-  compiledImportOf: (
-    path: string,
-  ) => { name: string; compiledPath: string } | undefined = () => undefined,
+  compiledNameOf: (path: string) => CompiledName | undefined = () => undefined,
   learnerSecrets?: ReadonlySet<string>,
 ) {
   const values: ConfiguredObservation['values'] = {},
@@ -82,9 +88,13 @@ export async function inspectConfiguredValues(
       evaluate,
       callFrameId,
       inspection.path,
-      compiledImportOf(inspection.path),
+      compiledNameOf(inspection.path),
     )
     assertCurrent()
+    if (evaluatedPath === undefined) {
+      unavailableValues.push({ path, reason: INSPECTION_RENAMED_REASON })
+      continue
+    }
     const { response, bounded, isReported } = await readInspection(
       evaluate,
       callFrameId,
@@ -215,35 +225,40 @@ function failureCauseOf(
 }
 
 /**
- * Chooses the path to evaluate for a declared inspection: the declared one, or the compiler's name for an import binding the pause does not hold under its source name.
+ * Chooses the path to evaluate for a declared inspection: the declared one, the variable the source map proves to stand for it, or the compiler's name for an import binding the pause does not hold under its source name.
  *
- * Why: the import's compiled name must be chosen before the inspection runs, and only when the source name is truly absent (a local of the same name wins); the probe is what proves the absence, because the evaluation itself would only report a thrown error. Called by {@link inspectConfiguredValues} for each inspection.
+ * Why: a variable the compiler renamed is read under its own name, because the source's name can be another variable's at the pause. An import's compiled name must be chosen before the inspection runs, and only when the source name is truly absent (a local of the same name wins); the probe is what proves the absence, because the evaluation itself would only report a thrown error. Called by {@link inspectConfiguredValues} for each inspection.
  * @param evaluate - Evaluates on the paused call frame.
  * @param callFrameId - The paused call frame.
  * @param declaredPath - The inspection path as declared.
- * @param compiledImport - The import rewrite of the path ({@link webpackImportPathOf}), if its first name is a renamed import.
+ * @param compiled - How the compiled code names what the path begins with, if it is not the source's name.
  * @returns
- * - the compiled path when the rewrite exists and the source name throws `ReferenceError: <name> is not defined` on the frame
+ * - the path of the variable the source map proves
+ * - the import's compiled path when the source name throws `ReferenceError: <name> is not defined` on the frame
+ * - `undefined` when the name was given to another variable and nothing proves which one is meant
  * - the declared path otherwise
+ * @example await pathInScopeOf(evaluate, 'frame-1', 'title.length', { kind: 'renamed', compiledPath: 'title2.length' }) // => 'title2.length'
  * @example await pathInScopeOf(evaluate, 'frame-1', 'useSelector.name', { name: 'useSelector', compiledPath: 'react_redux__WEBPACK_IMPORTED_MODULE_4__.useSelector.name' }) // => 'react_redux__WEBPACK_IMPORTED_MODULE_4__.useSelector.name'
  */
 async function pathInScopeOf(
   evaluate: EvaluateOnCallFrame,
   callFrameId: string,
   declaredPath: string,
-  compiledImport: { name: string; compiledPath: string } | undefined,
-): Promise<string> {
-  if (compiledImport === undefined) return declaredPath
+  compiled: CompiledName | undefined,
+): Promise<string | undefined> {
+  if (compiled === undefined) return declaredPath
+  if ('kind' in compiled)
+    return compiled.kind === 'renamed' ? compiled.compiledPath : undefined
   const probe = await evaluate({
     callFrameId,
-    expression: `void ${compiledImport.name}`,
+    expression: `void ${compiled.name}`,
     returnByValue: true,
     throwOnSideEffect: true,
     timeout: REPOSITORY_INSPECTION_TIMEOUT_MS,
   })
   // Only V8's undeclared-name error proves the source name absent; a binding before its initialization throws another message.
-  return isUndeclaredFirstName(probe.exceptionDetails, compiledImport.name)
-    ? compiledImport.compiledPath
+  return isUndeclaredFirstName(probe.exceptionDetails, compiled.name)
+    ? compiled.compiledPath
     : declaredPath
 }
 
@@ -335,7 +350,9 @@ function isUndeclaredFirstName(
  * @param sideEffectRefused - The inspections (`<mode>:<path>`) V8 refused as a possible side effect at this stop, from {@link inspectConfiguredValues}.
  * @param hint - The self-declared-binding hint for the stop's line (empty or beginning with a space); when set, it explains the refusal better than the getter text.
  * @param notDefinedInFrame - The inspections (`<mode>:<path>`) whose first name V8 answered as not defined in the paused frame at this stop, from {@link inspectConfiguredValues}.
+ * @param stored - The reason {@link inspectConfiguredValues} stored for it; only the one of a renamed variable says more than this function does.
  * @returns
+ * - the plain sentence followed by the stored reason when the compiler renamed a variable of the name and nothing proves which one is meant
  * - the getter text when V8 refused the inspection as a possible side effect and there is no hint
  * - the plain sentence followed by the hint when there is a hint
  * - the plain sentence followed by one space and {@link CALLBACK_SCOPE_HELP} when the paused frame does not define the inspection's first name
@@ -349,9 +366,12 @@ export function requiredInspectionReason(
   sideEffectRefused: readonly string[],
   hint: string,
   notDefinedInFrame: readonly string[],
+  stored = '',
 ): string {
   const label = `${missing.mode}:${missing.path}`
   const plain = `Required inspection ${label} could not be read at this stop.`
+  // Nothing was read, so no other cause can be known.
+  if (stored === INSPECTION_RENAMED_REASON) return `${plain} ${stored}`
   // A binding the stop's own line declares is refused the same way, and its hint explains it better.
   if (sideEffectRefused.includes(label) && hint === '')
     return `Required inspection ${label} could not be read: reading it runs code of the app (a getter, such as a fetch Response's status or a Map's size, or a proxy, such as a reactive store), which Codebook never runs. The native debugger state of this stop shows the object it belongs to.`

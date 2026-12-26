@@ -455,7 +455,6 @@ import {
   matchSignInPath,
   type SignInPageLocation,
 } from './utils/matchSignInPath'
-import { minifiedPathOf } from './utils/minifiedPathOf'
 import { navigatedDocumentOf } from './utils/navigatedDocumentOf'
 import {
   nextEntryLeftMessage,
@@ -532,6 +531,7 @@ import { redactNextEntryPath } from './utils/redactNextEntryPath'
 import { redactPreparedConfiguration } from './utils/redactPreparedConfiguration'
 import type { PreparedTextState } from './utils/redactPreparedTexts'
 import { redactSecretText } from './utils/redactSecretText'
+import { renamedVariableReader } from './utils/renamedVariableReader'
 import { renderedRouteOf } from './utils/renderedRouteOf'
 import { resolveApiLoss } from './utils/resolveApiLoss'
 import { resolveArmedPlace } from './utils/resolveArmedPlace'
@@ -17306,6 +17306,18 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       )
     }
     const captureSecrets = this.windowLearnerSecrets()
+    const renamedVariableOf = await renamedVariableReader({
+      script: executed.scriptSource,
+      sourceMap: executedModule.bundle.sourceMap,
+      frame: callFrame,
+      paths: stop.inspections.map(({ path }) => path),
+      propertiesOf: (objectId) =>
+        participant.cdp!.requestQuietly('Runtime.getProperties', {
+          objectId,
+          ownProperties: true,
+        }),
+    })
+    current()
     // The refused-getter and not-defined lists only word why a required value is missing; the snapshot (and the study it saves into) keeps the values, the unavailable ones and which of them a proxy reported.
     const {
       sideEffectRefused = [],
@@ -17321,13 +17333,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       // A source name webpack renamed (an import) is read through the module object the executed text binds.
       // A name a minifier renamed in a library build is read through the build's source map names and the paused frame's scopes.
       (path) =>
-        webpackImportPathOf(path, stop.bundle.source, executed.scriptSource) ??
-        minifiedPathOf(
-          path,
-          executedModule.bundle.sourceMap,
-          executed.scriptSource,
-          callFrame.scopeChain,
-        ),
+        renamedVariableOf(path) ??
+        webpackImportPathOf(path, stop.bundle.source, executed.scriptSource),
       captureSecrets,
     )
     current()
@@ -17562,6 +17569,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
           sideEffectRefused,
           hint,
           notDefinedInFrame,
+          entry.reason,
         ),
       }
     })

@@ -362,6 +362,8 @@ export async function configuredRuntimeHarness(
     maskedValues?: string[]
     /** Names the executed module's source map lists (its `names`), such as an env value an inlined constant carries. */
     sourceMapNames?: string[]
+    /** The variables of each scope of the paused page frame, innermost first, as V8 lists them (the first one is the paused function's own); a pause has no scopes without it. */
+    pausedScopes?: readonly (readonly string[])[]
     /** The text the debugger reports for `nextTheme` (its variable and the declared inspection) instead of `dark`. */
     capturedValue?: string | number | boolean
     /** Further variables the debugger reports at a stop beside `nextTheme`, by name (such as a secret-named `sessionToken`), as the app's scope would hold. */
@@ -1407,19 +1409,25 @@ export async function configuredRuntimeHarness(
     },
   }
   const emitCdpPause = (): void => {
-    listeners.get('Debugger.paused')?.(
-      debuggerPausedEvent({
-        callFrameId: 'selected-frame',
-        scriptId: 'actual',
-        lineNumber: browserLibraryHit
-          ? browserLibraryHit.generated.line
-          : currentLine - 1,
-        columnNumber: browserLibraryHit
-          ? browserLibraryHit.generated.column
-          : currentColumn - 1,
-        hitBreakpoints: ['mapped-source'],
-      }),
-    )
+    const event = debuggerPausedEvent({
+      callFrameId: 'selected-frame',
+      scriptId: 'actual',
+      lineNumber: browserLibraryHit
+        ? browserLibraryHit.generated.line
+        : currentLine - 1,
+      columnNumber: browserLibraryHit
+        ? browserLibraryHit.generated.column
+        : currentColumn - 1,
+      hitBreakpoints: ['mapped-source'],
+    })
+    if (options.pausedScopes)
+      Object.assign(event.callFrames[0]!, {
+        scopeChain: options.pausedScopes.map((_names, index) => ({
+          type: index === 0 ? 'local' : 'closure',
+          object: { type: 'object', objectId: `paused-scope-${index}` },
+        })),
+      })
+    listeners.get('Debugger.paused')?.(event)
   }
   const emitPause = (column = 1, line = 1, announced = true): void => {
     // A browser library stop pauses on the built line the library's stop translates to.
@@ -2190,6 +2198,11 @@ export async function configuredRuntimeHarness(
       }
       if (method === 'Debugger.getScriptSource')
         return { scriptSource: executedScriptSource ?? servedJavascript }
+      if (method === 'Runtime.getProperties') {
+        const index = Number(parameters?.objectId?.replace('paused-scope-', ''))
+        const names = options.pausedScopes?.[index] ?? []
+        return { result: names.map((name) => ({ name })) }
+      }
       if (method === 'Debugger.evaluateOnCallFrame') {
         callFrameEvaluationsStarted++
         // A held evaluation answers only after the test releases it: the pause is accepted but its observation is not committed yet.
