@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { carrySchema } from './carry'
 import { placeYourBetsSchema } from './placeYourBets'
 import { commonFields, excerptOf } from './recordFields'
+import { scenarioSwitchSchema } from './scenarioSwitch'
 import { stateMachineReplaySchema } from './stateMachineReplay'
 import { traceTableSchema } from './traceTable'
 
@@ -14,6 +15,7 @@ export const REPLAY_FIGURE_LIMITS = { records: 24, bytes: 131_072, cells: 600 }
 type RecordSchema =
   | typeof carrySchema
   | typeof placeYourBetsSchema
+  | typeof scenarioSwitchSchema
   | typeof stateMachineReplaySchema
   | typeof traceTableSchema
 /** A record this Codebook draws in a saved replay. */
@@ -25,6 +27,7 @@ const RECORD_SCHEMAS = new Map<string, z.ZodType<ExplainerRecord>>([
   ['carry', carrySchema],
   ['state-machine-replay', stateMachineReplaySchema],
   ['place-your-bets', placeYourBetsSchema],
+  ['scenario-switch', scenarioSwitchSchema],
 ])
 
 /**

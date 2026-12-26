@@ -4,6 +4,12 @@ import type { Report, StopsBySequence } from './figureParts'
 import { resolvePlaceYourBets, type PlaceYourBetsFigure } from './placeYourBets'
 import type { RecordedStop } from './recordedStops'
 import {
+  nameOfPass,
+  passesOf,
+  resolveScenarioSwitch,
+  type ScenarioSwitchFigure,
+} from './scenarioSwitch'
+import {
   resolveStateMachineReplay,
   type StateMachineReplayFigure,
 } from './stateMachineReplay'
@@ -13,6 +19,7 @@ import { resolveTraceTable, type TraceTableFigure } from './traceTable'
 export type DrawnFigure =
   | CarryFigure
   | PlaceYourBetsFigure
+  | ScenarioSwitchFigure
   | StateMachineReplayFigure
   | TraceTableFigure
 /** What one part of a figure is called in its sentences. */
@@ -21,6 +28,7 @@ export const PART_NAMES = {
   carry: 'step',
   'state-machine-replay': 'event',
   'place-your-bets': 'answer',
+  'scenario-switch': 'line',
 } as const satisfies Record<DrawnFigure['kind'], string>
 /** A figure of a saved replay, or what stands in its place. */
 export type SavedFigure =
@@ -48,6 +56,8 @@ function figureOf(
       return resolveStateMachineReplay(record, stops, report)
     case 'place-your-bets':
       return resolvePlaceYourBets(record, stops, report)
+    case 'scenario-switch':
+      return resolveScenarioSwitch(record, stops, report)
   }
 }
 /**
@@ -90,8 +100,15 @@ export function momentsOf(figure: SavedFigure): number[] {
       return figure.events.map(({ moment }) => moment)
     case 'place-your-bets':
       return [figure.answer.moment]
+    case 'scenario-switch':
+      return passesOf(figure).map(({ moment }) => moment)
   }
 }
+/** Names one part of a figure for the sentence about the playhead. Called by {@link projectReplayFigures}. @example partNameOf(figure, 0) // => 'row 1' */
+export const partNameOf = (figure: DrawnFigure, index: number): string =>
+  figure.kind === 'scenario-switch'
+    ? nameOfPass(figure, index)
+    : `${PART_NAMES[figure.kind]} ${index + 1}`
 /** Counts the values and gaps of a figure, for the bound of a replay. @example cellCountOf(figure) // => 6 */
 export const cellCountOf = (figure: SavedFigure): number =>
   figure.kind === 'trace-table'

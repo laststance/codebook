@@ -22,7 +22,8 @@ export const REPLAY_FIGURE_STYLES = `
 .figure-state{display:flex;align-items:center;justify-content:center;box-sizing:border-box;height:36px;margin:0 0 12px;padding:0 8px;border:1px solid var(--line);border-radius:4px;background:var(--ground,var(--page));cursor:pointer}.figure-state:hover{--ground:var(--vscode-list-hoverBackground,var(--page))}.figure-state span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-family:var(--vscode-editor-font-family,monospace);font-size:12px;line-height:16px;text-align:center;overflow-wrap:anywhere}.figure-state.figure-lit{border:2px solid var(--mark);font-weight:700;--ground:color-mix(in srgb,var(--mark) 20%,var(--page))}
 .figure-change{font-family:var(--vscode-editor-font-family,monospace);font-size:12px;overflow-wrap:anywhere}
 .figure-choices{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.figure-choices button{min-height:32px;padding:4px 10px;border:2px solid transparent;font-family:var(--vscode-editor-font-family,monospace);white-space:pre-wrap;overflow-wrap:anywhere}.figure-choices button[data-mark]{border-color:var(--ink)}.figure-choices button[data-mark~=recorded]{border-color:var(--mark)}.figure-choices button[data-mark]{opacity:1}.replay-figure .figure-choices small{color:inherit;font-family:var(--vscode-font-family,system-ui)}.figure-answer .figure-press{padding:4px 6px}
-@media(forced-colors:active){.figure-lit{outline:2px solid Highlight;outline-offset:-2px}}
+.figure-scenarios button{border:2px solid transparent}.figure-scenarios button[aria-pressed=true]{border-color:var(--mark);font-weight:700}.replay-figure li.figure-missing{color:var(--ink)}.replay-figure li.figure-missing::before{border-style:dashed}.figure-missing strong{font-weight:600}
+@media(forced-colors:active){.figure-scenarios button[aria-pressed=true]{outline:2px solid Highlight}.figure-lit{outline:2px solid Highlight;outline-offset:-2px}}
 `.trim()
 
 /**
@@ -130,12 +131,13 @@ export function installReplayFigures(
   const drawValue = (
     element: HTMLElement,
     cell: { text: string; isGap?: true; isChanged?: true; hint?: string },
+    changed = 'changed',
   ): HTMLElement => {
     element.textContent = cell.text === '' ? '(empty text)' : cell.text
     element.classList.toggle('figure-gap', cell.isGap === true)
     element.classList.toggle('figure-changed', cell.isChanged === true)
     if (cell.isChanged)
-      element.append(draw('span', 'visually-hidden', ' (changed)'))
+      element.append(draw('span', 'visually-hidden', ` (${changed})`))
     if (cell.hint !== undefined) element.title = cell.hint
     return element
   }
@@ -404,6 +406,84 @@ export function installReplayFigures(
       note: 'Choose an answer first; the recorded one comes after it. Your answer is not saved.',
     }
   }
+  /** Shows one scenario at a time over the same lines of code. The reader turns to one with its button, and the figure turns to the one the replay comes to; neither moves the other. */
+  const drawScenarios = (
+    figure: Extract<ReplayFigureView, { kind: 'scenario-switch' }>,
+  ): DrawnBody => {
+    const panels = figure.scenarios.map(({ given, passes }) => {
+      const parts: Part[] = []
+      const items = figure.lines.map(({ label, place, fact }, line) => {
+        const pass = passes.find((passed) => passed.line === line)
+        if (!pass)
+          return draw(
+            'li',
+            'figure-missing',
+            draw('strong', '', label),
+            draw('small', '', ...wrappable(place)),
+            draw('p', 'figure-gap', figure.noStop),
+          )
+        const press = drawPress({ ...pass, label })
+        const element = draw('li', '', press)
+        if (pass.cell)
+          element.append(
+            drawValue(
+              draw('div', 'figure-value'),
+              pass.cell,
+              'another value than in another scenario',
+            ),
+            draw('small', '', ...wrappable(fact ?? '')),
+          )
+        parts.push({ element, press })
+        return element
+      })
+      const panel = draw(
+        'div',
+        '',
+        draw('p', '', 'Given ', draw('code', '', given)),
+        draw('ol', '', ...items),
+      )
+      return { panel, parts }
+    })
+    const buttons = figure.scenarios.map(({ label }) => drawButton('', label))
+    const turnTo = (scenario: number): void => {
+      const held = keyboardControl()
+      const isLeaving = panels.some(
+        ({ panel }, index) =>
+          index !== scenario && held !== undefined && panel.contains(held),
+      )
+      panels.forEach(({ panel }, index) => {
+        panel.hidden = index !== scenario
+        buttons[index]?.setAttribute('aria-pressed', String(!panel.hidden))
+      })
+      // What held the keyboard is gone from the page, so the button of what took its place holds it.
+      if (held && isLeaving) moveFocusOf(held, () => buttons[scenario])
+    }
+    buttons.forEach((button, scenario) =>
+      button.addEventListener('click', () => turnTo(scenario)),
+    )
+    turnTo(0)
+    const bar = draw('div', 'figure-bar figure-scenarios', ...buttons)
+    bar.setAttribute('role', 'group')
+    bar.setAttribute('aria-label', 'Scenario')
+    const scenarioOf = panels.flatMap(({ parts }, scenario) =>
+      parts.map(() => scenario),
+    )
+    const hasOther = figure.scenarios.some(({ passes }) =>
+      passes.some(({ cell }) => cell?.isChanged),
+    )
+    let stoodAt: number | undefined
+    return {
+      body: draw('div', '', bar, ...panels.map(({ panel }) => panel)),
+      parts: panels.flatMap(({ parts }) => parts),
+      note: `${hasOther ? 'Bold: another value than in another scenario. ' : ''}Every scenario ran in this recording.`,
+      follow: ({ current: [part] }): void => {
+        // Only a move of the replay turns the figure: the reader may look at another scenario while it stands.
+        if (part !== undefined && part !== stoodAt)
+          turnTo(scenarioOf[part] ?? 0)
+        stoodAt = part
+      },
+    }
+  }
   const drawBody = (
     figure: Exclude<ReplayFigureView, { kind: 'notice' }>,
     titleId: string,
@@ -417,6 +497,8 @@ export function installReplayFigures(
         return drawStateMachine(figure)
       case 'place-your-bets':
         return drawBets(figure)
+      case 'scenario-switch':
+        return drawScenarios(figure)
     }
   }
   // Counts the drawings, so a title that is drawn again beside figures that stay has an id of its own.

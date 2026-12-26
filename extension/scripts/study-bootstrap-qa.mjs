@@ -13775,6 +13775,114 @@ async function check(page, options, collected) {
         })
       },
     )
+    // Value: protects=the learner who compares a failure with the good way: a button shows the other scenario without moving the replay, and the figure turns to the scenario the replay comes to; fails_when=both scenarios are shown at once, a button moves the replay, the figure stays at a scenario the replay left, or the keyboard's place is lost when it turns; why_new=Cycle 0209; seam=the views come from the product's projection of written values; no_claim=native themes
+    await regionTwoCase(
+      'a Scenario Switch shows one scenario at a time and follows the replay',
+      async () => {
+        await freshPane('context')
+        await page.setViewportSize({ width: 300, height: 900 })
+        const showAt = (sequence) =>
+          publish(
+            regionTwoAt(sequence, {
+              replayFigures: options.scenarioSwitch[sequence],
+            }),
+          )
+        const readFigure = () =>
+          page.evaluate(() => {
+            const figure = document.querySelector('.replay-figure')
+            const items = Array.from(figure.querySelectorAll('li')).filter(
+              (item) => item.getClientRects().length > 0,
+            )
+            return {
+              pressed: figure.querySelector(
+                '.figure-scenarios [aria-pressed=true]',
+              ).textContent,
+              given: Array.from(figure.querySelectorAll('code'))
+                .filter((given) => given.getClientRects().length > 0)
+                .map((given) => given.textContent),
+              lines: items.map(
+                (item) =>
+                  item.querySelector('.figure-value, .figure-gap')?.textContent,
+              ),
+              lit: items.flatMap((item, index) =>
+                item.classList.contains('figure-lit') ? [index] : [],
+              ),
+              now: figure.querySelector('.figure-now').textContent,
+              focused: document.activeElement?.firstChild?.textContent,
+            }
+          })
+        await showAt(2)
+        const { focused: _, ...first } = await readFigure()
+        await clearSent()
+        await page
+          .getByRole('button', { name: 'nobody has this name' })
+          .press('Enter')
+        const byButton = await nodeRequests()
+        await showAt(2)
+        const turned = await readFigure()
+        // The keyboard stands on a line of the scenario the replay then leaves.
+        await page.getByRole('button', { name: 'user exists' }).click()
+        await page.getByRole('button', { name: /asks for the user/ }).focus()
+        await showAt(4)
+        const followed = await readFigure()
+        await showAt(5)
+        await clearSent()
+        await page
+          .getByRole('button', { name: /asks for the user/ })
+          .press('Enter')
+        const byLine = await nodeRequests()
+        await page.locator('#node-learning-figures').screenshot({
+          path: `${options.output}/scenario-switch-300.png`,
+        })
+        const actual = {
+          first,
+          byButton,
+          turned,
+          followed,
+          byLine,
+          overflowPx: await page.evaluate(
+            () => document.documentElement.scrollWidth - window.innerWidth,
+          ),
+        }
+        cases.push({
+          name: 'a Scenario Switch shows the scenario the reader or the replay turns to, tells a line without a stop, moves nothing by itself and keeps the keyboard’s place',
+          actual,
+          passed:
+            JSON.stringify(actual) ===
+            JSON.stringify({
+              first: {
+                pressed: 'user exists',
+                given: ["name = 'ada'"],
+                lines: [
+                  "'ada'",
+                  'true (another value than in another scenario)',
+                ],
+                lit: [1],
+                now: 'At line 2 of “user exists”',
+              },
+              byButton: [],
+              turned: {
+                pressed: 'nobody has this name',
+                given: ["name = 'bob'"],
+                lines: ["'bob'", 'No stop was recorded here'],
+                lit: [],
+                now: 'At line 2 of “user exists”',
+                focused: 'nobody has this name',
+              },
+              followed: {
+                pressed: 'nobody has this name',
+                given: ["name = 'bob'"],
+                lines: ["'bob'", 'No stop was recorded here'],
+                lit: [0],
+                now: 'At line 1 of “nobody has this name”',
+                focused: 'nobody has this name',
+              },
+              byLine: [{ type: 'node-history-event', sequence: 4 }],
+              overflowPx: 0,
+            }),
+        })
+      },
+    )
     await page.setViewportSize({ width: 420, height: 720 })
   }
 }
@@ -14079,6 +14187,38 @@ const placeYourBetsViews = viewsAtEachEvent({
   recorded: 1,
   answer: momentAt(4),
 })
+/** Two sign-ins of one run: the first at the events 1 and 2, the second at 4 alone; the fifth event is a stop of neither. */
+const scenarioSwitchViews = viewsAtEachEvent({
+  kind: 'scenario-switch',
+  id: 'sign-in',
+  title: 'Signing in',
+  point: 'Only a user who exists gets a session.',
+  lines: [
+    { label: 'asks for the user', fact: 'name', place: 'socket.ts:10' },
+    { label: 'creates a session', fact: 'created', place: 'socket.ts:20' },
+  ],
+  scenarios: [
+    {
+      label: 'user exists',
+      given: { stop: 1, fact: 'name', cell: { text: "'ada'", scope: 'Local' } },
+      passes: [
+        { ...momentAt(1), line: 0, cell: { text: "'ada'", scope: 'Local' } },
+        {
+          ...momentAt(2),
+          line: 1,
+          cell: { text: 'true', scope: 'Local', isChanged: true },
+        },
+      ],
+    },
+    {
+      label: 'nobody has this name',
+      given: { stop: 4, fact: 'name', cell: { text: "'bob'", scope: 'Local' } },
+      passes: [
+        { ...momentAt(4), line: 0, cell: { text: "'bob'", scope: 'Local' } },
+      ],
+    },
+  ],
+})
 /** The carry figure in a browser recording, whose stops stand at 1.00 s and 4.00 s, at a position between them and at the second one. */
 const browserFigureViews = Object.fromEntries(
   [2000, 4000].map((positionMs) => [
@@ -14152,6 +14292,7 @@ try {
       browserFigures: browserFigureViews,
       stateMachine: stateMachineViews,
       placeYourBets: placeYourBetsViews,
+      scenarioSwitch: scenarioSwitchViews,
       // With LF line endings, as the publisher writes a page and a browser hashes its script, also from a checkout that holds the shell with CRLF.
       wikiShell: wikiShellPage(
         (

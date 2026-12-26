@@ -2,6 +2,7 @@ import { tellCarry } from './carry'
 import type { MaskText } from './figureViews'
 import { tellPlaceYourBets } from './placeYourBets'
 import type { SavedFigure } from './resolveExplainer'
+import { tellScenarioSwitch } from './scenarioSwitch'
 import { tellStateMachineReplay } from './stateMachineReplay'
 import { tellTraceTable } from './traceTable'
 
@@ -18,6 +19,8 @@ function linesOf(figure: SavedFigure, maskText: MaskText): string[] {
       return tellStateMachineReplay(figure)
     case 'place-your-bets':
       return tellPlaceYourBets(figure)
+    case 'scenario-switch':
+      return tellScenarioSwitch(figure, maskText)
   }
 }
 /**
