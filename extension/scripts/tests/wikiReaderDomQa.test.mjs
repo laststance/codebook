@@ -87,7 +87,7 @@ test('the Wiki reader DOM check measures the open control and its states, the ro
     'the keyboard operates the three figures by Enter and by Space with reduced motion as the pointer does, reaches their controls and links in reading order with a visible focus ring, and keeps the focus on the pressed control, also at the end of a tour',
     'a reader that does not know the script of the figures refuses it and still shows the first state of each: every case, every step, the code of the first step, every reason, every link and a sentence that says how to operate them, with no button that does nothing, while the theme button works',
     'a figure whose printed parts are not whole, as a hand-edited page may hold it, stays as printed without its controls, and the two figures beside it still start',
-    'the three figures keep inside the article at 1600, 1280 and 720 px in the light and the dark theme, and the words of a lit row, a lit step and a step still ahead keep a contrast of at least 4.5',
+    'the three figures keep inside the article at 1600, 1280 and 720 px in the light and the dark theme, and the words of a lit row, a lit step and a step still ahead and the number of every code line keep a contrast of at least 4.5',
     'a page without a figure, as this publisher prints it and as a Wiki published by 0.2.29.0 holds it, is served without a part or a script of the figures, runs its one script and has nothing refused',
   ])
 })

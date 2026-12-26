@@ -3244,7 +3244,7 @@ async function check(page, options, collected) {
           const article = document.querySelector('.wiki-article')
           const right =
             article.getBoundingClientRect().left + article.clientWidth
-          const contrastOf = (element, over) => {
+          const contrastOf = (element, over, part) => {
             const channels = (colour) => {
               const context = document.createElement('canvas').getContext('2d')
               context.fillStyle = colour
@@ -3271,7 +3271,7 @@ async function check(page, options, collected) {
               page.fillRect(0, 0, 1, 1)
             }
             const [one, other] = [
-              luminance(channels(getComputedStyle(element).color)),
+              luminance(channels(getComputedStyle(element, part).color)),
               luminance([...page.getImageData(0, 0, 1, 1).data]),
             ]
             return (Math.max(one, other) + 0.05) / (Math.min(one, other) + 0.05)
@@ -3301,6 +3301,24 @@ async function check(page, options, collected) {
               document.querySelector('.xp-ahead .xp-words > span'),
               [ground],
             ),
+            // The number of a line is drawn before it, on the colour of the code and the tint of a lit line.
+            lineNumberContrast: Math.min(
+              ...[...document.querySelectorAll('figure .xp-line')]
+                .filter((line) =>
+                  line.checkVisibility({ visibilityProperty: true }),
+                )
+                .map((line) =>
+                  contrastOf(
+                    line,
+                    [
+                      ground,
+                      getComputedStyle(line.closest('pre')).backgroundColor,
+                      getComputedStyle(line).backgroundColor,
+                    ],
+                    '::before',
+                  ),
+                ),
+            ),
           }
         })
         await page.evaluate(() =>
@@ -3315,7 +3333,7 @@ async function check(page, options, collected) {
     const layouts = Object.values(measured)
     // Assert
     record(
-      'the three figures keep inside the article at 1600, 1280 and 720 px in the light and the dark theme, and the words of a lit row, a lit step and a step still ahead keep a contrast of at least 4.5',
+      'the three figures keep inside the article at 1600, 1280 and 720 px in the light and the dark theme, and the words of a lit row, a lit step and a step still ahead and the number of every code line keep a contrast of at least 4.5',
       measured,
       {
         doesNothingOverflow: layouts.every(
@@ -3328,6 +3346,7 @@ async function check(page, options, collected) {
               layout.litStepContrast,
               layout.litRowContrast,
               layout.aheadContrast,
+              layout.lineNumberContrast,
             ) >= 4.5,
         ),
       },
