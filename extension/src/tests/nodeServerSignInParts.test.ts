@@ -359,6 +359,132 @@ test('a carried cookie of letters or digits alone is given for the mask of its r
   })
 })
 
+// protects=whose cookies a request sends follows from the declaration, whichever answer arrives first; fails_when=a guest that answers before the login takes the session's place; no_claim=the order in which a server answers
+test('a request that names the login carries the session of the login, whether the login or a guest is answered first', () => {
+  // Arrange
+  const declaration = {
+    request: { method: 'POST' as const, path: '/login' },
+    additionalRequests: [
+      { method: 'GET' as const, path: '/shop' },
+      { method: 'GET' as const, path: '/me', carries: { cookies: 1 } },
+      { method: 'GET' as const, path: '/shop/cart', carries: { cookies: 2 } },
+      {
+        method: 'GET' as const,
+        path: '/orders',
+        carries: { cookies: true as const },
+      },
+    ],
+  }
+  const answers: Parameters<CarriedValues['takeCookies']>[] = [
+    [1, ['sid=session-1; Path=/'], '/login'],
+    [2, ['sid=guest-2; Path=/'], '/shop'],
+  ]
+
+  // Act
+  const sent = [answers, answers.toReversed()].map((order) => {
+    const values = new CarriedValues(declaration)
+    for (const answer of order) values.takeCookies(...answer)
+    return [3, 4, 5].map((number) => values.headersFor(number).cookie)
+  })
+
+  // Assert
+  const expected = ['sid=session-1', 'sid=guest-2', 'sid=session-1']
+  assert.deepEqual(sent, [expected, expected])
+})
+
+// protects=a request with `cookies: true` waits until it is known whose cookies it carries, and no longer; fails_when=it goes out while the first client's answer is out, or waits for another visitor's; no_claim=a server that never answers
+test("a request that carries the run's cookies waits for the first client's answer and not for a later visitor's", () => {
+  // Arrange
+  const values = new CarriedValues({
+    request: { method: 'POST', path: '/login' },
+    additionalRequests: [
+      { method: 'GET', path: '/shop' },
+      { method: 'GET', path: '/me', carries: { cookies: true } },
+    ],
+  })
+  const isOut = { hasHeaders: false, isOut: true }
+  const hasAnswered = { hasHeaders: true, isOut: false }
+
+  // Act
+  values.takeCookies(2, ['sid=guest-2; Path=/'], '/shop')
+  const whileLoginIsOut = values.answerToWaitFor(3, [isOut, hasAnswered])
+  values.takeCookies(1, ['sid=session-1; Path=/'], '/login')
+  const whileVisitorIsOut = values.answerToWaitFor(3, [hasAnswered, isOut])
+
+  // Assert
+  assert.equal(whileLoginIsOut, 1)
+  assert.equal(whileVisitorIsOut, undefined)
+})
+
+// protects=the session stays the run's own once a request carried it; fails_when=a logout hands the next request a visitor's cookies, or a client before it takes the place; no_claim=what the server does with an ended session
+test("after a logout the next request carries no visitor's cookies", () => {
+  // Arrange
+  const values = new CarriedValues({
+    request: { method: 'POST', path: '/login' },
+    additionalRequests: [
+      { method: 'GET', path: '/shop' },
+      { method: 'POST', path: '/logout', carries: { cookies: true } },
+      { method: 'GET', path: '/me', carries: { cookies: true } },
+    ],
+  })
+  values.takeCookies(1, ['sid=session-1; Path=/'], '/login')
+  values.takeCookies(2, ['sid=guest-2; Path=/'], '/shop')
+
+  // Act
+  const logout = values.headersFor(3)
+  values.takeCookies(3, ['sid=; Path=/; Max-Age=0'], '/logout')
+  const afterLogout = values.headersFor(4)
+
+  // Assert
+  assert.equal(logout.cookie, 'sid=session-1')
+  assert.equal(afterLogout.cookie, undefined)
+})
+
+// protects=a login behind a page that sets no cookie is the run's session; fails_when=the first request takes the place although it has nothing to send; no_claim=a page that sets a cookie of its own
+test('the first client that has a cookie is the one the run goes on as', () => {
+  // Arrange
+  const values = new CarriedValues({
+    request: { method: 'GET', path: '/' },
+    additionalRequests: [
+      { method: 'POST', path: '/login' },
+      { method: 'GET', path: '/me', carries: { cookies: true } },
+    ],
+  })
+
+  // Act
+  values.takeCookies(1, [], '/')
+  values.takeCookies(2, ['sid=session-2; Path=/'], '/login')
+
+  // Assert
+  assert.equal(values.headersFor(3).cookie, 'sid=session-2')
+})
+
+// protects=a visitor's cookie is masked though no request of the run carries it; fails_when=only the values of the run's own session are masked; no_claim=a value under 8 characters
+test('the cookie of another visitor is masked too, also one that reads like a word', () => {
+  // Arrange
+  const values = new CarriedValues({
+    request: { method: 'POST', path: '/login' },
+    additionalRequests: [
+      { method: 'GET', path: '/shop' },
+      { method: 'GET', path: '/me', carries: { cookies: true } },
+    ],
+  })
+  values.takeCookies(1, ['sid=k3J9xQ2mV8aZ; Path=/'], '/login')
+
+  // Act
+  const learned = values.takeCookies(
+    2,
+    ['guest=quietriver; Path=/', 'cart=p7R4wT1nB6cY; Path=/'],
+    '/shop',
+  )
+
+  // Assert
+  assert.deepEqual(learned, {
+    secrets: ['k3J9xQ2mV8aZ', 'p7R4wT1nB6cY'],
+    words: ['quietriver'],
+  })
+})
+
 // protects=a quoted cookie value is masked with and without its quotes and split unquoted; fails_when=only the quoted form is kept or the signature stays unmasked; no_claim=server quoting rules
 test('mask values cover a quoted cookie value both quoted and unquoted', () => {
   // Arrange

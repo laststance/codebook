@@ -57,7 +57,12 @@ export type AnswerProgress = {
  * values.headersFor(2).carried // => ['cookies']
  */
 export class CarriedValues {
-  private cookies: SessionCookies = applySetCookies([], 0)
+  /** The cookies of each client of the run, by the answer its session began with: the sign-in, or a request that carries no cookies ({@link CarriedValues.clientOf}). */
+  private readonly sessions = new Map<AnswerSource, SessionCookies>()
+  /** The client each request went out as, from the moment it was sent. */
+  private readonly clients = new Map<number, AnswerSource>()
+  /** The client that `cookies: true` stands for, once it had a cookie to send: a later answer never changes it. */
+  private mainClient: AnswerSource | undefined
   /** What each answer that was read whole gave, by the property a request names: two requests may take different ones of the same answer. */
   private readonly tokens = new Map<AnswerSource, Map<string, AnsweredToken>>()
   private readonly requests: readonly NodeServerRequestDeclaration[]
@@ -139,27 +144,59 @@ export class CarriedValues {
   }
 
   /**
-   * Says whether the cookies of a request's answer are the ones the later requests carry.
+   * Names the client a request goes out as.
    *
-   * Why it exists: a request that carries no cookies is another client, and what the server hands that one (a guest's new session) must not take the place of the session the run already has. Read when an answer sets cookies, and for the answers a later request waits for.
-   * @param source - The sign-in, or the number of the request.
-   * @returns `true` in a run that signs in, for a request that carried the cookies itself, and as long as no answer has set any.
+   * Why it exists: a request that carries no cookies is another client, and what the server hands that one (a guest's new session) must reach only the requests that name it. The declaration decides this, never the order in which the answers arrive.
+   * @param requestNumber - The request, from 1.
+   * @returns The sign-in in a run that signs in; the request itself when it carries no cookies; else the client of the request it names, or the run's own ({@link CarriedValues.ownClient}).
    */
-  private setsCarriedCookies(source: AnswerSource): boolean {
+  private clientOf(requestNumber: number): AnswerSource {
+    if (this.configuration.signIn) return 'sign-in'
+    const cookies = this.requests[requestNumber - 1]?.carries?.cookies
+    if (cookies === undefined) return requestNumber
     return (
-      this.configuration.signIn !== undefined ||
-      source === 'sign-in' ||
-      this.cookies.send.size === 0 ||
-      this.requests[source - 1]?.carries?.cookies !== undefined
+      this.clients.get(requestNumber) ??
+      (cookies === true
+        ? this.ownClient(requestNumber)
+        : this.clientOf(cookies))
     )
   }
 
+  /** The client `cookies: true` stands for: the first in the declaration that has a cookie, and the first request's as long as none has. Called by {@link CarriedValues.clientOf}. */
+  private ownClient(requestNumber: number): AnswerSource {
+    return (
+      this.mainClient ??
+      this.clientsBefore(requestNumber).find((client) =>
+        this.hasCookies(client),
+      ) ??
+      1
+    )
+  }
+
+  /** The clients of the requests before one, each once, in the order of the declaration. */
+  private clientsBefore(requestNumber: number): AnswerSource[] {
+    const earlier = this.requests.slice(0, requestNumber - 1)
+    return [
+      ...new Set(earlier.map((_request, index) => this.clientOf(index + 1))),
+    ]
+  }
+
+  /** The cookies a client has so far. */
+  private sessionOf(client: AnswerSource): SessionCookies {
+    return this.sessions.get(client) ?? applySetCookies([], 0)
+  }
+
+  /** Whether a client has a cookie to send. */
+  private hasCookies(client: AnswerSource): boolean {
+    return this.sessionOf(client).send.size > 0
+  }
+
   /**
-   * Keeps the cookies an answer set, when they are the run's own ({@link CarriedValues.setsCarriedCookies}); another client's are masked and otherwise left alone.
+   * Keeps the cookies an answer set for the client it answered.
    * @param source - The sign-in, or the number of the request the answer is for.
    * @param setCookies - The answer's raw `Set-Cookie` values.
    * @param path - The path of the request it answers, the default path of a cookie without one.
-   * @returns Every text that stands for a cookie value so far, for the run's mask.
+   * @returns Every text that stands for a cookie value any answer gave so far, for the run's mask: another client's too, because the server may echo it.
    * @example values.takeCookies(1, ['theme=dark'], '/') // => { secrets: [], words: [] } (too short to be masked)
    */
   takeCookies(
@@ -168,11 +205,17 @@ export class CarriedValues {
     path: string,
   ): LearnedValues {
     if (!this.keepsCookies) return { secrets: [], words: [] }
-    const next = applySetCookies(setCookies, Date.now(), this.cookies, path)
-    if (this.setsCarriedCookies(source)) this.cookies = next
+    const client = source === 'sign-in' ? source : this.clientOf(source)
+    this.sessions.set(
+      client,
+      applySetCookies(setCookies, Date.now(), this.sessionOf(client), path),
+    )
+    const seen = [...this.sessions.values()].flatMap(
+      ({ seenValues }) => seenValues,
+    )
     return {
-      secrets: cookieMaskValues(next.seenValues),
-      words: wordLikeCookieValues(this.cookies.seenValues).filter(
+      secrets: cookieMaskValues(seen),
+      words: wordLikeCookieValues(seen).filter(
         (value) => !this.isDeclared(value),
       ),
     }
@@ -205,7 +248,9 @@ export class CarriedValues {
 
   /** Forgets everything, before a sign-in that is sent again. @example values.clear() */
   clear(): void {
-    this.cookies = applySetCookies([], 0)
+    this.sessions.clear()
+    this.clients.clear()
+    this.mainClient = undefined
     this.tokens.clear()
   }
 
@@ -226,7 +271,7 @@ export class CarriedValues {
             what: `but ${answered?.problem ?? 'its body did not arrive'}`,
           }
     }
-    return this.cookies.send.size === 0
+    return !this.hasCookies('sign-in')
       ? { reason: 'no-session-cookie', what: 'without a session cookie' }
       : undefined
   }
@@ -243,15 +288,15 @@ export class CarriedValues {
     ]
   }
 
-  /** The `Cookie` header of a request: with a sign-in every one has the session, else only one that carries the cookies. */
-  private cookieOf(
-    request: NodeServerRequestDeclaration | undefined,
-  ): string | undefined {
-    const isCarried =
-      this.configuration.signIn !== undefined || request?.carries?.cookies
-    return request && isCarried
-      ? cookieHeaderOf(this.cookies, request.path)
-      : undefined
+  /** The `Cookie` header of a request: with a sign-in every one has the session, else only one that carries the cookies. Settles the client the request goes out as. */
+  private cookieOf(requestNumber: number): string | undefined {
+    const request = this.requests[requestNumber - 1]
+    const cookies = request?.carries?.cookies
+    if (!request || !(this.configuration.signIn || cookies)) return undefined
+    const client = this.clientOf(requestNumber)
+    this.clients.set(requestNumber, client)
+    if (cookies === true && this.hasCookies(client)) this.mainClient = client
+    return cookieHeaderOf(this.sessionOf(client), request.path)
   }
 
   /**
@@ -262,7 +307,7 @@ export class CarriedValues {
    */
   headersFor(requestNumber: number): CarriedHeaders {
     const request = this.requests[requestNumber - 1]
-    const cookie = this.cookieOf(request)
+    const cookie = this.cookieOf(requestNumber)
     const { tokenHeaders, problem } = this.tokenHeadersOf(request)
     if (problem !== undefined)
       return {
@@ -303,7 +348,7 @@ export class CarriedValues {
   /**
    * Says which earlier answer a request has to wait for before it goes out.
    *
-   * Why it exists: a request sent before the answer it needs would go out without the value, and the chat would explain another client's answer. A request with `cookies: true` waits for every earlier answer that may still set one of them; one that names a request waits for that answer alone, because a later one may itself wait for this request (a long poll).
+   * Why it exists: a request sent before the answer it needs would go out without the value, and the chat would explain another client's answer. A request with `cookies: true` waits for every earlier answer that may still set one of them or decide whose they are; one that names a request waits for that answer alone, because a later one may itself wait for this request (a long poll).
    * @param requestNumber - The request, from 1.
    * @param answers - How far the answer of each request sent before it is, in their order.
    * @returns The number of the request to wait for; `undefined` when it may go.
@@ -320,26 +365,39 @@ export class CarriedValues {
       source !== undefined &&
       this.awaitsToken(source) &&
       answers[source - 1]?.isOut === true
-    return waitsForToken
-      ? source
-      : this.cookiesToWaitFor(carries.cookies, answers)
+    if (waitsForToken) return source
+    const isAwaited = (number: number): boolean => {
+      const answer = answers[number - 1]
+      return answer?.isOut === true && !answer.hasHeaders
+    }
+    if (carries.cookies === true)
+      return this.ownCookiesToWaitFor(requestNumber, isAwaited)
+    return carries.cookies !== undefined && isAwaited(carries.cookies)
+      ? carries.cookies
+      : undefined
   }
 
-  /** Names the first answer that is still out and holds cookies a request waits for; none for a request that carries none. */
-  private cookiesToWaitFor(
-    cookies: true | number | undefined,
-    answers: readonly AnswerProgress[],
+  /** Names the first answer that is still out and may set a cookie of the run's own client, or decide which client that is: a client before it in the declaration comes first, whichever answer arrives first. Called by {@link CarriedValues.answerToWaitFor} for `cookies: true`. */
+  private ownCookiesToWaitFor(
+    requestNumber: number,
+    isAwaited: (number: number) => boolean,
   ): number | undefined {
-    if (cookies === undefined) return undefined
-    const index = answers.findIndex(
-      ({ hasHeaders, isOut }, place) =>
-        isOut &&
-        !hasHeaders &&
-        (cookies === true
-          ? this.setsCarriedCookies(place + 1)
-          : place + 1 === cookies),
+    const earlier = Array.from(
+      { length: requestNumber - 1 },
+      (_, index) => index + 1,
     )
-    return index < 0 ? undefined : index + 1
+    const clients =
+      this.mainClient === undefined
+        ? this.clientsBefore(requestNumber)
+        : [this.mainClient]
+    for (const client of clients) {
+      const awaited = earlier.find(
+        (number) => this.clientOf(number) === client && isAwaited(number),
+      )
+      // The clients behind one that has a cookie are other visitors.
+      if (awaited !== undefined || this.hasCookies(client)) return awaited
+    }
+    return undefined
   }
 }
 

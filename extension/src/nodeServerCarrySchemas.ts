@@ -79,7 +79,7 @@ export const carriesSchema = z
       )
       .optional()
       .describe(
-        "true: the request carries the cookies the earlier answers of the run set, as the same browser would, and waits for each earlier answer that may still set one. The number of an earlier request: the same cookies, but it waits for that request's answer alone, for a later one that itself waits for this request (a long poll).",
+        'true: the request carries the cookies the earlier answers of the run set, as the same browser would, and waits for each earlier answer that may still set one. The number of an earlier request: the cookies of the client that request went out as, and it waits for that answer alone, for a later one that itself waits for this request (a long poll).',
       ),
     token: z
       .strictObject({
