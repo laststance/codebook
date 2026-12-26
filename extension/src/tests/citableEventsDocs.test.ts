@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import { readResource } from '../resources'
 
 import { createHarness } from './helpers'
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
 
 const readPackaged = (...path: string[]): Promise<string> =>
   readFile(join(__dirname, '../..', ...path), 'utf8')
@@ -56,11 +57,10 @@ test('the help of every kind of run sends the chat to citableEvents, and to /eve
 // Protects from: a skill that names the long list first, and from one that names a field an older Codebook does not answer.
 test('the skill names citableEvents with its API for every kind of run that it saves, and the README says what it holds', async () => {
   // Arrange
-  const skill = await Promise.all(
-    ['test-extension-script-runs.md', 'browser-and-server-runs.md'].map(
-      (name) => readPackaged('skills', 'codebook', 'references', name),
-    ),
-  )
+  const skill = [
+    await readBundledSkillFile('references/test-extension-script-runs.md'),
+    await readBundledSkillFile('references/browser-and-server-runs.md'),
+  ]
   const readme = await readPackaged('README.md')
 
   // Act
