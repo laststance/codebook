@@ -95,6 +95,7 @@ import type {
   SwiftToolchainStatus,
 } from './swiftTestRuntimeTypes'
 import type { StateChangingRequestQuestion } from './utils/askToSendStateChangingRequest'
+import type { CarriedKind } from './utils/carriedValues'
 import type { BunTestReadiness } from './utils/createBunTestReadinessCheck'
 import type { DeclaredRequestSummary } from './utils/describeDeclaredRequest'
 import type { RepositoryPackageManagerStatus } from './utils/describeRepositoryPackageManager'
@@ -228,6 +229,8 @@ export type NodeServerSentRequest = {
   bodyBytes: number
   /** The declared headers; absent when the request declares none. */
   headers?: Record<string, string>
+  /** What it took from earlier answers, in words and never with a value; absent when it took nothing. */
+  carried?: CarriedKind[]
   /** The loopback address the bytes went to, as `127.0.0.1:<port>` or `[::1]:<port>`. */
   address: string
   /** Milliseconds since the run's launch. */
@@ -260,6 +263,7 @@ export type NodeServerRequestFailure = {
     | 'REQUEST_FAILED'
     | 'REQUEST_TIMEOUT'
     | 'NODE_SERVER_SIGN_IN_FAILED'
+    | 'REQUEST_VALUE_MISSING'
     | 'LISTENER_NOT_OWNED'
     | 'PORT_OWNER_UNKNOWN'
   >
@@ -284,6 +288,8 @@ export type NodeServerRequestView = {
   /** `not-sent`, or where its attempt stands: `prepared` (its connection is checked, no byte left), `written` (no answer yet), `headers` (its response is open), `ended` or `broken` ({@link RequestAttemptState}). */
   state: 'not-sent' | RequestAttemptState
   sentAtMs?: number
+  /** What it took from earlier answers ({@link NodeServerSentRequest.carried}). */
+  carried?: CarriedKind[]
   /** Its answer; absent for the request sent last, whose answer is {@link NodeServerView.response}. */
   response?: NodeServerResponse
   failure?: NodeServerRequestFailure
@@ -318,7 +324,12 @@ export type NodeServerView = {
   /** Every declared request of a run with `additionalRequests`, in the order of the declaration. */
   requests?: NodeServerRequestView[]
   /** What the next `http-request` sends, for the learner to hear before it goes out; present only while a run with declared headers, variables or several requests has one left. */
-  nextRequest?: DeclaredRequestSummary & { number: number; of: number }
+  nextRequest?: DeclaredRequestSummary & {
+    number: number
+    of: number
+    /** The earlier request it waits for: its first byte has not left, or its answer holds what this one carries. `http-request` is no next action meanwhile. */
+    waitsForRequest?: number
+  }
   captures: NodeServerCapture[]
   /** True once a request hit more than 16 captures: the owned breakpoints were retired and the request went on uncaptured. */
   captureBudgetExhausted: boolean

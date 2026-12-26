@@ -65,7 +65,7 @@ test('the bundled skill routes server questions to node-server only when codeboo
   )
 })
 
-// protects=a chat that asks for a second request, a header or a variable only where the installed Codebook takes them, and that never picks a request for a stop nobody can tie to one; fails_when=the skill keeps the chat to one request, or names the new fields without their version; no_claim=what the chat then declares
+// protects=a chat that asks for a second request, a header or a variable only where the installed Codebook takes them, and that never picks a request for a stop nobody can tie to one; fails_when=the skill keeps the chat to one request, names the new fields without their version, or lets the chat ask the learner for a cookie or a token; no_claim=what the chat then declares
 test('the bundled skill lets a server question declare headers, variables and several requests from API 1.70 on', async () => {
   // Arrange / Act
   const paragraph = await readServerRuns()
@@ -74,6 +74,10 @@ test('the bundled skill lets a server question declare headers, variables and se
   assert.match(
     paragraph,
     /From API 1\.70 `headers`, `env` and `additionalRequests` show what one plain request cannot \(read `requests` in the help first\)/,
+  )
+  assert.match(
+    paragraph,
+    /`carries` takes an earlier answer's cookie or token, so never ask for one/,
   )
   assert.match(
     paragraph,

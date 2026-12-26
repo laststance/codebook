@@ -33,21 +33,21 @@ import type {
   NodeServerView,
 } from './runtime'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
-import {
-  applySetCookies,
-  cookieHeaderOf,
-  type SessionCookies,
-} from './utils/applySetCookies'
 import { buildSignInBody } from './utils/buildSignInBody'
 import type {
   KnownValueMask,
   ProcessOutputEvent,
 } from './utils/captureProcessOutput'
 import {
+  CarriedValues,
+  type AnswerSource,
+  type CarriedHeaders,
+  type CarriedKind,
+} from './utils/carriedValues'
+import {
   declaredRequestRole,
   type CodebookRequestRole,
 } from './utils/codebookRequestHeaderValue'
-import { cookieMaskValues } from './utils/cookieMaskValues'
 import {
   describeDeclaredRequest,
   summarizeDeclaredRequest,
@@ -60,6 +60,7 @@ import {
 } from './utils/describeNodeServerRunFailure'
 import { expandLearnerSecretForms } from './utils/expandLearnerSecretForms'
 import type { PortOccupant } from './utils/findPortOccupant'
+import { HeldServerHistory } from './utils/heldServerHistory'
 import { maskLearnerSecretData } from './utils/maskLearnerSecretData'
 import { maskRunSecrets } from './utils/maskRunSecrets'
 import { maskSecretQueryValues } from './utils/maskSecretQueryValues'
@@ -86,7 +87,7 @@ import type {
   SentDeclaredRequest,
 } from './utils/sendDeclaredRequest'
 import { settledPartOf } from './utils/settledPartOf'
-import { signInOutcomeOf } from './utils/signInOutcomeOf'
+import { signInProblemOf } from './utils/signInProblemOf'
 
 /** The expanded masking forms of a run's secrets and the length of the longest. */
 type MaskCache = { forms: ReadonlySet<string>; longestChars: number }
@@ -207,7 +208,7 @@ function stateAfterSending(exchange: RequestExchange): NodeServerState {
 }
 
 /**
- * Says whether the next declared request may go out: the first one while the run is ready, a later one in any live state unless the connection of the one before it is still being checked.
+ * Says whether the run's state lets the next declared request go out: the first one while the run is ready, a later one in any live state.
  * Called by the run before it opens a request's window.
  * @param previous - The request sent before it, if any.
  * @param state - The run's state.
@@ -218,9 +219,7 @@ function isSendableAfter(
   previous: RequestExchange | undefined,
   state: NodeServerState,
 ): boolean {
-  return previous
-    ? previous.state !== 'prepared' && !UNSENDABLE_STATES.has(state)
-    : state === 'ready'
+  return previous ? !UNSENDABLE_STATES.has(state) : state === 'ready'
 }
 
 /**
@@ -339,14 +338,17 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   /** The expanded masking forms of {@link OwnedNodeServerRun.localSecrets}, rebuilt only when the set changes. */
   private maskCache?: MaskCache
   private signInView: NodeServerSignInView = { state: 'none' }
-  /** True from the moment the sign-in window opens until the DECLARED response's headers (or the end of the exchange) settle what the output may show: a rotated session value may be printed before those headers. */
-  private awaitingSignInHeaders = false
-  /** Which of the two requests is under way: the sign-in, then the declared request. */
-  private requestPhase: 'sign-in' | 'request' = 'request'
-  private cookies?: SessionCookies
   private signInStartedMs = 0
-  /** True once a signed-in sign-in opened the declared request's window; until then the sign-in alone describes what was sent. */
-  private declaredRequestOpened = false
+  // What a request takes from an earlier answer (a run that declares nothing of the kind never touches it).
+  /** The cookies and tokens the answers gave so far. */
+  private readonly carried: CarriedValues
+  /** The requests whose answer may still teach the run a value to mask: a new session value may be printed before the headers that set it, a token before the body that answers it. The server's output is held meanwhile. */
+  private readonly awaitedAnswers = new Set<RequestExchange>()
+  /** Counts the changes of what may be shown: a new value to mask, the begin and the end of a hold. */
+  private maskRevision = 0
+  /** Where the run reports what a replay saves; {@link heldHistory} itself in a run whose stops may show a value before it is known. */
+  private readonly history?: NodeServerHistorySink
+  private readonly heldHistory?: HeldServerHistory
   /** Optional read-only editor-area terminal showing live masked server output in the left column. */
   private readonly outputTerminal = new ProcessOutputTerminalSlot()
   /** Active external {@link stop} calls in flight so a preparation unwinding inside `core.stop()` delegates deadline-bounded terminal release to `stop()`. */
@@ -367,6 +369,17 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       configuration.request,
       ...(configuration.additionalRequests ?? []),
     ]
+    this.carried = new CarriedValues(configuration)
+    if (
+      input.history &&
+      this.declaredRequests.some((_request, index) =>
+        this.carried.isNeededLater(index + 1),
+      )
+    )
+      this.heldHistory = new HeldServerHistory(input.history, (value) =>
+        maskLearnerSecretData(value, this.localSecrets),
+      )
+    this.history = this.heldHistory ?? input.history
     this.core = new NodeProcessRun({
       workspace: input.workspace,
       runId: input.runId,
@@ -378,8 +391,8 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       notify: () => this.notify(),
       // The request's window is the HTTP exchange: a stop is judged by the window as it stood when it arrived.
       options: { stopsJudgedByArrivalWindow: true },
-      // Only a run with sign-in holds secret values to mask in its output and stop captures.
-      ...(input.configuration.signIn
+      // Only a run that signs in or carries a value of an answer holds secret values to mask in its output and stop captures.
+      ...(this.carried.isUsed
         ? {
             knownValues: this.knownValues(),
             maskKnownText: (text: string) => this.maskText(text),
@@ -408,9 +421,9 @@ class OwnedNodeServerRun implements NodeServerRuntime {
         },
         onStopAdmitted: () => this.cancelRequestAndTimers(),
         onProcessOutput: (event) => this.onServerOutput(event),
-        ...createNodeRunHistoryHooks(input.history),
+        ...createNodeRunHistoryHooks(this.history),
         onStopCaptured: (elapsedMs, pause, generation, read, cause) =>
-          input.history?.stop(elapsedMs, pause, generation, read, cause),
+          this.history?.stop(elapsedMs, pause, generation, read, cause),
         onReleaseBegin: () => {
           if (this.portClaim) beginReleaseOfOwnedDevelopmentPort(this.portClaim)
         },
@@ -440,7 +453,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   }
 
   get learnerSecrets(): ReadonlySet<string> | undefined {
-    return this.input.configuration.signIn ? this.publishedSecrets : undefined
+    return this.carried.isUsed ? this.publishedSecrets : undefined
   }
 
   /**
@@ -465,7 +478,9 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   private addLocalSecrets(values: readonly string[]): void {
     const before = this.localSecrets.size
     for (const value of values) if (value !== '') this.localSecrets.add(value)
-    if (this.localSecrets.size !== before) this.maskCache = undefined
+    if (this.localSecrets.size === before) return
+    this.maskCache = undefined
+    this.maskRevision += 1
   }
 
   /** Adds registered values to the window-wide published secret set exposed via {@link learnerSecrets}. */
@@ -501,7 +516,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     return {
       mask: (text) => this.maskText(text),
       holdback: () =>
-        this.awaitingSignInHeaders
+        this.awaitedAnswers.size > 0
           ? Number.POSITIVE_INFINITY
           : this.localSecrets.size === 0
             ? 0
@@ -514,15 +529,36 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   }
 
   /**
-   * Ends the hold on the server's output once the sign-in exchange (the sign-in and the declared request) settled what it may show.
-   * @param output - `release` publishes the held output under the mask (the declared response's headers gave the last cookies, the sign-in failed with a response, or no byte was sent); `drop` discards it (the exchange ended without those headers, so a session value may be in it).
+   * Holds the server's output until the answer of a request is known, because that answer may give a value to mask.
+   * Called when the sign-in opens its window, and right before the first byte of a later request that may bring one.
+   * @param exchange - The request.
    */
-  private endOutputHold(output: 'release' | 'drop'): void {
-    if (!this.awaitingSignInHeaders) return
-    this.awaitingSignInHeaders = false
+  private awaitAnswer(exchange: RequestExchange): void {
+    this.awaitedAnswers.add(exchange)
+    this.maskRevision += 1
+  }
+
+  /**
+   * Ends the hold on the server's output and on the saved history that a request began, once its answer settled what they may show; while another answer is awaited both stay held.
+   * @param exchange - The request; one that holds nothing changes nothing.
+   * @param output - `release` publishes the held output under the mask (the answer gave its values, or no byte was sent); `drop` discards it (a sign-in run's exchange ended without the headers it waited for, so a session value may be in it).
+   */
+  private endOutputHold(
+    exchange: RequestExchange,
+    output: 'release' | 'drop',
+  ): void {
+    if (!this.awaitedAnswers.delete(exchange)) return
+    this.maskRevision += 1
     const server = this.core.launched
+    if (output === 'drop') server?.dropHeldOutput?.()
+    if (this.awaitedAnswers.size > 0) return
+    this.heldHistory?.release()
     if (output === 'release') server?.releaseHeldOutput?.()
-    else server?.dropHeldOutput?.()
+  }
+
+  /** What becomes of the output held for an answer that never came: a run that signs in drops it, because a session value may be in it; another run shows it, as every run does whose requests carry nothing. */
+  private get outputWithoutAnswer(): 'release' | 'drop' {
+    return this.input.configuration.signIn ? 'drop' : 'release'
   }
 
   setSignInAwaiting(awaiting: boolean): void {
@@ -584,12 +620,8 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       pauseGeneration: snapshot.pauseGeneration,
       pause: snapshot.pause,
       heldPause: snapshot.heldPause,
-      // With sign-in the declared request is described only once its window opened after the sign-in.
-      request:
-        latest &&
-        (!this.input.configuration.signIn || this.declaredRequestOpened)
-          ? { ...latest.sent }
-          : undefined,
+      // The declared request is described only once its own window opened, after the sign-in of a run that has one.
+      request: latest?.isDeclaredOpen ? { ...latest.sent } : undefined,
       response: latest?.answer(),
       requestFailure: latest?.failure && { ...latest.failure },
       ...this.declaredRequestsView(),
@@ -611,7 +643,8 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     'requests' | 'nextRequest'
   > {
     const count = this.declaredRequests.length
-    const next = this.declaredRequests[this.exchanges.length]
+    const next = this.nextDeclaredRequest()
+    const waitsForRequest = this.requestToWaitFor()
     return {
       ...(count === 1
         ? {}
@@ -626,10 +659,28 @@ class OwnedNodeServerRun implements NodeServerRuntime {
               number: this.exchanges.length + 1,
               of: count,
               ...summarizeDeclaredRequest(next),
+              ...(waitsForRequest === undefined ? {} : { waitsForRequest }),
             },
           }
         : {}),
     }
+  }
+
+  /** The declared request that goes out next; none once every one was sent, and none after a sign-in that failed: the learner agreed to send them with its session. */
+  private nextDeclaredRequest(): NodeServerRequestDeclaration | undefined {
+    return this.signInView.state === 'failed'
+      ? undefined
+      : this.declaredRequests[this.exchanges.length]
+  }
+
+  /** The earlier request the next one waits for: one whose first byte has not left, or one whose answer holds what the next one carries. */
+  private requestToWaitFor(): number | undefined {
+    const previous: RequestExchange | undefined = this.exchanges.at(-1)
+    if (previous?.isBeforeDeclaredByte) return previous.number
+    return this.carried.answerToWaitFor(
+      this.exchanges.length + 1,
+      this.exchanges.map((exchange) => exchange.answerProgress()),
+    )
   }
 
   /** One declared request with what became of it. @example this.requestView(request, 1).state // => 'not-sent' */
@@ -638,13 +689,16 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     index: number,
   ): NodeServerRequestView {
     const exchange = this.exchanges[index]
-    const response = exchange?.answer()
+    // While the sign-in of the first request is out, the request itself has not been sent.
+    const opened = exchange?.isDeclaredOpen ? exchange : undefined
+    const response = opened && exchange?.answer()
     return {
       number: index + 1,
       method: request.method,
       path: maskSecretQueryValues(request.path),
-      state: exchange?.state ?? 'not-sent',
-      ...(exchange ? { sentAtMs: exchange.sent.sentAtMs } : {}),
+      state: opened?.state ?? 'not-sent',
+      ...(opened ? { sentAtMs: opened.sent.sentAtMs } : {}),
+      ...(opened?.sent.carried ? { carried: opened.sent.carried } : {}),
       // The answer of the request sent last stands in the view itself, so a body is never there twice.
       ...(response && exchange !== this.exchanges.at(-1) ? { response } : {}),
       ...(exchange?.failure ? { failure: { ...exchange.failure } } : {}),
@@ -737,8 +791,9 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       exchange.stopLimits()
     }
     this.readiness.stop()
-    // A stop (or the server's exit, which stops the run) during the sign-in hold ends the exchange without headers: the held output is dropped and journaled.
-    this.endOutputHold('drop')
+    // A stop (or the server's exit, which stops the run) during a hold ends the exchange without the answer it waited for.
+    for (const exchange of [...this.awaitedAnswers])
+      this.endOutputHold(exchange, this.outputWithoutAnswer)
   }
 
   /**
@@ -763,7 +818,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     // The launcher's mask already hid the run's secrets; masking again here keeps a launcher without one from leaking into the history or live terminal.
     const text = this.maskText(event.text)
     this.outputTerminal.writeText(text)
-    this.input.history?.output(event.elapsedMs, event.channel, text)
+    this.history?.output(event.elapsedMs, event.channel, text)
     this.record('node-server.output', {
       sequence: event.sequence,
       elapsedMs: event.elapsedMs,
@@ -864,10 +919,10 @@ class OwnedNodeServerRun implements NodeServerRuntime {
 
   /** Whether the debugger's window stays open: a request is on its way or out and within its time, or a request was sent and another one is left. */
   private keepsWindowOpen(): boolean {
-    const sentCount = this.exchanges.length
     return (
       !this.isWindowOver &&
-      ((sentCount > 0 && sentCount < this.declaredRequests.length) ||
+      ((this.exchanges.length > 0 &&
+        this.nextDeclaredRequest() !== undefined) ||
         this.exchanges.some(
           (exchange) => !isAttemptOver(exchange.state) && !exchange.isOvertime,
         ))
@@ -910,16 +965,22 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     const refusal = this.core.requestRefusalNow()
     if (refusal) throw new StudyError('RUN_NOT_READY', refusal)
     const { signIn } = this.input.configuration
-    if (signIn) return this.sendSignInRequest(key, ready, options?.secret)
-    const { declared, exchange } = this.openRequestWindow(key, ready)
+    if (signIn && this.signInView.state !== 'signed-in')
+      return this.sendSignInRequest(key, ready, options?.secret)
+    const values = this.carried.headersFor(this.exchanges.length + 1)
+    const { declared, exchange } = this.openRequestWindow(
+      key,
+      ready,
+      values.carried,
+    )
+    if (values.problem) {
+      // The answer it needs a token from is over and gave none: the request takes its turn and nothing is sent.
+      this.failRequest(exchange, 'REQUEST_VALUE_MISSING', values.problem)
+      return
+    }
     const handle = this.startSender(
       exchange,
-      this.senderInput(
-        ready,
-        declared,
-        declaredRequestRole(exchange.number),
-        exchange,
-      ),
+      this.declaredSenderInput(ready, declared, exchange, values),
     )
     handle.response.then(
       (response) => this.onResponse(response, exchange),
@@ -934,7 +995,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
    * @param request - The request to send.
    * @param requestRole - `sign-in` for the sign-in request, the role of its number for a declared one ({@link CodebookRequestRole}).
    * @param exchange - The exchange the request belongs to.
-   * @param extra - A body sanitizer other than the private-root one, the `Cookie` header value, or the `Set-Cookie` observer.
+   * @param extra - What the request carries of earlier answers, and the observers of its own answer.
    * @returns The sender's input; the optional members are present only when given.
    */
   private senderInput(
@@ -942,10 +1003,12 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     request: NodeServerRequestDeclaration,
     requestRole: CodebookRequestRole,
     exchange: RequestExchange,
-    extra: Pick<SenderInput, 'sanitize' | 'cookie' | 'onSetCookie'> = {},
+    extra: Pick<
+      SenderInput,
+      'cookie' | 'tokenHeaders' | 'onSetCookie' | 'onBody'
+    > = {},
   ): SenderInput {
     const { host, port, server } = ready
-    const { sanitize, ...rest } = extra
     return {
       host,
       port,
@@ -963,9 +1026,13 @@ class OwnedNodeServerRun implements NodeServerRuntime {
           describeDeclaredRequest(request, {
             number: exchange.number,
             count: this.declaredRequests.length,
+            carried: exchange.sent.carried,
           }),
         )
         this.recordSentRequest(exchange)
+        // A stop of this request may show what a later one carries before the answer says that it is a secret.
+        if (this.carried.isNeededLater(exchange.number))
+          this.heldHistory?.hold()
       },
       signal: exchange.abort.signal,
       // A sign-in's own answer is no answer of the declared request, so only the latter is followed while it is open.
@@ -977,16 +1044,53 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       settledPart: (text) =>
         settledPartOf(text, {
           privateRoots: this.core.privateRoots(),
-          ...(this.input.configuration.signIn
-            ? { knownValues: this.knownValues() }
-            : {}),
+          ...(this.carried.isUsed ? { knownValues: this.knownValues() } : {}),
         }),
-      // The body is the server's own text: only private roots are hidden, its spacing and lines stay.
-      sanitize:
-        sanitize ??
-        ((text) => hidePrivateRoots(text, this.core.privateRoots())),
-      ...rest,
+      settledRevision: () => this.maskRevision,
+      // The body is the server's own text: private roots and the run's known secret values are hidden before it is cut, its spacing and lines stay.
+      sanitize: (body) =>
+        this.maskText(hidePrivateRoots(body, this.core.privateRoots())),
+      ...extra,
     }
+  }
+
+  /**
+   * Builds the sender's input of a declared request: what it carries, and in a run that learns values to mask the observers of its answer.
+   * Called for every declared request, the one after a sign-in included.
+   * @param ready - The server and endpoint.
+   * @param declared - The request.
+   * @param exchange - Its exchange.
+   * @param values - What it takes from earlier answers ({@link CarriedValues.headersFor}).
+   * @returns The sender's input.
+   */
+  private declaredSenderInput(
+    ready: ReadyForRequest,
+    declared: NodeServerRequestDeclaration,
+    exchange: RequestExchange,
+    values: CarriedHeaders,
+  ): SenderInput {
+    const { cookie, tokenHeaders } = values
+    const { number } = exchange
+    return this.senderInput(
+      ready,
+      declared,
+      declaredRequestRole(number),
+      exchange,
+      {
+        ...(cookie === undefined ? {} : { cookie }),
+        ...(values.carried.includes('token') ? { tokenHeaders } : {}),
+        // A rotated or sliding session's cookies join the mask set; the cookies sent stay as they were.
+        ...(this.carried.isUsed
+          ? {
+              onSetCookie: (cookies) =>
+                this.onAnswerCookies(cookies, declared.path, exchange),
+            }
+          : {}),
+        ...(this.carried.isTokenSource(number)
+          ? { onBody: (body) => this.onAnswerBody(number, body, exchange) }
+          : {}),
+      },
+    )
   }
 
   /**
@@ -1049,7 +1153,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   /**
    * Refuses a request the run's state does not admit.
    * @returns The server and the loopback endpoint the request goes to.
-   * @throws A held pause's refusal, `REQUEST_ALREADY_SENT` once no declared request is left, and `RUN_NOT_READY`, also while the server stands at a declared stop or the request before is not written yet.
+   * @throws A held pause's refusal, `REQUEST_ALREADY_SENT` once no declared request is left, `NODE_SERVER_SIGN_IN_FAILED` for a later request after a sign-in that failed, and `RUN_NOT_READY`, also while the server stands at a declared stop or the next request waits for an earlier one.
    */
   private assertReadyForRequest(): ReadyForRequest {
     this.core.assertNoLearnerPause()
@@ -1064,7 +1168,18 @@ class OwnedNodeServerRun implements NodeServerRuntime {
           ? 'This run already sent its request; read the run for its outcome.'
           : 'This run already sent every request it declares; read the run for their outcomes.',
       )
+    if (previous && !this.nextDeclaredRequest())
+      throw new StudyError(
+        'NODE_SERVER_SIGN_IN_FAILED',
+        'The sign-in of this run failed, so none of its requests goes out. Nothing was sent; stop the run.',
+      )
     this.core.assertNoDeclaredPause()
+    const waitsFor = this.requestToWaitFor()
+    if (waitsFor !== undefined)
+      throw new StudyError(
+        'RUN_NOT_READY',
+        `The next request waits for request ${waitsFor}. Nothing was sent; read the run until its nextActions list http-request.`,
+      )
     const server = this.core.launched
     const state = this.currentState(this.core.snapshot())
     if (!isSendableAfter(previous, state) || !this.address || !server)
@@ -1118,16 +1233,11 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       if (refusal)
         throw withPhase(new StudyError('RUN_NOT_READY', refusal), 'sign-in')
     }
-    // Output is held before anything is learned, and the typed secret is masked before it is written.
-    this.awaitingSignInHeaders = true
-    this.requestPhase = 'sign-in'
-    this.cookies = undefined
-    this.declaredRequestOpened = false
+    this.carried.clear()
     this.signInStartedMs = this.clock.now()
     this.signInView = { state: 'signing-in' }
-    const { exchange } = this.openRequestWindow(key, activeReady, {
-      openHistory: false,
-    })
+    // Output is held before anything is learned, and the typed secret is masked before it is written.
+    const { exchange } = this.openRequestWindow(key, activeReady, 'sign-in')
     const handle = this.startSender(
       exchange,
       this.senderInput(
@@ -1140,7 +1250,13 @@ class OwnedNodeServerRun implements NodeServerRuntime {
         },
         'sign-in',
         exchange,
-        { onSetCookie: (values) => this.onSignInHeaders(values, exchange) },
+        {
+          onSetCookie: (cookies) =>
+            this.onAnswerCookies(cookies, signIn.path, exchange),
+          ...(signIn.token
+            ? { onBody: (body) => this.onAnswerBody('sign-in', body, exchange) }
+            : {}),
+        },
       ),
       'sign-in',
     )
@@ -1180,20 +1296,62 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       })
   }
 
-  /** The sign-in response headers arrived: the session's cookies and every form of their values join the mask set. The output stays held, because the declared response may rotate the session. */
-  private onSignInHeaders(
-    values: readonly string[],
+  /**
+   * The headers of an answer arrived: the cookies they set, with every form of their values, join the mask set before the body is read, and only then may the held output be published.
+   * The sign-in's own headers end no hold, because the answer of the declared request after it may rotate the session.
+   * @param cookies - The raw `Set-Cookie` values.
+   * @param path - The path of the request they answer.
+   * @param exchange - Its exchange.
+   * @returns Settles once the values are registered; `undefined` when there is nothing to wait for.
+   */
+  private onAnswerCookies(
+    cookies: readonly string[],
+    path: string,
     exchange: RequestExchange,
   ): Promise<void> | undefined {
-    if (!this.exchanges.includes(exchange) || this.requestPhase !== 'sign-in')
-      return undefined
-    this.cookies = applySetCookies(
-      values,
-      Date.now(),
-      this.cookies,
-      this.input.configuration.signIn?.path,
+    if (!this.exchanges.includes(exchange)) return undefined
+    return this.afterRegistering(
+      this.carried.takeCookies(cookies, path),
+      () => {
+        if (!this.carried.isTokenSource(exchange.number))
+          this.endAnsweredHold(exchange)
+      },
     )
-    return this.registerSecrets(cookieMaskValues(this.cookies.seenValues))
+  }
+
+  /**
+   * The body of an answer that holds a token arrived whole: the token joins the mask set before anything of the body is shown.
+   * @param source - The sign-in, or the number of the request.
+   * @param body - The whole body.
+   * @param exchange - The exchange it answers.
+   * @returns Settles once the token is registered; `undefined` when there is nothing to wait for.
+   */
+  private onAnswerBody(
+    source: AnswerSource,
+    body: Buffer,
+    exchange: RequestExchange,
+  ): Promise<void> | undefined {
+    if (!this.exchanges.includes(exchange)) return undefined
+    return this.afterRegistering(this.carried.takeToken(source, body), () =>
+      this.endAnsweredHold(exchange),
+    )
+  }
+
+  /** Registers values to mask, then goes on: at once when there are none to wait for. */
+  private afterRegistering(
+    values: readonly string[],
+    proceed: () => void,
+  ): Promise<void> | undefined {
+    const registered = this.registerSecrets(values)
+    if (registered) return registered.then(proceed)
+    proceed()
+    return undefined
+  }
+
+  /** Publishes what was held for a declared request's answer, now that its values are masked; a sign-in's answer publishes nothing. */
+  private endAnsweredHold(exchange: RequestExchange): void {
+    if (exchange.phase === 'request' && this.exchanges.includes(exchange))
+      this.endOutputHold(exchange, 'release')
   }
 
   /** The sign-in response arrived: the debugger's attribution window closes, then a session sends the declared request with its cookie, anything else ends the request. */
@@ -1207,71 +1365,48 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     if (!signIn) return
     // The sign-in exchange is over: its attribution window closes now, so a declared stop hit while the declared request connects and verifies its peer is no hit of that request. The declared request opens the window again in {@link beforeRequestWrite}.
     this.core.debuggerSession?.setRequestWindow(false)
-    const cookies = this.cookies ?? applySetCookies([], Date.now())
-    const outcome = signInOutcomeOf(response.status, cookies)
-    if (outcome.kind === 'failed') {
+    const problem = signInProblemOf(
+      response.status,
+      this.carried.missingSession(),
+    )
+    if (problem) {
       // No declared request follows, so nothing more can rotate the session: the held output is published masked.
-      this.endOutputHold('release')
+      this.endOutputHold(exchange, 'release')
       this.signInView = { state: 'failed', status: response.status }
-      const message =
-        outcome.reason === 'no-session-cookie'
-          ? `The sign-in to ${signIn.path} answered HTTP ${response.status} without a session cookie, so the declared request was not sent.`
-          : `The sign-in to ${signIn.path} was refused with HTTP ${response.status}, so the declared request was not sent.`
-      this.input.history?.signIn(this.elapsedSinceLaunchMs(), {
+      const unsent =
+        this.declaredRequests.length === 1
+          ? 'the declared request was not sent'
+          : 'no request of this run was sent'
+      this.history?.signIn(this.elapsedSinceLaunchMs(), {
         path: signIn.path,
         status: response.status,
         outcome: 'failed',
         code: 'NODE_SERVER_SIGN_IN_FAILED',
         durationMs: response.elapsedMs,
       })
-      this.finishFailure(exchange, 'NODE_SERVER_SIGN_IN_FAILED', message, {
-        status: response.status,
-        reason: outcome.reason,
-      })
+      this.finishFailure(
+        exchange,
+        'NODE_SERVER_SIGN_IN_FAILED',
+        `The sign-in to ${signIn.path} ${problem.words}, so ${unsent}.`,
+        { status: response.status, reason: problem.reason },
+      )
       return
     }
     this.signInView = { state: 'signed-in', status: response.status }
-    this.input.history?.signIn(this.elapsedSinceLaunchMs(), {
+    this.history?.signIn(this.elapsedSinceLaunchMs(), {
       path: signIn.path,
       status: response.status,
       outcome: 'signed-in',
       durationMs: response.elapsedMs,
     })
-    this.requestPhase = 'request'
     exchange.prepareDeclared()
     this.notify()
-    await this.sendDeclaredAfterSignIn(exchange, cookies)
+    await this.sendDeclaredAfterSignIn(exchange)
   }
 
-  /** The declared request's response headers arrived: cookies they set (a rotated session) join the mask set before the body is cut, and only then is the held server output published, masked with the values of both responses. */
-  private onDeclaredSetCookie(
-    values: readonly string[],
-    exchange: RequestExchange,
-  ): Promise<void> | undefined {
-    if (!this.exchanges.includes(exchange)) return undefined
-    this.cookies = applySetCookies(
-      values,
-      Date.now(),
-      this.cookies,
-      this.input.configuration.signIn?.path,
-    )
-    const registered = this.registerSecrets(
-      cookieMaskValues(this.cookies.seenValues),
-    )
-    if (!registered) {
-      this.endOutputHold('release')
-      return undefined
-    }
-    return registered.then(() => {
-      if (!this.exchanges.includes(exchange)) return
-      this.endOutputHold('release')
-    })
-  }
-
-  /** Sends the declared request with the session cookie; every failure from here on ends the request (D14), and nothing is awaited by the receipt. */
+  /** Sends the first declared request with the session; every failure from here on ends the request (D14), and nothing is awaited by the receipt. */
   private async sendDeclaredAfterSignIn(
     exchange: RequestExchange,
-    cookies: SessionCookies,
   ): Promise<void> {
     const server = this.core.launched
     if (!this.exchanges.includes(exchange)) return
@@ -1287,13 +1422,8 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     }
     const { host, port } = this.address
     const declared = this.input.configuration.request
-    this.declaredRequestOpened = true
-    this.input.history?.openRequest(this.elapsedSinceLaunchMs(), {
-      method: declared.method,
-      path: declared.path,
-      bodyBytes: exchange.sent.bodyBytes,
-      requestNumber: exchange.number,
-    })
+    const values = this.carried.headersFor(exchange.number)
+    this.openDeclaredRequest(exchange, declared, values.carried)
     this.notify()
     // The sign-in already ran: a stop withdrawn meanwhile ends the declared request before its bytes.
     const refusal = this.core.requestRefusalNow()
@@ -1305,23 +1435,14 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       )
       return
     }
-    const cookie = cookieHeaderOf(cookies, declared.path)
     let handle: ReturnType<NodeServerRunDependencies['sendRequest']>
     try {
       handle = this.dependencies.sendRequest(
-        this.senderInput(
+        this.declaredSenderInput(
           { host, port, server },
           declared,
-          'declared',
           exchange,
-          // The response body may echo the session: the run's secrets are masked before it is cut.
-          {
-            sanitize: (text) =>
-              this.maskText(hidePrivateRoots(text, this.core.privateRoots())),
-            ...(cookie === undefined ? {} : { cookie }),
-            // A rotated or sliding session's cookies join the mask set; the cookies sent stay as they were.
-            onSetCookie: (values) => this.onDeclaredSetCookie(values, exchange),
-          },
+          values,
         ),
       )
       exchange.follow(handle.responseSoFar)
@@ -1345,13 +1466,13 @@ class OwnedNodeServerRun implements NodeServerRuntime {
    * Opens the window of the next declared request before any byte is written: the state reads `request-in-flight` and its limits run.
    * @param key - The action key.
    * @param ready - The server and endpoint ({@link OwnedNodeServerRun.assertReadyForRequest}).
-   * @param window - `openHistory: false` for a sign-in, whose history opens the declared request after the sign-in entry.
+   * @param opens - What the request takes from earlier answers, or `sign-in` when its attempt begins with the sign-in: the history then opens the declared request after the sign-in entry.
    * @returns The declared request and its exchange.
    */
   private openRequestWindow(
     key: string,
     ready: ReadyForRequest,
-    window: { openHistory: boolean } = { openHistory: true },
+    opens: readonly CarriedKind[] | 'sign-in',
   ): { declared: NodeServerRequestDeclaration; exchange: RequestExchange } {
     const { host, port } = ready
     const number = this.exchanges.length + 1
@@ -1375,22 +1496,40 @@ class OwnedNodeServerRun implements NodeServerRuntime {
         onTimeOut: (limit) => this.timeOutRequest(exchange, limit),
         onStillOpen: () => this.showOpenResponse(exchange),
       },
+      opens === 'sign-in' ? 'sign-in' : 'request',
     )
     // A pause that holds the running time now holds the new request's too.
     for (let hold = 0; hold < this.holds; hold += 1) exchange.hold()
     this.exchanges.push(exchange)
     exchange.start()
     // The debugger's attribution window opens later, in {@link beforeRequestWrite}, when the first byte is about to be written.
-    // With sign-in the history opens the declared request after the sign-in entry.
-    if (window.openHistory)
-      this.input.history?.openRequest(this.elapsedSinceLaunchMs(), {
-        method: declared.method,
-        path: declared.path,
-        bodyBytes: sent.bodyBytes,
-        requestNumber: number,
-      })
+    if (opens === 'sign-in') this.awaitAnswer(exchange)
+    else this.openDeclaredRequest(exchange, declared, opens)
     this.notify()
     return { declared, exchange }
+  }
+
+  /**
+   * Opens the declared request itself in the run resource and in the history, with what it carries.
+   * @param exchange - Its exchange.
+   * @param declared - The request.
+   * @param carried - What it takes from earlier answers; named only in a run whose saved format has the words.
+   */
+  private openDeclaredRequest(
+    exchange: RequestExchange,
+    declared: NodeServerRequestDeclaration,
+    carried: readonly CarriedKind[],
+  ): void {
+    exchange.isDeclaredOpen = true
+    if (carried.length > 0 && this.showsWhatGoesOut())
+      exchange.sent.carried = [...carried]
+    this.history?.openRequest(this.elapsedSinceLaunchMs(), {
+      method: declared.method,
+      path: declared.path,
+      bodyBytes: exchange.sent.bodyBytes,
+      requestNumber: exchange.number,
+      ...(exchange.sent.carried ? { carried: exchange.sent.carried } : {}),
+    })
   }
 
   /** Milliseconds since the launch, the one clock every entry of the history carries; the seal reads it for the end entry's time. It stops moving once the run's end is known (a stop admitted, or the failure that ends the run). */
@@ -1402,14 +1541,12 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   private recordSentRequest(exchange: RequestExchange): void {
     if (!this.exchanges.includes(exchange)) return
     const { sent } = exchange
-    this.input.history?.markRequestSent(
-      this.elapsedSinceLaunchMs(),
-      exchange.number,
-    )
+    this.history?.markRequestSent(this.elapsedSinceLaunchMs(), exchange.number)
     this.record('node-server.request', {
       ...this.eventNumberOf(exchange),
       method: sent.method,
       path: sent.path,
+      ...(sent.carried ? { carried: sent.carried } : {}),
       bodyBytes: sent.bodyBytes,
       address: sent.address,
     })
@@ -1417,7 +1554,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
 
   /** The request's number for an event of a run with several requests; nothing for a run with one. */
   private eventNumberOf(exchange: RequestExchange): { requestNumber?: number } {
-    return this.declaredRequests.length === 1
+    return this.declaredRequests.length === 1 || exchange.phase === 'sign-in'
       ? {}
       : { requestNumber: exchange.number }
   }
@@ -1429,13 +1566,13 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   ): void {
     const index = this.exchanges.indexOf(exchange)
     if (index < 0) return
-    if (this.input.configuration.signIn) {
-      // The sign-in sent nothing: the history opened no request, the output hold ends (nothing could have reached the server) and the run reads ready again.
-      this.endOutputHold('release')
+    // Nothing could have reached the server.
+    this.endOutputHold(exchange, 'release')
+    if (exchange.phase === 'sign-in') {
+      // The sign-in sent nothing: the history opened no request, and the run reads ready again.
       this.signInView = { state: 'none' }
-      this.requestPhase = 'request'
     } else {
-      this.input.history?.withdrawRequest(
+      this.history?.withdrawRequest(
         this.elapsedSinceLaunchMs(),
         code,
         exchange.number,
@@ -1443,7 +1580,6 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     }
     exchange.become('withdrawn')
     this.exchanges.splice(index, 1)
-    this.declaredRequestOpened = false
     exchange.stopLimits()
     // Requests sent before it keep the window they had.
     if (this.exchanges.length === 0)
@@ -1471,6 +1607,12 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     const refusal = this.core.requestRefusalNow()
     if (refusal) throw new StudyError('RUN_NOT_READY', refusal)
     exchange.become('written')
+    // With a session every answer may rotate it; without one only an answer that a later request needs gives a value to mask.
+    if (
+      this.input.configuration.signIn ||
+      this.carried.isNeededLater(exchange.number)
+    )
+      this.awaitAnswer(exchange)
     // A window that opens for the sign-in request is marked as such, so a stop the sign-in causes is told apart from the declared request's.
     this.core.requireDebugger().setRequestWindow(true, {
       signIn: this.signInView.state === 'signing-in',
@@ -1510,7 +1652,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     if (this.core.lifecycle !== 'live') return
     if (!exchange.become('ended')) return
     // A response whose headers reported no cookies callback still ends the hold (a no-op once released).
-    this.endOutputHold('release')
+    this.endOutputHold(exchange, 'release')
     this.recordResponse(exchange, response)
     void this.endRequest(exchange)
   }
@@ -1522,7 +1664,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   ): void {
     exchange.response = response
     // A stop that arrived inside the request is recorded before the response, however late its stack read ends.
-    this.input.history?.response(
+    this.history?.response(
       this.elapsedSinceLaunchMs(),
       response,
       this.core.whenArrivedStopsAreRecorded(),
@@ -1568,7 +1710,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     if (this.core.lifecycle !== 'live') return
     exchange.noteHeaders(head.status)
     if (exchange.state === 'headers')
-      this.input.history?.startResponse(
+      this.history?.startResponse(
         this.elapsedSinceLaunchMs(),
         head,
         this.core.whenArrivedStopsAreRecorded(),
@@ -1595,7 +1737,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       return
     const message = brokenResponseSentence(exchange)
     exchange.failure = { code: 'REQUEST_FAILED', message }
-    this.input.history?.failRequest(
+    this.history?.failRequest(
       this.elapsedSinceLaunchMs(),
       'REQUEST_FAILED',
       message,
@@ -1612,7 +1754,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     if (!this.isUnderWay(exchange)) return
     if (this.core.lifecycle !== 'live') return
     // A request refused before its first byte is withdrawn by the caller that waits for the write; after a sign-in nobody waits, and the refusal ends the request below.
-    if (isRefusalBeforeAnyByte(error) && !this.isAfterSignIn()) return
+    if (isRefusalBeforeAnyByte(error) && !this.isAfterSignIn(exchange)) return
     // A failed exchange owns no stop from here on: its window closes now, not after the exit check below.
     this.closeAttributionWindowOfFailedExchange(exchange)
     const exit = await this.core.settledExit()
@@ -1622,7 +1764,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     }
     if (!this.isUnderWay(exchange)) return
     // After the sign-in the declared request's own peer check may refuse: the sign-in already changed the server, so the request ends (D14).
-    if (this.isAfterSignIn() && isRefusalBeforeAnyByte(error)) {
+    if (this.isAfterSignIn(exchange) && isRefusalBeforeAnyByte(error)) {
       // A stop withdrawn during the peer check refuses with `RUN_NOT_READY`, a pause the learner holds with `LEARNER_PAUSED`: the request ends as `REQUEST_FAILED` carrying the sentence, as the earlier refusal after the sign-in does.
       this.failRequest(
         exchange,
@@ -1647,11 +1789,12 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     )
   }
 
-  /** Whether the declared request of a run with sign-in is under way: it was sent by the run itself, so no caller waits for its write. */
-  private isAfterSignIn(): boolean {
+  /** Whether a request follows the run's sign-in: the run sent it by itself, so no caller waits for its write. */
+  private isAfterSignIn(exchange: RequestExchange): boolean {
     return (
       this.input.configuration.signIn !== undefined &&
-      this.requestPhase === 'request'
+      exchange.number === 1 &&
+      exchange.phase === 'request'
     )
   }
 
@@ -1693,23 +1836,12 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     if (!this.isUnderWay(exchange) || this.core.lifecycle !== 'live') return
     const text = this.maskText(message)
     const { signIn } = this.input.configuration
-    if (!signIn) {
-      this.input.history?.failRequest(
-        this.elapsedSinceLaunchMs(),
-        code,
-        text,
-        this.core.whenArrivedStopsAreRecorded(),
-        exchange.number,
-      )
-      this.finishFailure(exchange, code, text)
-      return
-    }
-    const phase = this.requestPhase
-    // The exchange ended without the declared response's headers: output held for a possible session value is dropped (a no-op once released).
-    this.endOutputHold('drop')
-    if (phase === 'sign-in') {
+    const { phase } = exchange
+    // The exchange ended without the answer its output waited for (a no-op once released).
+    this.endOutputHold(exchange, this.outputWithoutAnswer)
+    if (signIn && phase === 'sign-in') {
       this.signInView = { state: 'failed' }
-      this.input.history?.signIn(this.elapsedSinceLaunchMs(), {
+      this.history?.signIn(this.elapsedSinceLaunchMs(), {
         path: signIn.path,
         status: null,
         outcome: 'failed',
@@ -1720,7 +1852,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
         ),
       })
     } else {
-      this.input.history?.failRequest(
+      this.history?.failRequest(
         this.elapsedSinceLaunchMs(),
         code,
         text,
@@ -1728,7 +1860,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
         exchange.number,
       )
     }
-    this.finishFailure(exchange, code, text, { phase })
+    this.finishFailure(exchange, code, text, signIn ? { phase } : undefined)
   }
 
   /** Keeps the failure as the request's outcome, journals it and ends the request's window. */

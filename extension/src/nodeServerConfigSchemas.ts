@@ -21,9 +21,11 @@ import {
   withDefaultNodeLoader,
 } from './nodeLaunchSchemas'
 import { nodeOptionsSchema } from './nodeOptionsSchema'
+import { answerTokenShape } from './nodeServerCarrySchemas'
 import {
   nodeServerRequestSchema,
   serverPathSchema,
+  type NodeServerRequestDeclaration,
 } from './nodeServerRequestSchemas'
 import { nodeTestStopSchema } from './nodeTestConfigSchemas'
 import {
@@ -36,6 +38,7 @@ import { addStopInspectionIssues } from './utils/addStopInspectionIssues'
 import { devServerEnvProblem } from './utils/devServerEnvProblem'
 import { isSecretName } from './utils/isSecretName'
 import { redactSecretText } from './utils/redactSecretText'
+import { tokenHeaderOf } from './utils/tokenHeaderOf'
 
 /** The extra stops of a Node profile run, capped at the configured observation limit; shared with the node-script configuration. */
 export const nodeAdditionalStopsSchema = z
@@ -56,7 +59,9 @@ export const nodeAdditionalStopsSchema = z
  */
 function addNodeRunConfigurationIssues(
   configuration: Parameters<typeof addStopInspectionIssues>[0] &
-    Parameters<typeof addNodeOptionsLoaderIssue>[0],
+    Parameters<typeof addNodeOptionsLoaderIssue>[0] & {
+      additionalRequests?: unknown
+    },
   context: z.RefinementCtx,
 ): void {
   addNodeOptionsLoaderIssue(configuration, context)
@@ -68,7 +73,7 @@ function addNodeRunConfigurationIssues(
   )
     context.addIssue({
       code: 'custom',
-      message: `expected a configuration of at most ${REPOSITORY_CONFIG_LIMIT_BYTES} bytes.`,
+      message: `expected a configuration of at most ${REPOSITORY_CONFIG_LIMIT_BYTES} bytes${configuration.additionalRequests === undefined ? '' : ': shorten the bodies and headers of its requests, or send some of them in another run'}.`,
     })
 }
 
@@ -119,6 +124,12 @@ const signInSchema = z
       })
       .describe(
         'The literal "ask-learner": Codebook asks the learner for the secret in the editor\'s masked box.',
+      ),
+    token: z
+      .strictObject(answerTokenShape)
+      .optional()
+      .describe(
+        `Optional (API ${SERVER_REQUESTS_API}): only when the sign-in answers a token in its JSON body instead of a session cookie. Codebook sends it with every declared request, masks it and never saves it.`,
       ),
   })
   .superRefine((signIn, context) => {
@@ -226,28 +237,53 @@ type StopRequests = {
   additionalStops?: readonly { afterRequest?: number }[]
 }
 
+/** What the rules of carried values read of a declaration. */
+type CarryingDeclaration = {
+  request: NodeServerRequestDeclaration
+  additionalRequests?: readonly NodeServerRequestDeclaration[]
+  signIn?: { token?: { header?: string | undefined } | undefined }
+}
+
 /**
- * Adds the issue of a run that declares several requests and `signIn`: the session's masking and its held output belong to one declared request.
+ * Adds an issue for each carried value that no earlier answer can give: `carries` on the first request, or a token of the request itself or a later one; and for a token that goes in the same header as the sign-in's.
  * Called by the refinement of {@link nodeServerConfigSchema}.
  * @param configuration - The parsed declaration.
- * @param context - The refinement context that receives the issue at `additionalRequests`.
- * @example addSignInWithRequestsIssue({ signIn, additionalRequests: [second] }, context) // adds an issue at ['additionalRequests']
+ * @param context - The refinement context that receives the issues at `request.carries` and `additionalRequests[n].carries.token`.
+ * @example addCarriesIssues({ request: { method: 'GET', path: '/', carries: { cookies: true } } }, context) // adds an issue at ['request', 'carries']
  */
-function addSignInWithRequestsIssue(
-  configuration: { signIn?: unknown; additionalRequests?: readonly unknown[] },
+function addCarriesIssues(
+  configuration: CarryingDeclaration,
   context: z.RefinementCtx,
 ): void {
-  if (
-    configuration.signIn === undefined ||
-    configuration.additionalRequests === undefined
-  )
-    return
-  context.addIssue({
-    code: 'custom',
-    path: ['additionalRequests'],
-    message:
-      'expected no additionalRequests beside signIn: a run that signs in sends one declared request. Start one run for each request.',
-  })
+  const { request, additionalRequests, signIn } = configuration
+  if (request.carries !== undefined)
+    context.addIssue({
+      code: 'custom',
+      path: ['request', 'carries'],
+      message:
+        'expected no carries on the first request: no answer comes before it. For a session declare signIn, whose cookie or token goes with every request.',
+    })
+  for (const [index, { carries }] of (additionalRequests ?? []).entries()) {
+    const token = carries?.token
+    if (!token) continue
+    const path = ['additionalRequests', index, 'carries', 'token']
+    // The first of them is request 2, so request 1 to its own index + 1 come before it.
+    if (token.request > index + 1)
+      context.addIssue({
+        code: 'custom',
+        path: [...path, 'request'],
+        message: `expected an earlier request, from 1 to ${index + 1}.`,
+      })
+    if (
+      signIn?.token &&
+      tokenHeaderOf(token).header === tokenHeaderOf(signIn.token).header
+    )
+      context.addIssue({
+        code: 'custom',
+        path: [...path, 'header'],
+        message: `expected another header than ${tokenHeaderOf(token).header}, which carries the token of the sign-in.`,
+      })
+  }
 }
 
 /**
@@ -325,7 +361,7 @@ export const nodeServerConfigSchema = z
       .min(1, 'expected at least one more request, or no additionalRequests.')
       .max(
         NODE_SERVER_REQUEST_LIMIT - 1,
-        `expected at most ${NODE_SERVER_REQUEST_LIMIT - 1} additional requests.`,
+        `expected at most ${NODE_SERVER_REQUEST_LIMIT - 1} additional requests; send the rest in another run.`,
       )
       .optional()
       .describe(
@@ -334,7 +370,7 @@ export const nodeServerConfigSchema = z
     signIn: signInSchema
       .optional()
       .describe(
-        'Optional (API 1.31): one sign-in request sent before the declared request; its session cookie is kept in memory and sent with the declared request.',
+        `Optional (API 1.31; beside additionalRequests API ${SERVER_REQUESTS_API}): one sign-in request sent before the declared requests; its session cookie is kept in memory and sent with each of them.`,
       ),
     source: repositorySourceStopSchema.extend({
       afterRequest: afterRequestSchema,
@@ -350,7 +386,7 @@ export const nodeServerConfigSchema = z
       serverEnvProblem(configuration.port),
       context,
     )
-    addSignInWithRequestsIssue(configuration, context)
+    addCarriesIssues(configuration, context)
     addAfterRequestIssues(configuration, context)
   })
   .transform(withDefaultNodeLoader)

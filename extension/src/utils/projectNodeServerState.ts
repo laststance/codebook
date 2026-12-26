@@ -38,7 +38,7 @@ const NEXT_REQUEST_STATES: ReadonlySet<NodeServerState> = new Set([
 ])
 
 /**
- * Says whether the run sends a declared request now: its one request while `ready`, or the next of several.
+ * Says whether the run sends a declared request now: its one request while `ready`, or the next of several, once the answer it needs is there.
  * Called by {@link projectNodeServerState} and by the service before it sends one.
  * @param view - The run's view.
  * @param state - The projected state word.
@@ -52,6 +52,7 @@ export function canSendRequest(
   if (state === 'ready') return true
   return (
     view?.nextRequest !== undefined &&
+    view.nextRequest.waitsForRequest === undefined &&
     state !== undefined &&
     NEXT_REQUEST_STATES.has(state)
   )

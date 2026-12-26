@@ -31,7 +31,7 @@ function describeListedRequest(
   request: NodeServerRequestDeclaration,
   number: number,
 ): string {
-  const { method, path, headers, contentType, bodyBytes } =
+  const { method, path, headers, contentType, bodyBytes, carries } =
     summarizeDeclaredRequest(request)
   return [
     `${number}. ${method} ${listed(path)}`,
@@ -42,6 +42,10 @@ function describeListedRequest(
       ? [
           `body of ${bodyBytes} ${bodyBytes === 1 ? 'byte' : 'bytes'} (${(contentType ?? 'unspecified content type').slice(0, NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS)})`,
         ]
+      : []),
+    ...(carries?.cookies ? ['with the cookies of earlier answers'] : []),
+    ...(carries?.token
+      ? [`with the token request ${carries.token.request} answers`]
       : []),
     ...(headers ? [listed(describeHeaders(headers))] : []),
   ].join(' · ')

@@ -821,3 +821,91 @@ test('a declined list sends none of its requests, and the next call asks again',
   assert.equal(asked.length, 2)
   assert.equal(run.calls.at(-1), 'sendRequest:send-1')
 })
+
+// protects=sign in, then create, then list: the learner agrees to the list and types the password once; fails_when=the second request asks again, or the password goes to a later one; no_claim=the session itself (the real-server tests)
+test('a list behind a sign-in asks for its confirmation and the password once', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const asked: string[] = []
+  const { service, record, run } = await startFakeNodeServerRun(harness, {
+    signIn: {
+      path: '/login',
+      fields: { email: 'learner@example.test' },
+      secretField: 'password',
+      secret: 'ask-learner',
+    },
+    extras: { additionalRequests: [POST_MESSAGE] },
+    confirm: async ({ signInPath, requests }) => {
+      asked.push(`${signInPath} and ${requests?.length} requests`)
+      return true
+    },
+    ask: async ({ title }) => {
+      asked.push(title)
+      return 'learner-password'
+    },
+  })
+  const next = { of: 2, method: 'POST', path: '/message', bodyBytes: 2 }
+  const send = (key: string) =>
+    service.performAction({
+      ...identityOf(service, record),
+      key,
+      action: 'http-request',
+    })
+  // Act
+  run.change({ nextRequest: { ...next, number: 1 } })
+  await send('send-1')
+  run.change({ state: 'responded', nextRequest: { ...next, number: 2 } })
+  await send('send-2')
+  // Assert
+  assert.deepEqual(asked, ['/login and 2 requests', 'Sign in to /login'])
+  assert.deepEqual(run.calls.slice(-2), [
+    'sendRequest:send-1',
+    'sendRequest:send-2',
+  ])
+})
+
+// protects=a chat that asks too early, or after a sign-in that failed, reads what to do and spends no key; fails_when=http-request is offered while the request waits, or the refusal names another reason; no_claim=how long an answer takes
+test('a request that waits for an earlier answer, and one after a failed sign-in, are refused with their reason', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const { service, record, run } = await startFakeNodeServerRun(harness, {
+    extras: { additionalRequests: [{ method: 'GET', path: '/again' }] },
+  })
+  const send = () =>
+    service.performAction({
+      ...identityOf(service, record),
+      key: 'send-2',
+      action: 'http-request',
+    })
+  const nextRequest = {
+    number: 2,
+    of: 2,
+    method: 'GET',
+    path: '/again',
+    bodyBytes: 0,
+  }
+  // Act
+  run.change({
+    state: 'request-in-flight',
+    requests: [],
+    nextRequest: { ...nextRequest, waitsForRequest: 1 },
+  })
+  const actionsWhileWaiting = service.state(record).nextActions
+  const whileWaiting = await refusalOf(send)
+  run.change({
+    state: 'request-failed',
+    nextRequest: undefined,
+    signIn: { state: 'failed', status: 401 },
+  })
+  const afterFailedSignIn = await refusalOf(send)
+  // Assert
+  assert.equal(actionsWhileWaiting.includes('http-request'), false)
+  assert.ok(whileWaiting instanceof StudyError)
+  assert.equal(whileWaiting.code, 'RUN_NOT_READY')
+  assert.match(whileWaiting.message, /waits for request 1/)
+  assert.ok(afterFailedSignIn instanceof StudyError)
+  assert.equal(afterFailedSignIn.code, 'NODE_SERVER_SIGN_IN_FAILED')
+  assert.deepEqual(run.calls, ['prepare'])
+})

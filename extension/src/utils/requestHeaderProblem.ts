@@ -39,6 +39,18 @@ const OWNED_HEADERS: ReadonlySet<string> = new Set([
   'transfer-encoding',
 ])
 
+/**
+ * Says whether a header belongs to the connection or to Codebook, so no declaration may set it.
+ * Called by {@link requestHeaderProblem} and for the header a carried token goes in ({@link answerTokenShape}).
+ * @param name - The header's name, in any case.
+ * @returns `true` for a header Codebook writes itself.
+ * @example isConnectionHeader('Host') // => true
+ */
+export function isConnectionHeader(name: string): boolean {
+  const lowerName = name.toLowerCase()
+  return OWNED_HEADERS.has(lowerName) || lowerName.startsWith('x-codebook-')
+}
+
 /** What a credential's name holds once it is written in lower case without its hyphens, however its author joined the words: `X-Api-Key`, `x-apikey` and `X-Api-kEY` read alike. */
 const CREDENTIAL_NAME =
   /auth(?:$|[^o]|ori[sz])|apikey|accesskey|privatekey|cookie|credential|jwt|pass(?:code|phrase|w)|secret|session|token/
@@ -73,7 +85,7 @@ export function requestHeaderProblem(
     CREDENTIAL_NAME.test(lowerName.replaceAll('-', ''))
   )
     return `expected no credential: ${name.slice(0, NODE_SERVER_REQUEST_HEADER_NAME_LIMIT_CHARS)} signs the client in. ${CREDENTIAL_ADVICE}`
-  if (OWNED_HEADERS.has(lowerName) || lowerName.startsWith('x-codebook-'))
+  if (isConnectionHeader(lowerName))
     return `expected a header the server's own code reads: Codebook writes ${lowerName} itself.`
   if (
     name.length > NODE_SERVER_REQUEST_HEADER_NAME_LIMIT_CHARS ||

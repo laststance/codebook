@@ -61,7 +61,7 @@ function nodeOptionsLookUp(profile: 'node-server' | 'node-script'): string {
 }
 
 /** Makes a chat look for the fields that let one run show what a plain request cannot; the section holds their rules. */
-const SERVER_REQUESTS_LOOK_UP = `When the answer turns on a header (Accept-Language, If-None-Match, Origin), on a variable the server reads (a limit), or on a second request while the first is open (a full server, a stream), declare request.headers, env or additionalRequests (API ${SERVER_REQUESTS_API}): read codebook://help/node-server/requests first.`
+const SERVER_REQUESTS_LOOK_UP = `When the answer turns on a header (Accept-Language, If-None-Match, Origin), on a variable the server reads (a limit), on a second request while the first is open (a full server, a stream), or on one that needs an earlier one's cookie or token (create, then list), declare request.headers, env or additionalRequests (API ${SERVER_REQUESTS_API}): read codebook://help/node-server/requests first.`
 
 /** The same for a test of Node's own runner, in few words: the first page of the node-test help has little room left. */
 const TEST_NODE_OPTIONS_LOOK_UP =
@@ -441,7 +441,7 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   replay: 'what the learner replays',
   request: 'the declared request',
   requests:
-    'request headers, variables, a second request, a response that stays open',
+    'request headers, variables, further requests and what they carry, a response that stays open',
   resultFields: 'the observed result',
   results: 'passed, failed or stopped by a signal',
   retainedFormats: 'saved studies of older versions',

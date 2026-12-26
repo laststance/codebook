@@ -76,6 +76,7 @@ function leanServerEvent(
         ...requestNumberField(entry),
         method: entry.method,
         path: entry.path,
+        ...(entry.carried ? { carried: entry.carried } : {}),
         bodyBytes: entry.bodyBytes,
       }
     case 'response':

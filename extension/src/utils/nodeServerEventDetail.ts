@@ -75,6 +75,8 @@ const NODE_SERVER_EVENT_FIELDS: Record<
     ...requestNumberField(input),
     method: METHODS.includes(String(input.method)) ? input.method : null,
     path: boundedText(input.path, NODE_SERVER_REQUEST_PATH_LIMIT_CHARS),
+    // Words of Codebook's own (`cookies`, `token`), never a value.
+    ...declaredWords('carried', input.carried),
     bodyBytes: integerField(input.bodyBytes),
     address: boundedText(
       input.address,

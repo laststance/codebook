@@ -28,18 +28,15 @@ import {
 import { realNodeServerDependencies } from './realNodeServerDependencies'
 import { removeTestFolder } from './removeTestFolder'
 
-/** The test-only server as compiled beside the tests; it never ships. */
-const FIXTURE_SERVER = join(
-  __dirname,
-  '../fixtures/node-server/severalRequestsServer.js',
-)
-
-/** The value each marked line of the fixture is read for. */
+/** The value each marked line of the fixtures is read for. */
 const STOP_VALUES = {
   language: 'header',
   stream: 'openCount',
   message: 'message',
   late: 'note',
+  cart: 'cartId',
+  token: 'made',
+  who: 'brought',
 } as const
 
 /** A stop of the fixture by its `// stop: <name>` mark, with the request it belongs to. */
@@ -49,21 +46,34 @@ type FixtureStop = { at: keyof typeof STOP_VALUES; afterRequest?: number }
  * Starts the several-requests fixture server in a new folder as a real node-server run that records its history, the way the service does; the server and its folder are ended after the test, also when it fails.
  * @param t - The test.
  * @param options - The declared requests and variables, and the stops by their mark.
- * @returns The run (not prepared yet), the events it journaled, and `sealAndRead`, which stops the run and gives the saved history with its summary.
+ * @returns The run (not prepared yet), the folders of the server and of its saved history, the events it journaled, and `sealAndRead`, which stops the run and gives the saved history with its summary.
  * @example const { run } = await severalRequestsRun(t, { request: { method: 'GET', path: '/language' }, stops: [{ at: 'language' }] })
  */
 export async function severalRequestsRun(
   t: TestContext,
   options: Pick<
     NodeServerConfiguration,
-    'request' | 'additionalRequests' | 'env'
-  > & { stops: [FixtureStop, ...FixtureStop[]] },
+    'request' | 'additionalRequests' | 'env' | 'signIn'
+  > & {
+    stops: [FixtureStop, ...FixtureStop[]]
+    /** The fixture server that is started; the one with streams when left out. */
+    server?: 'severalRequestsServer' | 'carriedValuesServer'
+    /** Registers the values the run learns, as the service does, before anything of an answer is shown. */
+    registerLearnerSecrets?: (values: Iterable<string>) => Promise<number>
+  },
 ) {
   const workspace = await realpath(
     await mkdtemp(join(tmpdir(), 'codebook-several-requests-')),
   )
   const port = await freeLoopbackPort()
-  await copyFile(FIXTURE_SERVER, join(workspace, 'server.cjs'))
+  // The test-only server as compiled beside the tests; it never ships.
+  await copyFile(
+    join(
+      __dirname,
+      `../fixtures/node-server/${options.server ?? 'severalRequestsServer'}.js`,
+    ),
+    join(workspace, 'server.cjs'),
+  )
   await writeFile(
     join(workspace, 'fixture-server.json'),
     JSON.stringify({ port }),
@@ -83,7 +93,12 @@ export async function severalRequestsRun(
   const [first, ...others] = declaredStops
   if (!first) throw new Error('The run needs a stop.')
   const { inspections, ...source } = first
-  const { stops: _stops, ...declared } = options
+  const {
+    stops: _stops,
+    server: _server,
+    registerLearnerSecrets,
+    ...declared
+  } = options
   const configuration = nodeServerConfigSchema.parse({
     version: 1,
     adapter: 'node-server',
@@ -104,7 +119,7 @@ export async function severalRequestsRun(
           additionalStops: others.map((stop) => ({ ...stop, anchorIndex: 0 })),
         }),
   })
-  const { repository } = await openServerRepository(t)
+  const { repository, learningDirectory } = await openServerRepository(t)
   const header = {
     ...nodeServerHistoryHeader(SERVER_WORKSPACE_KEY),
     configuration: maskNodeServerConfiguration(configuration),
@@ -126,6 +141,7 @@ export async function severalRequestsRun(
     record: (type, detail) => events.push({ type, detail }),
     citedSources: [],
     runId: 'several-run',
+    ...(registerLearnerSecrets ? { registerLearnerSecrets } : {}),
     history: withPresentableStops(sink, text),
     dependencies: realNodeServerDependencies(
       { executable: process.execPath, version: process.versions.node },
@@ -145,12 +161,22 @@ export async function severalRequestsRun(
       elapsedMs: run.elapsedSinceLaunchMs(),
       reason: 'stopped',
     })
+    // Read as a reloaded window does: by a new store over the same folder.
+    const reopened = await openServerRepository(t, { learningDirectory })
+    const { serverHistories } = reopened.repository
     return {
-      history: await repository.serverHistories.read(header.studyId),
-      summary: await repository.serverHistories.summarize(header.studyId),
+      history: await serverHistories.read(header.studyId),
+      summary: await serverHistories.summarize(header.studyId),
     }
   }
-  return { run, port, events, sealAndRead }
+  return {
+    run,
+    port,
+    workspace,
+    savedDirectory: learningDirectory,
+    events,
+    sealAndRead,
+  }
 }
 
 /**

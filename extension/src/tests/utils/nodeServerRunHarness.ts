@@ -377,10 +377,14 @@ export function fakeRequestSender(order: string[]) {
       NodeServerRunDependencies['sendRequest']
     >[0]['requestRole']
     cookie?: string
+    /** The headers of the tokens the request carries. */
+    tokenHeaders?: Readonly<Record<string, string>>
     /** The names of the fields the run gave the sender, so a test sees no unexpected input. */
     inputKeys: string[]
     sanitize?: (text: string) => string
     onSetCookie?: (values: readonly string[]) => void
+    /** Hands the run the whole body before it is shaped, as the real sender does for an answer that holds a token. */
+    onBody?: (body: Buffer) => unknown
     /** Tells the run that the response's headers arrived, as the real sender does before it reads the body. */
     onHead?: (head: ResponseHead) => void
     /** Gives the part of an unfinished body that the run lets the sender show. */
@@ -432,9 +436,11 @@ export function fakeRequestSender(order: string[]) {
         request: input.request,
         requestRole: input.requestRole,
         cookie: input.cookie,
+        tokenHeaders: input.tokenHeaders,
         inputKeys: Object.keys(input),
         sanitize: input.sanitize,
         onSetCookie: input.onSetCookie,
+        onBody: input.onBody,
         onHead: input.onHead,
         settledPart: input.settledPart,
         verified: verified.catch(() => undefined),

@@ -507,3 +507,29 @@ test('two lists that differ in a later request ask in their own dialogs', async 
   // Assert
   assert.equal(shown.length, 2)
 })
+
+// protects=the learner reads that a listed request goes out with a cookie or a token of an earlier answer; fails_when=the list hides that a request acts for the client of the first one; no_claim=the value, which nobody has yet
+test('the confirmation of a list names what a request takes from an earlier answer', async () => {
+  // Arrange
+  const { show, shown } = modalAnswering('Send')
+  const requests = [
+    { method: 'POST', path: '/token' },
+    {
+      method: 'GET',
+      path: '/items',
+      carries: { cookies: true, token: { request: 1, field: 'token' } },
+    },
+  ] as const
+  // Act
+  await createStateChangingRequestAsker(show)(
+    { runId: 'run-1', ...requests[0], requests },
+    new AbortController().signal,
+  )
+  // Assert
+  assert.ok(
+    shown[0]?.detail.includes(
+      '2. GET /items · with the cookies of earlier answers · with the token request 1 answers\n',
+    ),
+    shown[0]?.detail,
+  )
+})

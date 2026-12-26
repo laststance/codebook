@@ -65,6 +65,7 @@ test('the node-server help samples parse as starts once their placeholders are r
     'minimalGet',
     'postWithJsonBody',
     'signInThenPost',
+    'signInCreateThenList',
     'monorepoPackageRoot',
     'secondRequestWhileOpen',
   ])
@@ -114,6 +115,7 @@ test('the node-server help code table anchors every code as errors.ts names it',
     'REQUEST_ALREADY_SENT',
     'REQUEST_NOT_CONFIRMED',
     'NODE_SERVER_SIGN_IN_FAILED',
+    'REQUEST_VALUE_MISSING',
     'NO_PAUSE',
     'LEARNER_PAUSED',
     'SERVER_EXITED',
@@ -398,7 +400,10 @@ test('the node-server help documents signIn: questions, failure, observed 401, A
   )
   assert.match(text, /never loop on new runs/)
   assert.match(text, /they must stay non-secret/)
-  assert.match(text, /history format 3, which an older Codebook does not list/)
+  assert.match(
+    text,
+    /history format 3 \(9 with signIn\.token, headers, env or additionalRequests\), which an older Codebook does not list/,
+  )
   assert.match(
     walkthrough,
     /a GET is sent at once, except with signIn, where the modal always asks/,
@@ -416,13 +421,14 @@ test('the NODE_SERVER_SIGN_IN_FAILED recovery names every status branch and its 
   const recovery = ERROR_RECOVERY.NODE_SERVER_SIGN_IN_FAILED
   // Act
   const phrases = [
-    "details.status is the sign-in's HTTP status and details.reason is rejected or no-session-cookie",
+    "details.status is the sign-in's HTTP status and details.reason is rejected, no-session-cookie or no-token",
     'rejected with 400, 401, 403 or 422: the account or the password was not accepted; ask the learner to check the account (create it in the app if it does not exist), then one new run if they ask.',
     "rejected with 404: signIn.path names no sign-in route; correct it from the server's source, then one new run.",
     'rejected with 429: the server limits sign-in attempts; tell the learner and start one new run only after they wait and ask.',
     "rejected with 5xx: the server failed; read the run's server output and report it.",
     'rejected with 3xx: the route redirects (a browser form sign-in), which signIn does not follow.',
-    'no-session-cookie: the route answered 2xx without a cookie (for example an API that answers a bearer token), which signIn does not support.',
+    'no-session-cookie: the route answered 2xx without a cookie; when it answers a token in its JSON body, declare signIn.token (API 1.70) in one new run.',
+    "no-token: that JSON body has no usable text at signIn.token.field; correct the field from the server's source, then one new run.",
     'Recovery: learner check, at most one new run.',
     'Side effects: the declared request was not sent; after a 2xx a session may exist on the server. The run reads request-failed; stop it before the new run.',
   ]

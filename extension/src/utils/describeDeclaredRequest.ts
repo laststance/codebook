@@ -1,5 +1,8 @@
+import type { NodeServerCarries } from '../nodeServerCarrySchemas'
 import type { NodeServerRequestDeclaration } from '../nodeServerRequestSchemas'
 
+import type { CarriedKind } from './carriedValues'
+import { describeCarried } from './describeCarried'
 import { effectiveContentTypeOf } from './effectiveContentTypeOf'
 import { maskSecretQueryValues } from './maskSecretQueryValues'
 
@@ -10,6 +13,8 @@ export type DeclaredRequestSummary = {
   headers?: Record<string, string>
   contentType?: string
   bodyBytes: number
+  /** What it takes from earlier answers, as declared. */
+  carries?: NodeServerCarries
 }
 
 /**
@@ -29,6 +34,7 @@ export function summarizeDeclaredRequest(
     ...(request.headers === undefined ? {} : { headers: request.headers }),
     ...(contentType === undefined ? {} : { contentType }),
     bodyBytes: Buffer.byteLength(request.body ?? ''),
+    ...(request.carries === undefined ? {} : { carries: request.carries }),
   }
 }
 
@@ -52,21 +58,27 @@ export function describeHeaders(
  *
  * Why it exists: a request with headers, or one of several, does something its method and path do not say, and the learner reads it in the server's output terminal right before its first byte. Called by the node-server run.
  * @param request - The declared request.
- * @param place - Its number and how many the run declares.
+ * @param place - Its number, how many the run declares, and what the request took from earlier answers.
  * @returns One sentence without a line break; the body is named by its size only.
  * @example describeDeclaredRequest({ method: 'GET', path: '/', headers: { 'accept-language': 'xx' } }, { number: 2, count: 2 })
  * // => 'Codebook sends request 2 of 2: GET / with accept-language: xx'
  */
 export function describeDeclaredRequest(
   request: NodeServerRequestDeclaration,
-  place: { number: number; count: number },
+  place: {
+    number: number
+    count: number
+    carried?: readonly CarriedKind[] | undefined
+  },
 ): string {
   const { method, path, headers, bodyBytes } = summarizeDeclaredRequest(request)
   const which =
     place.count === 1
       ? 'Codebook sends'
       : `Codebook sends request ${place.number} of ${place.count}:`
+  const carried = describeCarried(place.carried)
   const details = [
+    ...(carried ? [carried] : []),
     ...(headers ? [describeHeaders(headers)] : []),
     ...(bodyBytes > 0 ? [`a body of ${bodyBytes} bytes`] : []),
   ]

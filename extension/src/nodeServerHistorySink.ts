@@ -16,6 +16,7 @@ import type {
 } from './nodeServerDebugger'
 import type { NodeServerHistoryWriter } from './nodeServerHistoryWriter'
 import type { NodeServerResponse, NodeServerStopCause } from './runtime'
+import type { CarriedKind } from './utils/carriedValues'
 import { cutTextToLength } from './utils/cutTextToLength'
 import {
   canBecome,
@@ -92,6 +93,8 @@ type OpenedRequest = {
   path: string
   bodyBytes: number
   requestNumber?: number
+  /** What it takes from earlier answers, in words. */
+  carried?: readonly CarriedKind[]
 }
 
 /** Where one declared request stands in the journal. */
@@ -209,6 +212,9 @@ export class NodeServerHistorySinkImpl
         elapsedMs: at,
         attempt: this.attempts,
         ...this.numberField(request.requestNumber),
+        ...(request.carried && this.serverWriter.namesRequests
+          ? { carried: [...request.carried] }
+          : {}),
         method: request.method as 'GET',
         path: cutTextToLength(
           this.hide(request.path),

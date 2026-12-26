@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { applySetCookies, cookieHeaderOf } from '../utils/applySetCookies'
 import { buildSignInBody } from '../utils/buildSignInBody'
 import { cookieMaskValues } from '../utils/cookieMaskValues'
-import { signInOutcomeOf } from '../utils/signInOutcomeOf'
+import { signInProblemOf } from '../utils/signInProblemOf'
 
 const NOW_MS = Date.parse('2026-11-06T00:00:00Z')
 
@@ -345,29 +345,28 @@ test('mask values cover a quoted cookie value both quoted and unquoted', () => {
   ])
 })
 
-// protects=sign-in is judged by status and cookie; fails_when=a redirect, error or cookie-less 2xx counts as signed in; no_claim=the server's real status for wrong passwords
-test('sign-in outcome is signed-in only for 2xx with a cookie to send', () => {
+// protects=a sign-in counts only when the server accepted it and gave something to send; fails_when=a redirect, an error or a 2xx without a session counts as signed in, or the reason is lost; no_claim=the server's real status for wrong passwords
+test('a sign-in has a problem for every status but 2xx, and for a 2xx that gives no session', () => {
   // Arrange
-  const withCookie = applySetCookies(['sid=abcdef'], NOW_MS)
-  const withoutCookie = applySetCookies([], NOW_MS)
+  const noCookie = {
+    reason: 'no-session-cookie',
+    what: 'without a session cookie',
+  } as const
   // Act
-  const outcomes = {
-    ok: signInOutcomeOf(200, withCookie),
-    created: signInOutcomeOf(204, withCookie),
-    noCookie: signInOutcomeOf(200, withoutCookie),
-    redirect: signInOutcomeOf(302, withCookie),
-    unauthorized: signInOutcomeOf(401, withCookie),
-    tooMany: signInOutcomeOf(429, withCookie),
-    serverError: signInOutcomeOf(500, withCookie),
-  }
+  const problems = [200, 204, 302, 401, 500].map((status) =>
+    signInProblemOf(status, undefined),
+  )
+  const withoutSession = signInProblemOf(200, noCookie)
   // Assert
-  assert.deepEqual(outcomes, {
-    ok: { kind: 'signed-in' },
-    created: { kind: 'signed-in' },
-    noCookie: { kind: 'failed', reason: 'no-session-cookie' },
-    redirect: { kind: 'failed', reason: 'rejected' },
-    unauthorized: { kind: 'failed', reason: 'rejected' },
-    tooMany: { kind: 'failed', reason: 'rejected' },
-    serverError: { kind: 'failed', reason: 'rejected' },
+  assert.deepEqual(problems, [
+    undefined,
+    undefined,
+    { reason: 'rejected', words: 'was refused with HTTP 302' },
+    { reason: 'rejected', words: 'was refused with HTTP 401' },
+    { reason: 'rejected', words: 'was refused with HTTP 500' },
+  ])
+  assert.deepEqual(withoutSession, {
+    reason: 'no-session-cookie',
+    words: 'answered HTTP 200 without a session cookie',
   })
 })
