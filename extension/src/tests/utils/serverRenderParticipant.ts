@@ -97,8 +97,8 @@ export interface ServerHit {
   scriptId?: string
   /** The generated place of the pause (zero-based); default 0:0, which the harness's default map sends to source 1:1. */
   generated?: { line: number; column: number }
-  /** The source line and column the DAP stack frame reports (one-based); default 1:1. */
-  source?: { line: number; column: number }
+  /** The source line and column the DAP stack frame reports (one-based); default 1:1. `path` names its file; default the file of the first armed stop. */
+  source?: { line: number; column: number; path?: string }
   /** What the work store answers on this frame; default the participant's default route. */
   route?: ServerRouteAnswer
   /**
@@ -192,7 +192,7 @@ export function createServerParticipant(parts: ServerParticipantParts) {
   /** The scripts whose next text read fails, as a transient `Debugger.getScriptSource` error does. */
   const failingScriptReads = new Map<string, string | undefined>()
   const routes = new Map<number, ServerRouteAnswer>()
-  const frames = new Map<number, { line: number; column: number }>()
+  const frames = new Map<number, NonNullable<ServerHit['source']>>()
   /** The hits that stand in the module's own top-level code (`stack: 'evaluation'`); their top frame answers the module-evaluation scope chain. */
   const evaluationHits = new Set<number>()
   /** The hits that stand in a route handler (`stack: 'route-handler'`), with the handler frame's name; their top frame answers E1's recorded scope chain. */
@@ -235,9 +235,12 @@ export function createServerParticipant(parts: ServerParticipantParts) {
     | { kind: 'hold'; released: Promise<void> }
     | { kind: 'hold-answer'; released: Promise<void> }
     | { kind: 'no-events' }
+    | { kind: 'late-resumed' }
     | undefined
   let breakpointsAcknowledged = 0
   let closed = false
+  /** How often the run asked the process for an answer only to know that every earlier event of it has arrived. */
+  let eventFlushes = 0
   /** Holds the answer of the next `stackTrace` until released, as an adapter that is slow to read a stack. */
   let heldStackAnswer: Promise<void> | undefined
   /** The name the DAP stack frame of a hit reports; `serverStep` unless a test sets another. */
@@ -290,7 +293,7 @@ export function createServerParticipant(parts: ServerParticipantParts) {
             {
               id: currentHit,
               name: routeHandlerHits.get(currentHit) ?? frameName,
-              source: { path: pausedFramePath() },
+              source: { path: frame.path ?? pausedFramePath() },
               line: frame.line,
               column: frame.column,
             },
@@ -476,7 +479,8 @@ export function createServerParticipant(parts: ServerParticipantParts) {
         event: 'continued',
         body: { threadId: 1 },
       })
-      listeners.get('Debugger.resumed')?.({})
+      if (behavior?.kind !== 'late-resumed')
+        listeners.get('Debugger.resumed')?.({})
     }
     // The process runs on while the adapter's answer is still on its way.
     if (behavior?.kind === 'hold-answer') await behavior.released
@@ -527,7 +531,10 @@ export function createServerParticipant(parts: ServerParticipantParts) {
       },
     ) {
       inspectorMethods.push(method)
-      if (method === 'Runtime.evaluate') return { result: { value: undefined } }
+      if (method === 'Runtime.evaluate') {
+        if (parameters?.expression === '0') eventFlushes++
+        return { result: { value: undefined } }
+      }
       if (method === 'Runtime.getProperties') {
         const objectId = parameters?.objectId
         const properties = objectProperties.get(objectId ?? '')
@@ -1049,6 +1056,9 @@ export function createServerParticipant(parts: ServerParticipantParts) {
   /** The requested source lines whose registration the adapter verifies in its answer; every other registration stays pending. */
   let verifiedRegistrationLines: number[] = []
 
+  /** The line the adapter answers for a registration requested on another one, by the requested line: it moves such a breakpoint. */
+  const movedRegistrationLines = new Map<number, number>()
+
   /** A hit the adapter sends right after it answers a registration while an earlier declared stop is registered already ({@link api.hitWhileStopsArm}); none until a test sets one. */
   let hitWhileArming: ServerHit | undefined
 
@@ -1060,7 +1070,7 @@ export function createServerParticipant(parts: ServerParticipantParts) {
       .events.filter((event) => event.type === 'breakpoint.registered').length
 
   /** Sends the breakpoint registrations the editor holds for the sealed source to the server session, as the adapter acknowledges them (pending until the pause). */
-  const acknowledgeBreakpoints = (removedPath?: string): void => {
+  const acknowledgeBreakpoints = (changedPath?: string): void => {
     const run = parts.run()
     const verifiedLines = verifiedRegistrationLines
     const selected = parts.breakpoints
@@ -1070,8 +1080,8 @@ export function createServerParticipant(parts: ServerParticipantParts) {
       seq: requestSequence,
       command: 'setBreakpoints',
       arguments: {
-        // A removal names the file of the breakpoint just removed, even when a later stop of another file is already armed.
-        source: { path: removedPath ?? pausedFramePath() },
+        // The file of the breakpoint just added or removed, even when a stop of another file is already armed.
+        source: { path: changedPath ?? pausedFramePath() },
         breakpoints: selected.map((breakpoint) => ({
           line: breakpoint.location.range.start.line + 1,
           column: breakpoint.location.range.start.character + 1,
@@ -1090,6 +1100,14 @@ export function createServerParticipant(parts: ServerParticipantParts) {
       body: {
         breakpoints: selected.map((breakpoint) => {
           const line = breakpoint.location.range.start.line + 1
+          const movedLine = movedRegistrationLines.get(line)
+          if (movedLine !== undefined)
+            return {
+              id: adapterId(breakpoint),
+              verified: true,
+              line: movedLine,
+              column: 1,
+            }
           // A registration on a line the test chose is verified at once; every other one stays pending until its pause.
           return verifiedLines.includes(line)
             ? {
@@ -1121,6 +1139,8 @@ export function createServerParticipant(parts: ServerParticipantParts) {
      * @example harness.server.announceScript('3794')
      */
     announceScript: announce,
+    /** Lists the files the editor's breakpoints stand in, as the run added them. @example harness.server.breakpointPaths() // ['/repo/src/server/notes.ts'] */
+    breakpointPaths: (): string[] => parts.breakpoints.map(pathOfBreakpoint),
     /**
      * Announces one of React's fabricated copies of the sealed module (`about://React/Server/<sealed address>?<n>`).
      * @example harness.server.announceReactCopy('3670', 107)
@@ -1264,6 +1284,8 @@ export function createServerParticipant(parts: ServerParticipantParts) {
       }
       return release
     },
+    /** Gives how often the run asked the process whether its earlier events had arrived, the last step of removing a breakpoint. @example harness.server.eventFlushes() // 1 once a given-up stop's breakpoint is gone */
+    eventFlushes: (): number => eventFlushes,
     /** Keeps the answer of the next `stackTrace` back until the returned function is called, as an adapter that is slow to read a stack. */
     holdNextStackTrace(): () => void {
       let release = (): void => {}
@@ -1271,6 +1293,10 @@ export function createServerParticipant(parts: ServerParticipantParts) {
         release = resolve
       })
       return release
+    },
+    /** Leaves the inspector's `Debugger.resumed` of the next resume out, as when that channel is behind the adapter's; {@link emitResumed} sends it later. */
+    delayNextInspectorResume(): void {
+      continueBehavior = { kind: 'late-resumed' }
     },
     /** Makes the adapter answer the next resume without sending `continued` or `Debugger.resumed`, as a resume that did not happen. */
     answerNextContinueWithoutEvents(): void {
@@ -1286,6 +1312,13 @@ export function createServerParticipant(parts: ServerParticipantParts) {
      */
     verifyRegistrationsOnLines(lines: number[]): void {
       verifiedRegistrationLines = lines
+    },
+    /**
+     * Makes the adapter answer a registration requested on one source line as verified on another line.
+     * @example harness.server.moveRegistration(2, 9)
+     */
+    moveRegistration(requestedLine: number, answeredLine: number): void {
+      movedRegistrationLines.set(requestedLine, answeredLine)
     },
     /**
      * Scripts the locals the debugger shows at the next hits: the members of the local scope, an object or array expanding into its own members, as js-debug answers `variables` (a string value is quoted).

@@ -179,7 +179,11 @@ async function runTrial(configPath: string, trial: NativeTrial): Promise<void> {
   report.sourceStop = await run.prepare()
   await delay(observationHoldMs('CODEBOOK_NODE_TEST_HOLD_MS', 'observation'))
   const additionalStops = []
-  while (run.hasNextStop()) additionalStops.push(await run.advance())
+  while (run.hasNextStop()) {
+    const next = await run.advance()
+    // A run whose remaining stops could not be placed goes on to its result.
+    if (next) additionalStops.push(next)
+  }
   report.additionalStops = additionalStops
   report.result = await run.complete()
   await delay(

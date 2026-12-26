@@ -15,6 +15,11 @@ import type { OperationConfirmationFact } from './operationsConfirmationTypes'
 import type { RepositoryOperation } from './repositoryConfigSchemas'
 import type { Cdp } from './runtimeSupport/cdp'
 import {
+  typeKeyByKey,
+  TypingStoppedError,
+  type TypingProgress,
+} from './typeKeyByKey'
+import {
   classifySecretControl,
   type SecretControlAttributes,
 } from './utils/classifySecretControl'
@@ -23,9 +28,14 @@ import {
   describePressRefusal,
   type PressElementIdentity,
 } from './utils/describePressRefusal'
+import {
+  type pointerAtMiddleOf,
+  withPointerAtMiddle,
+} from './utils/pointerAtMiddleOf'
 import { writeTextInput } from './utils/prepareRepositoryInputs'
 import { parsePressKey, type PressKeyEvent } from './utils/pressKey'
 import { thrownMessage } from './utils/thrownMessage'
+import { typedFieldCheckOf } from './utils/typedFieldCheckOf'
 
 /** The codes an operation can refuse or fail with; each has an `ERROR_RECOVERY` entry naming its audience. */
 type OperationRefusalCode =
@@ -98,6 +108,12 @@ export interface OperationPort {
   sleep(delayMs: number): Promise<void>
   /** Whether the page is paused by the run's own browser pause state (a server pause leaves the page running); a press is not sent while it holds. */
   isPagePaused(): boolean
+  /** Whether the page or the server stands at a pause; a text that is typed key by key waits while it holds. */
+  isHeld(): boolean
+  /** When the page last went on after a pause, on the clock of `performance.now()`; `-Infinity` before the first. */
+  lastResumeAtMs(): number
+  /** How many pauses of the page the run has seen. */
+  pagePauseCount(): number
   /** Scrolls the click target into view and reads its centre, as every click of the run does; throws the run's own sentence when the target is missing, hidden, disabled or obscured. */
   readClickPoint(selector: string): Promise<{ x: number; y: number }>
 }
@@ -108,10 +124,12 @@ export interface OperationSendHooks {
   beforeInput(): void
   /** Called by a press right after its send-time focus step and before the paused-page guard and `beforeInput`; throws the run's refusal when the press's own `after` conditions hold by then (the focus handler may have satisfied them). */
   beforeKey?(): Promise<void>
+  /** Told how far a text typed key by key got, each time before a key can pause the page ({@link typeKeyByKey}). */
+  typing?(progress: TypingProgress): void
   /** Called once the page acknowledged the input. */
   acknowledged(): void
-  /** Called once the control's value was read after the input (never for a click): `true` when it holds the declared value. */
-  valueChecked(passed: boolean): void
+  /** Called once the control's value was checked after the input (never for a click): `true` when it holds the declared value, `undefined` when a field that was typed into key by key could not be read again. */
+  valueChecked(passed: boolean | undefined): void
 }
 
 /** An operation resolved against the page and ready to send exactly once. */
@@ -138,6 +156,7 @@ const descriptionSchema = z.object({
   multiple: z.boolean().optional(),
   isContentEditable: z.boolean().optional(),
   isFocused: z.boolean().optional(),
+  isTransparent: z.boolean().optional(),
 })
 const applySchema = z.object({
   applied: z.boolean(),
@@ -184,12 +203,14 @@ const UNSUPPORTED_ADVICE: Readonly<Record<string, string>> = {
  * Describes the control an operation names, inside the owned page; serialized with `toString()`, so everything it calls is declared inside it.
  * It reads attributes only and never the control's value, so a secret never leaves the page through it. Sent by {@link describeControl}; exported so a Node test runs it against a fake page.
  * @param input - The operation's selector and the loopback origins the page may be at.
- * @returns `ready: false` with a reason when the page is at another origin or the selector does not name this one connected control; otherwise the control's tag, type, name, id, autocomplete, whether it is a multiple select or editable content, and `ready` only when it is visible and enabled.
- * @example describeOperationControl.call(element, { selector: '#amount', origins: ['http://localhost:3000'] }) // => { ready: true, tagName: 'input', type: 'number', … }
+ * @param pointerAt - {@link pointerAtMiddleOf}, as the page has it; {@link describeControl} sends both.
+ * @returns `ready: false` with a reason when the page is at another origin or the selector does not name this one connected control; otherwise the control's tag, type, name, id, autocomplete, whether it is a multiple select or editable content, `isTransparent` for one with opacity 0, and `ready` only when it has a shown box, is enabled and, when transparent, takes a pointer at its middle.
+ * @example describeOperationControl.call(element, { selector: '#amount', origins: ['http://localhost:3000'] }, pointerAtMiddleOf) // => { ready: true, tagName: 'input', type: 'number', … }
  */
 export function describeOperationControl(
   this: Element,
   input: { selector: string; origins: readonly string[] },
+  pointerAt: typeof pointerAtMiddleOf,
 ) {
   if (!input.origins.includes(location.origin))
     return { ready: false, reason: 'wrong-origin' }
@@ -213,11 +234,13 @@ export function describeOperationControl(
       rect.height <= 0,
       style.display === 'none',
       style.visibility !== 'visible',
-      style.opacity === '0',
     ].some(Boolean),
+    isTransparent = style.opacity === '0',
     // The first thing that stops the control from taking a value; a read-only input takes no typed or set value, as the text path's last look refuses it.
     blocker = [
       [isHidden, 'control-not-visible'],
+      // A transparent control (a native select over its drawing) is the learner's when a pointer at its middle operates it.
+      [isTransparent && pointerAt(this).meets === 'other', 'control-obscured'],
       // `:disabled` covers a control inside `<fieldset disabled>`, whose own `disabled` stays false.
       [formControl?.matches(':disabled') === true, 'control-disabled'],
       [
@@ -227,17 +250,19 @@ export function describeOperationControl(
         'control-readonly',
       ],
     ].find(([isBlocking]) => isBlocking)?.[1]
+  const attribute = (name: string): string => this.getAttribute(name) ?? ''
   return {
     ready: blocker === undefined,
     reason: blocker,
     tagName: this.tagName.toLowerCase(),
     type: this instanceof HTMLInputElement ? this.type : '',
-    name: this.getAttribute('name') ?? '',
+    name: attribute('name'),
     id: this.id,
-    autocomplete: this.getAttribute('autocomplete') ?? '',
+    autocomplete: attribute('autocomplete'),
     multiple: this instanceof HTMLSelectElement && this.multiple,
     isContentEditable: this instanceof HTMLElement && this.isContentEditable,
     isFocused: focused === this,
+    isTransparent,
   }
 }
 
@@ -804,6 +829,7 @@ function prepareTextOperation(
       { operationIndex: index, path: configPath('selector') },
     )
   }
+  assertNumberTakesNoTyping(context, operation)
   return {
     isSecret: isAskLearner,
     send: (hooks): Promise<void> =>
@@ -813,6 +839,26 @@ function prepareTextOperation(
           )
         : sendTextLike(port, context, text, hooks),
   }
+}
+
+/**
+ * Refuses a `typing` into a number field, which takes its value at once: its half-typed states have no value to tell about.
+ * @param context - The resolved control.
+ * @param operation - The `text` operation.
+ * @throws {@link OperationRefusal} `CONTROL_KIND_NOT_SUPPORTED`; nothing was sent.
+ * @example assertNumberTakesNoTyping(context, operation)
+ */
+function assertNumberTakesNoTyping(
+  context: ControlOperationContext,
+  operation: Extract<RepositoryOperation, { kind: 'text' }>,
+): void {
+  const { index, configPath, description } = context
+  if (!operation.typing || description.type !== 'number') return
+  throw new OperationRefusal(
+    'CONTROL_KIND_NOT_SUPPORTED',
+    `Operation ${index} (${operation.title}) was not sent: typing goes into a text field, and ${operation.selector} is a number field. Leave typing out, and its value is set at once.`,
+    { operationIndex: index, path: configPath('typing') },
+  )
 }
 
 /**
@@ -836,6 +882,13 @@ function assertTextMaySendSecret(
       'SECRET_INPUT_FROM_CHAT',
       `${label} was not sent: ${operation.selector} reads as a secret control (${secretReason}). A secret never comes from the chat; declare secret: "ask-learner" instead of text, and the learner types it in the editor.`,
       { operationIndex: index, path: configPath('text') },
+    )
+  // What a transparent field receives is drawn by the app in elements Codebook cannot tell from other text, so no secret goes there.
+  if (isAskLearner && description.isTransparent)
+    throw new OperationRefusal(
+      'INPUT_NOT_ACCEPTED',
+      `${label} was not sent: the control at ${operation.selector} has opacity 0, and Codebook sends no secret to a control the page does not draw itself.`,
+      { operationIndex: index, path: configPath('selector') },
     )
   // The learner's secret must go into a control the browser draws as dots.
   if (isAskLearner && description.type !== 'password')
@@ -864,7 +917,7 @@ async function describeControl(
 ): Promise<ControlDescription> {
   const result = await cdp.request('Runtime.callFunctionOn', {
     objectId,
-    functionDeclaration: describeOperationControl.toString(),
+    functionDeclaration: withPointerAtMiddle(describeOperationControl),
     arguments: [{ value: { selector, origins: port.origins() } }],
     returnByValue: true,
   })
@@ -1021,12 +1074,92 @@ function refusalOfUnapplied(
 }
 
 /**
- * Builds the send of a `text` operation into a text-like control: the last look at the control, the browser's text insertion and the value check.
+ * Builds the refusal of a text that could not be written, for {@link sendTextLike}.
+ * @param error - What the write threw.
+ * @param context - The operation and its path builder.
+ * @param state - How far the write got: whether its first character was sent, and whether the page acknowledged all of it.
+ * @returns The refusal: a failed value check after the insertion, a typing that stopped in the middle with how much of it arrived, nothing sent, or an unexpected failure in between.
+ * @example throw textRefusalOf(error, context, { acknowledged: false, insertStarted: false }) // INPUT_NOT_ACCEPTED, sent "not-sent"
+ */
+function textRefusalOf(
+  error: unknown,
+  context: Pick<ControlOperationContext, 'index' | 'operation' | 'configPath'>,
+  state: { acknowledged: boolean; insertStarted: boolean },
+): OperationRefusal {
+  const { index, operation, configPath } = context
+  const label = `Operation ${index} (${operation.title})`
+  // After the insert returned, the failure is the value check; before it, nothing reached the control.
+  if (state.acknowledged)
+    return new OperationRefusal(
+      'INPUT_NOT_ACCEPTED',
+      `${label} was sent, but the control does not read the text afterwards (${thrownMessage(error)}). Changes the app made are not undone.`,
+      { operationIndex: index, path: configPath('text'), sent: 'sent' },
+    )
+  if (error instanceof TypingStoppedError)
+    return new OperationRefusal(
+      'INPUT_NOT_ACCEPTED',
+      `${label} was typed only in part: ${error.message}. Changes the app made are not undone.`,
+      { operationIndex: index, path: configPath('typing'), sent: 'sent' },
+    )
+  if (!state.insertStarted)
+    return new OperationRefusal(
+      'INPUT_NOT_ACCEPTED',
+      `${label} was not sent: ${thrownMessage(error)}`,
+      { operationIndex: index, path: configPath('selector') },
+    )
+  return new OperationRefusal(
+    'RUN_FAILED_UNEXPECTEDLY',
+    `${label} failed unexpectedly while its text was being typed.`,
+    { operationIndex: index, sent: 'sent' },
+  )
+}
+
+/**
+ * Gives what {@link sendTextLike} throws: the engine's own refusal as it is, and any other failure as {@link textRefusalOf} words it. Once the field was given the focus, both say that side effects are unknown: the app's own focus handlers ran, whatever became of the text.
+ * @param error - What the write threw.
+ * @param context - The operation and its path builder.
+ * @param state - How far the write got.
+ * @returns The refusal to throw.
+ * @example throw textFailureOf(error, context, { acknowledged: false, insertStarted: false, mayHaveFocused: true }) // sent "not-sent", side effects "unknown"
+ */
+function textFailureOf(
+  error: unknown,
+  context: Parameters<typeof textRefusalOf>[1],
+  state: Parameters<typeof textRefusalOf>[2] & { mayHaveFocused: boolean },
+): unknown {
+  const refusal =
+    error instanceof OperationRefusal
+      ? error
+      : textRefusalOf(error, context, state)
+  return state.mayHaveFocused ? withUnknownSideEffects(refusal) : refusal
+}
+
+/**
+ * Reports a value check that did not pass after the page took the whole text, for {@link sendTextLike}, and says whether the operation goes on.
+ * An app may rewrite, cover or leave the field while somebody types (a phone mask, suggestions, a result page): every key arrived, so the run goes on and says what it read, or that it could not.
+ * @param error - What the check threw.
+ * @param isTyped - Whether the text was typed key by key.
+ * @param hooks - The run's moments of the input.
+ * @returns `false` for a text that was put in at once, and for a failure of the check nobody expects: both end the operation.
+ * @example goesOnAfterCheck(new Error('CDP disconnected'), true, hooks) // => false, with the value reported as not read
+ */
+function goesOnAfterCheck(
+  error: unknown,
+  isTyped: boolean,
+  hooks: OperationSendHooks,
+): boolean {
+  const check = isTyped ? typedFieldCheckOf(error) : { passed: false }
+  hooks.valueChecked(check?.passed)
+  return isTyped && check !== undefined
+}
+
+/**
+ * Builds the send of a `text` operation into a text-like control: the last look at the control, the browser's text insertion, or the typing key by key when the operation declares `typing`, and the value check.
  * @param port - What the run lets the engine use.
  * @param context - The page channel, the control's description, the operation and its path builder.
  * @param text - The text to type: the declared text, or the learner's secret.
  * @param hooks - The run's moments of the input.
- * @throws {@link OperationRefusal} when the control changed since it was classified, did not take the focus, or did not read the text afterwards.
+ * @throws {@link OperationRefusal} when the control changed since it was classified, did not take the focus, or did not read the text afterwards; once the control was given the focus every refusal reports `sideEffects: 'unknown'`, because the app's focus handlers ran.
  * @example await sendTextLike(port, context, 'a@b.c', hooks)
  */
 async function sendTextLike(
@@ -1046,8 +1179,10 @@ async function sendTextLike(
   const { cdp, description, index, operation } = context
   const label = `Operation ${index} (${operation.title})`
   const classified = classifySecretControl(fingerprintOf(description))
+  const typing = operation.kind === 'text' ? operation.typing : undefined
   let insertStarted = false
   let acknowledged = false
+  let mayHaveFocused = false
   let hookError: unknown
   try {
     await writeTextInput(
@@ -1058,8 +1193,24 @@ async function sendTextLike(
       label,
       {
         started: () => {},
+        focusing: (mayHaveRun) => {
+          mayHaveFocused = mayHaveRun
+        },
         // A learning stop in the control's handler holds the insert until it is continued, so it waits as long as the run allows a pause, as the number and select paths do.
         insertTimeoutMs: REPOSITORY_RUN_TIMEOUT_MS,
+        ...(typing && {
+          write: (fieldObjectId: string): Promise<void> =>
+            typeKeyByKey(
+              { ...port, cdp },
+              {
+                objectId: fieldObjectId,
+                classifiedAs: classified,
+                text,
+                everyMs: typing.everyMs,
+              },
+              (progress) => hooks.typing?.(progress),
+            ),
+        }),
         // The classification is read again on the exact control, right before the first character is sent.
         beforeInsert: async (insertObjectId) => {
           const again = await describeControl(
@@ -1106,31 +1257,14 @@ async function sendTextLike(
     )
   } catch (error) {
     port.assertCurrent()
-    if (error instanceof OperationRefusal || error === hookError) throw error
-    // After the insert returned, the failure is the value check; before it, nothing reached the control.
-    if (acknowledged) {
-      hooks.valueChecked(false)
-      throw new OperationRefusal(
-        'INPUT_NOT_ACCEPTED',
-        `${label} was sent, but the control does not read the text afterwards (${thrownMessage(error)}). Changes the app made are not undone.`,
-        {
-          operationIndex: index,
-          path: context.configPath('text'),
-          sent: 'sent',
-        },
-      )
-    }
-    if (!insertStarted)
-      throw new OperationRefusal(
-        'INPUT_NOT_ACCEPTED',
-        `${label} was not sent: ${thrownMessage(error)}`,
-        { operationIndex: index, path: context.configPath('selector') },
-      )
-    throw new OperationRefusal(
-      'RUN_FAILED_UNEXPECTEDLY',
-      `${label} failed unexpectedly while its text was being typed.`,
-      { operationIndex: index, sent: 'sent' },
-    )
+    if (error === hookError) throw error
+    if (acknowledged && goesOnAfterCheck(error, typing !== undefined, hooks))
+      return
+    throw textFailureOf(error, context, {
+      acknowledged,
+      insertStarted,
+      mayHaveFocused,
+    })
   }
   hooks.valueChecked(true)
 }
@@ -1396,7 +1530,7 @@ function pausedPressRefusalOf(context: PressContext): OperationRefusal {
 
 /**
  * Says that a refusal or failure after the send-time focus step leaves effects unknown: the app's focus handlers ran, though no key was sent.
- * Called by {@link sendPress} for a declared selector whose target took the focus step.
+ * Called by {@link sendPress} for a declared selector whose target took the focus step, and by {@link sendTextLike} for a field that was given the focus.
  * @param error - What the rest of the send threw.
  * @returns The same refusal with `sideEffects: 'unknown'` (every other field kept), or any other error as it is.
  * @example throw withUnknownSideEffects(refusal) // refusal.sideEffects === 'unknown', refusal.sent === 'not-sent'

@@ -469,13 +469,15 @@ test('the run of one configuration version refuses the other version’s action'
   )
 })
 
-// protects=OPERATION_AFTER_NOT_MET: a last operation whose run-level after conditions never hold fails the run with the coded text and the sent fields; fails_when=the failure is the plain timeout text, or the operation is reported as not sent; no_claim=Chrome's rendering of the conditions (harness page)
-test('a result that never shows fails the run as OPERATION_AFTER_NOT_MET naming the run-level after conditions', async (context) => {
+// Protects from: a chat told that its whole run failed, and starting the flow again, although every stop was explained and only the declared result was not seen (Solid's todos, whose example API refuses one save in three, 2026-12-26).
+test('a result that never shows ends the run as completed without a verified result, with the last picture and what did not hold', async (context) => {
   // Arrange
-  const { run, advance, failAfterWith, afterReads } =
-    await configuredRuntimeHarness(context, undefined, [], {
-      operations: { operations: [submit], stopOperations: [1] },
-    })
+  const { run, failAfterWith } = await configuredRuntimeHarness(
+    context,
+    undefined,
+    [],
+    { operations: { operations: [submit], stopOperations: [1] } },
+  )
   await run.prepare()
   run.action('op-1', OPERATION_ACTION)
   const stop = await waitUntil(
@@ -483,39 +485,126 @@ test('a result that never shows fails the run as OPERATION_AFTER_NOT_MET naming 
     'the stop',
   )
   failAfterWith({ conditionIndex: 0, reason: 'not-visible' })
-  await run.continue('browser', stop.pause)
-  await waitUntil(() => afterReads() > 0, 'the after condition read')
   // Act
-  advance(20_000)
-  await waitUntil(() => run.view().status === 'failed', 'the failure')
+  await run.continue('browser', stop.pause)
+  await waitUntil(() => run.view().status === 'completed', 'the end')
+  await run.stop()
   // Assert
   const view = run.view()
+  const [record] = view.operations!
+  assert.deepEqual(plain(view.failures), [])
+  assert.equal(view.operationFailure, undefined)
   assert.match(
-    view.failures[0] ?? '',
-    /^OPERATION_AFTER_NOT_MET: Operation 1 \(Create Invoice\) was sent, but its result could not be confirmed/,
+    record?.afterNotMet ?? '',
+    /^Operation 1 \(Create Invoice\) was sent, but the declared result was not seen: Timed out waiting for configured after conditions: condition 1 .*not-visible/,
   )
-  assert.deepEqual(plain(view.operationFailure), {
-    code: 'OPERATION_AFTER_NOT_MET',
-    operationIndex: 1,
-    path: 'after',
-    sent: 'sent',
-    sideEffects: 'unknown',
-    logId: `${run.id}#1`,
-  })
-  assert.equal(view.operations?.[0]?.state, 'failed')
+  assert.deepEqual(plain(view.unmetDeclarations), [record?.afterNotMet])
+  assert.deepEqual([record?.state, record?.effect], ['done', 'dispatched'])
+  assert.equal(view.operation?.afterVerified, false)
+  assert.equal(view.observed, undefined)
+  assert.equal(view.captures.after?.status, 'captured')
+  assert.equal(view.finalOutcome, 'not-demonstrated')
 })
 
-// protects=a last operation whose own after held and whose run-level after never holds fails naming the run-level after path and its condition, while the operation's record keeps after-verified; fails_when=the run-level timeout is reported at the operation's own after path or with its reason; no_claim=Chrome's rendering of the conditions (harness page)
-test('a last operation whose own after held fails on the run-level after naming that scope', async (context) => {
+// Value: protects=the learner from a run that says it ended and that its result was not seen, while the page stands paused in the debugger: it cannot have shown the result yet; fails_when=the run completes as not-demonstrated instead of ending with OPERATION_AFTER_NOT_MET, or takes a last picture of a page that stands still; why_new=only the end with nothing open was tested; seam=the stand-in page, which pauses while its result is read; no_claim=which code a real page is paused in
+test('a result that is not seen while the page stands paused still ends the run as failed', async (context) => {
+  // Arrange
+  const { run, failAfterWith, emitCdpPauseAt } = await configuredRuntimeHarness(
+    context,
+    undefined,
+    [],
+    { operations: { operations: [submit], stopOperations: [1] } },
+  )
+  await run.prepare()
+  run.action('op-1', OPERATION_ACTION)
+  const stop = await waitUntil(
+    () => run.view().participants.browser.snapshot,
+    'the stop',
+  )
+  failAfterWith({ conditionIndex: 0, reason: 'not-visible' }, () =>
+    emitCdpPauseAt({
+      scriptId: 'actual',
+      lineNumber: 0,
+      columnNumber: 0,
+      functionName: 'configured',
+      hitBreakpoints: [],
+    }),
+  )
+  // Act
+  await run.continue('browser', stop.pause)
+  await waitUntil(
+    () => ['completed', 'failed'].includes(run.view().status),
+    'the end',
+  )
+  // Assert
+  const view = run.view()
+  assert.equal(view.status, 'failed')
+  assert.equal(view.operationFailure?.code, 'OPERATION_AFTER_NOT_MET')
+  assert.match(
+    view.failures[0] ?? '',
+    /Operation 1 \(Create Invoice\) was sent, but its result could not be confirmed: Timed out waiting for configured after conditions: condition 1 .*not-visible/,
+  )
+  assert.equal(view.operations?.[0]?.ack, 'yes')
+  assert.equal(view.captures.after, undefined)
+  assert.equal(view.unmetDeclarations, undefined)
+  await run.stop()
+})
+
+// Value: protects=the learner from the same words while the page still works on the last click: whether it took the click is not known; fails_when=the run reads the declared result before the click was answered and completes without it; why_new=the run with an unanswered click (the test of the click that is never answered) has a result that holds; seam=the stand-in page, which never answers the click and never shows the result; no_claim=a real handler that hangs
+test('a result that is not seen before the page answered the last click still ends the run as failed, for the click', async (context) => {
+  // Arrange
+  const { run, advance, afterReads, failAfterWith, holdContinuation } =
+    await configuredRuntimeHarness(context, undefined, [], {
+      operations: { operations: [submit], stopOperations: [1] },
+    })
+  const receipts = holdContinuation()
+  await run.prepare()
+  run.action('op-1', OPERATION_ACTION)
+  const stop = await waitUntil(
+    () => run.view().participants.browser.snapshot,
+    'the stop',
+  )
+  failAfterWith({ conditionIndex: 0, reason: 'not-visible' })
+  const continuation = run.continue('browser', stop.pause)
+  await receipts.started
+  // The debugger acknowledges the continuation; the page never answers the click.
+  receipts.dap()
+  receipts.cdp()
+  receipts.response()
+  await continuation
+  await waitUntil(() => run.view().status === 'acting', 'the continued stop')
+  // Act
+  advance(20_000)
+  await waitUntil(
+    () => ['completed', 'failed'].includes(run.view().status),
+    'the end',
+  )
+  // Assert
+  const view = run.view()
+  assert.equal(view.status, 'failed')
+  assert.equal(
+    view.failures[0],
+    'Operation 1 was sent, but its input was not acknowledged within 20 s',
+  )
+  assert.equal(afterReads(), 0)
+  assert.equal(view.operations?.[0]?.afterNotMet, undefined)
+  assert.equal(view.unmetDeclarations, undefined)
+  await run.stop()
+})
+
+// Protects from: the last operation's own proven effect being taken back, or blamed, because the run's result did not show.
+test('a last operation whose own after held keeps that effect when the result of the run does not show', async (context) => {
   // Arrange
   const lastWithAfter: RepositoryOperation = {
     ...submit,
     after: [{ kind: 'visible', selector: '#own' }],
   }
-  const { run, advance, failAfterWith, afterReads } =
-    await configuredRuntimeHarness(context, undefined, [], {
-      operations: { operations: [lastWithAfter], stopOperations: [1] },
-    })
+  const { run, failAfterWith } = await configuredRuntimeHarness(
+    context,
+    undefined,
+    [],
+    { operations: { operations: [lastWithAfter], stopOperations: [1] } },
+  )
   await run.prepare()
   run.action('op-1', OPERATION_ACTION)
   const stop = await waitUntil(
@@ -523,30 +612,21 @@ test('a last operation whose own after held fails on the run-level after naming 
     'the stop',
   )
   failAfterWith({ conditionIndex: 0, reason: 'not-visible' })
-  await run.continue('browser', stop.pause)
-  await waitUntil(() => afterReads() > 0, 'the run-level after condition read')
   // Act
-  advance(20_000)
-  await waitUntil(() => run.view().status === 'failed', 'the failure')
+  await run.continue('browser', stop.pause)
+  await waitUntil(() => run.view().status === 'completed', 'the end')
   // Assert
-  const view = run.view()
-  assert.deepEqual(plain(view.operationFailure), {
-    code: 'OPERATION_AFTER_NOT_MET',
-    operationIndex: 1,
-    path: 'after',
-    sent: 'sent',
-    sideEffects: 'unknown',
-    logId: `${run.id}#1`,
-  })
-  assert.match(view.failures[0] ?? '', /condition 1 .*not-visible/)
-  assert.doesNotMatch(
-    view.failures[0] ?? '',
-    /the operation's after conditions/,
+  const [record] = run.view().operations!
+  assert.equal(record?.effect, 'after-verified')
+  assert.match(
+    record?.afterNotMet ?? '',
+    /the declared result was not seen: .*configured after conditions/,
   )
+  assert.equal(run.view().operation?.afterVerified, false)
 })
 
-// protects=an operation's own after conditions that never hold fail the run as OPERATION_AFTER_NOT_MET naming condition 2 and its reason, not the plain deadline text; fails_when=the failure names no condition (the run-level deadline wording) or the operation is reported as not sent; no_claim=Chrome's rendering of the conditions (the harness page answers the read)
-test('an operation whose own after conditions never hold fails naming the failing condition of that operation', async (context) => {
+// protects=the learner reading which condition of the last operation did not hold; fails_when=the end names no condition, names the run-level conditions, or claims the effect; no_claim=Chrome's rendering of the conditions (the harness page answers the read)
+test('a last operation whose own after never holds ends the run without a verified result, naming the condition of that operation', async (context) => {
   // Arrange
   const operationWithAfter: RepositoryOperation = {
     ...amount,
@@ -555,42 +635,38 @@ test('an operation whose own after conditions never hold fails naming the failin
       { kind: 'visible', selector: '#second' },
     ],
   }
-  const { run, advance, failOperationAfterWith, evaluatedExpressions } =
-    await configuredRuntimeHarness(context, undefined, [], {
+  const { run, failOperationAfterWith } = await configuredRuntimeHarness(
+    context,
+    undefined,
+    [],
+    {
       operations: {
-        operations: [operationWithAfter, submit],
-        stopOperations: [2],
+        operations: [submit, operationWithAfter],
+        stopOperations: [1],
       },
-    })
+    },
+  )
   await run.prepare()
-  failOperationAfterWith(1, { conditionIndex: 1, reason: 'not-visible' })
+  failOperationAfterWith(2, { conditionIndex: 1, reason: 'not-visible' })
   run.action('op-1', OPERATION_ACTION)
-  await waitUntil(
-    () => run.view().operations?.[0]?.ack === 'yes',
-    'the acknowledged input',
+  const stop = await waitUntil(
+    () => run.view().participants.browser.snapshot,
+    'the stop of operation 1',
   )
-  const readsBefore = evaluatedExpressions.length
-  await waitUntil(
-    () => evaluatedExpressions.length > readsBefore,
-    'a read of the operation after conditions',
-  )
+  await run.continue('browser', stop.pause)
+  await waitUntil(() => run.view().status === 'ready', 'operation 1')
   // Act
-  advance(20_000)
-  await waitUntil(() => run.view().status === 'failed', 'the failure')
+  run.action('op-2', OPERATION_ACTION)
+  await waitUntil(() => run.view().status === 'completed', 'the end')
   // Assert
   const view = run.view()
-  assert.match(
-    view.failures[0] ?? '',
-    /^OPERATION_AFTER_NOT_MET: Operation 1 \(Amount\) was sent, but its result could not be confirmed: Timed out waiting for the operation's after conditions: condition 2 not-visible/,
+  assert.equal(
+    view.operations?.[1]?.afterNotMet,
+    "Operation 2 (Amount) was sent and confirmed, but its own after did not hold: Timed out waiting for the operation's after conditions: condition 2 not-visible",
   )
-  assert.deepEqual(plain(view.operationFailure), {
-    code: 'OPERATION_AFTER_NOT_MET',
-    operationIndex: 1,
-    path: 'operations[0].after',
-    sent: 'sent',
-    sideEffects: 'unknown',
-    logId: `${run.id}#1`,
-  })
+  assert.equal(view.operations?.[1]?.effect, 'dispatched')
+  assert.equal(view.operation?.afterVerified, false)
+  assert.equal(view.captures.after?.status, 'captured')
 })
 
 // protects=only the wait for an operation's own after conditions maps to OPERATION_AFTER_NOT_MET: a failure whose text merely mentions after conditions, before the input, is RUN_FAILED_UNEXPECTEDLY, not sent; fails_when=an error is classified by its words, so a transport failure before the input reads as a result that did not show; no_claim=a real transport (the harness page throws while resolving the control)
@@ -905,8 +981,8 @@ test('an operation deadline that expires before the input was sent ends the run 
   assert.equal(inputsSeen(), 0)
 })
 
-// protects=the deadline of an operation whose input ran past its declared stop naming that stop, the operation in flight and that its line must run after the input; fails_when=the text names operation 1, says the input was not acknowledged, or names no stop; no_claim=a real handler that skips the line: the harness page answers the click at once without a pause
-test('a stop declared for operation 2 that its click runs past ends the run naming operation 2, the declared stop and that its line must run after the input', async (context) => {
+// protects=a run whose only stop its click ran past still observing its result, with no observation of code and the stop named as not reached after operation 2; fails_when=the run ends as failed, the text names operation 1, or a run without any pause cannot complete; no_claim=a real handler that skips the line: the harness page answers the click at once without a pause
+test('a run whose only stop its click runs past observes its result and names the stop as not reached after operation 2', async (context) => {
   // Arrange
   const { run, advance, suppressInputPause } = await configuredRuntimeHarness(
     context,
@@ -931,13 +1007,14 @@ test('a stop declared for operation 2 that its click runs past ends the run nami
   )
   // Act: 20 s pass after operation 2 was accepted.
   advance(20_000)
-  await waitUntil(() => run.view().status === 'failed', 'the failure')
+  await waitUntil(() => run.view().status === 'completed', 'the result')
   await run.stop()
   // Assert
   assert.equal(
-    run.view().failures[0],
-    'Operation 2 reached no verified pause: declared stop src/theme.ts:1 was not hit within 20 s of the accepted action; its line must execute after the input',
+    run.view().stopsNotReached?.[0]?.reason,
+    'Declared stop src/theme.ts:1 was not reached in the 20 s after operation 2 was accepted.',
   )
+  assert.equal(run.view().finalOutcome, 'partial')
   assert.equal(run.view().snapshots.length, 0)
 })
 

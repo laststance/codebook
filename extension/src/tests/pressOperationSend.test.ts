@@ -10,6 +10,9 @@ import {
 import { PRESS_RELEASE_TIMEOUT_MS } from '../constants'
 import type { Cdp } from '../runtimeSupport/cdp'
 import { describePressRefusal } from '../utils/describePressRefusal'
+import { operationRefusedOf } from '../utils/operationRefusedOf'
+
+import { NEVER_HELD } from './utils/neverHeld'
 
 /** What the fake page reports of the focused element: the body, which takes keys. */
 const BODY_READING = {
@@ -67,6 +70,7 @@ function portOf(
       if (state.isCancelled?.()) throw new Error('The run was cancelled.')
     },
     millisecondsSinceNavigation: () => Number.POSITIVE_INFINITY,
+    ...NEVER_HELD,
     isPagePaused: () => state.isPaused(),
     sleep: async (): Promise<void> => {},
     readClickPoint: async () => ({ x: 0, y: 0 }),
@@ -353,6 +357,40 @@ test('a press on a page outside the application origin is refused without naming
   )
   assert.equal(failure.path, 'operations[1]')
   assert.deepEqual(page.keyRequests, [])
+})
+
+// Protects from: a chat that is told in one answer to start a new run and not to start one, or that is asked for another selector although no selector settles the refusal.
+test('a refused press waits for another selector only where one settles it, and says one thing', async () => {
+  // Arrange
+  const readings = {
+    'focus moved': [BODY_READING, { ...BODY_READING, tagName: 'main' }],
+    'a text field has the focus': [
+      { ...BODY_READING, tagName: 'input', type: 'text', isTextEntry: true },
+    ],
+    'a password field has the focus': [
+      { ...BODY_READING, tagName: 'input', type: 'password' },
+    ],
+    'the page left the application': [{ ready: false, reason: 'wrong-origin' }],
+  }
+  const waiting: string[] = []
+  for (const [title, answers] of Object.entries(readings)) {
+    const page = fakePage({
+      reading: () => (answers.length > 1 ? answers.shift()! : answers[0]!),
+    })
+    // Act
+    const refusal = await prepareOperation(
+      portOf(page.cdp, { isPaused: () => false }),
+      { index: 2, total: 2, operation: PRESS },
+    )
+      .then((prepared) => prepared.send(recordingHooks().hooks))
+      .catch((error: unknown) => error)
+    const refused = operationRefusedOf(refusal, PRESS)
+    // Assert
+    assert.ok(refusal instanceof OperationRefusal)
+    if (refused) waiting.push(title)
+    assert.doesNotMatch(refusal.message, /start one new run/)
+  }
+  assert.deepEqual(waiting, ['focus moved', 'a text field has the focus'])
 })
 
 // Value: protects=a refusal names the shadow host when it differs from the recipient, still without a value; fails_when=the host is dropped from the sentence or a value appears; no_claim=the page's shadow tree detection (real Chrome tests)

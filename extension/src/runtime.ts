@@ -62,7 +62,10 @@ import type {
   SavedSessionOperationsQuestion,
 } from './operationsConfirmationTypes'
 import type { OwnedBashScriptRunDependencies } from './ownedBashScriptRun'
-import type { NodeTestSourceStop } from './ownedNodeTestRun'
+import type {
+  NodeTestSourceStop,
+  NodeTestStopNotReached,
+} from './ownedNodeTestRun'
 import type { OwnedRustBinRunDependencies } from './ownedRustBinRun'
 import type { OwnedRustTestRunDependencies } from './ownedRustTestRun'
 import type { OwnedSwiftTestRunDependencies } from './ownedSwiftTestRun'
@@ -118,8 +121,11 @@ export interface NodeTestRuntime {
   /** The sentence the run's test report refused the cited test with, once a result check at the run's end could not confirm that exactly the cited test ran, or, before a Bun run's report is read, once a declared stop paused after Bun had entered a second test, or, whatever the report says, once a Bun run's declared stop paused with its test window unread; {@link StudyService.sealNodeHistory} attributes a Bun test history's stops to no test with it (F3). Absent while nothing refused the run. */
   readonly reportRefusal?: string
   prepare(): Promise<NodeTestSourceStop>
+  /** The declared stops the debugger could not place, which the test ran on without, in declared order (API 1.68). */
+  readonly stopsNotReached?: readonly NodeTestStopNotReached[]
   hasNextStop(): boolean
-  advance(): Promise<NodeTestSourceStop>
+  /** Continues to the next declared stop the debugger can place; `undefined` when it could place none of those left: the test then still stands at its last stop, and {@link complete} runs it to its end. */
+  advance(): Promise<NodeTestSourceStop | undefined>
   complete(): Promise<{
     exitCode: number | null
     signal: NodeJS.Signals | null
@@ -129,6 +135,8 @@ export interface NodeTestRuntime {
     reportFailure?: string
     /** `failed` for a `bun-test` run whose report showed the cited test failed although Bun exited with code 0: the result reads failed with that exit code ({@link nodeTestResultKind}), and the history's result entry keeps both facts. */
     reportStatus?: NodeTestResultFacts['reportStatus']
+    /** The declared stops after the last captured one, which the test ran on without; the history's result entry keeps them. */
+    stopsNotReached?: readonly NodeTestStopNotReached[]
   }>
   stop(): Promise<void>
 }
@@ -499,6 +507,37 @@ export type OperationRecord = {
   ack: 'pending' | 'yes'
   valueCheck: 'pending' | 'passed' | 'failed' | 'n/a'
   effect: 'pending' | 'dispatched' | 'after-verified'
+  /** Set when a non-last operation was sent and acknowledged but its own `after` did not hold in time (API 1.68): what did not hold. The run stays `ready` for the next operation, and `effect` stays `dispatched`. */
+  afterNotMet?: string
+  /** The selector the operation was sent to in place of its declared one, after the run had refused the declared one unsent ({@link OperationRefused}, API 1.68). Its kind, title, text, option and key stay as declared. */
+  correctedSelector?: string
+  /** Only for a `text` operation with `typing` (API 1.69): how many characters of its text the page has received so far. */
+  typedCharacters?: number
+}
+/** The operation a version 3 run refused before anything reached the page and can still take (API 1.68): the run stays `ready` for it, so a wrong selector costs no new run. */
+export type OperationRefused = {
+  operationIndex: number
+  code: string
+  reason?: string
+  /** The configuration path that was refused, such as `operations[1].selector`. */
+  path: string
+  message: string
+  sent: 'not-sent'
+  /** What the chat can do now without a new run. */
+  next: string
+}
+/** A declared stop of a version 3 run that its operation did not reach in time (API 1.68): the page went on without pausing there, which says nothing about later runs of the line. */
+export type StopNotReached = {
+  /** The stop's position in the declared stop list. */
+  declaredIndex: number
+  /** The operation (1-based) the stop was declared after. */
+  afterOperation: number
+  /** `<path>:<line>` as declared. */
+  stop: string
+  /** How long Codebook waited and what it knows about the breakpoint. */
+  reason: string
+  /** A server render, route handler or API stop only: the facts a failure of the same stop carries (its route, the hits the run resumed, what the API process was doing). A live field, never saved in a study. */
+  serverRender?: OperationFailure['serverRender']
 }
 /** The first failure of an operation of a version 3 run, with the fields that decide a retry (DX-5); the service adds the run's address. */
 export type OperationFailure = {
@@ -535,6 +574,8 @@ type ServerRenderFailure = {
     route: string
     resumedHits: { reason: string; count: number }[]
   }
+  /** Set only for a stop in the Vite dev server's own process (API 1.67) that no request of the page reached: the hits the run resumed by reason. */
+  viteServer?: { resumedHits: { reason: string; count: number }[] }
   /** Set only for an API server stop (API 1.44): what the run measured of the API process when the deadline ran out (`details.apiProcess`). */
   apiProcess?: ApiProcessState
   /** Set only for a Pages run: what the failure adds there (`details.router`, `resumedHits`, `attributionMode`, `nextVersion`). */
@@ -617,7 +658,7 @@ export type ConfiguredRuntimeView = {
   }
   /** How a `vite-dev` or `react-scripts-dev` start differs from the project's own start script (API 1.63): skipped preparation, a declared command, declared variables by name. Absent when it does not. */
   startNotes?: string[]
-  /** One sentence per declared condition that Codebook compared with what a form field holds now, not with its HTML attribute (`[value="…"]`, `[checked]`, `[selected]` in its selector; API 1.63). Absent while no condition was. */
+  /** One sentence per declared condition that Codebook compared with what a form field holds now, not with its HTML attribute (`[value="…"]`, `[checked]`, `[selected]` in its selector; API 1.63), or whose `visible` held on a control with `opacity: 0` (API 1.68). Absent while no condition was. */
   conditionNotes?: string[]
   /** The Vite version a `vite-dev` run started, read from the resolved `vite/package.json`. */
   viteVersion?: string
@@ -711,6 +752,12 @@ export type ConfiguredRuntimeView = {
   operations?: OperationRecord[]
   /** Zero-based declared stop indexes of a version 3 run that were recorded without a hold (`hold: "record"`), in recording order (the top-level stop is 0, `additionalStops[i]` is i + 1); empty when none, absent for versions 1 and 2. */
   recordedStops?: number[]
+  /** The declared stops their operation did not reach in time, in declared order; absent when every awaited stop was reached (API 1.68). */
+  stopsNotReached?: StopNotReached[]
+  /** One sentence for each thing the run declared and did not get (a required value, an operation's `after`, a stop), in the order it was found; absent when none is missing. While it is present the outcome is at most `partial` (API 1.68). */
+  unmetDeclarations?: string[]
+  /** The next operation while the run refused it unsent and waits for it to be sent again, corrected (API 1.68); absent otherwise. */
+  operationRefused?: OperationRefused
   /** The first failure of an operation of a version 3 run; absent otherwise. */
   operationFailure?: OperationFailure
   /** Which profile a version 3 run used: the learner's saved session or a fresh one; absent for versions 1 and 2 and until the run planned it. */
@@ -766,13 +813,13 @@ export interface StudyRuntime {
   >
   /**
    * Reserves the next declared input synchronously; its protocol acknowledgement never blocks state or continuation.
-   * @param options - `learnerSecret`: the value the learner typed for a `secret: "ask-learner"` operation, which the run types into the page and keeps only in memory.
+   * @param options - `learnerSecret`: the value the learner typed for a `secret: "ask-learner"` operation, which the run types into the page and keeps only in memory; `correctedSelector`: the selector to use in place of the declared one, for the operation {@link RuntimeView.operationRefused} names.
    * @returns The operation's id, and for a version 3 run its 1-based `operationIndex`.
    */
   action(
     key: string,
     action: RuntimeAction,
-    options?: { learnerSecret?: string },
+    options?: { learnerSecret?: string; correctedSelector?: string },
   ): { id: string; operationIndex?: number }
   continue(participant: Participant, pause: PauseIdentity): Promise<void>
   stop(): Promise<void>
@@ -866,13 +913,13 @@ export interface StudyEnvironment {
     ready: boolean
     missing: string[]
   }>
-  /** The prerequisites a rust-test start waits on: the window's workspace and the passive Rust toolchain probe (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode, root `Cargo.toml`), never another profile's checks and never a Cargo command of the workspace. Environments without it make the start wait on {@link StudyEnvironment.prerequisites}. */
-  rustTestStartPrerequisites?(): Promise<{
+  /** The prerequisites a rust-test start waits on: the window's workspace and the passive Rust toolchain probe (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode, and the root's `Cargo.toml` unless a `cargoFolder` is declared), never another profile's checks and never a Cargo command of the workspace. Environments without it make the start wait on {@link StudyEnvironment.prerequisites}. */
+  rustTestStartPrerequisites?(cargoFolder?: string): Promise<{
     ready: boolean
     missing: string[]
   }>
   /** The prerequisites a `rust-bin` start waits on: same passive Rust toolchain & workspace check as `rust-test`. */
-  rustBinStartPrerequisites?(): Promise<{
+  rustBinStartPrerequisites?(cargoFolder?: string): Promise<{
     ready: boolean
     missing: string[]
   }>

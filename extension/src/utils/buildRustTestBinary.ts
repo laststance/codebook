@@ -6,9 +6,7 @@ import {
 } from 'node:fs/promises'
 
 import {
-  MILLISECONDS_PER_SECOND,
   RUST_TEST_BUILD_FAILURE_STDERR_LINES,
-  RUST_TEST_BUILD_TIMEOUT_MS,
   RUST_TEST_CARGO_JSON_MAX_LINE_BYTES,
   RUST_TEST_CARGO_JSON_MAX_STDOUT_BYTES,
   RUST_TEST_LIST_MAX_LINE_BYTES,
@@ -19,12 +17,14 @@ import {
 import { StudyError } from '../errors'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
+import { assertStopsCompiled } from './assertStopsCompiled'
 import type { BuildClock, BuildSpawner } from './buildProcessTypes'
 import {
   captureRustTestEnvironment,
   type RustTestLaunchEnvironment,
 } from './captureRustTestEnvironment'
 import { cargoTestSelectionArgs } from './cargoTestSelectionArgs'
+import type { CargoBuildListener } from './createCargoBuildReader'
 import { hashFileSha256 } from './hashFileSha256'
 import {
   assertTargetRunsLibtest,
@@ -33,6 +33,8 @@ import {
 import { runRustCommand, type RustCommandEnd } from './runRustCommand'
 import {
   canonicalizeTargetExecutable,
+  describeBuildTimeout,
+  explainCargoFailure,
   runCargoArtifactBuild,
 } from './rustCargoShared'
 
@@ -55,6 +57,8 @@ type BuildRustBinaryDependencies = {
   env?: NodeJS.ProcessEnv
   /** The system Cargo builds on; `process.platform` when left out. */
   platform?: NodeJS.Platform
+  /** Hears Cargo while it builds. */
+  onBuild?: CargoBuildListener
 }
 
 /** Checks whether a Cargo artifact's target kinds match the planned `'lib' | 'bin' | 'test'` kind. */
@@ -256,23 +260,30 @@ async function verifyTestListed(
  * Called by {@link buildAndVerifyRustTestBinary}.
  * @param end - How `cargo test --no-run` ended.
  * @param plan - The sealed plan the sentence names.
+ * @param buildState - Where the build stood when it ended.
  * @returns The error, or `undefined` when Cargo exited 0 and its tree is gone.
- * @example buildFailureOf({ ending: 'timeout', exit: undefined, treeEnded: true, stderrTail: [] }, plan)?.details // => { reason: 'timeout', cleanupConfirmed: true }
+ * @example buildFailureOf({ ending: 'timeout', exit: undefined, treeEnded: true, stderrTail: [] }, plan, 'Compiling 143 of 390')?.details // => { reason: 'timeout', limit: 'whole-build', buildState: 'Compiling 143 of 390', cleanupConfirmed: true }
  */
 function buildFailureOf(
   end: RustCommandEnd,
   plan: RustTestExecutionPlan,
+  buildState: string | undefined,
 ): StudyError | undefined {
   const target = `${plan.packageName} (${plan.target.kind}:${plan.target.name})`
   if (end.ending === 'cancelled')
     return buildFailed(end, 'Cargo test compilation was cancelled.', {
       reason: 'cancelled',
     })
-  if (end.ending === 'timeout')
+  const timeout = describeBuildTimeout(
+    end,
+    'Cargo test compilation',
+    buildState,
+  )
+  if (timeout)
     return buildFailed(
       end,
-      `Cargo test compilation timed out after ${RUST_TEST_BUILD_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s; the test did not run.`,
-      { reason: 'timeout' },
+      `${timeout.sentence} The test did not run.`,
+      timeout.details,
     )
   if (end.ending === 'stdout-limit')
     return buildFailed(
@@ -280,7 +291,7 @@ function buildFailureOf(
       `Cargo wrote more build messages for ${target} than Codebook reads (one message over ${RUST_TEST_CARGO_JSON_MAX_LINE_BYTES} bytes or ${RUST_TEST_CARGO_JSON_MAX_STDOUT_BYTES} bytes in all), so Codebook ended the build; the test did not run.`,
       { reason: end.treeEnded ? 'build-error' : 'cleanup-unconfirmed' },
     )
-  return cargoExitFailureOf(end, target)
+  return cargoExitFailureOf(end, target, plan.cargoFeatures)
 }
 
 /**
@@ -288,24 +299,24 @@ function buildFailureOf(
  * Called by {@link buildFailureOf} once the build was neither cancelled, timed out nor stopped for its output.
  * @param end - How `cargo test --no-run` ended.
  * @param target - The package and target the sentence names, as `fallow-types (lib:fallow_types)`.
+ * @param cargoFeatures - The declared features, for the list to declare when Cargo refused the target for one that is off ({@link explainCargoFailure}).
  * @returns The error with `exitCode` (`null` without one), or `undefined` when Cargo exited 0 and its tree is gone.
- * @example cargoExitFailureOf({ ending: 'exited', exit: { code: 101 }, treeEnded: true, stderrTail: ['error[E0425]'] }, target)?.message // => 'Cargo failed to compile fallow-types (lib:fallow_types): error[E0425]'
+ * @example cargoExitFailureOf({ ending: 'exited', exit: { code: 101 }, treeEnded: true, stderrTail: ['error[E0425]'] }, target, {})?.message // => 'Cargo failed to compile fallow-types (lib:fallow_types): error[E0425]'
  */
 function cargoExitFailureOf(
   end: RustCommandEnd,
   target: string,
+  cargoFeatures: RustTestExecutionPlan['cargoFeatures'],
 ): StudyError | undefined {
   if (end.exit?.code === 0 && end.treeEnded) return undefined
   const tail = end.stderrTail
     .slice(-RUST_TEST_BUILD_FAILURE_STDERR_LINES)
     .join(' | ')
+  const { advice, details } = explainCargoFailure(end, cargoFeatures)
   return buildFailed(
     end,
-    `Cargo failed to compile ${target}${tail ? `: ${tail}` : '.'}`,
-    {
-      reason: end.treeEnded ? 'build-error' : 'cleanup-unconfirmed',
-      exitCode: end.exit?.code ?? null,
-    },
+    `Cargo failed to compile ${target}${tail ? `: ${tail}` : '.'}${advice}`,
+    details,
   )
 }
 
@@ -368,23 +379,24 @@ export async function buildAndVerifyRustTestBinary(
     '--message-format=json',
     ...selectionArgs,
   ]
-  const { end, candidates } = await runCargoArtifactBuild(
-    {
-      cargoExecutable: toolchain.cargo,
-      cargoArgs,
-      workspace: plan.workspace,
-      timeoutMs: RUST_TEST_BUILD_TIMEOUT_MS,
-      signal,
-      accept: (artifact) =>
-        artifact.profile.test &&
-        artifact.package_id === plan.packageId &&
-        artifact.target.name === plan.target.name &&
-        artifactMatchesTargetKind(artifact.target.kind, plan.target.kind),
-    },
-    deps,
-  )
-  const failure = buildFailureOf(end, plan)
+  const { end, candidates, compiledManifests, buildState } =
+    await runCargoArtifactBuild(
+      {
+        cargoExecutable: toolchain.cargo,
+        cargoArgs,
+        cargoRoot: plan.cargoRoot,
+        signal,
+        accept: (artifact) =>
+          artifact.profile.test &&
+          artifact.package_id === plan.packageId &&
+          artifact.target.name === plan.target.name &&
+          artifactMatchesTargetKind(artifact.target.kind, plan.target.kind),
+      },
+      deps,
+    )
+  const failure = buildFailureOf(end, plan, buildState)
   if (failure) throw failure
+  await assertStopsCompiled(plan, compiledManifests, 'rust-test')
   const matched: string[] = []
   for (const candidate of candidates) {
     const realSrc = await realpath(candidate.srcPath).catch(() => undefined)

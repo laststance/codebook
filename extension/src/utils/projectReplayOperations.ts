@@ -2,8 +2,10 @@ import type { OperationKind } from '../constants'
 import type { RecordingContext } from '../recordingSchemas'
 import type { RepositoryOperation } from '../repositoryConfigSchemas'
 
-/** How a replay draws one operation: filled number (done), number with a cross (failed), outlined question mark (not finished or not run). */
-type ReplayOperationState = 'done' | 'failed' | 'pending'
+import { typedCharactersOf } from './typedKeys'
+
+/** How a replay draws one operation: filled number (done), number with a cross (failed), outlined question mark (not finished or not run, or sent without what its `after` declares). */
+type ReplayOperationState = 'done' | 'failed' | 'pending' | 'unseen'
 
 /** One mark of the replay's operation row, with the moment a seek to it selects. */
 type ReplayOperationMark = {
@@ -15,6 +17,8 @@ type ReplayOperationMark = {
   title: string
   /** The canonical key of a `press` operation (for example `Control+k`), read from the sealed configuration; absent for every other kind. */
   key?: string
+  /** How a text was typed key by key, with what the page received when that was not all of it; absent for every other operation. */
+  typing?: string
   /** The moment on the recording clock the operation's input was sent, kept inside the recording's range; absent for an operation that was never sent. */
   atMs: number | undefined
   state: ReplayOperationState
@@ -47,17 +51,28 @@ export function projectReplayOperations(
     kind: record.kind,
     title: record.title,
     ...pressKeyOf(record, declared),
+    ...typingOf(record, declared),
     atMs:
       record.atMs === undefined
         ? undefined
         : Math.min(range.endMs, Math.max(range.startMs, record.atMs)),
-    state:
-      record.state === 'done'
-        ? 'done'
-        : record.state === 'failed'
-          ? 'failed'
-          : 'pending',
+    state: replayStateOf(record),
   }))
+}
+
+/**
+ * Says how the replay marks one saved operation, for {@link projectReplayOperations}.
+ * @param record - The saved record.
+ * @returns `unseen` for an operation that was sent and whose declared effect or result was not seen (`afterNotMet`), so the row never shows it like a proven one; else the record's own end, or `pending`.
+ * @example replayStateOf({ ...record, state: 'done', afterNotMet: '…' }) // => 'unseen'
+ */
+function replayStateOf(record: {
+  state: string
+  afterNotMet?: string
+}): ReplayOperationState {
+  if (record.state === 'failed') return 'failed'
+  if (record.state !== 'done') return 'pending'
+  return record.afterNotMet === undefined ? 'done' : 'unseen'
 }
 
 /**
@@ -77,4 +92,24 @@ function pressKeyOf(
   if (record.kind !== 'press') return {}
   const operation = declared?.[record.index - 1]
   return operation?.kind === 'press' ? { key: operation.key } : {}
+}
+
+/**
+ * Words the pace of a text that was typed key by key, for {@link projectReplayOperations}.
+ * @param record - The saved operation record.
+ * @param declared - The configuration's declared operations, in order.
+ * @returns `{ typing }` for a text with a declared pace; an empty object for every other operation.
+ * @example
+ * typingOf({ index: 1, typedCharacters: 2 }, [{ kind: 'text', text: 'cats', typing: { everyMs: 120 }, … }]) // => { typing: 'one key every 120 ms, 2 of 4 characters typed' }
+ */
+function typingOf(
+  record: { index: number; typedCharacters?: number },
+  declared: readonly RepositoryOperation[] | undefined,
+): { typing?: string } {
+  const operation = declared?.[record.index - 1]
+  if (operation?.kind !== 'text' || !operation.typing) return {}
+  const total = typedCharactersOf(operation.text ?? '').length
+  const typed = record.typedCharacters ?? 0
+  const part = typed < total ? `, ${typed} of ${total} characters typed` : ''
+  return { typing: `one key every ${operation.typing.everyMs} ms${part}` }
 }

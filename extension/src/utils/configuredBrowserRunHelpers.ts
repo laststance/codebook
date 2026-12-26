@@ -28,6 +28,7 @@ import type { GeneratedPosition } from './isGeneratedPositionBefore'
 import type { FrameDocument } from './isSameFrameDocument'
 import type { launchDevelopmentServer } from './launchDevelopmentServer'
 import type { FrozenLibraryBuild } from './libraryBuildStop'
+import type { LoadedModuleName } from './moduleLoadedInOtherCase'
 import type { PagesDataFunctionHitVerdict } from './pagesDataFunctionHitVerdictOf'
 import type { DevelopmentServerLayer } from './readDevelopmentBundle'
 import type { RouteHandlerResumeReason } from './routeHandlerHitVerdictOf'
@@ -139,6 +140,25 @@ export const PAGE_REQUEST_END_EVENTS = [
 export const EDGE_RUNTIME_DECLARATION =
   /(?:^|[;{}])[ \t]*export\s+const\s+runtime\s*(?::[^=\n]+)?=\s*(['"])edge\1/m
 
+/** Which request led to the server pause a stop is sealed at: one of Codebook's own before the operations, or one of the learner's operation, in a route handler, the app's own API or the Vite dev server's process. */
+export type SealedPauseOrigin =
+  'readiness' | 'warm-load' | 'route-handler' | 'api-server' | 'vite-server'
+
+/** Tells whether a server pause belongs to one of Codebook's own requests, not to the learner's operation. @example isPreparationOrigin('vite-server') // => false */
+export function isPreparationOrigin(
+  origin: SealedPauseOrigin,
+): origin is 'readiness' | 'warm-load' {
+  return origin === 'readiness' || origin === 'warm-load'
+}
+
+/** What the handling of a page pause at a server stop's breakpoint reads of that stop, whether it has paused already or still waits for its request. */
+export type ServerStopPlace = Pick<PreparedStop, 'participant' | 'source'> &
+  Partial<Pick<PreparedStop, 'library'>> & { declaredIndex: number }
+
+/** A declared stop whose breakpoint the editor sets in the page's session too: a prepared stop, or one that still waits in the Vite dev server's process. The breakpoint is the same one before and after the stop paused, so it tells the stop. */
+export type PageBreakpointStop = ServerStopPlace &
+  Pick<PreparedStop, 'breakpoint'>
+
 /** What a run keeps per stop (server or browser) in a workspace library, frozen before any process starts. */
 export type LibraryFreeze = {
   frozen: FrozenLibraryBuild
@@ -211,6 +231,8 @@ export type PreparedStop = ReturnType<typeof configuredStops>[number] & {
   bundle: BundleSource
   verifier: ReturnType<typeof createBundleVerifier>
   script?: Protocol.Debugger.ScriptParsedEvent
+  /** The name the page loaded the file under when it differs from the file's own in letter case; the stop is sealed and watched under it. */
+  loadedAs?: LoadedModuleName
   instances: Map<string, StopInstance>
   unusableInstances: Map<string, { url: string; reason: string }>
   sealedLayer?: DevelopmentServerLayer
@@ -257,7 +279,7 @@ export type DebugParticipant = {
     expectedStop: PreparedStop | undefined
     heldAtMs: number
     journaled: boolean
-    resumedByRun?: PreparedStop
+    resumedByRun?: ServerStopPlace
     classifying?: { idleBoundPassed: boolean }
   }
   discovering?: { event: Protocol.Debugger.PausedEvent; done: Promise<void> }
@@ -326,6 +348,11 @@ export const domResultSchema = z.object({
   y: z.number().finite().optional(),
   failure: configuredDomFailureSchema.optional(),
   textReadings: configuredTextReadingsSchema.optional(),
+  // The `visible` conditions that held on a control the page draws with opacity 0, by index.
+  transparentConditions: z
+    .array(z.number().int().nonnegative())
+    .max(REPOSITORY_CONDITION_LIMIT)
+    .optional(),
   // The conditions compared with what a form field holds now, by index.
   liveConditions: z
     .array(z.number().int().nonnegative())
@@ -413,7 +440,9 @@ export function libraryFreezeKey(source: {
 }
 
 /** Gives the line a prepared stop was declared on, in the terms of the file it names. */
-export function declaredLineOf(stop: PreparedStop): number {
+export function declaredLineOf(
+  stop: Pick<ServerStopPlace, 'library' | 'source'>,
+): number {
   return stop.library ? stop.library.declared.line : stop.source.line
 }
 

@@ -939,6 +939,45 @@ test('the value of a secret flag is masked in the values and the output, and the
   )
 })
 
+// The same secret was masked in a Rust binary's run and stood readable in a Bash script's, because each had a rule of its own.
+test('a secret that an argument names itself is masked in a Bash script as in every other run', async (context) => {
+  // Arrange
+  const { run, reaches, goesOn, heard } = await bashScriptRun(context, {
+    files: {
+      login: [
+        '#!/bin/bash',
+        'login() {',
+        '  local user="$1"',
+        '  echo "$user logs in with ${2#*=}"',
+        '}',
+        'login "$@"',
+        '',
+      ].join('\n'),
+    },
+    script: 'login',
+    declares: { args: ['ada', 'API_KEY=plain-word-secret'] },
+    stops: [{ path: 'login', line: 4, values: ['user', '$2'] }],
+  })
+
+  // Act
+  await run.prepare()
+  const paused = await reaches('paused')
+  await goesOn()
+  await reaches('ended')
+
+  // Assert
+  assert.equal(paused.captures[0]?.facts[0]?.display, '"ada"')
+  assert.equal(
+    JSON.stringify(paused.captures).includes('plain-word-secret'),
+    false,
+  )
+  assert.deepEqual(heard.output, ['ada logs in with [masked]\n'])
+  assert.equal(
+    JSON.stringify(heard.stops[0]?.snapshot).includes('plain-word-secret'),
+    false,
+  )
+})
+
 // The replay of a run the learner stopped read as complete, with exit code 143 as the script's own result.
 test('a run the learner stops in the debugger ends as stopped by the learner, not as an exit of the script', async (context) => {
   // Arrange

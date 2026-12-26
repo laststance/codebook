@@ -27,7 +27,13 @@ const READY_TOOLCHAIN: RustToolchainStatus = {
  * @returns The modules and the live counts.
  */
 function countingRustTestModules(status: RustToolchainStatus) {
-  const counts = { hostsCreated: 0, hostsDisposed: 0, probes: 0 }
+  const counts = {
+    hostsCreated: 0,
+    hostsDisposed: 0,
+    probes: 0,
+    /** The declared folder of each probe, `undefined` for one of the repository root. */
+    cargoFolders: [] as Array<string | undefined>,
+  }
   return {
     counts,
     modules: {
@@ -42,8 +48,13 @@ function countingRustTestModules(status: RustToolchainStatus) {
         },
       },
       './utils/resolveRustToolchain': {
-        probeRustToolchain: async (): Promise<RustToolchainStatus> => {
+        probeRustToolchain: async (
+          _workspace: string,
+          _signal?: AbortSignal,
+          deps?: { cargoFolder?: string },
+        ): Promise<RustToolchainStatus> => {
           counts.probes += 1
+          counts.cargoFolders.push(deps?.cargoFolder)
           return status
         },
       },
@@ -118,12 +129,36 @@ test('status reads and a rust-test start share one toolchain probe within its re
   assert.equal(rust.counts.probes, 1)
 })
 
+// protects=a crate in a repository without a root Cargo.toml (solidjs/solid) can start, because its declared folder is the one that counts; fails_when=the start is refused for the root's missing manifest, or the shared answer about the root is changed by it
+test('a Rust start with a declared cargoFolder asks for the Cargo.toml of that folder', async (context) => {
+  // Arrange
+  const rust = countingRustTestModules(READY_TOOLCHAIN)
+  const { environment } = await createEnvironmentWith(context, {
+    gaps: [],
+    rustTestModules: rust.modules,
+  })
+
+  // Act
+  await environment.rustTestStartPrerequisites?.('packages/compiler')
+  await environment.rustBinStartPrerequisites?.('packages/compiler')
+  await environment.prerequisites()
+
+  // Assert
+  assert.deepEqual(structuredClone(rust.counts.cargoFolders), [
+    'packages/compiler',
+    'packages/compiler',
+    undefined,
+  ])
+})
+
 // protects=a rust-test start waits on the toolchain's gaps and the workspace, never on the JavaScript debugger a Rust test does not use; fails_when=a disabled js-debug refuses a Rust start or a toolchain gap is dropped; no_claim=the run's own recheck before it builds
 test('a rust-test start is refused for toolchain gaps and never for a disabled JavaScript debugger', async (context) => {
   // Arrange
   const unready = countingRustTestModules({
     ready: false,
-    missing: ['The opened workspace has no root Cargo.toml.'],
+    missing: [
+      'The opened workspace has no root Cargo.toml. If a folder below it holds one, declare that folder as cargoFolder (API 1.66).',
+    ],
     hasCargoManifest: false,
     executables: {},
   })
@@ -150,7 +185,9 @@ test('a rust-test start is refused for toolchain gaps and never for a disabled J
   // Assert
   assert.deepEqual(refused, {
     ready: false,
-    missing: ['The opened workspace has no root Cargo.toml.'],
+    missing: [
+      'The opened workspace has no root Cargo.toml. If a folder below it holds one, declare that folder as cargoFolder (API 1.66).',
+    ],
   })
   assert.deepEqual(accepted, { ready: true, missing: [] })
 })

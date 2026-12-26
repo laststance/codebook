@@ -116,6 +116,7 @@ export const VITE_DEV_ADAPTER: DevelopmentServerAdapter = {
         packageRelativePath,
         request.citationEndLine,
         request.verifyViteImportRewrite,
+        request.viteLoadedAs,
       )
     }
     return readViteServedModule(
@@ -126,6 +127,7 @@ export const VITE_DEV_ADAPTER: DevelopmentServerAdapter = {
       request.source.path,
       request.citationEndLine,
       request.verifyViteImportRewrite,
+      request.viteLoadedAs,
     )
   },
   browserDebugFields: (workspace) => ({

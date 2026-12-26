@@ -9,15 +9,18 @@ import {
   RECORDED_LOCATION_STUDY_VERSION,
   REDACTION_MASK,
   REPOSITORY_CAPTURED_TYPES,
+  VITE_SERVER_STUDY_VERSION,
 } from '../constants'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
 import { afterOperationOf } from './afterOperationOf'
 import { assertConfiguredDescriptor } from './assertConfiguredDescriptor'
 import { assertObservationFormatFields } from './assertObservationFormatFields'
+import { assertTypedCharacters } from './assertTypedCharacters'
 import { configuredStops } from './configuredStops'
 import { declaredOperationsOf } from './declaredOperationsOf'
 import { declaresDevServer } from './declaresDevServer'
+import { declaresViteServerStop } from './declaresViteServerStop'
 import {
   assertNoFormat28FieldsBelow28,
   mayHoldFormat28Fields,
@@ -26,9 +29,11 @@ import {
 } from './format28Fields'
 import { hasObservedOperationResult } from './hasObservedOperationResult'
 import { isCrossRuntimeStudy } from './isCrossRuntimeStudy'
+import { isResultReferable } from './isResultReferable'
 import { isSavedBindingReceiptAtStop } from './isSavedBindingReceiptAtStop'
 import { isSavedSourceAtStop } from './isSavedSourceAtStop'
 import { legacyStudyFormatOfConfiguration } from './legacyStudyFormatOfConfiguration'
+import { mayHoldUnmetDeclarations } from './mayHoldUnmetDeclarations'
 import { stopOfObservation } from './stopOfObservation'
 import {
   baseStudyFormatOf,
@@ -38,6 +43,7 @@ import {
   usesServerRenderEvidence,
 } from './studyFormatOfConfiguration'
 import { studyHoldsLibraryFacts } from './studyHoldsLibraryFacts'
+import { assertUnmetDeclarations } from './unmetDeclarations'
 import { validateOperationRecords } from './validateOperationRecords'
 
 /** Says whether a captured value for a `type:` inspection is an allowed JS type string (or Format 28 `[masked]`). */
@@ -98,10 +104,12 @@ function assertObservationFacts(
     throw new Error(
       'Configured captured facts differ from declared inspections.',
     )
+  // Formats 31 and 32 keep a run that went on without a required value; its outcome is judged by assertUnmetDeclarations.
   const requiresFacts =
-    study.finalOutcome === 'demonstrated' ||
-    Boolean(study.operation?.afterVerified) ||
-    continuedIndex >= index
+    !mayHoldUnmetDeclarations(study.version) &&
+    (study.finalOutcome === 'demonstrated' ||
+      Boolean(study.operation?.afterVerified) ||
+      continuedIndex >= index)
   for (const inspection of stop.inspections)
     assertDeclaredInspectionResult(
       inspection,
@@ -167,20 +175,39 @@ function assertObservationFactsAndInterpretations(
   )
 }
 
+/**
+ * Refuses a study whose format and configuration do not belong together: format 30 is written exactly for a configuration with a stop in the Vite dev server's process, and format 29 exactly for every other one that declares `devServer`, whatever else the study holds.
+ * Called by {@link validateConfiguredStudyEvidence}.
+ * @throws When the study holds such a declaration under another format, or the format without the declaration.
+ * @example assertFormatOfDeclaration(study) // throws for a format 29 study with a server stop of a Vite dev server
+ */
+function assertFormatOfDeclaration(
+  study: Pick<ConfiguredStudy, 'version' | 'configuration'>,
+): void {
+  // Format 32 (a typed text) and format 31 (what a run went on without) win over both, whatever else the configuration declares.
+  if (mayHoldUnmetDeclarations(study.version)) return
+  const hasViteServerStop = declaresViteServerStop(study.configuration)
+  if ((study.version === VITE_SERVER_STUDY_VERSION) !== hasViteServerStop)
+    throw new Error(
+      'Only a study of format 30 keeps a server stop of a Vite dev server.',
+    )
+  if (
+    (study.version === DEV_SERVER_STUDY_VERSION) !==
+    (declaresDevServer(study.configuration) && !hasViteServerStop)
+  )
+    throw new Error('Only a study of format 29 keeps a devServer.')
+}
+
 /** Validates sealed configured facts for archive and recording readers without requiring current files or granting runtime authority. @example validateConfiguredStudyEvidence(study, workspaceKey) // rejects altered source or pause */
 export function validateConfiguredStudyEvidence(
   study: Omit<ConfiguredStudy, 'captures'>,
   workspaceKey: string,
 ): void {
   const configuration = study.configuration
-  // Format 29 is written exactly for a configuration that declares `devServer`, whatever else the study holds.
-  if (
-    (study.version === DEV_SERVER_STUDY_VERSION) !==
-    declaresDevServer(configuration)
-  )
-    throw new Error('Only a study of format 29 keeps a devServer.')
+  assertFormatOfDeclaration(study)
+  assertTypedCharacters(study)
   // A new save is the current format of its kind: format 7 or 8 for a version 3 configuration (studyFormatOfConfiguration), the recorded-location format for versions 1 and 2; an older archive keeps the format its configuration implied when it was saved.
-  // Formats 28 and 29 are judged by their base format; format 28 holds any configuration version, formats 7 to 27 and 29 hold version 3 only.
+  // Formats 28 to 32 are judged by their base format; formats 28 and 31 hold any configuration version, formats 7 to 27, 29, 30 and 32 hold version 3 only.
   if (
     configuration.version === OPERATIONS_CONFIG_VERSION
       ? !isReadableStudyFormatOfConfiguration(
@@ -229,6 +256,7 @@ export function validateConfiguredStudyEvidence(
     throw new Error('Configured observations exceed the declared stops.')
   // Format 8 matches observations to stops by `declaredIndex`; format 7 and earlier by position and carry no execution fields.
   assertObservationFormatFields(study, stops)
+  assertUnmetDeclarations(study)
   // A version 3 study keeps one record per declared operation; every operation's pauses and result are checked against it.
   validateOperationRecords(study)
   const continuedIndex = study.observations.findIndex(
@@ -384,7 +412,7 @@ export function validateConfiguredStudyEvidence(
       if (
         step.evidence !== 'observed' ||
         reference.configurationHash !== study.configurationHash ||
-        study.finalOutcome !== 'demonstrated' ||
+        !isResultReferable(study) ||
         !hasObservedOperationResult(study.operation)
       )
         throw new Error(
@@ -413,11 +441,13 @@ export function validateConfiguredStudyEvidence(
     !operation.inputDispatched &&
     configuration.version === OPERATIONS_CONFIG_VERSION &&
     declaredOperationsOf(configuration).length === 0
+  // A stop its operation did not reach owes no observation, and a run that reached none was never continued.
+  const owedObservations = stops.length - (study.stopsNotReached?.length ?? 0)
   if (
     operation?.afterVerified &&
     ((!operation.inputAcknowledged && !isEntryOnlyRecord) ||
-      !operation.continuedPause ||
-      study.observations.length !== stops.length ||
+      (!operation.continuedPause && owedObservations > 0) ||
+      study.observations.length !== owedObservations ||
       observation !== study.observations.at(-1))
   )
     throw new Error(

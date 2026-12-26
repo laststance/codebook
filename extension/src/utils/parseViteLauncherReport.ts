@@ -37,18 +37,28 @@ const reportSchema = z.discriminatedUnion('type', [
         deduped: z.array(z.string()),
       })
       .optional(),
+    serverRuntime: z
+      .object({
+        environments: z.array(
+          z.object({ name: z.string(), inProcess: z.boolean() }),
+        ),
+        foreignRuntimes: z.array(z.string()),
+      })
+      .optional(),
   }),
   z.object({
     type: z.literal(VITE_LAUNCHER_MESSAGES.failed),
     phase: z.enum(['import', 'config', 'listen']),
     errorName: z.string(),
     firstLine: z.string(),
+    isModuleMissing: z.literal(true).optional(),
     configFile: z.string().optional(),
     envValues: z.array(z.string()),
   }),
   z.object({
     type: z.literal(VITE_LAUNCHER_MESSAGES.listening),
     port: z.number().int(),
+    inspectorUrl: z.string().optional(),
   }),
   z.object({ type: z.literal(VITE_LAUNCHER_MESSAGES.optimizerIdle) }),
   z.object({

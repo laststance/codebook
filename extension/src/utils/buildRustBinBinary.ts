@@ -1,13 +1,10 @@
 import { access, constants as fsConstants, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import {
-  MILLISECONDS_PER_SECOND,
-  RUST_BIN_BUILD_TIMEOUT_MS,
-  RUST_TEST_BUILD_FAILURE_STDERR_LINES,
-} from '../constants'
+import { RUST_TEST_BUILD_FAILURE_STDERR_LINES } from '../constants'
 import { StudyError } from '../errors'
 
+import { assertStopsCompiled } from './assertStopsCompiled'
 import type { BuildClock, BuildSpawner } from './buildProcessTypes'
 import {
   captureRustBinEnvironment,
@@ -15,14 +12,18 @@ import {
 } from './captureRustBinEnvironment'
 import { cargoBinSelectionArgs } from './cargoBinSelectionArgs'
 import { assertSafeRustBinCargoConfig } from './checkRustBinCargoConfig'
+import type { CargoBuildListener } from './createCargoBuildReader'
 import { hashFileSha256 } from './hashFileSha256'
 import { isInsideFolder } from './isInsideFolder'
 import type { RustBinExecutionPlan } from './planRustBinExecution'
 import type { RustCommandEnd } from './runRustCommand'
 import {
   canonicalizeTargetExecutable,
+  describeBuildTimeout,
+  explainCargoFailure,
   runCargoArtifactBuild,
 } from './rustCargoShared'
+import { assertCargoFolderUnchanged } from './sealCargoFolder'
 
 /** Compiled and verified Rust binary ready for `codebook-lldb` launch. */
 type BuiltRustBinBinary = {
@@ -44,6 +45,13 @@ type BuildRustBinDependencies = {
   platform?: NodeJS.Platform
   homeDirectory?: string
   onCaptureFolderCreated?: (cleanup: () => Promise<boolean>) => void
+  /** Hears Cargo while it builds. */
+  onBuild?: CargoBuildListener
+}
+
+/** Names the planned program in a sentence. @example plannedProgram(plan) // => 'fallow-cli (bin:fallow)' */
+function plannedProgram(plan: RustBinExecutionPlan): string {
+  return `${plan.packageName} (${plan.bin.kind}:${plan.bin.name})`
 }
 
 /** Re-verifies every planned stop `.rs` file still matches its declared SHA-256 hash after Cargo compilation via streaming hashing. */
@@ -154,7 +162,7 @@ function binBuildError(
 /** Converts a non-zero exit or unconfirmed cleanup from `cargo build` into `RUST_BIN_BUILD_FAILED`, surfacing rendered compiler diagnostics ahead of Cargo's stderr summary. */
 function binCargoExitFailureOf(
   end: RustCommandEnd,
-  target: string,
+  plan: RustBinExecutionPlan,
   compilerErrors: readonly string[],
 ): StudyError | undefined {
   if (end.exit?.code === 0 && end.treeEnded) return undefined
@@ -163,13 +171,11 @@ function binCargoExitFailureOf(
       ? compilerErrors
       : end.stderrTail.slice(-RUST_TEST_BUILD_FAILURE_STDERR_LINES)
   const tail = detailLines.join(' | ')
+  const { advice, details } = explainCargoFailure(end, plan.cargoFeatures)
   return binBuildError(
     end,
-    `Cargo failed to compile ${target}${tail ? `: ${tail}` : '.'}`,
-    {
-      reason: end.treeEnded ? 'build-error' : 'cleanup-unconfirmed',
-      exitCode: end.exit?.code ?? null,
-    },
+    `Cargo failed to compile ${plannedProgram(plan)}${tail ? `: ${tail}` : '.'}${advice}`,
+    details,
   )
 }
 
@@ -178,17 +184,23 @@ function binBuildFailureOf(
   end: RustCommandEnd,
   plan: RustBinExecutionPlan,
   compilerErrors: readonly string[],
+  buildState: string | undefined,
 ): StudyError | undefined {
-  const target = `${plan.packageName} (bin:${plan.bin.name})`
+  const target = plannedProgram(plan)
   if (end.ending === 'cancelled')
     return binBuildError(end, 'Cargo binary compilation was cancelled.', {
       reason: 'cancelled',
     })
-  if (end.ending === 'timeout')
+  const timeout = describeBuildTimeout(
+    end,
+    'Cargo binary compilation',
+    buildState,
+  )
+  if (timeout)
     return binBuildError(
       end,
-      `Cargo binary compilation timed out after ${RUST_BIN_BUILD_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s; the binary did not run.`,
-      { reason: 'timeout' },
+      `${timeout.sentence} The binary did not run.`,
+      timeout.details,
     )
   if (end.ending === 'stdout-limit')
     return binBuildError(
@@ -196,7 +208,7 @@ function binBuildFailureOf(
       `Cargo wrote more build messages for ${target} than Codebook reads, so Codebook ended the build; the binary did not run.`,
       { reason: end.treeEnded ? 'build-error' : 'cleanup-unconfirmed' },
     )
-  return binCargoExitFailureOf(end, target, compilerErrors)
+  return binCargoExitFailureOf(end, plan, compilerErrors)
 }
 
 /** Selects the single compiled binary matching `plan.bin.srcRealPath` from Cargo's JSON artifacts. */
@@ -213,7 +225,7 @@ async function selectBuiltBinExecutable(
   if (unique.length === 0)
     throw new StudyError(
       'RUST_BIN_BUILD_FAILED',
-      `Cargo compiled ${plan.packageName} (bin:${plan.bin.name}) but emitted no matching binary executable.`,
+      `Cargo compiled ${plannedProgram(plan)} but emitted no matching binary executable.`,
       undefined,
       undefined,
       undefined,
@@ -222,7 +234,7 @@ async function selectBuiltBinExecutable(
   if (unique.length > 1 || !unique[0])
     throw new StudyError(
       'RUST_BIN_BUILD_FAILED',
-      `Cargo emitted multiple matching binary executables for ${plan.packageName} (bin:${plan.bin.name}).`,
+      `Cargo emitted multiple matching binary executables for ${plannedProgram(plan)}.`,
       undefined,
       undefined,
       undefined,
@@ -232,9 +244,9 @@ async function selectBuiltBinExecutable(
 }
 
 /**
- * Compiles the planned Cargo binary target via `cargo build --message-format=json`, verifies the host binary artifact and stop source hashes, captures Cargo's runtime environment safely from `plan.workspace`, and re-verifies the binary's SHA-256 before returning.
+ * Compiles the planned Cargo binary target via `cargo build --message-format=json`, verifies the host binary artifact and stop source hashes, captures Cargo's runtime environment safely from `plan.cargoRoot`, and re-verifies the binary's SHA-256 before returning.
  *
- * Why it exists: keeps build and environment capture on one canonical Cargo invocation directory and selection, enforces the 300 s cold multi-crate build budget, guards against cross-target outputs and workspace runners, and prevents launching a stale or substituted binary.
+ * Why it exists: keeps build and environment capture on one canonical Cargo invocation directory and selection, enforces the build's time limits, guards against cross-target outputs and workspace runners, and prevents launching a stale or substituted binary.
  * Called by {@link OwnedRustBinRun} after learner confirmation.
  *
  * @param toolchain - Verified `cargo` and `rustc` executables.
@@ -251,28 +263,34 @@ export async function buildAndVerifyRustBinBinary(
   signal: AbortSignal,
   deps: BuildRustBinDependencies = {},
 ): Promise<BuiltRustBinBinary> {
-  // Re-verify Cargo config before invoking Cargo after the confirmation pause.
-  await assertSafeRustBinCargoConfig(plan.workspace, plan.hostTriple, deps)
+  // Re-verify the approved Cargo folder and its config before invoking Cargo after the confirmation pause.
+  await assertCargoFolderUnchanged(
+    plan.workspace,
+    plan.cargoFolderSeal,
+    'pre-build',
+  )
+  await assertSafeRustBinCargoConfig(plan.cargoRoot, plan.hostTriple, deps)
   const platform = deps.platform ?? process.platform
   const selectionArgs = cargoBinSelectionArgs(plan, platform)
   const cargoArgs = ['build', '--message-format=json', ...selectionArgs]
-  const { end, candidates, compilerErrors } = await runCargoArtifactBuild(
-    {
-      cargoExecutable: toolchain.cargo,
-      cargoArgs,
-      workspace: plan.workspace,
-      timeoutMs: RUST_BIN_BUILD_TIMEOUT_MS,
-      signal,
-      accept: (artifact) =>
-        !artifact.profile.test &&
-        artifact.package_id === plan.packageId &&
-        artifact.target.name === plan.bin.name &&
-        artifact.target.kind.includes('bin'),
-    },
-    deps,
-  )
-  const buildFailure = binBuildFailureOf(end, plan, compilerErrors)
+  const { end, candidates, compiledManifests, compilerErrors, buildState } =
+    await runCargoArtifactBuild(
+      {
+        cargoExecutable: toolchain.cargo,
+        cargoArgs,
+        cargoRoot: plan.cargoRoot,
+        signal,
+        accept: (artifact) =>
+          !artifact.profile.test &&
+          artifact.package_id === plan.packageId &&
+          artifact.target.name === plan.bin.name &&
+          artifact.target.kind.includes(plan.bin.kind),
+      },
+      deps,
+    )
+  const buildFailure = binBuildFailureOf(end, plan, compilerErrors, buildState)
   if (buildFailure) throw buildFailure
+  await assertStopsCompiled(plan, compiledManifests, 'rust-bin')
   const selectedExecutable = await selectBuiltBinExecutable(candidates, plan)
   const verified = await verifyCompiledBinExecutable(
     selectedExecutable,
@@ -282,7 +300,7 @@ export async function buildAndVerifyRustBinBinary(
   )
   await recheckBinStopHashes(plan)
   // Re-verify Cargo config right before `cargo run` capture in case `.cargo/config.toml` changed during compilation (`sideEffects: 'partial'`).
-  await assertSafeRustBinCargoConfig(plan.workspace, plan.hostTriple, {
+  await assertSafeRustBinCargoConfig(plan.cargoRoot, plan.hostTriple, {
     ...deps,
     stage: 'post-build',
   })

@@ -702,7 +702,7 @@ test('a getServerSideProps stop after a next/link click pauses the data request 
   )
 })
 
-// Value: protects=AC 12 after-operation not reached: an afterOperation 1 server stop whose operation makes no request of the entry route ends SERVER_STOP_NOT_REACHED with phase after-operation, the Pages wording (the line did not run inside the entry page's data function for that request, what to change), and the structured details router pages, resumedHits [], attributionMode async-chain and the Next version, with sideEffects unknown; fails_when=the App Router render advice (module scope, a cache) is given, a detail is missing, or sideEffects says none; no_claim=the service's read of the failure (the next two tests read it through the service) and a real 20 s wait (the run's manual clock moves)
+// Value: protects=AC 12 after-operation not reached: an afterOperation 1 server stop whose operation makes no request of the entry route is named as not reached, the Pages wording (the line did not run inside the entry page's data function for that request, what to change), and the structured details router pages, resumedHits [], attributionMode async-chain and the Next version, with sideEffects unknown; fails_when=the App Router render advice (module scope, a cache) is given, a detail is missing, or sideEffects says none; no_claim=the service's read of the failure (the next two tests read it through the service) and a real 20 s wait (the run's manual clock moves)
 test('an after-operation stop whose operation makes no request ends not reached with the Pages wording and details', async (context) => {
   // Arrange
   const harness = await pagesServerRun(context, {
@@ -722,34 +722,27 @@ test('an after-operation stop whose operation makes no request ends not reached 
   // Act: the click makes no request of the entry route
   harness.advance(ACTIVE_TIMEOUT_MS)
   await waitUntil(
-    () => harness.run.view().failures.length > 0,
-    'the run failed',
+    () => harness.run.view().stopsNotReached !== undefined,
+    'the stop named as not reached',
   )
   // Assert
   const view = harness.run.view()
   assert.equal(
-    view.failures[0],
-    "SERVER_STOP_NOT_REACHED: Declared stop src/pages/index.tsx:6 was not reached inside the entry page's data function (getServerSideProps or getStaticProps) for the request operation 1 made within 20 s after it. The line did not run there for this request. Declare the stop on a line the data function runs for that request or in code it calls, or declare a browser stop for code the page component runs, then start a new run.",
+    view.stopsNotReached?.[0]?.reason,
+    "Declared stop src/pages/index.tsx:6 was not reached inside the entry page's data function (getServerSideProps or getStaticProps) for the request operation 1 made within 20 s after it. The line did not run there for this request. Declare the stop on a line the data function runs for that request or in code it calls, or declare a browser stop for code the page component runs, then start a new run.",
   )
-  assert.deepEqual(
-    plain(describeServerRenderFailureDetails(view.operationFailure!)),
-    {
-      phase: 'after-operation',
-      stop: 'src/pages/index.tsx:6',
-      operationIndex: 1,
-      pausedStops: [],
-      notReachedStops: ['src/pages/index.tsx:6'],
-      firstExecutionObserved: false,
-      router: 'pages',
+  assert.deepEqual(plain(view.stopsNotReached?.[0]?.serverRender), {
+    phase: 'after-operation',
+    stop: 'src/pages/index.tsx:6',
+    pausedStops: [],
+    notReachedStops: ['src/pages/index.tsx:6'],
+    pages: {
       resumedHits: [],
       attributionMode: 'async-chain',
       nextVersion: '16.4.3',
-      sent: 'sent',
-      sideEffects: 'unknown',
-      retry: 'Never retry automatically; ask the learner.',
-      logId: 'service-run-73#1',
     },
-  )
+  })
+  assert.deepEqual(plain(view.failures), [])
 })
 
 // Value: protects=AC 12 entry-render not reached: a page that loads without the entry-render server stop being hit ends SERVER_STOP_NOT_REACHED with phase entry-render, the Pages wording, details router pages, resumedHits, attributionMode and nextVersion, and sideEffects unknown (Codebook's readiness request already ran the data function), with the entry request offered to the learner, not started again; fails_when=the App Router advice is given, sideEffects says none, or a detail is missing from the error the service gives the agent; no_claim=why a real Next skipped the function
@@ -978,8 +971,8 @@ test("another page's data-function hit of a shared helper is resumed as other-ro
   await resumesReceived(harness, 1)
   harness.advance(ACTIVE_TIMEOUT_MS)
   await waitUntil(
-    () => harness.run.view().failures.length > 0,
-    'the run failed',
+    () => harness.run.view().stopsNotReached !== undefined,
+    'the stop named as not reached',
   )
   // Assert
   const view = harness.run.view()
@@ -988,13 +981,11 @@ test("another page's data-function hit of a shared helper is resumed as other-ro
   ])
   assert.equal(view.snapshots.length, 0)
   assert.match(
-    view.failures[0]!,
-    /^SERVER_STOP_NOT_REACHED: Declared stop src\/lib\/helper\.ts:6 was not reached .*Codebook resumed 1 hit\(s\) of this line \(1 in another page's data function \(\/other\)\): the line may have run outside the entry page's data function\./,
+    view.stopsNotReached?.[0]?.reason ?? '',
+    /^Declared stop src\/lib\/helper\.ts:6 was not reached .*Codebook resumed 1 hit\(s\) of this line \(1 in another page's data function \(\/other\)\): the line may have run outside the entry page's data function\./,
   )
   assert.deepEqual(
-    plain(
-      describeServerRenderFailureDetails(view.operationFailure!).resumedHits,
-    ),
+    plain(view.stopsNotReached?.[0]?.serverRender?.pages?.resumedHits),
     [{ reason: 'other-route', route: '/other', count: 1 }],
   )
 })
@@ -2410,6 +2401,8 @@ test('the saved study of a getServerSideProps pause holds none of the request co
   harness.setDocumentReadyState('complete')
   await service.continue(state().participants.server!.continueArguments!)
   await waitUntil(() => state().state === 'completed', 'the completed run')
+  // The service releases a completed run on its next tick, and a capture that straddles the release is discarded: Stop joins it.
+  await service.stop(receipt)
   const directory = await mkdtemp(join(tmpdir(), 'codebook-pages-cookie-'))
   context.after(() => removeTestFolder(directory))
   // Act

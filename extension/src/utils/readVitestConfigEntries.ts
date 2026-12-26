@@ -198,15 +198,14 @@ export async function readEffectiveVitestConfigEntries(
   testFile: string,
   vitest?: OwnedVitest,
 ): Promise<VitestConfigEntries> {
-  const [standard, workspace] = await Promise.all([
-    readVitestConfigEntries(root, directory, testFile),
-    readVitestConfigEntries(
-      root,
-      directory,
-      testFile,
-      VITEST_WORKSPACE_FILE_NAMES,
-    ),
-  ])
+  // One after the other, so a folder that cannot be read is refused by the same file name every time.
+  const standard = await readVitestConfigEntries(root, directory, testFile)
+  const workspace = await readVitestConfigEntries(
+    root,
+    directory,
+    testFile,
+    VITEST_WORKSPACE_FILE_NAMES,
+  )
   if (!hasAnyConfigEntry(workspace)) return standard
   const resolved =
     vitest ??

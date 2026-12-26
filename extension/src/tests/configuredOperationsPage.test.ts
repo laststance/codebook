@@ -6,6 +6,7 @@ import {
   describeConfirmationControls,
   describeOperationControl,
 } from '../configuredOperations'
+import { pointerAtMiddleOf } from '../utils/pointerAtMiddleOf'
 
 /** The origin the fake page is at; every call below names it as owned unless a test says otherwise. */
 const OWNED_ORIGIN = 'http://localhost:3000'
@@ -42,8 +43,19 @@ class FakeElement {
     assert.equal(selector, ':disabled')
     return this.isDisabled
   }
-  getBoundingClientRect(): { width: number; height: number } {
-    return this.box
+  getBoundingClientRect(): {
+    x: number
+    y: number
+    width: number
+    height: number
+  } {
+    return { x: 10, y: 10, ...this.box }
+  }
+  contains(other: unknown): boolean {
+    return other === this
+  }
+  closest(): null {
+    return null
   }
   dispatchEvent(event: Event): boolean {
     this.dispatched.push({ type: event.type, bubbles: event.bubbles })
@@ -121,6 +133,8 @@ type FakePage = {
   origin: string
   matchesBySelector: Record<string, FakeElement[]>
   activeElement?: FakeElement
+  /** What lies under a pointer at any point; the page's first match when left out. */
+  underPointer?: FakeElement
   selectClass?: typeof FakeHTMLSelectElement
 }
 
@@ -129,6 +143,8 @@ const PAGE_GLOBALS = [
   'location',
   'document',
   'getComputedStyle',
+  'innerWidth',
+  'innerHeight',
   'HTMLElement',
   'HTMLInputElement',
   'HTMLTextAreaElement',
@@ -147,7 +163,11 @@ function inFakePage<Result>(page: FakePage, run: () => Result): Result {
       activeElement: page.activeElement ?? null,
       querySelectorAll: (selector: string) =>
         page.matchesBySelector[selector] ?? [],
+      elementFromPoint: () =>
+        page.underPointer ?? Object.values(page.matchesBySelector)[0]?.[0],
     },
+    innerWidth: 1280,
+    innerHeight: 720,
     getComputedStyle: (element: FakeElement) => element.style,
     HTMLElement: FakeHTMLElement,
     HTMLInputElement: FakeHTMLInputElement,
@@ -166,10 +186,11 @@ function inFakePage<Result>(page: FakePage, run: () => Result): Result {
 /** Runs the real {@link describeOperationControl} on a fake control, with the page's origin owned. */
 function describeIn(page: FakePage, control: FakeElement, selector: string) {
   return inFakePage(page, () =>
-    describeOperationControl.call(control as unknown as Element, {
-      selector,
-      origins: [OWNED_ORIGIN],
-    }),
+    describeOperationControl.call(
+      control as unknown as Element,
+      { selector, origins: [OWNED_ORIGIN] },
+      pointerAtMiddleOf,
+    ),
   )
 }
 
@@ -265,6 +286,7 @@ test('describes a visible enabled number input by its attributes, without its va
     multiple: false,
     isContentEditable: false,
     isFocused: false,
+    isTransparent: false,
   })
 })
 
@@ -350,8 +372,8 @@ test('reads the focus through nested open shadow roots and tells another focused
   assert.equal(elsewhere.isFocused, false)
 })
 
-// protects=a control the learner cannot see receives no operation; fails_when=a control without a box, with display none, visibility hidden or opacity 0 reads as ready; no_claim=CSS cascade (the fake style is the computed one)
-test('a control without a box, or hidden by display, visibility or opacity, is not ready', () => {
+// protects=a control the learner cannot reach receives no operation; fails_when=a control without a box, or with display none or visibility hidden reads as ready; no_claim=CSS cascade (the fake style is the computed one)
+test('a control without a box, or hidden by display or visibility, is not ready', () => {
   // Arrange
   const withoutWidth = amountInput()
   withoutWidth.box = { width: 0, height: 24 }
@@ -361,31 +383,47 @@ test('a control without a box, or hidden by display, visibility or opacity, is n
   notDisplayed.style = { ...notDisplayed.style, display: 'none' }
   const invisible = amountInput()
   invisible.style = { ...invisible.style, visibility: 'hidden' }
-  const transparent = amountInput()
-  transparent.style = { ...transparent.style, opacity: '0' }
   // Act
-  const reasons = [
-    withoutWidth,
-    withoutHeight,
-    notDisplayed,
-    invisible,
-    transparent,
-  ].map((control) => {
-    const description = describeIn(
-      { origin: OWNED_ORIGIN, matchesBySelector: { '#amount': [control] } },
-      control,
-      '#amount',
-    )
-    return [description.ready, description.reason]
-  })
+  const reasons = [withoutWidth, withoutHeight, notDisplayed, invisible].map(
+    (control) => {
+      const description = describeIn(
+        { origin: OWNED_ORIGIN, matchesBySelector: { '#amount': [control] } },
+        control,
+        '#amount',
+      )
+      return [description.ready, description.reason]
+    },
+  )
   // Assert
   assert.deepEqual(reasons, [
     [false, 'control-not-visible'],
     [false, 'control-not-visible'],
     [false, 'control-not-visible'],
     [false, 'control-not-visible'],
-    [false, 'control-not-visible'],
   ])
+})
+
+// protects=a select or a check box that a design system draws itself is operated where the learner clicks, and never through an element that covers it; fails_when=opacity 0 alone refuses a control, or a covered one reads as ready
+test('a transparent control is ready where a pointer meets it, and not where another element covers it', () => {
+  // Arrange
+  const transparent = amountInput()
+  transparent.style = { ...transparent.style, opacity: '0' }
+  const page = {
+    origin: OWNED_ORIGIN,
+    matchesBySelector: { '#amount': [transparent] },
+  }
+  // Act
+  const reached = describeIn(page, transparent, '#amount')
+  const covered = describeIn(
+    { ...page, underPointer: new FakeElement('div', {}) },
+    transparent,
+    '#amount',
+  )
+  // Assert
+  assert.deepEqual(
+    [reached.ready, reached.isTransparent, covered.ready, covered.reason],
+    [true, true, false, 'control-obscured'],
+  )
 })
 
 // protects=a disabled control, also one inside a disabled fieldset, receives no operation, and a hidden one is named hidden first; fails_when=the effective disabled state is ignored or the reasons swap order; no_claim=how Chrome computes :disabled
@@ -478,6 +516,7 @@ test('names a multiple select and an editable element, with empty texts for abse
     multiple: true,
     isContentEditable: false,
     isFocused: false,
+    isTransparent: false,
   })
   assert.deepEqual(editorDescription, {
     ready: true,
@@ -490,6 +529,7 @@ test('names a multiple select and an editable element, with empty texts for abse
     multiple: false,
     isContentEditable: true,
     isFocused: false,
+    isTransparent: false,
   })
 })
 

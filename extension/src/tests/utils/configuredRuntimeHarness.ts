@@ -39,6 +39,7 @@ import {
 import { CdpRequestTimeoutError } from '../../runtimeSupport/utils/cdpRequestTimeoutError'
 import { describeWithheldImage } from '../../runtimeSupport/utils/describeWithheldImage'
 import { sha256 } from '../../runtimeSupport/utils/sha256'
+import { UnpaintedApplicationError } from '../../runtimeSupport/utils/unpaintedApplicationError'
 import { WaitTimeoutError } from '../../runtimeSupport/utils/waitTimeoutError'
 import { waitUntil } from '../../runtimeSupport/utils/waitUntil'
 import { citationContext } from '../../utils/citationContext'
@@ -361,6 +362,8 @@ export async function configuredRuntimeHarness(
     maskedValues?: string[]
     /** Names the executed module's source map lists (its `names`), such as an env value an inlined constant carries. */
     sourceMapNames?: string[]
+    /** The variables of each scope of the paused page frame, innermost first, as V8 lists them (the first one is the paused function's own); a pause has no scopes without it. */
+    pausedScopes?: readonly (readonly string[])[]
     /** The text the debugger reports for `nextTheme` (its variable and the declared inspection) instead of `dark`. */
     capturedValue?: string | number | boolean
     /** Further variables the debugger reports at a stop beside `nextTheme`, by name (such as a secret-named `sessionToken`), as the app's scope would hold. */
@@ -463,6 +466,10 @@ export async function configuredRuntimeHarness(
     additionalStopFile?: string
     /** With `additionalStopFile`: the additional stops (0-based) declared in that file; the others stay in the first file. Default: every additional stop. */
     additionalStopFileStops?: number[]
+    /** With `additionalStopFile` in a run of the Vite stand-in: the page has not loaded that file, as one that runs on the server only. It is sealed under an address of its own, which no script carries until {@link loadStopFile} is called. */
+    isStopFileUnloaded?: boolean
+    /** In a run of the Vite stand-in with `realSourceRoot`: the page loads the first stop's file under this repository-relative path, the file's own in other letters. As js-debug does, the stand-in adapter then names the page's frames by that path and binds a breakpoint set under it only (measured on macOS, js-debug 1.151). */
+    pageLoadsFirstFileAs?: string
     /** The configuration's entry path (default: none, so `/`). */
     entryPath?: string
     /** Makes the stand-in browser's first `close` fail, as a close that could not confirm Chrome's exit does; the second succeeds. */
@@ -487,6 +494,8 @@ export async function configuredRuntimeHarness(
     holdScreenshot?: boolean
     /** The screenshot requests (counted from 1 over the run) the stand-in page leaves unanswered until the request's bound, as a page paused in the middle of a frame does: each fails with the client's timeout error. */
     timedOutScreenshots?: readonly number[]
+    /** The capture phases whose picture the Application pane does not paint in time, as while the editor window is minimized. */
+    unpaintedPhases?: readonly string[]
     /** What the stand-in page answers for its paint entries ({@link PAGE_PAINT_ENTRIES_EXPRESSION}): `[]` for a page that has drawn nothing yet, `'refused'` for a read that fails, `'unanswered'` for a read the page never answers (it fails at the client's bound). Unset, the read gets the answer of any other expression, which is no list. */
     pagePaints?: readonly string[] | 'refused' | 'unanswered'
     /** What becomes of the document a server stop's paint read is bound to: `'new-document'` makes the main frame hold another document from the first timed-out screenshot on, while the isolated world made before it still answers (so only the second identity read can tell); `'committed-before-first-read'` makes the main frame hold another document from the first `Page.getFrameTree` on, whose commit event has not reached the run yet, as a document whose response headers were in transit when the server paused commits during the inspection (so every later read names it); `'world-lost'` makes every read in an isolated world fail, as a world whose document went away does; `'world-refused'` makes `Page.createIsolatedWorld` fail; `'world-without-id'` makes `Page.createIsolatedWorld` answer without an `executionContextId`, as an incomplete answer of a debugger's proxy does; `'frame-tree-without-frame'` makes `Page.getFrameTree` answer `{}`, as another incomplete answer does. Unset, the document stays and its world answers. */
@@ -514,6 +523,8 @@ export async function configuredRuntimeHarness(
       stopParticipants?: Participant[]
       /** The controls the stand-in page reports, by selector. */
       controls?: Record<string, FakeControl>
+      /** Selectors of text and choose operations that match nothing on the stand-in page, as a guessed one does. */
+      missingControls?: readonly string[]
       /** Selectors whose text the page reads back differently after the insert, as a control that rewrites its value does. */
       failValueCheck?: string[]
       /** The reason the page gives when a text's value check fails, in place of the default; a page may quote what it holds. */
@@ -537,6 +548,15 @@ export async function configuredRuntimeHarness(
         /** Makes the page pause over CDP only (no debugger `stopped`) as the key down is answered, as a handler paused by the adapter before its event arrives. */
         pausesAfterKeyDown?: boolean
         focus?: PressFocusDescription
+      }
+      /**
+       * How the stand-in page takes the one text of the run that is typed key by key, whose stop pauses it at the key `pausesAtKey` (default 1, one-based).
+       * `pausesFromTimer` pauses it from a timer just before that key arrives, so the key is acknowledged and lost; `losesFocusAfterKey` moves the focus away after that many keys.
+       */
+      typing?: {
+        pausesAtKey?: number
+        pausesFromTimer?: boolean
+        losesFocusAfterKey?: number
       }
       /** The configuration's `signInPaths`. */
       signInPaths?: string[]
@@ -872,6 +892,10 @@ export async function configuredRuntimeHarness(
     javascript = options.serverModuleSourceUrl
       ? `${baseJavascript}\n//# sourceURL=webpack-internal:///(${serverLayerOf(options.serverSeal)})/./${packageSourcePath}`
       : baseJavascript
+  // The path the page's debugger names the first stop's file by.
+  const pageSourcePath = options.pageLoadsFirstFileAs
+    ? join(sourceRoot, options.pageLoadsFirstFileAs)
+    : sourcePath
   const bundle: BundleSource = {
     sourcePath,
     source,
@@ -897,12 +921,37 @@ export async function configuredRuntimeHarness(
     chunkPath: join(packageDirectory, '.next/dev/chunk.js'),
     chunkHash: '0'.repeat(64),
   }
+  // The sealed module of a stop file the page has not loaded: its own address, and its own text.
+  const unloadedStopBundle = (): BundleSource => {
+    const { path, text } = reference.descriptor!.sources[1]!
+    const absolutePath = join(sourceRoot, path)
+    return {
+      ...bundle,
+      sourcePath: absolutePath,
+      source: text,
+      javascript: text,
+      sourceMap: JSON.stringify({
+        version: 3,
+        sources: [absolutePath],
+        sourcesContent: [text],
+        names: [],
+        mappings: 'AAAA,MAAM',
+      }),
+      mapSource: absolutePath,
+      scriptUrl: `http://127.0.0.1:4321/${path}`,
+    }
+  }
   // The folder each Next reader of the mocked seam received, so a nested run proves the package root reached it.
   const developmentBundleRoots: string[] = [],
     assertedWorkspaceRoots: string[] = [],
     declaredPortRoots: string[] = [],
     launchRequests: unknown[] = []
   // What the Vite stand-in received, so a nested Vite run proves the app folder reached the workspace check, the start and the seal.
+  /** The page's requests the run let go on after the browser held them, with the headers it gave them. */
+  const continuedRequests: {
+    requestId?: string
+    headers?: { name: string; value: string }[]
+  }[] = []
   const viteRequests: {
     assertedWorkspace: { workspace: string; packageRoot?: string }[]
     started: { workspace: string; packageRoot?: string; library?: unknown }[]
@@ -915,7 +964,10 @@ export async function configuredRuntimeHarness(
     listeners = new Map<string, (event: unknown) => void>()
   const clock = createManualClock()
   let requestSequence = 0
-  const bindingWaitBudgetsMs: (number | undefined)[] = []
+  const bindingWaitBudgetsMs: (number | undefined)[] = [],
+    moduleWaitBudgetsMs: (number | undefined)[] = []
+  let areStopModulesWithheld = false
+  let heldBindingWait: Promise<void> | undefined
   const navigations: string[] = []
   // Every expression the run evaluated in the owned page, in order.
   const evaluatedExpressions: string[] = []
@@ -1265,7 +1317,7 @@ export async function configuredRuntimeHarness(
             {
               id: 1,
               name: 'configured',
-              source: { path: sourcePath },
+              source: { path: pageSourcePath },
               line: currentLine,
               column: currentColumn,
             },
@@ -1342,6 +1394,8 @@ export async function configuredRuntimeHarness(
               laterStopBinding?.line ??
                 (requestedLater ? requestedLater.line + 1 : undefined),
             )
+          // A version 3 input that runs past the line is answered at once, as after {@link suppressInputPause}.
+          else if (operationsOption) inputResolve()
         } else inputResolve()
         return {}
       }
@@ -1368,7 +1422,11 @@ export async function configuredRuntimeHarness(
         !verifiableLines.includes(owned.location.range.start.line + 1)
       )
         return undefined
-      return bound && !rejectBinding && owned
+      // js-debug keeps breakpoints by path, letter for letter.
+      const isBoundUnderPath =
+        !options.pageLoadsFirstFileAs ||
+        owned?.location.uri.fsPath === pageSourcePath
+      return bound && !rejectBinding && owned && isBoundUnderPath
         ? {
             id: browserAdapterIdOf(owned.id),
             verified: true,
@@ -1385,19 +1443,25 @@ export async function configuredRuntimeHarness(
     },
   }
   const emitCdpPause = (): void => {
-    listeners.get('Debugger.paused')?.(
-      debuggerPausedEvent({
-        callFrameId: 'selected-frame',
-        scriptId: 'actual',
-        lineNumber: browserLibraryHit
-          ? browserLibraryHit.generated.line
-          : currentLine - 1,
-        columnNumber: browserLibraryHit
-          ? browserLibraryHit.generated.column
-          : currentColumn - 1,
-        hitBreakpoints: ['mapped-source'],
-      }),
-    )
+    const event = debuggerPausedEvent({
+      callFrameId: 'selected-frame',
+      scriptId: 'actual',
+      lineNumber: browserLibraryHit
+        ? browserLibraryHit.generated.line
+        : currentLine - 1,
+      columnNumber: browserLibraryHit
+        ? browserLibraryHit.generated.column
+        : currentColumn - 1,
+      hitBreakpoints: ['mapped-source'],
+    })
+    if (options.pausedScopes)
+      Object.assign(event.callFrames[0]!, {
+        scopeChain: options.pausedScopes.map((_names, index) => ({
+          type: index === 0 ? 'local' : 'closure',
+          object: { type: 'object', objectId: `paused-scope-${index}` },
+        })),
+      })
+    listeners.get('Debugger.paused')?.(event)
   }
   const emitPause = (column = 1, line = 1, announced = true): void => {
     // A browser library stop pauses on the built line the library's stop translates to.
@@ -1423,6 +1487,10 @@ export async function configuredRuntimeHarness(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRFEAAAAASUVORK5CYII='
   // The read expression of an operation's own after conditions, by expression, with the failure the page answers while a test keeps them from holding.
   const operationAfterFailures = new Map<string, BeforeFailure>()
+  // What happens in the page when it is first asked for such conditions ({@link failOperationAfterWith}).
+  let whenOperationAfterIsRead: (() => void) | undefined
+  // The same for the run's own result conditions ({@link failAfterWith}).
+  let whenAfterIsRead: (() => void) | undefined
   // The version 3 operations the stand-in page received an input for, and the stops it reported.
   let inputsSeen = 0
   const operationsOption = options.operations
@@ -1464,6 +1532,35 @@ export async function configuredRuntimeHarness(
       (!press?.dropKeys && seen)
       ? { ready: true }
       : { ready: false, failure: { conditionIndex: 0, reason: 'not-visible' } }
+  }
+  /** The page's counters of the trusted key events it handled, as `performance.eventCounts` keeps them. */
+  const typedEvents = { keydown: 0, keyup: 0, beforeinput: 0 }
+  let hasTypingPaused = false
+  /** Answers one key event of a text typed key by key: the first key down counts as the operation's input, a paused page drops the event, and the stop pauses once, inside the handler of its key or just before the key arrives. */
+  const answerTypedKey = async (
+    type: string,
+    key: string | undefined,
+  ): Promise<unknown> => {
+    if (typedEvents.keydown === 0 && type === 'keyDown' && !hasTypingPaused)
+      inputsSeen++
+    const typing = operationsOption?.typing
+    const isStopKey =
+      type === 'keyDown' &&
+      typedEvents.keydown + 1 === (typing?.pausesAtKey ?? 1) &&
+      !hasTypingPaused &&
+      stopPausesLatestInput()
+    if (isStopKey) hasTypingPaused = true
+    if (isStopKey && typing?.pausesFromTimer) emitFirstStopOfLatestInput()
+    if (isPageDebuggerPaused || (isStopKey && typing?.pausesFromTimer)) {
+      lostKeys.push({ type, key })
+      return {}
+    }
+    typedEvents[type === 'keyDown' ? 'keydown' : 'keyup'] += 1
+    if (isStopKey) {
+      emitFirstStopOfLatestInput()
+      await holdInputUntilContinued()
+    }
+    return {}
   }
   /** Answers one key event of a press: a keyDown counts as the operation's input; the event named by `holdOn` pauses inside the page's handler when a stop follows. */
   const answerKeyEvent = async (
@@ -1554,6 +1651,17 @@ export async function configuredRuntimeHarness(
         isContentEditable: false,
         isFocused: true,
       }
+    if (declaration.includes('readTypingTarget'))
+      return {
+        isFocused:
+          typedEvents.keydown <
+          (operationsOption?.typing?.losesFocusAfterKey ?? Infinity),
+        type: control?.type ?? 'text',
+        name: control?.name ?? '',
+        id: control?.id ?? '',
+        autocomplete: control?.autocomplete ?? '',
+        counts: { ...typedEvents },
+      }
     if (declaration.includes('checkSelectOption')) {
       const option = control?.options?.find(
         (candidate) => candidate.value === argument.value,
@@ -1612,8 +1720,12 @@ export async function configuredRuntimeHarness(
     if (pressAnswer) return pressAnswer
     // An operation's own after conditions that a test chose never to hold.
     const operationAfterAnswer = operationAfterFailures.get(expression ?? '')
-    if (operationAfterAnswer)
+    if (operationAfterAnswer) {
+      const happens = whenOperationAfterIsRead
+      whenOperationAfterIsRead = undefined
+      happens?.()
       return { ready: false, failure: operationAfterAnswer }
+    }
     if (
       isAfterExpression(expression) &&
       !isResultVisible() &&
@@ -1724,10 +1836,20 @@ export async function configuredRuntimeHarness(
         contextId?: number
         frameId?: string
         worldName?: string
+        requestId?: string
+        headers?: { name: string; value: string }[]
       },
       timeout?: number,
     ) {
       if (method.startsWith('Input.')) inputRequests.push(method)
+      if (method === 'Fetch.enable' || method === 'Fetch.disable') return {}
+      if (method === 'Fetch.continueRequest') {
+        continuedRequests.push({
+          requestId: parameters?.requestId,
+          headers: parameters?.headers,
+        })
+        return {}
+      }
       if (
         method === 'Page.getFrameTree' ||
         method === 'Page.createIsolatedWorld'
@@ -1847,8 +1969,12 @@ export async function configuredRuntimeHarness(
         isResultVisible()
       ) {
         afterReadCount++
-        if (afterFailure)
+        if (afterFailure) {
+          const happens = whenAfterIsRead
+          whenAfterIsRead = undefined
+          happens?.()
           return { result: { value: { ready: false, failure: afterFailure } } }
+        }
         if (afterPageElements) {
           const shown = afterPageElements
           return {
@@ -1881,11 +2007,11 @@ export async function configuredRuntimeHarness(
         const quoted = /\)\(("(?:[^"\\]|\\.)*"),\[/.exec(
           parameters.expression,
         )?.[1]
+        const selector: string = quoted ? JSON.parse(quoted) : ''
+        if (operationsOption?.missingControls?.includes(selector))
+          return { result: { type: 'undefined' } }
         return {
-          result: {
-            subtype: 'node',
-            objectId: `control:${quoted ? JSON.parse(quoted) : ''}`,
-          },
+          result: { subtype: 'node', objectId: `control:${selector}` },
         }
       }
       if (method === 'Runtime.callFunctionOn') {
@@ -1980,6 +2106,11 @@ export async function configuredRuntimeHarness(
           return { result: { value: pageEvaluation(parameters.expression) } }
         }
       }
+      const counter = /^performance\.eventCounts\.get\("(\w+)"\)$/.exec(
+        parameters?.expression ?? '',
+      )?.[1]
+      if (counter === 'keydown' || counter === 'beforeinput')
+        return { result: { value: typedEvents[counter] } }
       if (method === 'Runtime.evaluate')
         return { result: { value: pageEvaluation(parameters?.expression) } }
       if (method === 'Page.navigate') {
@@ -2006,11 +2137,14 @@ export async function configuredRuntimeHarness(
           }
           // js-debug can resume internal source-map stops without exposing a DAP stop.
           if (emitPreparationResume) emitCdpPause()
-          // A library module that only the operation loads is not parsed with the page.
-          if (!options.viteLibrary?.lazy)
+          // A library module that only the operation loads is not parsed with the page, and neither is a file a test keeps from it.
+          if (!options.viteLibrary?.lazy && !areStopModulesWithheld)
             listeners.get('Debugger.scriptParsed')?.({
               scriptId: 'actual',
-              url: announcedPageUrlOf(bundle.scriptUrl),
+              url: options.pageLoadsFirstFileAs
+                ? new URL(`/${options.pageLoadsFirstFileAs}`, bundle.scriptUrl)
+                    .href
+                : announcedPageUrlOf(bundle.scriptUrl),
               executionContextId: 1,
             })
           if (emitPreparationResume) {
@@ -2107,6 +2241,11 @@ export async function configuredRuntimeHarness(
       }
       if (method === 'Debugger.getScriptSource')
         return { scriptSource: executedScriptSource ?? servedJavascript }
+      if (method === 'Runtime.getProperties') {
+        const index = Number(parameters?.objectId?.replace('paused-scope-', ''))
+        const names = options.pausedScopes?.[index] ?? []
+        return { result: names.map((name) => ({ name })) }
+      }
       if (method === 'Debugger.evaluateOnCallFrame') {
         callFrameEvaluationsStarted++
         // A held evaluation answers only after the test releases it: the pause is accepted but its observation is not committed yet.
@@ -2167,7 +2306,9 @@ export async function configuredRuntimeHarness(
       }
       if (method === 'Input.dispatchKeyEvent') {
         keys.push({ type: parameters?.type, key: parameters?.key })
-        return answerKeyEvent(String(parameters?.type), parameters?.key)
+        return operationsOption?.typing
+          ? answerTypedKey(String(parameters?.type), parameters?.key)
+          : answerKeyEvent(String(parameters?.type), parameters?.key)
       }
       if (method === 'Input.dispatchMouseEvent') {
         mouse.push({ type: parameters?.type, timeout })
@@ -2332,8 +2473,13 @@ export async function configuredRuntimeHarness(
       breakpoints,
       addBreakpoints(added: TestBreakpoint[]): void {
         breakpoints.push(...added)
+        // An adapter answers one file at a time: the file of the breakpoint just added.
         if (serverParticipant)
-          queueMicrotask(() => serverParticipant.acknowledgeBreakpoints())
+          queueMicrotask(() =>
+            serverParticipant.acknowledgeBreakpoints(
+              added[0]?.location.uri?.fsPath,
+            ),
+          )
         // The editor sends every breakpoint to the page's session too; an App Router server run's page numbers them ({@link browserAdapterIdOf}).
         if (library?.appRouterServer)
           queueMicrotask(() => acknowledgeBrowserBreakpoints())
@@ -2731,6 +2877,8 @@ export async function configuredRuntimeHarness(
                 releaseCapture = resolve
               })
             }
+            if (options.unpaintedPhases?.includes(phase))
+              throw new UnpaintedApplicationError(3)
             if (phase === rejectedCapture) return undefined
             return {
               epoch: 'test',
@@ -3053,6 +3201,11 @@ export async function configuredRuntimeHarness(
                   reject(request.signal.reason),
                 ),
               )
+            if (
+              options.isStopFileUnloaded &&
+              request.source.path === options.additionalStopFile
+            )
+              return { bundle: unloadedStopBundle(), discovery: {} }
             return {
               bundle: { ...bundle, javascript: servedJavascript },
               discovery: {},
@@ -3097,10 +3250,39 @@ export async function configuredRuntimeHarness(
           ) {
             // The wait ends at once here, so the budget the run asked for is kept for the test to read.
             bindingWaitBudgetsMs.push(timeoutMs)
+            // A test that holds the wait lets the run's own time pass first.
+            if (heldBindingWait) await heldBindingWait
             signal?.throwIfAborted()
             await read()
             signal?.throwIfAborted()
             return waitUntil(read, description, 0, signal)
+          }
+          // The wait for a file the page has not loaded ends at once here too, and the budget the run asked for is kept.
+          if (
+            options.isStopFileUnloaded &&
+            description.startsWith('the loaded module of declared stop')
+          ) {
+            moduleWaitBudgetsMs.push(timeoutMs)
+            // A wait without a budget never looks, as the real one.
+            const value = timeoutMs === 0 ? undefined : await read()
+            return value || waitUntil(read, description, 0, signal)
+          }
+          // A test that lets an operation's own after conditions never hold does not wait the real 20 s for it: the wait reads once and then times out by the real contract.
+          if (
+            operationAfterFailures.size > 0 &&
+            description.startsWith("the operation's after conditions")
+          ) {
+            const value = await read()
+            return value || waitUntil(read, description, 0, signal)
+          }
+          // The same for the result conditions of a run with operations, which ends without them instead of at its deadline.
+          if (
+            afterFailure &&
+            operationsOption?.operations.length &&
+            description.startsWith('configured after conditions')
+          ) {
+            const value = await read()
+            return value || waitUntil(read, description, 0, signal)
           }
           if (sourceBoundWait.holds(description))
             return sourceBoundWait.wait(read, description, signal)
@@ -3192,6 +3374,10 @@ export async function configuredRuntimeHarness(
     },
     /** What the Vite stand-in received from the run: the workspace check's and the start's folder, and each sealed stop's repository root, package root and declared path. */
     viteRequests,
+    /** The page's debug session, for a test that scripts its adapter's own requests and answers. */
+    pageSession: selected,
+    /** The held page requests the run let go on, in order, with their headers (`Fetch.continueRequest`). */
+    continuedRequests,
     /** The configuration of each server debug session the run started, in order. */
     serverLaunches,
     /** The scripted server's inspector channel, whose `subscribe` a test may replace to act while the run subscribes. */
@@ -3638,12 +3824,34 @@ export async function configuredRuntimeHarness(
     rejectBreakpointBinding(): void {
       rejectBinding = true
     },
+    /** Keeps each binding wait that {@link rejectBreakpointBinding} ends open until the returned function is called, so a test can let the run's time pass while the debugger still has not placed the stop. @example const endWait = harness.holdBindingWait(); harness.advance(20_000); endWait() */
+    holdBindingWait(): () => void {
+      let endWait = (): void => undefined
+      heldBindingWait = new Promise<void>((resolve) => {
+        endWait = resolve
+      })
+      return endWait
+    },
     /** Makes the editor answer every owned breakpoint's binding verified with its line and no column. @example harness.answerBindingWithoutColumn() */
     answerBindingWithoutColumn(): void {
       isBindingAnsweredWithoutColumn = true
     },
     /** The budget the run gave each binding wait that {@link rejectBreakpointBinding} ended at once, in milliseconds. */
     bindingWaitBudgetsMs,
+    /** The budget the run gave each wait for the module of a stop file the page has not loaded (`isStopFileUnloaded`), in milliseconds. */
+    moduleWaitBudgetsMs,
+    /** Keeps the entry page from loading the file of any declared stop. @example harness.withholdStopModules(); await harness.run.prepare() // rejects for a stop of the first operation */
+    withholdStopModules(): void {
+      areStopModulesWithheld = true
+    },
+    /** Makes the page load the stop file it had not loaded, as a lazy chunk or a new document does. @example harness.loadStopFile('late') */
+    loadStopFile(scriptId: string): void {
+      listeners.get('Debugger.scriptParsed')?.({
+        scriptId,
+        url: unloadedStopBundle().scriptUrl,
+        executionContextId: 1,
+      })
+    },
     /** Makes the page report other executed bytes for the selected module than the sealed bundle holds, as a rebuild between sealing and arming does. */
     replaceExecutedModule(scriptSource: string): void {
       executedScriptSource = scriptSource
@@ -3712,6 +3920,11 @@ export async function configuredRuntimeHarness(
     /** Lets the input run past its declared stop's line without a pause, as a handler that skips that line does: a version 1 or 2 click stays unanswered, a version 3 input is answered at once. @example harness.suppressInputPause() */
     suppressInputPause(): void {
       emitInputPause = false
+    },
+    /** Lets later inputs pause at their declared stop again after {@link suppressInputPause}, past the stops the page ran by meanwhile. @example harness.allowInputPause(1) */
+    allowInputPause(stopsRunPast: number): void {
+      emitInputPause = true
+      stopCount += stopsRunPast
     },
     /** Makes the pause of a version 3 input at its declared stop reach the run from the runtime alone, with no debugger `stopped`, as a debugger that never announces that stop does; the input stays unanswered. @example harness.withholdInputStopAnnouncement() */
     withholdInputStopAnnouncement(): void {
@@ -3789,17 +4002,20 @@ export async function configuredRuntimeHarness(
       beforePageElements = elements
     },
     /** Makes the after conditions answer this failure on every read after the input, as an owned page whose result never appears does. */
-    failAfterWith(failure: BeforeFailure): void {
+    failAfterWith(failure: BeforeFailure, whenRead?: () => void): void {
       afterFailure = failure
+      whenAfterIsRead = whenRead
     },
-    /** Makes the own `after` conditions of a version 3 operation answer this failure on every read, as an owned page whose result never appears does. @example harness.failOperationAfterWith(1, { conditionIndex: 1, reason: 'not-visible' }) */
+    /** Makes the own `after` conditions of a version 3 operation answer this failure on every read, as an owned page whose result never appears does; `whenRead` happens once, while the page is first asked for them. @example harness.failOperationAfterWith(1, { conditionIndex: 1, reason: 'not-visible' }) */
     failOperationAfterWith(
       operationIndex: number,
       failure: BeforeFailure,
+      whenRead?: () => void,
     ): void {
       const conditions = operationsOption?.operations[operationIndex - 1]?.after
       if (!conditions) throw new Error('The operation declares no after')
       operationAfterFailures.set(configuredDomExpression(conditions), failure)
+      whenOperationAfterIsRead = whenRead
     },
     /** How many times the run read the after conditions after the input. */
     afterReads(): number {

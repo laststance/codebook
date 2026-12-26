@@ -18,6 +18,7 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import { WaitTimeoutError } from '../runtimeSupport/utils/waitTimeoutError'
 import { viteRefusal } from '../viteRefusals'
 
+import type { LoadedModuleName } from './moduleLoadedInOtherCase'
 import { readCappedBody } from './readCappedBody'
 import { readRepositoryBuildText } from './readRepositoryBuildText'
 import { isUnsupportedSplitSfcModuleUrl } from './sfcServedModuleUrl'
@@ -233,6 +234,8 @@ type NormalizeServedMapOptions = Readonly<{
   signal?: AbortSignal
   /** True only for direct unpacked `.svelte` modules eligible for confirmed top-level `<style>` HMR matching. */
   allowSvelteHmr?: boolean
+  /** The path the map names the stop's file by from here on, when the page loaded it in another letter case; its real path otherwise. */
+  loadedPath?: string
 }>
 
 /** Tells whether a pre-verified proof token matches the exact real file, source text, and served JavaScript bytes. */
@@ -385,7 +388,9 @@ export async function normalizeServedMap(
     ...map,
     file: map.file ?? '',
     sourceRoot: '',
-    sources,
+    sources: sources.map((entry, index) =>
+      index === matches[0] ? (options?.loadedPath ?? entry) : entry,
+    ),
     sourcesContent: sources.map((_, index) =>
       index === matches[0] ? sourceText : (map.sourcesContent?.[index] ?? ''),
     ),
@@ -403,6 +408,9 @@ export async function normalizeServedMap(
  * @param source - The declared stop's source (path, line and the hash the article accepted).
  * @param signal - Ends the read when the run is cancelled.
  * @param packageRelativePath - The stop file's path below `packageRoot`, below `packageRoot` (the adapter maps a nested app's repository-relative `source.path`; a root run passes `source.path`). Messages keep naming `source.path`.
+ * @param citationEndLine - The last line of the stop's citation; its own line by default.
+ * @param verifyImportRewrite - The launcher's proof for a plain JavaScript module whose imports Vite rewrote.
+ * @param loadedAs - The name the page loaded the file under in another letter case ({@link moduleLoadedInOtherCase}): the module is then read from that address and named by that path, as the debugger names it.
  * @returns The bundle in the shape {@link readDevelopmentBundle} returns, with the discovery measurements.
  * @throws `VITE_SEAL_FAILED` for each refusal; a plain error when the source differs from the accepted article.
  * @example
@@ -416,6 +424,7 @@ export async function readViteServedModule(
   packageRelativePath: string,
   citationEndLine: number = source.line,
   verifyImportRewrite?: ViteImportRewriteVerifier,
+  loadedAs?: LoadedModuleName,
 ) {
   const started = performance.now()
   const refuse: Refuse = (
@@ -435,13 +444,16 @@ export async function readViteServedModule(
   )
   if (sha256(sourceText) !== source.hash)
     throw new Error('Selected source differs from the accepted article')
-  const address = await viteModuleUrl(
+  const onDisk = await viteModuleUrl(
     packageRoot,
     packageRelativePath,
     ownedOrigin,
   ).catch((error: unknown) =>
     refuse(error instanceof Error ? error.message : String(error)),
   )
+  // Vite writes the asked name into the module and its map, so each spelling has bytes of its own.
+  const address = { ...onDisk, url: loadedAs?.url ?? onDisk.url }
+  const sourcePath = loadedAs?.path ?? onDisk.realPath
   const javascript = await fetchServedModule(address, signal, refuse)
   const sourceMap = await normalizeServedMap(
     javascript,
@@ -454,11 +466,12 @@ export async function readViteServedModule(
       verifyImportRewrite,
       allowSvelteHmr: true,
       signal,
+      loadedPath: loadedAs?.path,
     },
   )
   const bundle: BundleSource = {
-    sourcePath: address.realPath,
-    mapSource: address.realPath,
+    sourcePath,
+    mapSource: sourcePath,
     scriptUrl: address.url,
     source: sourceText,
     javascript,

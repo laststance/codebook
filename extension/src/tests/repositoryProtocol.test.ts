@@ -570,6 +570,41 @@ test('a document published without edges is published as one without relationshi
   }
 })
 
+// Protects from: an agent's first article refused because a node says nothing of saved observations (seen in VS Code, 2026-12-26).
+test('a node published without observations is published as one that links none', async () => {
+  // Arrange: a complete node that has no member observations.
+  const harness = await repositoryProtocolHarness()
+  try {
+    const { observations: _observations, ...node } = citedNode('entry')
+
+    // Act
+    const published = await harness.client.callTool({
+      name: 'codebook_publish_book',
+      arguments: {
+        instanceId: harness.service.instanceId,
+        bookId: 'price',
+        key: 'first',
+        expectedRevision: 0,
+        document: {
+          title: 'Price',
+          summary: 'Where the price comes from.',
+          nodes: [node],
+        },
+      },
+    })
+
+    // Assert
+    assert.equal(published.isError, undefined, JSON.stringify(published))
+    assert.deepEqual(
+      (await harness.service.repository!.readDefinition('price', 1)).revision
+        .document.nodes[0]?.observations,
+      [],
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
 // Value: protects=the refusal of a relationship that names no node of its document, which a default for edges must not loosen; fails_when=such a document is published, or the refusal stops naming the relationship; why_new=Cycle 0045 finding R2-F1 (the guard of its tolerance); seam=none
 test('a document with a relationship whose endpoint names no node is still refused naming that relationship', async () => {
   // Arrange
@@ -639,7 +674,7 @@ test('the input schema of codebook_publish_book names the members of a document 
       ).properties.document
     assert.equal(
       document.description,
-      'A document has the members title, summary, nodes (at least one) and edges, the relationships between its nodes; a document without relationships may leave edges out or give an empty list.',
+      'A document has the members title, summary, nodes (at least one) and edges, the relationships between its nodes; a document without relationships may leave edges out or give an empty list. A node that links no saved observation may leave observations out.',
     )
     assert.deepEqual(document.required, ['title', 'summary', 'nodes'])
   } finally {

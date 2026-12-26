@@ -195,3 +195,82 @@ test('reopening a recording whose stop failed its required inspection reads that
   assert.equal(atStop.frame, undefined)
   assert.equal(atStop.missing, 'No image of this stop was taken.')
 })
+
+// Protects from: a replay that shows a later picture, or a recording that cannot be reopened, because the page answered the first picture of the run too late (Solid's todos on a busy computer, 2026-12-26).
+test('a recording without the first picture of its run reopens, shows no picture at that moment and keeps why', async (context) => {
+  // Arrange
+  const lateSentence =
+    'The page drew no picture before the first operation within 10 s, so that moment is not recorded; the run goes on, and its outcome is at most partial.'
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-first-picture-'))
+  context.after(() => removeTestFolder(directory))
+  const complete = createCrossRuntimeStudy()
+  const study: ConfiguredStudy = {
+    ...complete,
+    finalOutcome: 'partial',
+    captures: complete.captures.map((capture) =>
+      capture.phase === 'before'
+        ? { phase: 'before', status: 'failed', reason: lateSentence }
+        : capture,
+    ),
+  }
+  await new LearningLibrary(directory, study.workspaceKey).saveStudy(study)
+  const store = new RecordingStore(directory, study.workspaceKey)
+  const writer = await store.start(
+    {
+      workspaceKey: study.workspaceKey,
+      studyId: study.id,
+      instanceId: study.instanceId,
+      runId: study.runId,
+      runtimeId: study.runId,
+      profile: study.profile,
+      sourceBuild: {
+        revision: 'mechanism-test',
+        dirty: false,
+        sourceHash: sha256('test source'),
+      },
+    },
+    0,
+    3,
+  )
+  writer.frame({ bytes: png, elapsedMs: 900, kind: 'stream' })
+  await writer.finish(8000)
+  const receipt = (type: string, elapsedMs: number) => ({
+    sequence: elapsedMs,
+    type,
+    elapsedMs,
+    wallTime: '2026-12-26T00:00:00.000Z',
+    detail: { phase: 'before' },
+  })
+
+  // Act
+  await store.saveContext(
+    buildRecordingContext(
+      study,
+      [receipt('capture.requested', 100), receipt('capture.unavailable', 800)],
+      1,
+      (text) => text,
+    ),
+  )
+  const reopened = new RecordingStore(directory, study.workspaceKey)
+  const read = await reopened.readContext(study.id)
+  const film = await reopened.read(study.id)
+  const atMissedPicture = projectRecording(film, read.context, 500)
+  const onceDrawn = projectRecording(film, read.context, 1000)
+
+  // Assert
+  assert.deepEqual(
+    read.context.phases.find(({ phase }) => phase === 'before'),
+    {
+      phase: 'before',
+      requestedMs: 100,
+      failedMs: 800,
+      reason: lateSentence,
+    },
+  )
+  assert.equal(atMissedPicture.frame, undefined)
+  assert.equal(
+    atMissedPicture.missing,
+    'No application frame was received at this position.',
+  )
+  assert.equal(onceDrawn.frame?.elapsedMs, 900)
+})

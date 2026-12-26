@@ -30,6 +30,15 @@ function refusingColumn(harness: RunOutputWindow): PrepareOutputTerminalPlace {
   }
 }
 
+/** Makes a Cursor window with the learner's `dw` in its only column: there a run's column needs the window's focus. */
+async function cursorWithDw() {
+  const harness = await workspaceHarness(false)
+  harness.useHostAppName('Cursor')
+  harness.useNativeLayout({ orientation: 0, groups: [{ size: 1300 }] })
+  harness.focusMutableDraft('dw', 1)
+  return harness
+}
+
 /** Opens a saved replay and goes back to the current run, as an agent does before it starts another. */
 async function windowThatShowedReplay() {
   const harness = await recordedReaderHarness(true, true)
@@ -74,15 +83,7 @@ test('the output of a run started after a replay stands in front of the left col
 
 for (const [from, open] of [
   ['with a replay open', windowThatShowedReplay],
-  [
-    'with only the learner’s file open',
-    async () => {
-      const harness = await workspaceHarness(false)
-      harness.useNativeLayout({ orientation: 0, groups: [{ size: 1300 }] })
-      harness.focusMutableDraft('dw', 1)
-      return harness
-    },
-  ],
+  ['in Cursor with only the learner’s file open', cursorWithDw],
 ] as const)
   // protects=a run whose output is prepared while a dialog has the focus shows its output nowhere, for the whole run (Cycle 0195, VS Code 1.151.1, `vscode-bash-stop1.png`); fails_when=the refused place is not asked for again, or what the run printed meanwhile is lost.
   test(`a run started ${from} while a dialog has the focus shows its output, from its first line, in the left column once the window has the focus again`, async () => {
@@ -118,11 +119,9 @@ for (const [from, open] of [
 // protects=a script's or a server's output stays away when the learner answers the dialog after the run's preparation is over (its attach limit).
 test('the output still opens when the window gets the focus back after the run’s preparation ended', async () => {
   // Arrange
-  const harness = await workspaceHarness(false)
+  const harness = await cursorWithDw()
   const preparation = new AbortController()
   try {
-    harness.useNativeLayout({ orientation: 0, groups: [{ size: 1300 }] })
-    harness.focusMutableDraft('dw', 1)
     harness.changeWindowFocus(false)
     const { slot } = await startRunOutput(
       harness,
@@ -152,10 +151,8 @@ for (const end of [
   // protects=a short script's output is shown nowhere: it ended before its terminal could open.
   test(`the output of a script that ended ${end} still opens in the left column`, async () => {
     // Arrange
-    const harness = await workspaceHarness(false)
+    const harness = await cursorWithDw()
     try {
-      harness.useNativeLayout({ orientation: 0, groups: [{ size: 1300 }] })
-      harness.focusMutableDraft('dw', 1)
       harness.changeWindowFocus(false)
       const { slot, journal } = await startRunOutput(harness)
       slot.writeText('rules: 12\n')
@@ -181,10 +178,8 @@ for (const end of [
 // protects=the output of a run that is over opens beside the next run's, and pushes it into a third column.
 test('output that still waits for its place gives way to the next run', async () => {
   // Arrange
-  const harness = await workspaceHarness(false)
+  const harness = await cursorWithDw()
   try {
-    harness.useNativeLayout({ orientation: 0, groups: [{ size: 1300 }] })
-    harness.focusMutableDraft('dw', 1)
     harness.changeWindowFocus(false)
     const first = await startRunOutput(harness)
     first.slot.writeText('first\n')
@@ -216,9 +211,8 @@ test('output that still waits for its place gives way to the next run', async ()
 // protects=a terminal without a word opens when the learner comes back to the window.
 test('a run that printed nothing and ended behind a dialog opens no output terminal afterwards', async () => {
   // Arrange
-  const harness = await workspaceHarness(false)
+  const harness = await cursorWithDw()
   try {
-    harness.useNativeLayout({ orientation: 0, groups: [{ size: 1300 }] })
     harness.changeWindowFocus(false)
     const { slot } = await startRunOutput(harness)
 

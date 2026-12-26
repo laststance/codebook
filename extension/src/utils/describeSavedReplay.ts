@@ -15,6 +15,8 @@ export type SavedReplayFacts = {
   savedAt: string
   /** The kind with its result and capture, in the words of its Saved studies row. */
   result: string
+  /** What the run went on without, or why a test's capture is partial; absent when nothing is missing. */
+  gaps?: string
   /** Absent when the result words count the explained stops already. */
   stops?: ExplainedStops
   /** `unreadable` when a file that holds the marks could not be read. */
@@ -66,6 +68,7 @@ export function describeSavedReplay(
     facts.question ?? label,
     '',
     facts.result,
+    ...(facts.gaps ? [facts.gaps] : []),
     ...(facts.stops ? [stopsLine(facts.stops)] : []),
     understandingLine(facts.understanding),
     `Saved ${formatSavedTime(facts.savedAt)}`,

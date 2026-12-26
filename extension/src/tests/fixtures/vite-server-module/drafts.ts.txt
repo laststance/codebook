@@ -1,0 +1,28 @@
+type Draft = { id: number; title: string; sentAt?: Date }
+const drafts: Draft[] = [{ id: 1, title: 'Milk' }]
+const title: string = 'Untitled'
+
+function draftOf(id: number): Draft | undefined {
+  return drafts.find((draft) => draft.id === id)
+}
+
+export function rename(id: number, typed: string): string {
+  const found = draftOf(id)
+  if (found === undefined) return title
+  const title2 = typed.trim()
+  found.title = title2
+  return [1].map(() => found.title).join()
+}
+
+export function send(id: number, typed: string): string {
+  const draft = draftOf(id)
+  const title: string = typed.trim()
+  const sent: Draft = { id, title, sentAt: undefined }
+  drafts.push({ ...sent, id: drafts.length + 1 })
+  const lengths = drafts.map((title) => title.title.length)
+  const seen = new Set<number>()
+  lengths.forEach(() => {
+    seen.add(lengths.length)
+  })
+  return `${title} ${draft?.id}`
+}

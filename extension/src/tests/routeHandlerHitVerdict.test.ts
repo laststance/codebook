@@ -238,6 +238,37 @@ test('the request tracker keeps a redirect hop to another declared route under i
   )
 })
 
+// Value: protects=the request a pause in the Vite dev server names, for a form whose POST answers with a redirect to a page that a GET loads: each hop is stamped by its own method and address and finds its own record; fails_when=the GET finds the POST's record, which Chrome reports under the same request id, or finds none, so the pause names the wrong request or only the time; why_new=find() was only driven through a run, whose requests were never redirected; seam=none; no_claim=a real redirect (the test feeds the Network events)
+test('the request tracker finds the record of each hop of a form POST that redirects to a GET', () => {
+  // Arrange
+  const tracker = new RouteHandlerRequests(['/todos'])
+  const post = {
+    requestId: 'r1',
+    method: 'POST',
+    url: 'http://localhost:4321/todos',
+  }
+  const redirected = { ...post, method: 'GET' }
+  tracker.start(post, 1, 10)
+  tracker.start(redirected, 1, 12)
+  // Act
+  const found = [post, { ...redirected, method: 'get' }].map((hop) =>
+    tracker.find(hop),
+  )
+  const unknown = [
+    tracker.find({ ...redirected, url: 'http://localhost:4321/todos?page=2' }),
+    tracker.find({ ...post, requestId: 'r2' }),
+  ]
+  // Assert
+  assert.deepEqual(
+    found.map((record) => [record?.id, record?.method, record?.startedAtMs]),
+    [
+      ['r1', 'POST', 10],
+      ['r1 GET /todos', 'GET', 12],
+    ],
+  )
+  assert.deepEqual(unknown, [undefined, undefined])
+})
+
 // Value: protects=R3 with the stacks CDP really gives (E2): `run` and `do` by their raw names on the synchronous stack, and after an await the handler above processTicksAndRejections with `run` and `do` at the head of the async stack; fails_when=the classifier only knows a debugger's display names or only the synchronous frames, so every real hit, or every hit after an await, is unclassified; no_claim=Next versions other than E2's 16.2
 test('the route-handler stack is recognised by the raw CDP frame names, also after the handler awaited', () => {
   // Arrange

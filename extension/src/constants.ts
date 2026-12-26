@@ -2,12 +2,18 @@ import type * as vscode from 'vscode'
 
 import {
   CAPTURE_TIMEOUT_MS,
+  REPOSITORY_RUN_TIMEOUT_MS,
+  RUNNING_PAGE_CAPTURE_TIMEOUT_MS,
   V8_BASELINE_TIER_OFF_FLAG,
 } from './runtimeSupport/constants'
 
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
+ * 1.69 is additive: a `text` operation of configuration version 3 may declare `typing: { everyMs }` (30 to 1,000), and its text is then typed key by key at that pace (key down, `keypress`, `beforeinput`, `input`, key up) instead of inserted at once: up to 40 characters and 10 s, never a secret, no line break. A pause holds the typing. At a stop of such an operation the observation holds `typedCharacters` (how many characters the page had received) and `typedSoFar` says it in words; `operations[i].typedCharacters` counts on. A field that reads something else once everything was typed reads `valueCheck` `failed` and the run goes on. Such a study is saved as study format 32.
+ * 1.68 is additive: a `repository-browser` run goes on without what it declared and did not get, as long as nothing it says becomes untrue. A required value that cannot be read leaves its stop paused, with the reason in `unavailableValues`; an operation before the last whose own `after` does not hold in time is `done` with `afterNotMet`, and the run is `ready` for the next one; a stop an acknowledged operation (configuration version 3) does not reach while nothing is paused is listed in `stopsNotReached` (`declaredIndex`, `afterOperation`, `stop`, `reason`, and for a server render, route handler or API stop the facts of `serverRender`), and the run checks the operation's `after` and its result. `unmetDeclarations` holds one sentence for each, and the outcome is then at most `partial`; `terminalReference` and `save-learning-summary` are offered all the same once the result was observed. A value a proxy reports for its own property is captured and named by its index in `reportedByProxy`. A stop the debugger cannot place during an earlier pause is given up the same way, in a `repository-browser` and in a `node-test` run (`nodeTest.stopsNotReached`: `declaredIndex`, `stop`, `reason`), and the run goes on to the stop after it or to its end. A declared result that is not seen after the last operation ends the run as `completed` with `finalOutcome` `not-demonstrated`, the last picture and `afterNotMet` on that operation, instead of `failed` with `OPERATION_AFTER_NOT_MET`. The first or the last picture of the page that comes too late, and a picture the Application pane does not show in time, cost that picture alone (`captures[].error`; `terminalReference` needs the last one). An operation refused for its target before anything was sent leaves the run `ready` with `operationRefused` (`operationIndex`, `code`, `reason`, `path`, `message`, `sent`, `next`), and `codebook_action` takes `correctedSelector` for it; a run with the saved session and an ask-learner operation end as before. A control with `opacity: 0` is operated, and counts as visible, when a click at its middle meets it or its label. Such a study is saved as study format 31, such a test history with header 7. `SERVER_STOP_NOT_REACHED` stays for the entry render, a program that stood paused elsewhere and a Pages stop whose resumed hits reached the limit.
+ * 1.67 is additive: a server stop (`participant: "server"`, configuration version 3, `afterOperation` 1 or more) of a `vite-dev` run without `apiServer` pauses server code the Vite dev server runs in its own process (a server function, a form action, a load function, an API route, a module they call). Its pause carries `apiRequest`: attributed with `basis: "server-request"` when the code serves a request the page sent after the operation, known by a one-time header, else unattributed with `basis: "timing"`; its study is saved as format 30. An app whose server code runs elsewhere (Nitro's worker thread, workerd) is refused with `VITE_UNSUPPORTED` and `details.reason: "server-code-outside-vite"`, a stop in a file whose path holds a space with `details.reason: "server-stop-path-with-space"`; 1.66 and older refuse every such stop.
+ * 1.66 is additive: `rust-test` and `rust-bin` accept `cargoFolder` (the folder below the repository root Cargo runs in), `features`, `allFeatures` and `noDefaultFeatures`, and `rust-bin` accepts `example` in place of `bin`; a stop may stand in a package of the repository that the chosen target compiles as a path dependency or through a `[patch]` in use, whatever Cargo workspace it belongs to; while Cargo builds, the `rustTest` or `rustBin` block of the run resource holds `buildState` (`Compiling 143 of 390`), and `rustBin.targetKind` reads `example` for a run of one. `RUST_TEST_SOURCE_REFUSED` and `RUST_BIN_SOURCE_REFUSED` add the reason `cargo-folder-invalid`, and `RUST_TEST_BUILD_FAILED` and `RUST_BIN_BUILD_FAILED` add `required-features` with `details.features`, the list to declare (Cargo judges the features; a binary's `required-features` were a reason of `RUST_BIN_SOURCE_REFUSED` before); `breakpoint-unbound` names in `details.stops[].package` a package Cargo did not compile; `outside-package` and a package that was not found name `details.cargoFolder` when the code belongs to another Cargo workspace of the repository. `RUST_BIN_FAILED` adds `cargo-folder-changed`: the folder Cargo runs in or a `Cargo.toml` changed while the learner was asked. Of the declared `args` of `rust-bin` and `node-script`, only a value whose flag's name or own shape says secret still reads `[masked]`; every other one now reads plainly in values, output and replays. It also changes a time limit: a Cargo build may take 20 minutes in all and is ended after 5 minutes in which Cargo wrote nothing (before: 180 s for a test, 300 s for a binary), `timeout` names which in `details.limit` with `details.buildState`, and a Rust run may take 30 minutes in all (before: 10).
  * 1.65 is additive: `codebook_explain_node_history` accepts `explainers`, the figures of the saved explanation: a list of records of the kinds `trace-table` and `carry`, whose formats stand in the bundled skill's `references/explainer-recorded.md`. A record names stops and facts and never a value; one refusal (`INVALID_REFERENCE`) names every place to correct and what the stop holds, and nothing is saved then. A save without the field keeps the figures the replay has, and `[]` takes them away. The answer's `explainers` say what each figure shows, and the `learning-material` resource gives the saved records. An older Codebook refuses the field, shows a replay that has figures without them and keeps its file `explainers.r<revision>.json`. A history's own page (`codebook://node-history/<studyId>`) gives in `figureDraft` a `trace-table` record of the inspected values that changed from stop to stop, without its words, and in `figureNote` what to do with it; both are left out when no inspected value changed.
  * 1.64 is additive: the `bash-script` profile (`adapter: "bash"`, `codebook://help/bash-script`, macOS and Linux) runs one Bash script of the repository once with the Bash its first line names (3.2 or later): the learner confirms in the editor (`confirming` state; `BASH_SCRIPT_NOT_CONFIRMED`), Codebook's own debugger (`codebook-bash`) pauses it at up to 8 declared lines, and the run is saved in `bash-scripts.v1/` as a Bash script replay (`codebook_explain_node_history`; `BASH_SCRIPT_SOURCE_REFUSED`, `BASH_SCRIPT_FAILED`; the `bashScript` block of the run resource). Bash files are citable sources, by the extension `.sh` or `.bash` or by their first line, up to 1,048,576 bytes; `codebook_source` answers one above 262,144 bytes only with `startLine` and `endLine`, and `codebook_read_resource` refuses one that an article cites. A history's own page (`codebook://node-history/<studyId>`, every profile) lists what a saved step cites besides output: `citableEvents` (each stop hit, the end or result, a server's request and response: `sequence`, `type`, `elapsedMs`, and for a stop `declaredStopIndex`, `hit`, `path`, `line`, `sourceHash`, for a Chrome extension's stop also `context`), `outputEvents` (`count`, `firstSequence`, `lastSequence`), and `citableEventsNote` when stops past the first 64 are left out. A run whose sealed history holds a stop says in `beforeAnswering` (run resource and the answer of `codebook_stop`, every kind that is saved from a history) that its explanation is saved before the answer, with `explainArguments` (`studyId`, `expectedRevision`, `content.steps[].reference` of the events without a step), until every event is explained. While a dialog or an input box of the editor waits for the learner, the run resource says in `whileAsking` that the chat waits with the next read, and a read with `waitSeconds` after one that showed it answers only once they decided. A stop of a `node-test` run (run resource, `node-stops/<index>`, saved history) says in `timeoutNote` what became of the test's own timeout, and one that counts only because it ran while the test ran has `attribution: "timing"` and `attributionNote`; a history with either is saved with header version 6. The answer of `codebook_explain_node_history` names in `openReplay` how the learner opens the replay ({@link OPEN_SAVED_REPLAY_HELP}).
  * 1.63 moved a member: the first answer of a recorded stop (`node-stops/<index>` of a node-test run, and `events/<sequence>` of a stop or an extension capture in a saved history) holds its facts, `frames`, `locals` and `limitations` by name, for a test also the declared inspections without a fact with their reasons (`unavailable`) and, when no test owns the pause, why (`unattributed`), and `debuggerSnapshotUri`, always in one page: a fact too long for it is named in `factsLeftOut`; it no longer holds `debuggerSnapshot` (nor, in `node-stops/<index>`, `variables`). `debuggerSnapshotUri` answers the whole earlier entry with its values first. A page of any resource holds as much content as keeps the answer under the editors' limits ({@link RESOURCE_JSON_PAGE_BYTES}); a page address an older build returned stays valid while the content is the same. `codebook_status` answers in short: per profile its readiness, what is missing and its `helpUri`; the whole status and each part of it stand at `codebook://<instance>/status` and below. `codebook://help/<profile>` answers a start page (one complete configuration, the rules that refuse most often, what the learner hears before the start, the calls to the first stop, the sections), `codebook://help/<profile>/<section>` one section, `codebook://help/errors/<code>` one error's recovery, an address with an `#anchor` the entry it names (one per browser adapter where their recoveries differ), and `codebook://help/<profile>/all` the whole help that the plain address answered before; each of these answers but the last takes at most {@link CHAT_ANSWER_LIMIT_BYTES} and names in `more` what it left out; a single text of the status that is longer stands in pages. An error's `docs` is the address of its own recovery. `codebook_source` takes `startLine` and `endLine`: it answers those lines with their own numbers, and the hash and line count of the whole file. It also says how a project starts where its own command says it: a Vitest `project` may hold parentheses and other punctuation (`runtime-runes (1/4)`), and a test file of several projects is refused with their names; a `dev` or `start` script of `vite-dev` and `react-scripts-dev` that joins statements with `&&` starts from its last one (`devScript.skippedStatements`, `startScript.skippedStatements` and `notes` in the readiness, `startNotes` in the run resource), and a version 3 configuration may declare `devServer: { command?, env? }` (`start-command-not-needed`; saved as study format 29); `node-server`, `node-script` (without `library`) and `node-test` with `adapter: "node-native"` accept `nodeOptions: { imports?, conditions?, flags? }` (`NODE_SCRIPT_SOURCE_REFUSED` reason `node-options`, `nodeOptions` in the start event and the test run's manifest; saved as node-script header format 5, node-server formats 6 and 7, node-test header version 5), and `node-server` accepts `loader: "node"` for a TypeScript entry. A condition whose selector compares `[value="…"]`, `[checked]` or `[selected]` of a form field is judged by what the field holds now, and the run resource's `conditionNotes` names it. No request states a version, so a client written for an older API gets the 1.63 answers and follows the addresses in them.
@@ -70,7 +76,7 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.65'
+export const API_VERSION = '1.69'
 /** The API from which a history's own page lists what a saved explanation cites ({@link listCitableEvents}). */
 export const CITABLE_EVENTS_MINIMUM_API = '1.64'
 /** How many stops that list holds; a history with more names the events list for the rest. */
@@ -154,6 +160,9 @@ export const RUST_BIN_API = '1.54'
 
 /** The first extension version that offers the `rust-bin` profile, for `codebook_status`. */
 export const RUST_BIN_MINIMUM_EXTENSION_VERSION = '0.2.177'
+
+/** The API that first accepts `cargoFolder`, `features`, `allFeatures` and `noDefaultFeatures` in both Rust profiles and `example` in `rust-bin`, and lets a stop stand in a path dependency (Cycle 0202). */
+export const RUST_CARGO_OPTIONS_API = '1.66'
 
 /** The API that first serves the `rust-test` profile (`adapter: "cargo-test"`, Cycle 0176 Part 1). */
 export const RUST_TEST_API = '1.52'
@@ -305,6 +314,9 @@ export const EXPO_WEB_API_SERVER_MINIMUM_API = '1.37'
 
 /** The API that first accepts `apiServer` (with optional `proxyPaths`) in a version 3 `vite-dev` configuration. */
 export const VITE_API_SERVER_MINIMUM_API = '1.38'
+
+/** The API that first accepts a `participant: "server"` stop in a `vite-dev` run without `apiServer`: server code the Vite dev server runs in its own process (Cycle 0203). */
+export const VITE_SERVER_STOP_MINIMUM_API = '1.67'
 
 /** The API that first accepts the `wxt-build` adapter in a `chrome-extension` configuration (skill 1.0.81). */
 export const WXT_BUILD_MINIMUM_API = '1.32'
@@ -558,7 +570,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.196'
+export const EXTENSION_VERSION = '0.2.197'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -1687,8 +1699,8 @@ export const NUMBERED_SOURCE_LINES_HELP =
   "numberedText gives the source's lines once, each after its one-based number and a tab: take the line of every citation and every stop from it instead of counting lines."
 /** Said where an agent reads the inspection rule before it declares a stop (the description of every `inspections` field of `codebook_start` and the repository-browser help's `inspections`), so it knows that Codebook requests a stop whose own line declares a binding it requires after that declaration's statement, when the stop stays on its line instead, when a partly scanned server stop whose module is not loaded is refused at its arming ({@link ConfiguredBrowserRun.armsInsideDeclarationUnasked}), and what to require for the state before that line. */
 export const SELF_DECLARED_BINDING_HELP =
-  "A required value is read when the debugger pauses, before the stop's line runs, so a binding that the stop's own line declares has no value there; Codebook then requests the stop on the first line within the stop's citation that can pause after the statement that line begins, and names that line in the inspection's armed and place, so require a value that already exists before the stop's line when you want the state before that line runs; when no later line of the citation can pause, the statement does not end within the citation, Codebook does not recognize the declaration (it reads only the first const or let with an initializer on the stop's line, not a pattern over several lines or a second declarator), or the sealed map is too large to scan completely and the debugger lists no place after the statement where it can pause, the stop stays on its line and its failure names the line to follow; a server stop in such a map whose module the server has not loaded when the stop is armed cannot be asked for that place, so it is refused when it is armed, before its breakpoint is set, and its failure names the first line after the statement; when you know the statement spans several lines, declare the stop on a statement after it."
-/** Said where an agent reads the inspection rule before it declares a stop (the description of every `inspections` field of `codebook_start` and the repository-browser help's `inspections`, each right after the sentence about a binding the stop's own line declares), unconditionally, and in the failure of a required inspection whose first name V8 answered as not defined in the paused frame (`ReferenceError: <name> is not defined`) when no getter refusal or self-declared-binding hint names the cause ({@link requiredInspectionFailureMessage}), so it knows that V8 keeps in a callback's scopes only the callback's parameters, its own bindings and the outer names its code uses, and what to require instead. A required value that is in scope but unbounded, or whose member read threw (a `TypeError`), fails without it. No code decides whether a stop is inside a callback: the failure adds the sentence only on the debugger's own answer that the name is not defined there. */
+  "A required value is read when the debugger pauses, before the stop's line runs, so a binding that the stop's own line declares has no value there; Codebook then requests the stop on the first line within the stop's citation that can pause after the statement that line begins, and names that line in the inspection's armed and place, so require a value that already exists before the stop's line when you want the state before that line runs; when no later line of the citation can pause, the statement does not end within the citation, Codebook does not recognize the declaration (it reads only the first const or let with an initializer on the stop's line, not a pattern over several lines or a second declarator), or the sealed map is too large to scan completely and the debugger lists no place after the statement where it can pause, the stop stays on its line and the reason of its missing value names the line to follow; a server stop in such a map whose module the server has not loaded when the stop is armed cannot be asked for that place, so it is refused when it is armed, before its breakpoint is set, and its failure names the first line after the statement; when you know the statement spans several lines, declare the stop on a statement after it."
+/** Said where an agent reads the inspection rule before it declares a stop (the description of every `inspections` field of `codebook_start` and the repository-browser help's `inspections`, each right after the sentence about a binding the stop's own line declares), unconditionally, and in the reason of a missing required value whose first name V8 answered as not defined in the paused frame (`ReferenceError: <name> is not defined`) when no getter refusal or self-declared-binding hint names the cause ({@link requiredInspectionReason}), so it knows that V8 keeps in a callback's scopes only the callback's parameters, its own bindings and the outer names its code uses, and what to require instead. A required value that is in scope but unbounded, or whose member read threw (a `TypeError`), is explained without it. No code decides whether a stop is inside a callback: the reason adds the sentence only on the debugger's own answer that the name is not defined there. */
 export const CALLBACK_SCOPE_HELP =
   "A stop inside a callback (a function passed to map, forEach or then, or an event handler) reads that callback's parameters, the bindings its own body declares and those names of the enclosing functions that the callback's own code uses; an outer name the callback does not use can be unavailable there, so require a name the callback uses, declare the outer value optional (required: false), or declare a stop on a line of the enclosing function for it."
 /** Said where an agent reads what refuses a run (the `recovery` of the repository-browser help and of the node-test help), so it knows that a start saves no document, that a cited source open in the editor with other text refuses the start before anything runs and ends a run that is already going ({@link assertConfiguredSourceDocuments}), and what the learner and it do then. */
@@ -2410,6 +2422,10 @@ export const LLM_WIKI_ROW_ACTIONS = {
   },
 } as const
 
+/** What the pane of the replay controls says in a folder the learner has not trusted yet, where nothing can be read ({@link studyHtml}). */
+export const UNTRUSTED_FOLDER_PANE_TEXT =
+  'Codebook shows your studies here once you trust this folder.'
+
 /** What the LLM Wiki view says when the editor's command list lacks (or cannot list) its Manage Workspace Trust command ({@link MANAGE_WORKSPACE_TRUST_COMMAND}, run by {@link registerLlmWikiCommands}). */
 export const LLM_WIKI_MANAGE_TRUST_FALLBACK_NOTICE =
   'Run "Workspaces: Manage Workspace Trust" from the Command Palette to trust this folder.'
@@ -2611,8 +2627,6 @@ export const RUST_LLDB_DEBUG_TYPE = 'codebook-lldb'
 export const RUST_LLDB_SESSION_NAME_PREFIX = 'codebook rust test '
 /** Prefix of the debug session name of a `rust-bin` run (`codebook rust bin <runId>`). */
 export const RUST_BIN_LLDB_SESSION_NAME_PREFIX = 'codebook rust bin '
-/** Maximum time allowed for `cargo build --package <pkg> --bin <name> --message-format=json` to compile a Rust binary (accommodates cold multi-crate workspace builds). */
-export const RUST_BIN_BUILD_TIMEOUT_MS = 300_000
 /** Maximum active running time a `rust-bin` run may spend outside pauses before ending as timed out. */
 export const RUST_BIN_RUN_TIMEOUT_MS = 60_000
 /** Maximum number of CLI arguments a `rust-bin` declaration may pass. */
@@ -2629,8 +2643,27 @@ export const RUST_BIN_CARGO_CONFIG_MAX_BYTES = 1024 * 1024
 export const RUST_HOST_TRIPLE_MAX_CHARS = 128
 /** Maximum time allowed for `cargo metadata --no-deps --format-version 1` during a `rust-test` start. */
 export const RUST_TEST_METADATA_TIMEOUT_MS = 15_000
-/** Maximum time allowed for `cargo test --no-run --message-format=json` to compile the targeted test binary. */
-export const RUST_TEST_BUILD_TIMEOUT_MS = 180_000
+/** The longest a Cargo build of a Rust run may take in all; a first build of a workspace with several hundred crates takes minutes on a small machine (a `nub-cli` test needed more than three in the QA VM). */
+export const RUST_BUILD_TIMEOUT_MS = 1_200_000
+/** The longest a Cargo build may say nothing, on either channel. Cargo speaks at the start and at the end of each compile step, so a silence is one long step, or a wait for another Cargo that holds the lock. It is as long as the longest whole build an earlier version allowed, so no build that ended well then ends now. */
+export const RUST_BUILD_SILENCE_TIMEOUT_MS = 300_000
+/** Makes Cargo report how many compile steps are done although nobody looks at a terminal (it writes `Building [==>  ] 143/390: …` and a carriage return); it must state a width then. Given as `--config`, not as environment variables, so build scripts do not inherit it. */
+export const RUST_CARGO_PROGRESS_ARGUMENTS = [
+  '--config',
+  'term.progress.when="always"',
+  '--config',
+  'term.progress.width=100',
+] as const
+/** The most characters of an unfinished Cargo line kept while its end is awaited. */
+export const RUST_CARGO_LINE_LIMIT_CHARS = 65_536
+/** The most characters of a line of Cargo's that stands for the state of a build, once its private folders are hidden. */
+export const RUST_BUILD_STATE_LIMIT_CHARS = 160
+/** The longest line of Cargo's that is taken for a state at all; a longer one is left out whole, never cut before its private folders are hidden. */
+export const RUST_BUILD_STATE_LINE_LIMIT_CHARS = 2_048
+/** The most features one Rust declaration names. */
+export const RUST_MAX_FEATURES = 32
+/** The most characters of one declared Cargo feature. */
+export const RUST_FEATURE_NAME_LIMIT_CHARS = 128
 /** Maximum time allowed for `<test-binary> --list --format terse` to verify exact test existence. */
 export const RUST_TEST_LIST_TIMEOUT_MS = 10_000
 /** Maximum time allowed for the `cargo test` run whose runner records the test's environment instead of running it (0.26 s warm on `fallow-rs/fallow`); the binary is already fresh, so nothing compiles. */
@@ -2711,8 +2744,10 @@ export const RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS = 10_000
 
 /** The folder of rust-test histories beside `node-scripts.v1`, so older Codebooks never read it. */
 export const RUST_TEST_HISTORY_DIRECTORY = 'rust-tests.v1'
-/** The `formatVersion` of a rust-test history header; a header above it fails, so an older reader of a newer history neither lists nor deletes it. */
-export const RUST_TEST_HISTORY_FORMAT_VERSION = 1
+/** The `formatVersion` of a rust-test or rust-bin history header; a header above it fails, so an older reader of a newer history neither lists nor deletes it. */
+export const RUST_HISTORY_FORMAT_VERSION = 1
+/** The header format of a rust-test or rust-bin history whose declaration names a Cargo folder, features or an example; every other history keeps format 1, which older versions read. */
+export const RUST_CARGO_OPTIONS_HISTORY_FORMAT_VERSION = 2
 /** The `version` of a rust-test history's seal, separate from the header format so a header change never rejects existing seals. */
 export const RUST_TEST_HISTORY_SEAL_VERSION = 1
 /** How a rust-test run ended, as the `end` entry of its history records it: the test exited by itself (with libtest's verdict), `codebook_stop`, Save or a window close stopped it, or the run itself failed (a debugger failure or the whole-run deadline). */
@@ -2732,6 +2767,7 @@ export const RUST_TEST_END_FAILURE_CODES = [
 export const RUST_TEST_FAILURE_REASONS = [
   'stop-file',
   'metadata-failed',
+  'cargo-folder-invalid',
   'package-not-found',
   'outside-package',
   'target-not-found',
@@ -2740,6 +2776,7 @@ export const RUST_TEST_FAILURE_REASONS = [
   'manifest-unreadable',
   'binary-outside-target',
   'build-error',
+  'required-features',
   'timeout',
   'cancelled',
   'artifact-missing',
@@ -2977,8 +3014,6 @@ export const RUST_REPLAY_DEBUG_MAX_FRAMES = 16
 export const RUST_REPLAY_DEBUG_MAX_VARIABLES = 256
 /** The folder of rust-bin histories beside `rust-tests.v1`, so older Codebooks never read it. */
 export const RUST_BIN_HISTORY_DIRECTORY = 'rust-bins.v1'
-/** The `formatVersion` of a rust-bin history header; a header above it fails, so an older reader neither lists nor deletes it. */
-export const RUST_BIN_HISTORY_FORMAT_VERSION = 1
 /** The `version` of a rust-bin history's seal. */
 export const RUST_BIN_HISTORY_SEAL_VERSION = 1
 /** How a rust-bin run ended, as the `end` entry of its history records it: the binary exited by itself (with exit code), `codebook_stop`/Save/window close stopped it, or the run failed. */
@@ -2998,13 +3033,14 @@ export const RUST_BIN_FAILURE_REASONS = [
   'package-not-found',
   'bin-not-found',
   'bin-ambiguous',
-  'required-features',
+  'cargo-folder-invalid',
   'outside-package',
   'cross-target',
   'cargo-config-unreadable',
   'args-preview-too-long',
   'binary-outside-target',
   'build-error',
+  'required-features',
   'timeout',
   'cancelled',
   'artifact-missing',
@@ -3017,6 +3053,7 @@ export const RUST_BIN_FAILURE_REASONS = [
   'launch-failed',
   'binary-changed',
   'cwd-changed',
+  'cargo-folder-changed',
   'breakpoint-unbound',
   'pause-failed',
   'run-timeout',
@@ -3182,6 +3219,8 @@ export const NODE_TEST_HISTORY_HEADER_VERSION = 2
 export const NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION = 3
 /** The `version` of a node-test history header for an `adapter: "node-native"` run that declares `nodeOptions` (API 1.63); older Codebook builds skip it and keep its files on disk. */
 export const NODE_TEST_HISTORY_NODE_OPTIONS_HEADER_VERSION = 5
+/** The `version` a node-test history's header is raised to right before its first entry that names a declared stop the run went on without (`stopsNotReached`, API 1.68), whichever runner's header it was: the stop indexes of such a history have a gap, which older Codebook builds refuse, so they skip it and keep its files on disk. A history without such an entry keeps its header. */
+export const NODE_TEST_HISTORY_STOPS_NOT_REACHED_HEADER_VERSION = 7
 export const NODE_TEST_READER_POSITION_VERSION = 1
 export const NODE_TEST_READER_POSITION_LIMIT_BYTES = 4_096
 export const NODE_TEST_LEARNING_DECISION_VERSION = 1
@@ -3431,6 +3470,15 @@ export const OPERATION_SETTLE_QUIET_MS = 500
 export const OPERATION_SETTLE_BOUND_MS = 10_000
 /** How often the settle wait reads the page's `readyState` and its last navigation time. */
 export const OPERATION_SETTLE_POLL_MS = 50
+/** The shortest and the longest pace of a text that is typed key by key: from a fast typist's to one key a second. */
+export const TYPING_PACE_MIN_MS = 30
+export const TYPING_PACE_MAX_MS = 1_000
+/** The most characters one operation types key by key. */
+export const TYPING_CHARACTER_LIMIT = 40
+/** The longest one typing may last at its pace: half the time an operation has until its stop or its acknowledgement ({@link ACTIVE_TIMEOUT_MS}), so the other half is left for what the last key causes. */
+export const TYPING_DURATION_LIMIT_MS = 10_000
+/** The API that types a text key by key (`typing` of a `text` operation). */
+export const TYPED_TEXT_MINIMUM_API = '1.69'
 /** The first extension version that offers the node-server profile, for the profile entry of `codebook_status`. */
 export const NODE_SERVER_MINIMUM_EXTENSION_VERSION = '0.2.51'
 /** The longest sanitized failure cause a node-server event and its Output entry keep; the run resource keeps the error whole (up to {@link MAX_UI_TEXT_CHARS}). */
@@ -3613,6 +3661,12 @@ export const PAGE_NOT_DRAWN_STUDY_VERSION = 27
 export const REDACTED_CITATION_STUDY_VERSION = 28
 /** The format of a study saved from a version 3 configuration that declares `devServer` (API 1.63): it wins over every other format, because the sealed configuration holds a key an older strict reader rejects, and it keeps every field and rule of the format the same study takes without the key (formats 7 to 28, the redaction fields of format 28 included). The suffix `.study.v29.json` makes an older Codebook list such a study as saved by a newer one and keep it. */
 export const DEV_SERVER_STUDY_VERSION = 29
+/** The format of a study saved from a version 3 `vite-dev` configuration that declares a server stop and no `apiServer` (API 1.67, {@link declaresViteServerStop}): it wins over every other format, `devServer` (29) included, because an older strict reader refuses the stop, and it keeps every field and rule of the format the same study takes below it (formats 8 to 29), plus the `apiRequest` fact whose `basis` is `server-request`. The suffix `.study.v30.json` makes an older Codebook list such a study as saved by a newer one and keep it. */
+export const VITE_SERVER_STUDY_VERSION = 30
+/** The format of a study that holds something the run declared and did not get, or got by another way (API 1.68): a required value no debugger read gave (at an observation the run went on from), a stop its operation did not reach (`stopsNotReached`), an operation whose own `after` did not hold in time (`afterNotMet`), or a value a proxy reported for its property (`reportedByProxy`). It wins over every other format and keeps every field and rule of the format the same study takes without them (formats 6 to 29), plus `declaredIndex` on every observation, because a stop that was not reached leaves a gap in the declared order. A study that never held one of them keeps its earlier format, and one that took format 31 keeps it, also when a corrected selector that moved it there was refused too; the suffix `.study.v31.json` makes an older Codebook list such a study as saved by a newer one and keep it. */
+export const UNMET_DECLARATION_STUDY_VERSION = 31
+/** The format of a study whose run types a text key by key (API 1.69, {@link declaresTypedText}): it wins over every other format from the run's first checkpoint on, because an older strict reader refuses the declaration, and it keeps every field and rule of the format the same study takes without it (formats 7 to 31), plus `typedCharacters` on an observation and an operation, and `declaredIndex` on every observation as format 31. The suffix `.study.v32.json` makes an older Codebook list such a study as saved by a newer one and keep it. */
+export const TYPED_TEXT_STUDY_VERSION = 32
 /** The sentence saved on a Format 28 capture or phase whose image pixels and hash were withheld because its SHA-256 hash matched a learner secret. */
 export const CAPTURE_HASH_WITHHELD_TEXT =
   'The captured image was withheld because its hash matched a learner secret.'
@@ -3643,7 +3697,7 @@ export const REQUEST_PATH_QUERY_AND_FRAGMENT_LIMIT_CHARS = 16_384
 /** The fewest candidate requests an `unattributed` `several` fact may count. */
 export const API_REQUEST_SEVERAL_MIN_COUNT = 2
 /** The highest study format this Codebook reads; a saved study above it is listed as saved by a newer Codebook. */
-export const READABLE_STUDY_VERSION = DEV_SERVER_STUDY_VERSION
+export const READABLE_STUDY_VERSION = TYPED_TEXT_STUDY_VERSION
 /** The replay's operation marks closer than this many pixels stack vertically instead of overlapping. */
 export const OPERATION_MARK_STACK_PX = 24
 /** Below this webview width in pixels the operation marks show their numbers only. */
@@ -3655,6 +3709,24 @@ export const CONFIGURED_STUDY_METADATA_SUFFIX = '.study.meta.v3.json'
 // Highest existing version owns a logical study, including when its bytes are corrupt.
 // A change of the saved study format that an older Codebook cannot read takes the next format number and its own `.study.v<n>.json` suffix in this table; an older Codebook then lists such a study as saved by a newer one and keeps it, instead of failing on its schema.
 export const STUDY_STORAGE_FORMATS = [
+  {
+    version: TYPED_TEXT_STUDY_VERSION,
+    format: 'v32',
+    archiveSuffix: '.study.v32.json',
+    metadataSuffix: '.study.meta.v32.json',
+  },
+  {
+    version: UNMET_DECLARATION_STUDY_VERSION,
+    format: 'v31',
+    archiveSuffix: '.study.v31.json',
+    metadataSuffix: '.study.meta.v31.json',
+  },
+  {
+    version: VITE_SERVER_STUDY_VERSION,
+    format: 'v30',
+    archiveSuffix: '.study.v30.json',
+    metadataSuffix: '.study.meta.v30.json',
+  },
   {
     version: DEV_SERVER_STUDY_VERSION,
     format: 'v29',
@@ -3877,6 +3949,9 @@ export const NATIVE_TRIAL_HOLD_LIMIT_MS = 60_000
 export const CONTINUE_ANSWER_GRACE_MS = 2_000
 /** The longest a `codebook_continue` sent with `answer: "next"` may take in total, counted from the call's start. The time the runtime needs before it acknowledges the continuation (arming the next stop, the acknowledgement) is bounded by the runtime's own deadlines and counts against this budget, so the wait after it only gets shorter. Well below the smallest MCP client timeout found for a tool call (120 s idle in Cursor 3.23 and in Codebook's Cursor bridge, {@link CURSOR_MCP_BRIDGE_REQUEST_TIMEOUT_MS}; none in VS Code 1.140). */
 export const CONTINUE_ANSWER_CALL_BUDGET_MS = 45_000
+/** The longest a `rust-test` or `rust-bin` run may take in all: the longest build, then the time every other run has. */
+export const RUST_WHOLE_RUN_TIMEOUT_MS =
+  RUST_BUILD_TIMEOUT_MS + REPOSITORY_RUN_TIMEOUT_MS
 export const REPOSITORY_RESERVED_INSPECTION_ROOTS = [
   'await',
   'break',
@@ -3974,6 +4049,9 @@ export const CLICK_TARGET_MISSING_HINT =
 /** Ends that hint with what the agent can do without seeing the page. */
 export const CLICK_TARGET_MISSING_REMEDY_HINT =
   " Read the component's source for the control's tag, id, name or attributes and declare a browser-native CSS selector that matches exactly one element; check entryPath when the page holds no such control."
+/** Follows a click target that another element covers: the real control of a drawn check box may lie outside its drawing (one pixel, moved away), so the learner clicks its label. */
+export const CLICK_TARGET_OBSCURED_HINT =
+  " A click at its middle meets another element. Name the element a person clicks there, such as the control's label, or close what covers it."
 /** Appended to every timed-out `text` condition: the comparison rule, which the agent cannot read from the failure reason. Each hint begins with one space because it follows the reason's period. */
 export const TEXT_CONDITION_RULE_HINT =
   " A text condition compares the element's whole textContent, trimmed and with whitespace runs collapsed; the texts of child elements are joined without a space (<b>Total</b><i>5</i> reads Total5), and CSS white-space, zero-width spaces and soft hyphens are not applied."
@@ -4173,6 +4251,8 @@ export const SERVER_RENDER_CLASSIFICATION_MS = 1_000
 export const API_PROCESS_PROBE_MS = 5_000
 /** The longest route string a render hit's route read accepts; a real Next route pattern is far shorter, so a longer answer is unreadable and never journaled. */
 export const SERVER_RENDER_ROUTE_MAX_CHARS = 2_048
+/** The longest an expired deadline waits for a server hit the run is still judging, before it decides without it ({@link ConfiguredBrowserRun}): longer than the wait for the page's request ({@link ROUTE_HANDLER_REQUEST_WAIT_MS}) and the reads of the seal together, which take well under a second each. */
+export const SERVER_HIT_SETTLE_MS = 3_000
 /** How often the run looks for the pause behind a server `stopped` while the pause has not arrived yet; the two channels of one pause arrive within milliseconds of each other. */
 export const SERVER_RENDER_PAUSE_POLL_MS = 5
 /** The longest the run holds the judgment of a page pause that names a breakpoint it cannot place while the browser's adapter has yet to answer the registration of a declared server stop's breakpoint (the editor sends it to the page too, and React's copy of the module can pause at it first); past it the pause is judged as it is (Cycle 0136, F2). Shorter than {@link REPOSITORY_ADAPTER_PAUSE_LIMIT_MS}, the bound such a pause in React's copy of a declared stop's module runs against, so the judgment comes before that bound ends the run. */
@@ -4268,14 +4348,21 @@ export const STOP_IMAGE_APPLICATION_NOT_YET_AVAILABLE_TEXT =
   'The application is not available yet: this pause happened while Codebook prepared the run, before the page could be drawn. The stop keeps its source and values, and no image is taken or borrowed from a later frame.'
 /** What the replay says at a stop the run never asked an image of, whose saved image entry is `failed` (a required inspection failed before the request): Codebook's own sentence, not the entry's text, which for a failed inspection is the failure the chat reads ({@link withSavedImageReasons}, Cycle 0171, `/gstack-ship` pass 2, Codex structured P1-2). */
 export const STOP_IMAGE_NOT_TAKEN_TEXT = 'No image of this stop was taken.'
+/** The capture state of the picture before the first operation when the page did not answer in time (API 1.68): nothing the run says rests on it, so the run goes on. How it ends is not known yet: at most partial. */
+export const FIRST_IMAGE_UNAVAILABLE_TEXT = `The page drew no picture before the first operation within ${RUNNING_PAGE_CAPTURE_TIMEOUT_MS / 1000} s, so that moment is not recorded; the run goes on, and its outcome is at most partial.`
+/** The capture state of the picture after the last operation when the page did not answer in time (API 1.68). It says nothing of the result: the run takes this picture also when the result conditions did not hold, and what they gave stands in `observed` and `unmetDeclarations`. */
+export const RESULT_IMAGE_UNAVAILABLE_TEXT = `The page drew no picture after the last operation within ${RUNNING_PAGE_CAPTURE_TIMEOUT_MS / 1000} s, so that moment is not recorded; Codebook read the result conditions from the page, not from a picture, and the outcome is at most partial.`
+/** The capture state of a picture the page drew and the Application pane did not show in time ({@link UnpaintedApplicationError}, API 1.68). */
+export const IMAGE_NOT_SHOWN_TEXT = `The page's picture of this moment was taken, but the Application pane showed none within ${CAPTURE_TIMEOUT_MS / 1000} s, so Codebook does not count it as shown; the outcome of the run is at most partial. Keep the editor window and the Application pane visible.`
 
 /**
- * The reason codes a run journals as a `capture.unavailable` entry's `reason` ({@link ConfiguredBrowserRun}'s capture writes exactly these two): a pause while Codebook prepared the run, before any page could be drawn, and a server stop whose page had drawn nothing yet. An image the page did not deliver in time journals no reason.
+ * The reason codes a run journals as a `capture.unavailable` entry's `reason` ({@link ConfiguredBrowserRun}'s capture writes exactly these three): a pause while Codebook prepared the run, before any page could be drawn, a server stop whose page had drawn nothing yet, and a picture the Application pane did not show in time. An image the page did not deliver in time journals no reason.
  * Why a closed set: the journal masks a learner's secrets by value, so a secret such as `drawn` turned `page-not-drawn` into `page-not-[masked]`; a code of this set keeps its bytes there ({@link maskJournalDetail}), as it is Codebook's own word and never the learner's (Cycle 0171, `/gstack-ship` fixing cycle 2).
  */
 export const CAPTURE_UNAVAILABLE_REASON = {
   applicationNotYetAvailable: 'application-not-yet-available',
   pageNotDrawn: 'page-not-drawn',
+  paneNotPainted: 'pane-not-painted',
 } as const
 /** The reason a saved study's image entry reads while that image is still being captured and its capture has no sentence of its own ({@link captureStudy}'s default for a `pending` image). */
 export const IMAGE_CAPTURE_PENDING_TEXT = 'Capturing this observation…'
@@ -4431,6 +4518,8 @@ export const STATUS_WORD_LIMIT_CHARS = 40
 export const RESOURCE_JSON_PAGE_BYTES = 6_656
 /** The API from which the first answer of a recorded stop holds its facts and names, and its whole debugger state stands at `debuggerSnapshotUri` ({@link readStopDetail}). */
 export const STOP_ANSWER_MINIMUM_API = '1.63'
+/** The first API whose browser run goes on without what it declared and did not get; named by the help ({@link operationsHelp}). */
+export const UNMET_DECLARATION_MINIMUM_API = '1.68'
 /** What the help of every test runner says about a test's own timeout; {@link testStopNotesOf} gives the `timeoutNote` it names. */
 export const NODE_TEST_OWN_TIMEOUT_HELP =
   "While Codebook runs a test, the timeout its file gives it is off, so a pause never ends it and a test that hangs ends at the run's limit or by codebook_stop. A stop of such a test carries timeoutNote: tell the learner, and never read a pass as fast enough. It says instead that pauses count when Codebook could not switch the timeout off, with the reason in node-test.own-timeouts-count-pauses among the run's events: tell the learner before you continue, and again beside a result that is a timeout."
@@ -5176,8 +5265,8 @@ export const STATIC_PAGE_CDN_CHAIN_DEPTH_MAX = 3
 /** The most packed library files (entry files included) the library seal reads while following relative imports. */
 export const STATIC_PAGE_CDN_CHAIN_FILES_MAX = 16
 
-/** The most characters read at a mapped generated position to find the minified identifier there ({@link minifiedPathOf}); a JavaScript identifier in a minified build is far shorter. */
-export const MINIFIED_IDENTIFIER_SCAN_CHARS = 256
+/** The most characters read at a place a source map names to find the variable there and the member behind it ({@link mappedIdentifiersOf}); a JavaScript identifier is far shorter. */
+export const MAPPED_IDENTIFIER_SCAN_CHARS = 256
 
 /** How long the start of a `react-scripts-dev` run waits for the output of an ended process to arrive before it words the ending. */
 export const REACT_SCRIPTS_OUTPUT_DRAIN_MS = 500
@@ -5390,6 +5479,32 @@ export const VITE_LAUNCHER_MESSAGES = {
   /** Report answering {@link VITE_LAUNCHER_MESSAGES.moduleTransformEvidence}: verification verdict and changed 1-based specifier line numbers. */
   moduleTransformEvidenceResult: 'vite-module-transform-evidence-result',
 } as const
+
+/**
+ * The tools that run an app's server code outside the Vite process, by the prefix of the names of their Vite plugins: what the refusal of a server stop calls them and where their code runs.
+ * One line per tool; an environment Vite cannot run itself is refused without a line too, by the environment's name alone ({@link viteServerCodeRefusal}).
+ */
+export const VITE_FOREIGN_SERVER_RUNTIMES = [
+  { pluginPrefix: 'nitro:', name: 'Nitro', place: 'a worker thread' },
+  {
+    pluginPrefix: 'vite-plugin-cloudflare',
+    name: 'the Cloudflare plugin',
+    place: 'workerd, the Cloudflare Workers runtime',
+  },
+] as const
+
+/** The most dependencies a refusal names before it counts the others ({@link missingDependencySentenceOf}). */
+export const MISSING_DEPENDENCIES_NAMED_LIMIT = 3
+/** The field Codebook's launcher adds to the inline map of a server module: the lines the module runner puts before the module and the module's own line count ({@link proveServerSourceMaps}). Source map readers ignore a field that starts with `x_`. */
+export const VITE_MAP_PROOF_FIELD = 'x_codebook'
+/** The request header that carries the one-time stamp of a page's request to the Vite dev server, in a run with a server stop ({@link PageRequestStamps}); the launcher takes it off before the app handles the request. */
+export const VITE_REQUEST_STAMP_HEADER = 'x-codebook-request'
+
+/** The global function the Vite launcher adds to its process in a run with a server stop ({@link ViteRequestTracker}): it answers the stamp of the page's request the calling code serves. */
+export const VITE_SERVER_REQUEST_READER = '__codebookViteRequest'
+
+/** The route pattern that takes every request of the page, for a server stop of a `vite-dev` run: such a stop is matched by the request its code serves, not by a route of its file. */
+export const VITE_SERVER_ANY_ROUTE = '/[[...path]]'
 
 /** Plain JavaScript extensions eligible for launcher-verified `vite:import-analysis` specifier-rewrite sealing when served directly from disk without transpilation. */
 export const VITE_RAW_JS_EXTENSIONS: readonly string[] = ['.js', '.mjs', '.cjs']

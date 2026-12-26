@@ -46,7 +46,11 @@ import {
 import { readNodeInspectorEndpoint } from './readNodeInspectorEndpoint'
 import { signalProcessGroup } from './signalProcessGroup'
 import { verifyCustomHtmlEntry } from './verifyCustomHtmlEntry'
-import { verifyServerInspectorOwnership } from './verifyServerInspectorOwnership'
+import { verifyNodeTestInspectorOwnership } from './verifyNodeTestInspectorOwnership'
+import {
+  readInspectorThreadIdentity,
+  verifyServerInspectorOwnership,
+} from './verifyServerInspectorOwnership'
 
 /** What differs between the development servers one launch serves: the process to run, and how its messages and output are handled. Next uses none of it; the Vite launcher uses all of it. */
 export type DevelopmentLaunchSpec = {
@@ -236,7 +240,8 @@ export function launchDevelopmentServer(
     flushes.push(flush)
   }
   stderr.on('data', (chunk: Buffer) => {
-    if (!inspectServer || inspectorError) return
+    // A launcher Codebook wrote says its inspector's address itself ({@link declareInspector}): a child of the app can print a line like Node's too.
+    if (!inspectServer || spec || inspectorError) return
     inspectorLog = Buffer.concat([inspectorLog, chunk]).subarray(
       -REPOSITORY_APPLICATION_LOG_LIMIT_BYTES,
     )
@@ -389,6 +394,12 @@ export function launchDevelopmentServer(
       declaredPort = resolved
       claim ??= claimOwnedDevelopmentPort(resolved)
     },
+    /** Takes the address of the inspector that a launcher reported for its own process; the process behind it is verified before control as every other one ({@link verifyInspector}). @throws When it is no loopback endpoint. @example app.declareInspector('ws://127.0.0.1:43210/11111111-1111-4111-8111-111111111111') */
+    declareInspector(endpoint: string): void {
+      inspectorCandidate = readNodeInspectorEndpoint(
+        `Debugger listening on ${endpoint}\n`,
+      )
+    },
     /** Checks the selected native inspector against this launch before granting server control. @example await app.verifyInspector(cdp, signal) */
     async verifyInspector(
       inspector: Pick<Cdp, 'request'>,
@@ -408,6 +419,22 @@ export function launchDevelopmentServer(
           )
       }
       assertRunning()
+      // A launcher Codebook wrote (Vite's) is the process itself: it carries no worker marker, unlike Next's server.
+      if (spec) {
+        const owner = await verifyNodeTestInspectorOwnership(
+          inspector,
+          target,
+          child.pid!,
+          signal,
+          assertRunning,
+        )
+        const thread = await readInspectorThreadIdentity(
+          inspector,
+          signal,
+          assertRunning,
+        )
+        return { ...owner, ...thread }
+      }
       return verifyServerInspectorOwnership(
         inspector,
         target,

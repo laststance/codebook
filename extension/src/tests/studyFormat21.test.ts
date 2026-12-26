@@ -362,8 +362,8 @@ test('a replay with a press saves as .study.v21.json, lists as v21, repairs a lo
   await library.reconcile()
   const repaired = await library.readCheckpoint(study.id)
   await writeFile(
-    join(directory, `${newerId}.study.v30.json`),
-    '{"version":30}',
+    join(directory, `${newerId}.study.v33.json`),
+    '{"version":33}',
   )
   const withNewer = (await library.list()).map((entry) => entry.format).sort()
   // Assert
@@ -456,7 +456,7 @@ test('format 21 keeps the Expo apiServer rules: a plain fact decodes and a route
       }),
     )
   }
-  const plain: ApiRequestFact = {
+  const plain: Extract<ApiRequestFact, { state: 'attributed' }> = {
     state: 'attributed',
     method: 'GET',
     path: '/api/items',
@@ -467,7 +467,7 @@ test('format 21 keeps the Expo apiServer rules: a plain fact decodes and a route
   // Act
   const results = [
     refusalOf(expoStudy(plain)),
-    refusalOf(expoStudy({ ...plain, route: 'api-origin' })),
+    refusalOf(expoStudy({ ...plain, route: 'api-origin' as const })),
   ]
   // Assert
   assert.equal(results[0], 'accepted')
@@ -603,13 +603,13 @@ test('Codebook 0.2.102 lists a .study.v21.json archive and its sidecar as saved 
   // Assert
   assert.deepEqual({ ...archive }, { id: 'a_b', version: 21 })
   assert.equal(sidecar, undefined)
-  assert.equal(READABLE_STUDY_VERSION, 29)
+  assert.equal(READABLE_STUDY_VERSION, 32)
   assert.equal(isOperationsStudyFormat(21), true)
   assert.equal(isOperationsStudyFormat(22), true)
   assert.equal(isOperationsStudyFormat(28), false)
   assert.doesNotThrow(() => assertReadableStudyFormat({ version: 21 }))
   assert.throws(
-    () => assertReadableStudyFormat({ version: 30 }),
-    /saved in format 30 by a newer Codebook; this Codebook reads formats up to 29/,
+    () => assertReadableStudyFormat({ version: 33 }),
+    /saved in format 33 by a newer Codebook; this Codebook reads formats up to 32/,
   )
 })

@@ -817,7 +817,7 @@ test('a paused Rust test at the run deadline fails with its own run-deadline err
   assert.deepEqual(resource.error.details, { reason: 'run-deadline' })
   assert.equal(
     resource.error.message,
-    'The Rust test run reached its whole-run limit of 10 minutes before the test exited, so Codebook is ending the test and its debugger. Read the run resource: when cleanupError names something that may still be running, end it and stop the run again; otherwise the run is released and one new run can start, and rustTest.cleanupUnconfirmable, when present, names a process Codebook could not check, for the learner to look for.',
+    'The Rust test run reached its whole-run limit of 30 minutes before the test exited, so Codebook is ending the test and its debugger. Read the run resource: when cleanupError names something that may still be running, end it and stop the run again; otherwise the run is released and one new run can start, and rustTest.cleanupUnconfirmable, when present, names a process Codebook could not check, for the learner to look for.',
   )
   assert.equal(resource.rustTest.cleanupConfirmed, true)
   assert.deepEqual(run.calls, ['prepare', 'stop'])
@@ -928,7 +928,9 @@ test('codebook_status reads rust-test not ready with the toolchain gap and a mis
       profiles: {
         'rust-test': {
           ready: false,
-          missing: ['The opened workspace has no root Cargo.toml.'],
+          missing: [
+            'The opened workspace has no root Cargo.toml. If a folder below it holds one, declare that folder as cargoFolder (API 1.66).',
+          ],
           rustToolchain: { hasCargoManifest: false },
         },
       },
@@ -943,7 +945,7 @@ test('codebook_status reads rust-test not ready with the toolchain gap and a mis
   // Assert
   assert.equal(profile?.prerequisites.ready, false)
   assert.deepEqual(profile?.prerequisites.missing, [
-    'The opened workspace has no root Cargo.toml.',
+    'The opened workspace has no root Cargo.toml. If a folder below it holds one, declare that folder as cargoFolder (API 1.66).',
     'The owned Rust test adapter is unavailable.',
   ])
   assert.equal(

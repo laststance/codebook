@@ -29,6 +29,7 @@ import type { StepUnderstandingView } from '../studyWorkspace/stepUnderstandingS
 import type { SwiftTestHistorySummary } from '../swiftTestHistoryTypes'
 import type { PauseNameParts } from '../utils/describePauseName'
 import type { StudyDescriptor } from '../utils/describeStudy'
+import { escapeHtml } from '../utils/escapeHtml'
 import { installPaneFocusMemory } from '../utils/installPaneFocusMemory'
 import { installShortcutHelp } from '../utils/installShortcutHelp'
 import { presentedInHistoryGap } from '../utils/presentedInHistoryGap'
@@ -101,6 +102,8 @@ export interface StudyViewMessage {
     libraryLine?: string
     historyOutcome: string
     studyOutcome: string
+    /** Whether the run went to its end without its declared result ({@link isDeclaredResultNotSeen}). */
+    isResultNotSeen?: boolean
     recordingSave?: Pick<
       LiveStudy['recording'],
       'status' | 'contextStatus' | 'reason' | 'contextReason'
@@ -132,6 +135,10 @@ export interface StudyViewMessage {
     apiRequestSentence?: string
     /** The sentence of the page requests a format 26 study saved for this moment, or the sentence that they were not recorded here; absent in a study of any other format. */
     pageRequestsSentence?: string
+    /** What the run declared and did not get at this moment ({@link unmetNoteOf}). */
+    unmetSentence?: string
+    /** How much of a text typed key by key the page had received at this moment ({@link typedSoFarOf}). */
+    typedSoFar?: string
     at: string
     elapsedMs?: number
   }[]
@@ -267,8 +274,17 @@ function markupOnlyIn(
   return kind === shownIn ? markup : ''
 }
 
-/** Supplies a nonce-scoped thin reader; {@link StudyWorkspace} posts typed snapshots separately from HTML. @example studyHtml('context') */
-export function studyHtml(kind: 'context' | 'moments'): string {
+/**
+ * Supplies a nonce-scoped thin reader; {@link StudyWorkspace} posts typed snapshots separately from HTML.
+ * @param kind - The pane the page is built for.
+ * @param firstWords - What the pane says until its first snapshot comes.
+ * @returns The page.
+ * @example studyHtml('moments', 'Codebook shows your studies here once you trust this folder.')
+ */
+export function studyHtml(
+  kind: 'context' | 'moments',
+  firstWords = 'Loading study…',
+): string {
   const nonce = randomUUID()
   // The values hint and its button stand where their arrival moves no transport control: above the controls in the summary, whose transport is fixed to the bottom and grows upward, and below them in the bottom panel, whose transport starts at the top.
   const valuesHint =
@@ -276,7 +292,7 @@ export function studyHtml(kind: 'context' | 'moments'): string {
   // 5A's Learning summary button stands in the bottom panel's transport, the one shown while the summary is hidden; the summary's own transport shows only with the summary, which the button would bring back (Cycle 0051, DS-E).
   const learningSummaryButton = `<button id="show-learning-summary" type="button" data-action="focus-context" title="${STUDY_UI_OPTIONS.showLearningSummary}" aria-label="${STUDY_UI_OPTIONS.showLearningSummary}">${STUDY_UI_OPTIONS.learningSummaryButton}</button>`
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src data:;"><style nonce="${nonce}">${STUDY_STYLES}${REPLAY_FIGURE_STYLES}</style></head><body class="${markupOnlyIn(kind, 'moments', 'moments-only')}">
-<p id="bootstrap-status" class="status" role="status" aria-live="polite">Loading study…</p><main id="study-content" hidden inert>
+<p id="bootstrap-status" class="status" role="status" aria-live="polite">${escapeHtml(firstWords)}</p><main id="study-content" hidden inert>
 <header class="learning-header"><p id="reader-kind" class="muted">Codebook study</p><h1 id="title" tabindex="-1" data-focus-fallback>Codebook study</h1><button type="button" data-shortcut-help aria-label="Keyboard shortcuts" aria-keyshortcuts="?"><span class="shortcut-help-label">Keyboard shortcuts </span><kbd>?</kbd></button></header><p id="study-library-line" class="muted"></p>
 <details id="reader-options" open ${markupOnlyIn(kind, 'moments', 'hidden')}><summary>Study view and pane controls</summary><header class="presentation-header"><nav class="row study-read-tools" aria-label="Study pane reading"><button data-action="read-app" aria-label="Read application">App</button><button data-action="read-source" aria-label="Read captured source">Source</button><button data-action="read-context" aria-label="Read explanation">Explanation</button><button data-presentation="restore">Restore</button></nav><details id="presentation-options"><summary>View options</summary><p id="presentation-caption" class="muted mode-caption"></p><div class="row presentation-tools"><button data-action="enlarge-app">Enlarge application</button><button data-action="enlarge-context">Enlarge explanation</button><button data-presentation="save-preference" hidden>Save preference</button></div></details></header></details><p id="presentation-status" class="presentation-status" role="status" aria-live="polite"></p>
 <button data-action="return-wiki" hidden>← Return to Wiki</button><button data-action="open-article" hidden>Open article</button><div class="live-strip"><div id="runtime" role="status" aria-live="polite"></div><div class="row"><button data-action="return-current">Return to current pause</button><button class="primary" data-action="continue">Continue inspected pause</button><button data-action="stop">Stop</button></div><small class="muted" id="deadline"></small></div>
@@ -780,7 +796,7 @@ function studyClient(
     return { places, lineCount: lineEnds.length }
   }
   /**
-   * Names an operation's kind for its mark's tooltip and accessible name: a press names its key beside the kind ("press Control+k"); every other kind is its word alone.
+   * Names an operation's kind for its mark's tooltip and accessible name: a press names its key beside the kind ("press Control+k"), a text typed key by key its pace ("text, one key every 120 ms"); every other kind is its word alone.
    * Called by {@link createOperationMark}.
    * @param mark - The operation.
    * @returns The kind phrase.
@@ -789,9 +805,12 @@ function studyClient(
   const operationKindPhrase = (
     mark: Pick<
       NonNullable<StudyViewMessage['recording']>['operations'][number],
-      'kind' | 'key'
+      'kind' | 'key' | 'typing'
     >,
-  ): string => (mark.key === undefined ? mark.kind : `${mark.kind} ${mark.key}`)
+  ): string => {
+    if (mark.typing !== undefined) return `${mark.kind}, ${mark.typing}`
+    return mark.key === undefined ? mark.kind : `${mark.kind} ${mark.key}`
+  }
   /**
    * Builds one operation mark: a button with the operation's number (a cross and the word failed for a failed one, a question mark for one not finished), its tooltip and its accessible name.
    * @param mark - The operation.
@@ -822,7 +841,9 @@ function studyClient(
       `Operation ${mark.index} of ${mark.total}, ${kindPhrase}, ${mark.title}, ${momentPhrase}, ${stateWord}`,
     )
     const number = document.createElement('span')
-    number.textContent = `${mark.index}${mark.state === 'failed' ? ' ✕' : mark.state === 'pending' ? ' ?' : ''}`
+    // The number alone means done.
+    const sign = { done: '', failed: ' ✕', pending: ' ?', unseen: ' ?' }
+    number.textContent = `${mark.index}${sign[mark.state]}`
     control.append(number)
     if (mark.state === 'failed') {
       const label = document.createElement('span')
@@ -1180,16 +1201,37 @@ function studyClient(
       : `\n${options.pageRequests.label}${sentence}`
   }
   /**
-   * The selected-observation text: the line that names the selected moment, kept on one line, and under it the page request line; the element keeps line breaks for that second line, so a line break saved in a quoted word must not start a row.
+   * The line of how much of a text typed key by key the page had received at the selected moment.
+   * @param message - The Study message.
+   * @returns `\\n` and the sentence after `Typed so far: ` for a moment inside such an operation, else an empty string.
+   * @example selectedTypedLine(message) // => "\\nTyped so far: Operation 1 (Type the term): the page had received …"
+   */
+  const selectedTypedLine = (message: StudyViewMessage): string => {
+    const sentence = selectedMoment(message)?.typedSoFar
+    return sentence ? `\nTyped so far: ${oneLine(sentence)}` : ''
+  }
+  /**
+   * The line of what the run declared and did not get at the selected moment, under the page request line of the selected-observation text.
+   * @param message - The Study message.
+   * @returns `\\n` and the sentences after `Limits: ` for a moment with any, else an empty string.
+   * @example selectedUnmetLine(message) // => "\\nLimits: Declared stop src/todo-item.tsx:8 was not reached …"
+   */
+  const selectedUnmetLine = (message: StudyViewMessage): string => {
+    const sentence = selectedMoment(message)?.unmetSentence
+    return sentence ? `\nLimits: ${oneLine(sentence)}` : ''
+  }
+  /**
+   * The selected-observation text: the line that names the selected moment, kept on one line, and under it the page request line and the line of the run's limits there; the element keeps line breaks for that second line, so a line break saved in a quoted word must not start a row.
    * @param message - The Study message.
    * @param momentLine - The line that names the moment, with the saved words it quotes (the pause name, the API request note).
-   * @returns The moment's line with each line break as one space ({@link oneLineText}), then the page request line when the moment has one.
+   * @returns The moment's line with each line break as one space ({@link oneLineText}), then the page request line and the limits line when the moment has them.
    * @example selectedObservationText(message, '… sent after operation 4 "Add\ninvoice" …') // => '… sent after operation 4 "Add invoice" …\nPage requests: …'
    */
   const selectedObservationText = (
     message: StudyViewMessage,
     momentLine: string,
-  ): string => `${oneLine(momentLine)}${selectedPageRequestsLine(message)}`
+  ): string =>
+    `${oneLine(momentLine)}${selectedTypedLine(message)}${selectedPageRequestsLine(message)}${selectedUnmetLine(message)}`
   /**
    * Builds the pieces of a pause name as spans the stylesheet shrinks by priority when the pane is narrow: the state and the attribution never shrink, the name shrinks late, the path first, cut in the middle so the file and line stay.
    * @param name - The pause's name pieces.
@@ -5464,7 +5506,9 @@ function studyClient(
         : outcome === 'partial'
           ? 'Partial evidence'
           : outcome === 'not-demonstrated'
-            ? 'Evidence not demonstrated'
+            ? message.study?.isResultNotSeen
+              ? 'Completed, declared result not seen'
+              : 'Evidence not demonstrated'
             : 'Evidence checks pending'
     const endedProgress =
       message.study?.terminal && !replayFamily

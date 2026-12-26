@@ -1,4 +1,5 @@
 import type { ViteFacts } from './utils/assessViteSettings'
+import type { ViteServerRuntimeFacts } from './utils/describeViteServerRuntime'
 import type { LibraryBlockers } from './viteLibraryRedirect'
 
 /** What the extension passes the launcher on its command line (one JSON argument). */
@@ -15,6 +16,8 @@ export type ViteLauncherOptions = {
   port: number | undefined
   /** The checked-out library to serve from its packed copy (the library route); absent for every other run. */
   library?: ViteLauncherLibraryOptions
+  /** Set for a run with a server stop: the launcher opens its own inspector before it listens and can say which request the running code serves. Absent for every other run. */
+  inspectServer?: true
 }
 
 /** What the launcher needs to redirect the Example's imports of one library to its packed copy; every path is absolute. */
@@ -52,6 +55,8 @@ export type ViteLauncherReport =
       envValues: string[]
       /** What would defeat the redirect, read from the same resolved config; present only for a library run. */
       libraryBlockers?: LibraryBlockers
+      /** Where the server runs the app's server code; present only for a run with a server stop. */
+      serverRuntime?: ViteServerRuntimeFacts
     }
   | {
       type: 'vite-failed'
@@ -59,11 +64,18 @@ export type ViteLauncherReport =
       errorName: string
       /** The first line of the error message, still unmasked: the extension masks it; the sentence that says why the line is withheld. */
       firstLine: string
+      /** Set when a config never resolved because a module is missing: the one thing taken from such an error. */
+      isModuleMissing?: true
       configFile?: string
       /** Values of the env files, read best-effort, for masking the first line by value. */
       envValues: string[]
     }
-  | { type: 'vite-listening'; port: number }
+  | {
+      type: 'vite-listening'
+      port: number
+      /** The address of the process's own inspector; present only for a run with a server stop. */
+      inspectorUrl?: string
+    }
   /** The dependency optimizer of Vite's client environment has nothing left to process (or there is none). */
   | { type: 'vite-optimizer-idle' }
   /** The answer to one {@link ViteLibraryModulesCommand}. */

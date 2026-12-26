@@ -12,6 +12,10 @@ import {
   repositoryBookSelectionSchema,
   repositorySourceStopSchema,
 } from './repositoryConfigSchemas'
+import {
+  addCargoFeatureIssues,
+  rustCargoOptionFields,
+} from './rustCargoOptionSchemas'
 import { repositoryHashSchema, repositoryPathSchema } from './sourceSchemas'
 import { addConfigurationSizeIssue } from './utils/addConfigurationSizeIssue'
 import { addStopInspectionIssues } from './utils/addStopInspectionIssues'
@@ -131,6 +135,7 @@ export const rustTestConfigSchema = z
       .describe(
         'Optional Cargo target selector (`{ kind: "lib" }` or `{ kind: "bin" | "test", name }`). Required only when `testFile` can belong to more than one target in its package.',
       ),
+    ...rustCargoOptionFields,
     testFile: rustSourcePathSchema.describe(
       'Repository-relative `.rs` file defining the Rust test (unit test inside `src/` or integration test inside `tests/`).',
     ),
@@ -152,6 +157,7 @@ export const rustTestConfigSchema = z
   })
   .superRefine((configuration, context) => {
     addStopInspectionIssues(configuration, context)
+    addCargoFeatureIssues(configuration, context)
     addConfigurationSizeIssue(configuration, context, 'Rust test')
   })
 

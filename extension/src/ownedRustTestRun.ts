@@ -137,6 +137,7 @@ export class OwnedRustTestRun
   }> {
     return checkProbedRustToolchain({
       workspace: this.deps.workspace,
+      cargoFolder: this.deps.configuration.cargoFolder,
       signal: this.runAbort.signal,
       spawner: this.cargoSpawner,
       toolchainDeps: this.deps.toolchainDeps,
@@ -150,6 +151,7 @@ export class OwnedRustTestRun
       spawner: this.cargoSpawner,
       clock: this.deps.buildClock,
       env: this.deps.env,
+      onBuild: this.buildListener,
     }
     const plan = await planRustTestExecution(
       this.deps.workspace,
@@ -171,7 +173,7 @@ export class OwnedRustTestRun
     )
     const initCommands = await this.resolveInitCommands(
       toolchain.rustc,
-      plan.workspace,
+      plan.cargoRoot,
       this.cargoSpawner,
     )
     const executableIdentity = await verifyRustBinaryForLaunch(

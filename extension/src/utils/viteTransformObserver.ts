@@ -214,7 +214,8 @@ function isCleanClientPluginList(
 /** Resolves a filesystem path to its canonical real path, returning `undefined` when inaccessible. */
 function safeRealpath(filePath: string): string | undefined {
   try {
-    return realpathSync(filePath)
+    // The native call answers the name on disk; the JavaScript one keeps the letters it was asked with, and a page may ask for `App.js` where the file is `app.js`.
+    return realpathSync.native(filePath)
   } catch {
     return undefined
   }

@@ -123,19 +123,33 @@ function apiRouteOf(fields: PauseFields): {
 }
 
 /**
- * Reads the API request fact of a format 19 server observation from its loosely typed fields.
+ * Reads the request fact of a format 19, 20 or 30 server observation from its loosely typed fields.
  * Called by {@link nameOf}; other observations carry none.
  * @param fields - The observation's fields.
- * @returns `{ apiRequest: { method, path, operation } }` for an attributed fact, `{ apiRequest: {} }` for an unattributed one, else an empty object.
+ * @returns `{ apiRequest: { method, path, operation, basis } }` for an attributed fact, `{ apiRequest: {} }` for an unattributed one (with `basis` `timing` for one of the Vite dev server's process), else an empty object.
  * @example apiRequestOf({ apiRequest: { state: 'attributed', method: 'POST', path: '/api/x', operation: 6 } }) // => { apiRequest: { method: 'POST', path: '/api/x', operation: 6 } }
  */
 function apiRequestOf(fields: PauseFields): {
-  apiRequest?: { method?: string; path?: string; operation?: number }
+  apiRequest?: {
+    method?: string
+    path?: string
+    operation?: number
+    basis?: string
+  }
 } {
   const fact = fields.apiRequest as
-    | { state?: unknown; method?: unknown; path?: unknown; operation?: unknown }
+    | {
+        state?: unknown
+        method?: unknown
+        path?: unknown
+        operation?: unknown
+        basis?: unknown
+      }
     | undefined
-  if (fact?.state === 'unattributed') return { apiRequest: {} }
+  if (fact?.state === 'unattributed')
+    return {
+      apiRequest: fact.basis === 'timing' ? { basis: fact.basis } : {},
+    }
   return fact?.state === 'attributed' &&
     typeof fact.method === 'string' &&
     typeof fact.path === 'string'
@@ -144,6 +158,7 @@ function apiRequestOf(fields: PauseFields): {
           method: fact.method,
           path: fact.path,
           operation: numberOf(fact.operation),
+          ...(fact.basis === 'server-request' ? { basis: fact.basis } : {}),
         },
       }
     : {}

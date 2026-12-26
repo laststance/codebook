@@ -288,6 +288,21 @@ function commandLineRun(commandArguments) {
   return { code: result.status, stdout: result.stdout, stderr: result.stderr }
 }
 
+/**
+ * Reads the skill's Wiki reference with each paragraph on one line, as a chat reads its sentences.
+ * Why it exists: a paragraph runs over several lines of the file, so a sentence a test pins may be broken by a line end.
+ * Called by the tests below that pin the reference's words.
+ * @returns {Promise<string>} The text; a list item, a heading, a table row and an empty line still start a line.
+ * @example (await readWikiReference()).includes('nothing was written. Replace the link') // => true, also where the file breaks the line between the two sentences
+ */
+async function readWikiReference() {
+  const text = await readFile(
+    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
+    'utf8',
+  )
+  return text.replace(/([^\n])\n(?!\n|\s*(?:[-#|]|\d+\. |```))/g, '$1 ')
+}
+
 /** The command line of the shipped publisher, which the scratch folder tests below run as an editor agent does. */
 const SCRATCH_TEST_PUBLISHER = fileURLToPath(
   new URL('../../skills/codebook/publish-wiki.mjs', import.meta.url),
@@ -7323,10 +7338,7 @@ test('a Wiki published into an output folder outside the project is prepared, pu
 // Value: protects=the editor agent that writes a Wiki with the bundled skill, which reads the publisher's rules there before it writes; fails_when=the skill no longer tells the agent that a page's content carries no event attribute and links only to the schemes the publisher accepts, or that the publisher refuses a link on the output's path inside the project, so the agent learns each rule only from a refused publish; why_new=Cycle 0046 /ship follow-up N4 (findings F1 and F2 added the refusals); seam=none
 test('the bundled skill tells the agent the publisher’s refusals of event attributes, of addresses of other schemes and of a link on the output’s path inside the project', async () => {
   // Arrange / Act
-  const skill = await readFile(
-    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
-    'utf8',
-  )
+  const skill = await readWikiReference()
 
   // Assert
   assert.deepEqual(
@@ -7345,10 +7357,7 @@ test('the bundled skill tells the agent the publisher’s refusals of event attr
 // Value: protects=the editor agent that lists a Wiki's assets with the bundled skill; fails_when=the skill still lets any local file be an asset, so the agent learns that only raster images are accepted from a refused publish; why_new=Cycle 0046 /ship finding AF9 (the publisher accepts only raster images as assets); seam=none
 test('the bundled skill tells the agent that an asset is a PNG, JPEG, GIF, WebP or AVIF image and that the publisher refuses any other', async () => {
   // Arrange / Act
-  const skill = await readFile(
-    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
-    'utf8',
-  )
+  const skill = await readWikiReference()
 
   // Assert
   assert.deepEqual(
@@ -7365,10 +7374,7 @@ test('the bundled skill tells the agent that an asset is a PNG, JPEG, GIF, WebP 
 // Value: protects=the editor agent whose --recover is refused for a publish that ran in a place that cannot come back (a rebuilt dev container, a machine that is gone); fails_when=the skill does not tell the agent the options --gone-host and --gone-space, or lets it add them without the learner's confirmation that no publisher runs there, so the agent either leaves the Wiki locked for good or ends a publish that may still run, or lets it pass the host name and the space on its command line other than as literals, or in single quotes, which cmd.exe passes on as part of the value, or does not tell it to add one more pair for a stopped recovery of a second such place, or leaves it running --recover again where the refusal says that no recovery can look at the publisher, or names other places than a pair may name; why_new=Cycle 0047 row 62 (ADV-3 = CORE-2 = RT-1), row 112 (CORE2-1 = P2OCR1-1) for the quotes, row 114 (P2SM-14 = ADV2-5 = CXA2-3 = CXS2-1) for one pair per place, row 138 (P3CLA-3) for a space that names no pid namespace, row 141 (P3CLA-8) for double quotes, which cmd.exe takes as quotes too, row 208 for the publish lock, which the agent keeps as it keeps the journal, and row 247 for the writer of a file a stopped run left, which a pair may name where neither a journal nor a lock stands; seam=none
 test('the bundled skill tells the agent to recover a publish of a place that cannot come back with --gone-host and --gone-space, one pair for each such place, only after the learner confirms that no publisher runs there, and never on its own', async () => {
   // Arrange / Act
-  const skill = await readFile(
-    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
-    'utf8',
-  )
+  const skill = await readWikiReference()
 
   // Assert
   assert.equal(
@@ -15907,10 +15913,7 @@ test('a publish on macOS records in its journal the digest of the Mac’s hardwa
 // Value: protects=the editor agent whose --recover is refused for a publish of this host name that the recovery cannot prove ran on this computer (under another boot, or where the journal or the recovery names no digest of the computer's id, as after a failed reg.exe or ioreg); fails_when=the skill does not tell the agent to ask the learner whether a publish may still run on this computer or on another computer with that host name before it uses --gone-host and --gone-space, so it either leaves the Wiki locked for good or ends a publish that may still run; why_new=Cycle 0047 row 171 (the owner's D5); row 259 (P3CLA-2, P3TEST-9, the owner's D9 and D12: a changed SKILL.md sentence is pinned): a record without a digest is refused without a boot id too, and no journal of 0.2.30.0 names an owner; seam=none; no_claim=what an agent does with the sentence
 test('the bundled skill tells the agent to ask the learner about a publish on this computer or another computer with the same host name before it recovers a publish it cannot prove was this computer’s with --gone-host and --gone-space', async () => {
   // Arrange / Act
-  const skill = await readFile(
-    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
-    'utf8',
-  )
+  const skill = await readWikiReference()
 
   // Assert
   assert.equal(
@@ -17362,10 +17365,7 @@ for (const volume of [
 // Value: protects=the editor agent whose publish or preview is refused for the publish lock of another publish of the same Wiki; fails_when=the skill does not tell the agent to wait for that publish, or to run --recover once a stopped publish's process exits, or lets it delete the lock by hand, so the agent ends a publish that still runs or leaves the Wiki locked; why_new=Cycle 0047 row 172 (S2CXA-A1: a publish and a preview take the publish lock); seam=none; no_claim=what the agent does with the answer
 test('the bundled skill tells the agent to wait for the publish that holds the Wiki’s publish lock, to run --recover once a stopped one’s process exits, and never to delete the lock', async () => {
   // Arrange / Act
-  const skill = await readFile(
-    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
-    'utf8',
-  )
+  const skill = await readWikiReference()
 
   // Assert
   assert.equal(
@@ -18913,10 +18913,7 @@ test('a --recover of a publish stopped after its journal whose publish lock cann
 // Value: protects=the editor agent that runs --recover after a publish stopped after it wrote its journal; fails_when=the skill does not say that such a recovery answers the journal's result with `publishLockRemoved: true`, or what to do when it answers `publishLockKept`, so the agent takes the answer for a recovery that left the Wiki locked, or leaves a kept lock to refuse the next publish; why_new=Cycle 0047 row 268 (P3RT-3; the owner's D9 and D12: a changed SKILL.md sentence is pinned); seam=none; no_claim=what an agent does with the sentence
 test('the bundled skill tells the agent what the recovery of a publish stopped after its journal answers for its publish lock', async () => {
   // Arrange / Act
-  const skill = await readFile(
-    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
-    'utf8',
-  )
+  const skill = await readWikiReference()
 
   // Assert
   assert.equal(
@@ -19042,10 +19039,7 @@ test('a publish whose journal cannot be removed for good after the swap answers 
 // Value: protects=the editor agent whose publish answers that its journal could not be removed after the swap; fails_when=the skill does not tell the agent that the publish succeeded and that one --recover ends the kept journal, so it reports a failure, deletes the journal by hand, or leaves it to refuse the next preparation and publish; why_new=Cycle 0047 row 261 (P3OCR3-2; the owner's D9 and D12: a changed SKILL.md sentence is pinned); seam=none; no_claim=what an agent does with the sentence
 test('the bundled skill tells the agent that a publish answering publishJournalKept succeeded and that one --recover ends that journal', async () => {
   // Arrange / Act
-  const skill = await readFile(
-    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
-    'utf8',
-  )
+  const skill = await readWikiReference()
 
   // Assert
   assert.equal(
@@ -21318,10 +21312,7 @@ test('a --recover beside a journal that a power cut left empty once the publish 
 // Value: protects=the editor agent whose --recover refuses an empty journal beside a missing Wiki folder and names the folder that keeps the prior Wiki; fails_when=the skill does not tell the agent to keep the journal and to move that folder back only once the learner agrees, so it deletes the journal, leaves the Wiki missing, or moves a kept Wiki into place on its own; why_new=Cycle 0047 row 265 (P3CLA-4); seam=none; no_claim=what an agent does with the sentence, an eval gap the owner named (D9, D12)
 test('the bundled skill tells the agent to keep an empty journal beside a missing Wiki folder and to move the kept prior Wiki the refusal names back only once the learner agrees', async () => {
   // Arrange / Act
-  const skill = await readFile(
-    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
-    'utf8',
-  )
+  const skill = await readWikiReference()
 
   // Assert
   assert.equal(
@@ -21444,10 +21435,7 @@ for (const { platform, system, environment, start } of [
 // Value: protects=the editor agent whose --recover is refused for a publish of another computer with the same host name, which the digest of the computer's id tells apart (a Windows PC or a Mac on a shared project folder); fails_when=the skill does not tell the agent to run --recover on that computer, or to use --gone-host and --gone-space only once the learner confirms that no publisher runs there, so it leaves the Wiki locked for good or ends a publish that may still run there; why_new=Cycle 0047 row 215 (P2CORE-1); seam=none; no_claim=what an agent does with the sentence
 test('the bundled skill tells the agent to recover on the other computer, or with --gone-host and --gone-space once the learner confirms, when recovery refuses a publish of another computer with the same host name', async () => {
   // Arrange / Act
-  const skill = await readFile(
-    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
-    'utf8',
-  )
+  const skill = await readWikiReference()
 
   // Assert
   assert.equal(
@@ -22140,10 +22128,7 @@ test('a publish whose publish lock cannot be removed for good answers its result
 // Value: protects=the editor agent whose publish answers that its publish lock could not be removed; fails_when=the skill does not tell the agent that the publish succeeded and that one --recover ends the kept lock, so it reports a failure, deletes the lock by hand, or leaves it to refuse the next publish; why_new=Cycle 0047 row 244 (P2RT-1); seam=none; no_claim=what an agent does with the sentence
 test('the bundled skill tells the agent that a publish answering publishLockKept succeeded and that one --recover ends that lock', async () => {
   // Arrange / Act
-  const skill = await readFile(
-    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
-    'utf8',
-  )
+  const skill = await readWikiReference()
 
   // Assert
   assert.equal(
@@ -22837,10 +22822,7 @@ for (const { step, run } of [
 // Value: protects=the editor agent whose publish, --prepare or --recover is refused for a committed Wiki checked out with CRLF line ends; fails_when=the skill does not tell the agent to ask the learner before it marks the Wiki folder -text and checks it out again, or lets it rewrite the files or work around the refusal with --adopt-existing or --recover, so it drops the learner's changes or keeps a Wiki the publisher refuses; why_new=Cycle 0047 row 266 (P3CLA-5, the owner's D13; D9 and D12: a changed SKILL.md sentence is pinned); seam=none; no_claim=what an agent does with the sentence
 test('the bundled skill tells the agent, after a refusal of CRLF line ends, to mark the Wiki folder -text and check it out again with the learner’s agreement, and not to work around the refusal', async () => {
   // Arrange / Act
-  const skill = await readFile(
-    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
-    'utf8',
-  )
+  const skill = await readWikiReference()
 
   // Assert
   assert.equal(
@@ -24608,10 +24590,7 @@ test('a publish of a candidate that holds a copy of a learner’s file outside i
 // Value: protects=the editor agent that reads the answer of --recover: it learns what changedFilesKept lists and not to delete those copies, that unwrittenJournalRemoved says an empty journal was ended with the lock, and which folder to move back among several; fails_when=the skill leaves any of the three undocumented, so the agent deletes a learner's saved text or cannot read the answer; why_new=Cycle 0048 tasks 10, 12 and 16 (S11-N6, S11-N8, S11-N12); seam=none; no_claim=what an agent does with the sentences, an eval gap the owner named (D9, D12)
 test('the bundled skill documents changedFilesKept, unwrittenJournalRemoved and that the learner chooses among several folders to move back, and tells the agent not to delete a kept copy', async () => {
   // Arrange / Act
-  const skill = await readFile(
-    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
-    'utf8',
-  )
+  const skill = await readWikiReference()
 
   // Assert
   assert.deepEqual(
@@ -25216,10 +25195,7 @@ for (const conflict of [
 // Value: protects=the agent that follows the skill's rule that published output is read-only and also its step that puts a learner's kept text into the file of the same name in the Wiki folder: it learns the two do not clash, since that file is the learner's own and the edit needs their agreement; fails_when=the skill drops the sentence, so the step reads against the read-only rule and the agent either skips the step and loses the learner's text, or edits a page the publisher wrote; why_new=Cycle 0048 task 84 (Red Team SKILL.md); seam=none; no_claim=what an agent does with the sentence, an eval gap the owner named (D9, D12)
 test('the bundled skill says that the file of the same name in the Wiki folder is the learner’s own, so the kept text goes in with their agreement and not against the read-only rule', async () => {
   // Arrange / Act
-  const skill = await readFile(
-    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
-    'utf8',
-  )
+  const skill = await readWikiReference()
 
   // Assert
   assert.equal(

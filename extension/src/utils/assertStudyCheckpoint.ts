@@ -1,6 +1,7 @@
 import type { RetainedStudy } from '../retainedStudySchemas'
 
 import { assertOperationRecordsAdvance } from './assertOperationRecordsAdvance'
+import { isSameCapturedObservation } from './isSameCapturedObservation'
 import { isSaveDefaultImageSentence } from './savedImageReasonOf'
 import { isCheckpointFormatKept } from './studyFormatOfConfiguration'
 
@@ -75,8 +76,7 @@ export function assertStudyCheckpoint(
     const next = study.observations[index]
     if (
       !next ||
-      JSON.stringify({ ...previous, interpretations: [] }) !==
-        JSON.stringify({ ...next, interpretations: [] }) ||
+      !isSameCapturedObservation(previous, next) ||
       previous.interpretations.some(
         (value, position) =>
           JSON.stringify(next.interpretations[position]) !==

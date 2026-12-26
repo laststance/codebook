@@ -3,15 +3,16 @@ import {
   CONFIGURED_OBSERVATION_LIMIT,
   REPOSITORY_CONFIG_LIMIT_BYTES,
   REPOSITORY_INSPECTION_LIMIT,
-  REPOSITORY_RUN_TIMEOUT_MS,
   REPOSITORY_SOURCE_LIMIT_BYTES,
   RUST_BIN_ARG_MAX_CHARS,
   RUST_BIN_ARGS_MAX_BYTES,
-  RUST_BIN_BUILD_TIMEOUT_MS,
   RUST_BIN_MAX_ARGS,
   RUST_BIN_MINIMUM_EXTENSION_VERSION,
   RUST_BIN_PROFILE,
   RUST_BIN_RUN_TIMEOUT_MS,
+  RUST_BUILD_SILENCE_TIMEOUT_MS,
+  RUST_BUILD_TIMEOUT_MS,
+  RUST_WHOLE_RUN_TIMEOUT_MS,
 } from './constants'
 import type { MacDeveloperModeState } from './rustTestRuntimeTypes'
 
@@ -54,8 +55,9 @@ export function describeRustBinProfile(prerequisites: {
     requiredLinks: [],
     capturePhases: [],
     limits: {
-      runTimeoutMs: REPOSITORY_RUN_TIMEOUT_MS,
-      buildTimeoutMs: RUST_BIN_BUILD_TIMEOUT_MS,
+      runTimeoutMs: RUST_WHOLE_RUN_TIMEOUT_MS,
+      buildTimeoutMs: RUST_BUILD_TIMEOUT_MS,
+      buildSilenceTimeoutMs: RUST_BUILD_SILENCE_TIMEOUT_MS,
       binaryRunningTimeoutMs: RUST_BIN_RUN_TIMEOUT_MS,
       activeTimeoutMs: ACTIVE_TIMEOUT_MS,
       configurationBytes: REPOSITORY_CONFIG_LIMIT_BYTES,

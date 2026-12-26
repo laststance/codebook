@@ -3,7 +3,7 @@
   "displayName": "codebook",
   "description": "Connect an external agent to source-grounded codebase studies.",
   "publisher": "laststance",
-  "version": "0.2.196",
+  "version": "0.2.197",
   "private": true,
   "engines": {
     "vscode": "^1.107.0",
@@ -848,6 +848,7 @@
     "health:static": "fallow health --complexity --max-crap 1000000000 --baseline-mode identity --fail-on-findings --baseline fallow-health-baseline.json",
     "dupes": "fallow duplication --fail-on-findings --baseline fallow-dupes-baseline.json",
     "dead-code": "fallow dead-code --fail-on-findings --baseline fallow-dead-code-baseline.json",
+    "mutation": "node scripts/build-fast.mjs && node scripts/run-mutation.mjs",
     "architecture": "fallow architecture --fail-on-findings --baseline fallow-architecture-baseline.json",
     "check": "pnpm format:check && pnpm typecheck && pnpm lint && pnpm health:static && pnpm test && pnpm test:package && pnpm dupes && pnpm dead-code && pnpm architecture && pnpm health"
   },

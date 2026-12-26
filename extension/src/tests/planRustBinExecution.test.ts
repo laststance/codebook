@@ -11,7 +11,10 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 
-import { RUST_TEST_METADATA_TIMEOUT_MS } from '../constants'
+import {
+  RUST_BUILD_SILENCE_TIMEOUT_MS,
+  RUST_TEST_METADATA_TIMEOUT_MS,
+} from '../constants'
 import { StudyError } from '../errors'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { RustBinConfiguration } from '../rustBinConfigSchemas'
@@ -261,45 +264,113 @@ test('planRustBinExecution resolves explicit package/bin, collects cross-crate d
   )
 })
 
-test('planRustBinExecution accepts transitive default required-features and refuses unsatisfied required-features with sideEffects none', async (context) => {
+// protects=nothing of the project is executed before the learner agrees, whatever package a stop stands in, and everything the dialog was read from is sealed; fails_when=`cargo tree` or another command that starts a configured compiler wrapper runs for the plan, or the workspace's own manifest is left out
+test('a binary with a stop outside the workspace is planned from manifests alone, and its Cargo folder is sealed as declared', async (context) => {
   // Arrange
   const fixture = await createBinFixture(context)
-  const { spawner } = createPlannerSpawner(fixture.metadataJson())
-  const deps = {
-    spawner,
-    clock: createLibraryClock(),
-    env: { PATH: '/usr/bin', CARGO_HOME: fixture.cargoHome },
-    homeDirectory: dirname(fixture.root),
-  }
+  await mkdir(fixture.file('vendor/lock/src'), { recursive: true })
+  await writeFile(
+    fixture.file('vendor/lock/Cargo.toml'),
+    '[package]\nname = "vendored-lock"\n',
+  )
+  const content = 'pub fn lock() -> u8 {\n    7\n}\n'
+  await writeFile(fixture.file('vendor/lock/src/lib.rs'), content)
+  const { spawner, requests } = createPlannerSpawner(fixture.metadataJson())
 
-  // Act — transitive default feature succeeds
-  const allowed = await planRustBinExecution(
+  // Act
+  const plan = await planRustBinExecution(
     fixture.root,
     { cargo: 'cargo', rustc: 'rustc' },
-    makeConfig(fixture, { bin: 'fallow-default-feat' }),
+    makeConfig(fixture, {
+      bin: 'fallow',
+      cargoFolder: 'crates/cli',
+      source: {
+        path: 'vendor/lock/src/lib.rs',
+        hash: sha256(content),
+        line: 2,
+        column: 1,
+      },
+    }),
     new AbortController().signal,
-    deps,
+    {
+      spawner,
+      clock: createLibraryClock(),
+      env: { PATH: '/usr/bin', CARGO_HOME: fixture.cargoHome },
+      homeDirectory: dirname(fixture.root),
+    },
   )
-  assert.equal(allowed.bin.name, 'fallow-default-feat')
 
-  // Act / Assert — non-default feature refused
-  await assert.rejects(
-    () =>
-      planRustBinExecution(
-        fixture.root,
-        { cargo: 'cargo', rustc: 'rustc' },
-        makeConfig(fixture, { bin: 'fallow-schema-emit' }),
-        new AbortController().signal,
-        deps,
-      ),
-    (error: unknown) =>
-      error instanceof StudyError &&
-      error.code === 'RUST_BIN_SOURCE_REFUSED' &&
-      error.details?.reason === 'required-features' &&
-      error.details?.sideEffects === 'none' &&
-      Array.isArray(error.details?.missingFeatures) &&
-      error.details.missingFeatures.includes('schema-emit'),
+  // Assert
+  assert.deepEqual(
+    plan.stopDependencies.map(({ name }) => name),
+    ['vendored-lock'],
   )
+  const metadata = ['metadata', '--no-deps', '--format-version', '1']
+  assert.deepEqual(
+    requests.map((request) => request.arguments),
+    [
+      ['-vV'],
+      metadata,
+      // For the folder to declare, should the program not be found.
+      [...metadata, '--manifest-path', fixture.file('vendor/lock/Cargo.toml')],
+    ],
+  )
+  assert.equal(plan.cargoFolderSeal.folder.declaredPath, 'crates/cli')
+  assert.deepEqual(
+    plan.cargoFolderSeal.manifests.map(({ path }) => path),
+    [
+      fixture.file('crates/cli/Cargo.toml'),
+      fixture.file('Cargo.toml'),
+      fixture.file('vendor/lock/Cargo.toml'),
+    ],
+  )
+})
+
+// protects=the learner is not asked to agree to a program Cargo will refuse, nothing is recorded for it, and the chat reads the whole list to declare; fails_when=the features the manifest itself decides are left to the build
+test('a program whose required features are off is refused before the learner is asked, with the list to declare', async (context) => {
+  // Arrange
+  const fixture = await createBinFixture(context)
+  const planWith = (overrides: Parameters<typeof makeConfig>[1]) =>
+    planRustBinExecution(
+      fixture.root,
+      { cargo: 'cargo', rustc: 'rustc' },
+      makeConfig(fixture, overrides),
+      new AbortController().signal,
+      {
+        spawner: createPlannerSpawner(fixture.metadataJson()).spawner,
+        clock: createLibraryClock(),
+        env: { PATH: '/usr/bin', CARGO_HOME: fixture.cargoHome },
+        homeDirectory: dirname(fixture.root),
+      },
+    )
+
+  // Act
+  const refused = await planWith({
+    bin: 'fallow-schema-emit',
+    features: ['bundle'],
+  }).catch((error: unknown) => error)
+  const declared = await planWith({
+    bin: 'fallow-schema-emit',
+    features: ['schema-emit'],
+  })
+  const byDefault = await planWith({ bin: 'fallow-default-feat' })
+
+  // Assert
+  assert.ok(refused instanceof StudyError, String(refused))
+  assert.equal(refused.code, 'RUST_BIN_SOURCE_REFUSED')
+  assert.equal(
+    refused.message,
+    'The binary "fallow-schema-emit" of package "fallow-cli" requires Cargo features that are off: schema-emit. Declare features: ["bundle","schema-emit"]. Nothing was built or run.',
+  )
+  assert.deepEqual(refused.details, {
+    reason: 'required-features',
+    sideEffects: 'none',
+    package: 'fallow-cli',
+    bin: 'fallow-schema-emit',
+    features: ['bundle', 'schema-emit'],
+  })
+  assert.equal(declared.bin.name, 'fallow-schema-emit')
+  assert.equal(byDefault.bin.name, 'fallow-default-feat')
 })
 
 test('planRustBinExecution refuses ambiguous bin selection with candidates and resolves unique bin without package', async (context) => {
@@ -468,7 +539,7 @@ test('verifyRustBinCwd refuses symlink escapes and non-directories, and assertRu
   await removeTestFolder(movedAside)
 })
 
-test('planRustBinExecution accepts required-features ["default"] when default = [] and refuses oversized modal args preview before probing Cargo', async (context) => {
+test('planRustBinExecution previews the arguments for the dialog and refuses oversized modal args preview before probing Cargo', async (context) => {
   // Arrange
   const fixture = await createBinFixture(context)
   const metadataJson = JSON.stringify({
@@ -500,7 +571,7 @@ test('planRustBinExecution accepts required-features ["default"] when default = 
     homeDirectory: dirname(fixture.root),
   }
 
-  // Act — empty `default = []` satisfies `required-features = ["default"]`
+  // Act
   const plan = await planRustBinExecution(
     fixture.root,
     { cargo: 'cargo', rustc: 'rustc' },
@@ -638,9 +709,8 @@ test('planRustBinExecution reports cargo metadata cancellation, timeout with rus
       }),
     },
   )
-  await timeoutMetaStarted
-  timeoutClock.advance(RUST_TEST_METADATA_TIMEOUT_MS + 1)
-  await assert.rejects(
+  // The refusal is awaited before the clock moves, so it never stands unhandled.
+  const refusedTimeout = assert.rejects(
     () => timeoutPromise,
     (error: unknown) =>
       error instanceof StudyError &&
@@ -649,6 +719,10 @@ test('planRustBinExecution reports cargo metadata cancellation, timeout with rus
       error.details?.stage === 'metadata' &&
       Array.isArray(error.details?.rustupOutput),
   )
+  await timeoutMetaStarted
+  await timeoutClock.advance(RUST_TEST_METADATA_TIMEOUT_MS)
+  await timeoutClock.advance(RUST_BUILD_SILENCE_TIMEOUT_MS)
+  await refusedTimeout
 
   // Act / Assert — non-zero metadata exit reports metadata-failed with stderr detail
   await assert.rejects(
@@ -671,85 +745,6 @@ test('planRustBinExecution reports cargo metadata cancellation, timeout with rus
       error.code === 'RUST_BIN_SOURCE_REFUSED' &&
       error.details?.reason === 'metadata-failed' &&
       error.message.includes('failed to parse manifest'),
-  )
-})
-
-test('planRustBinExecution accepts non-optional dependency features in required-features without local default while still refusing unenabled optional dependency features', async (context) => {
-  // Arrange
-  const fixture = await createBinFixture(context)
-  const metadataJson = JSON.stringify({
-    packages: [
-      {
-        id: 'path+file:///ws/crates/cli#fallow-cli@0.1.0',
-        name: 'fallow-cli',
-        manifest_path: join(fixture.root, 'crates/cli/Cargo.toml'),
-        features: {
-          default: ['dep:codec', 'strong-dep/base'],
-        },
-        dependencies: [
-          { name: 'serde', optional: false, features: ['derive'] },
-          { name: 'codec', optional: true, features: ['derive'] },
-          { name: 'strong-dep', optional: true, features: [] },
-          { name: 'extra', optional: true, features: ['json'] },
-        ],
-        targets: [
-          {
-            name: 'fallow',
-            kind: ['bin'],
-            src_path: join(fixture.root, 'crates/cli/src/main.rs'),
-            'required-features': [
-              'serde/derive',
-              'serde/std',
-              'codec/derive',
-              'strong-dep/extra',
-            ],
-          },
-          {
-            name: 'fallow-extra',
-            kind: ['bin'],
-            src_path: join(fixture.root, 'crates/cli/src/bin/schema.rs'),
-            'required-features': ['extra/json'],
-          },
-        ],
-      },
-    ],
-    workspace_members: ['path+file:///ws/crates/cli#fallow-cli@0.1.0'],
-    target_directory: join(fixture.root, 'target'),
-    workspace_root: fixture.root,
-  })
-  const { spawner } = createPlannerSpawner(metadataJson)
-  const deps = {
-    spawner,
-    clock: createLibraryClock(),
-    env: { PATH: '/usr/bin', CARGO_HOME: fixture.cargoHome },
-    homeDirectory: dirname(fixture.root),
-  }
-
-  // Act — non-optional dependency features pass (no local `default` feature needed)
-  const plan = await planRustBinExecution(
-    fixture.root,
-    { cargo: 'cargo', rustc: 'rustc' },
-    makeConfig(fixture, { bin: 'fallow' }),
-    new AbortController().signal,
-    deps,
-  )
-
-  // Assert
-  assert.equal(plan.bin.name, 'fallow')
-  await assert.rejects(
-    () =>
-      planRustBinExecution(
-        fixture.root,
-        { cargo: 'cargo', rustc: 'rustc' },
-        makeConfig(fixture, { bin: 'fallow-extra' }),
-        new AbortController().signal,
-        deps,
-      ),
-    (error: unknown) =>
-      error instanceof StudyError &&
-      error.code === 'RUST_BIN_SOURCE_REFUSED' &&
-      error.details?.reason === 'required-features' &&
-      error.details?.sideEffects === 'none',
   )
 })
 

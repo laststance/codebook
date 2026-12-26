@@ -54,6 +54,8 @@ test('a server stop whose page had drawn nothing journals snapshot.committed and
   await service.continue(state().participants.server!.continueArguments!)
   await record.preparation
   await waitUntil(() => state().state === 'completed', 'the completed run')
+  // The service releases a completed run on its next tick, and a capture that straddles the release is discarded: Stop joins it.
+  await service.stop(receipt)
   const study = await captureStudy(service, record, library.workspaceKey)
   assert.ok(study, 'the run produced a study')
   const events = harness.run.view().events

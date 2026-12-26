@@ -356,8 +356,9 @@ console.log('count', summary.count)
   assert.equal(Reflect.get(startedEvent?.detail as object, 'scriptArgCount'), 7)
   assert.equal(Reflect.get(startedEvent?.detail as object, 'loader'), 'node')
 
-  // Assert — zero leaks of sentinel, evil.js, or "a b" across live view, events, header, events.jsonl, and reopened history.
-  for (const secret of [sentinel, 'evil.js', 'a b']) {
+  // Assert — zero leaks of the sentinel across live view, events, header, events.jsonl, and reopened history; what the script printed of its ordinary arguments stays.
+  assert.equal(serializedReopened.includes('evil.js a b'), true)
+  for (const secret of [sentinel]) {
     assert.equal(
       JSON.stringify({ paused, ended }).includes(secret),
       false,

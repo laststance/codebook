@@ -9,8 +9,49 @@ const STATE_RANK = {
 } as const
 const EFFECT_RANK = { pending: 0, dispatched: 1, 'after-verified': 2 } as const
 
+/** Says whether what an operation's `after` did not show was taken back, or added to an operation that had ended without it. @example isUnmetAfterChanged({ ...paused, afterNotMet: '…' }, done) // => true */
+function isUnmetAfterChanged(
+  before: ConfiguredOperationRecord,
+  after: ConfiguredOperationRecord,
+): boolean {
+  if (before.afterNotMet !== undefined) return after.afterNotMet === undefined
+  return before.state === 'done' && after.afterNotMet !== undefined
+}
+
 /**
- * Checks that a later checkpoint of a saved study only moves its operation records forward (`not-run`, `sending`, `paused`, then `done` or `failed`), never rewrites a sent time, and never takes back an acknowledgement or a check.
+ * Says whether a record's state went back or a finished one changed, for {@link assertOperationRecordsAdvance}.
+ * @param before - The record of the accepted checkpoint.
+ * @param after - The record of the new checkpoint.
+ * @returns `true` for a finished operation with another state and for a lower state, except for an operation that waits again ({@link isWaitingAgain}).
+ * @example isStateTakenBack({ ...record, state: 'paused' }, { ...record, state: 'sending' }) // => true
+ */
+function isStateTakenBack(
+  before: ConfiguredOperationRecord,
+  after: ConfiguredOperationRecord,
+): boolean {
+  // A finished operation stays as it ended.
+  if (before.state === 'done' || before.state === 'failed')
+    return after.state !== before.state
+  return (
+    STATE_RANK[after.state] < STATE_RANK[before.state] &&
+    !isWaitingAgain(before, after)
+  )
+}
+
+/** Says whether an operation that was about to be sent is waiting again: the run refused it before anything reached the page and takes a corrected one (API 1.68). @example isWaitingAgain({ ...record, state: 'sending' }, { ...record, state: 'not-run' }) // => true */
+function isWaitingAgain(
+  before: ConfiguredOperationRecord,
+  after: ConfiguredOperationRecord,
+): boolean {
+  return (
+    before.state === 'sending' &&
+    before.atMs === undefined &&
+    after.state === 'not-run'
+  )
+}
+
+/**
+ * Checks that a later checkpoint of a saved study only moves its operation records forward (`not-run`, `sending`, `paused`, then `done` or `failed`), never rewrites a sent time, and never takes back an acknowledgement, a check or a typed character.
  * Called by {@link assertStudyCheckpoint} for every checkpoint of a study that keeps operations.
  * @param prior - The records of the accepted checkpoint, if it had any.
  * @param next - The records of the new checkpoint.
@@ -30,12 +71,11 @@ export function assertOperationRecordsAdvance(
       after.index !== before.index ||
       after.kind !== before.kind ||
       after.title !== before.title ||
-      // A finished operation stays as it ended.
-      ((before.state === 'done' || before.state === 'failed') &&
-        after.state !== before.state) ||
-      STATE_RANK[after.state] < STATE_RANK[before.state] ||
+      isStateTakenBack(before, after) ||
       EFFECT_RANK[after.effect] < EFFECT_RANK[before.effect] ||
+      isUnmetAfterChanged(before, after) ||
       (before.atMs !== undefined && after.atMs !== before.atMs) ||
+      (after.typedCharacters ?? 0) < (before.typedCharacters ?? 0) ||
       (before.ack === 'yes' && after.ack !== 'yes') ||
       (before.valueCheck !== 'pending' &&
         after.valueCheck !== before.valueCheck)

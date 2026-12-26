@@ -124,6 +124,7 @@ async function nodeRunHarness({
   isForeignInspector = false,
   answerEarly = async () => ({}),
   keepsOutput,
+  refusesOutputColumn = false,
 }: {
   declaredStops?: number
   testProgram?: string
@@ -210,6 +211,8 @@ async function nodeRunHarness({
   isForeignInspector?: boolean
   /** Answers whether the window keeps the output of the test once it is over; without it the run opens its terminal without a window that could. */
   keepsOutput?: () => boolean
+  /** Whether the window refuses the output its column, as it does while a browser has the focus in Cursor. */
+  refusesOutputColumn?: boolean
   /** The adapter never answers the `nth` request of this command (1 is the first), as an adapter that hangs; a `continue` held this way also never resumes the test. */
   unansweredRequest?: {
     command: 'continue' | 'stackTrace' | 'scopes'
@@ -678,6 +681,8 @@ async function nodeRunHarness({
           const index = editorBreakpoints.indexOf(breakpoint)
           if (index >= 0) editorBreakpoints.splice(index, 1)
         }
+        // The stand-in breakpoint reports its own retirement; the real one retires through the editor.
+        duringRetire?.()
         if (tracker) queueMicrotask(replaceSourceBreakpoints)
       },
       registerDebugAdapterTrackerFactory(
@@ -1031,18 +1036,23 @@ async function nodeRunHarness({
     [{ path: 'theme.ts', hash: source.hash, text: sourceText, lineCount: 2 }],
     ROOT_MODE_EXECUTION_PLAN,
     privateRoots,
-    keepsOutput
-      ? async () => ({
-          viewColumn: 1,
-          finalizeAfterOpen: async () => undefined,
-          release: async () => undefined,
-          keepAfterRun: () => keepsOutput(),
-        })
+    keepsOutput || refusesOutputColumn
+      ? async () => {
+          if (refusesOutputColumn) throw new Error('Focus this window first.')
+          return {
+            viewColumn: 1,
+            finalizeAfterOpen: async () => undefined,
+            release: async () => undefined,
+            keepAfterRun: () => Boolean(keepsOutput?.()),
+          }
+        }
       : undefined,
   )
   return {
     run,
     calls,
+    /** How many output terminals the run opened by itself. */
+    openedOutputs: (): number => outputSurfaces.length,
     /** Whether the run's output terminal was closed by its run. */
     isOutputDisposed: (): boolean => outputSurfaces.at(-1)!.isDisposed(),
     verified,
@@ -1156,6 +1166,29 @@ for (const [keeps, isDisposed, outcome] of [
       await harness.cleanup()
     }
   })
+
+// protects=a test asked for before the learner went to the browser does not start, or opens its output over the source it stops in.
+test('a Node test whose output gets no column yet starts and stops without a terminal over the source', async () => {
+  // Arrange
+  const harness = await nodeRunHarness({ refusesOutputColumn: true })
+  try {
+    // Act
+    const stop = await harness.run.prepare()
+
+    // Assert
+    assert.equal(stop.source.path, 'theme.ts')
+    assert.equal(harness.openedOutputs(), 0)
+    assert.deepEqual(
+      harness.events
+        .map(({ type }) => type)
+        .filter((type) => type.startsWith('node-test.output-surface')),
+      ['node-test.output-surface-placement-fallback'],
+    )
+  } finally {
+    await harness.run.stop()
+    await harness.cleanup()
+  }
+})
 
 // Value: protects=a package-mode run checking its Vitest worker's identity against the Vitest root the worker was started in, while the native debugger's attach stays bound to the opened checkout; fails_when=the binding checks the worker against the opened checkout, so every test that runs in its package refuses its own worker as "a different repository" and never reaches its first stop, or the attach moves away from the checkout the citations resolve against; why_new=red-team review of Cycle 0053 (the launch moved to the Vitest root, the worker check did not); seam=the editor, the launch and the binding are stand-ins that record their arguments; no_claim=the worker's real cwd (launchNodeTest tests)
 test('a test that runs in its package binds its worker in that package while the debugger attaches in the opened checkout', async () => {
@@ -1334,7 +1367,7 @@ test("every stop of a run says what became of the test's own timeout, and a test
       // Act
       const stops = [await harness.run.prepare(), await harness.run.advance()]
       seen.push([
-        ...stops.map((stop) => stop.ownTimeout),
+        ...stops.map((stop) => stop?.ownTimeout),
         harness.events
           .map(({ type }) => type)
           .filter((type) => /own-timeouts|source-stopped/.test(type))
@@ -1430,7 +1463,7 @@ test('a run whose first declared stop came without an entry pause advances to it
     const result = await harness.run.complete()
 
     // Assert
-    assert.equal(next.index, 1)
+    assert.equal(next?.index, 1)
     assert.equal(result.exitCode, 0)
   } finally {
     await harness.run.stop()
@@ -1484,8 +1517,8 @@ test('a declared stop whose required fact the debugger cannot read is accepted w
     // Assert
     assert.deepEqual(
       {
-        index: next.index,
-        limitations: next.debuggerSnapshot.limitations,
+        index: next?.index,
+        limitations: next?.debuggerSnapshot.limitations,
         exitCode: result.exitCode,
       },
       {
@@ -1514,7 +1547,7 @@ test('advancing to the next declared stop retires the captured breakpoint before
 
     // Assert
     assert.deepEqual(harness.calls, ['retire', 'arm', 'continue'])
-    assert.equal(next.index, 1)
+    assert.equal(next?.index, 1)
     assert.equal(harness.run.hasNextStop(), false)
   } finally {
     await harness.run.stop()
@@ -1931,7 +1964,7 @@ test('a native stack refresh while the previous owned breakpoint is being retire
 
     // Assert
     assert.deepEqual(harness.calls, ['retire', 'arm', 'continue'])
-    assert.equal(next.index, 1)
+    assert.equal(next?.index, 1)
   } finally {
     await harness.run.stop()
     await harness.cleanup()
@@ -3139,8 +3172,17 @@ test("Codebook's own breakpoint reported hit elsewhere in the declared source st
   }
 })
 
-for (const acknowledged of ['verified', 'pending'] as const)
-  test(`a Node test stop whose registration the debugger acknowledges as ${acknowledged} on another line is refused before the test continues`, async () => {
+for (const { acknowledged, refusal } of [
+  {
+    acknowledged: 'verified',
+    refusal: /Declared breakpoint 1:14 is bound at 2:1; /,
+  },
+  {
+    acknowledged: 'pending',
+    refusal: /Selected adapter did not acknowledge the breakpoint registration/,
+  },
+] as const)
+  test(`a Node test's first stop whose registration the debugger acknowledges as ${acknowledged} on another line is refused before the test continues`, async () => {
     // Arrange: the stop is declared at 1:14 and the adapter answers 2:1.
     const harness = await nodeRunHarness({
       acknowledgements: [
@@ -3149,10 +3191,7 @@ for (const acknowledged of ['verified', 'pending'] as const)
     })
     try {
       // Act / Assert
-      await assert.rejects(
-        harness.run.prepare(),
-        /Selected adapter did not acknowledge the breakpoint registration/,
-      )
+      await assert.rejects(harness.run.prepare(), refusal)
       assert.equal(
         harness.calls.filter((call) => call === 'continue').length,
         0,
@@ -3181,8 +3220,8 @@ test('a Node test stop whose pending registration names no column yet is accepte
   }
 })
 
-// Value: protects=a second Node test stop that the adapter first answers as pending and then binds at another column; fails_when=the pending reply is taken as accepted and the other column is found only at the pause, one resume later; why_new=Cycle 0037 D6; why_changed=F299: since D16 a stop is captured on its declared line at the column the debugger binds, so the refusal says the stop is captured on its declared line, not at its declared position; seam=the fake session answers getDebugProtocolBreakpoint
-test('a second Node test stop answered as pending and then bound on another line is refused before the test continues, naming both positions', async () => {
+// Protects from: one wrong line ending a test that stands at an earlier stop, or a pending reply taken as accepted, so the other line is found only one resume later (the learner was asked again for a new run, Cycle 0204).
+test('a second Node test stop answered as pending and then bound on another line leaves the test at its first stop, and the run lists it with both positions', async () => {
   // Arrange: the first stop is acknowledged at its declared 1:14; the next one is answered pending without a position and is bound at 2:1.
   const harness = await nodeRunHarness({
     declaredStops: 2,
@@ -3191,6 +3230,115 @@ test('a second Node test stop answered as pending and then bound on another line
       { verified: false },
     ],
     bindingReportedLater: { verified: true, line: 2, column: 1 },
+  })
+  try {
+    await harness.run.prepare()
+
+    // Act
+    const next = await harness.run.advance()
+
+    // Assert
+    assert.equal(next, undefined)
+    assert.deepEqual(structuredClone(harness.run.stopsNotReached), [
+      {
+        declaredIndex: 1,
+        stop: 'theme.ts:1',
+        reason:
+          'The debugger could not place this stop, so the run went on without it. Declared breakpoint 1:14 is bound at 2:1; this stop is captured on its declared line, so declare 2:1 or another statement.',
+      },
+    ])
+    // Only the continuation from the entry pause to the first stop was sent.
+    assert.equal(harness.calls.filter((call) => call === 'continue').length, 1)
+  } finally {
+    await harness.run.stop()
+    await harness.cleanup()
+  }
+})
+
+// Protects from: a test that ends at its first stop because the second is on a line the debugger moves, although the third could be reached.
+test('a test goes on to the stop after the one the debugger cannot place, and that stop names the one left out', async () => {
+  // Arrange: the second stop, armed while the test is paused, is answered at 2:1; the first and the third are bound at their declared 1:14.
+  const harness = await nodeRunHarness({
+    declaredStops: 3,
+    acknowledgements: [
+      { verified: true, line: 1, column: 14 },
+      { verified: true, line: 2, column: 1 },
+      { verified: true, line: 1, column: 14 },
+    ],
+  })
+  const leftOut = {
+    declaredIndex: 1,
+    stop: 'theme.ts:1',
+    reason:
+      'The debugger could not place this stop, so the run went on without it. Declared breakpoint 1:14 is bound at 2:1; this stop is captured on its declared line, so declare 2:1 or another statement.',
+  }
+  try {
+    const first = await harness.run.prepare()
+
+    // Act
+    const next = await harness.run.advance()
+
+    // Assert
+    assert.equal(first.stopsNotReached, undefined)
+    assert.equal(next?.index, 2)
+    assert.deepEqual(structuredClone(next?.stopsNotReached), [leftOut])
+    assert.deepEqual(structuredClone(harness.run.stopsNotReached), [leftOut])
+    assert.equal(harness.run.hasNextStop(), false)
+    // One continuation led from the entry pause to the first stop and one to the third.
+    assert.equal(harness.calls.filter((call) => call === 'continue').length, 2)
+  } finally {
+    await harness.run.stop()
+    await harness.cleanup()
+  }
+})
+
+// Protects from: a test that can never end because its last stop has no place, or a result that hides the stop it has no pause for.
+test('a test whose last stop the debugger cannot place runs to its result, which names that stop', async () => {
+  // Arrange: the last stop, armed while the test is paused, is answered at 2:1.
+  const harness = await nodeRunHarness({
+    declaredStops: 2,
+    acknowledgements: [
+      { verified: true, line: 1, column: 14 },
+      { verified: true, line: 2, column: 1 },
+    ],
+  })
+  try {
+    await harness.run.prepare()
+    const next = await harness.run.advance()
+
+    // Act
+    const result = await harness.run.complete()
+
+    // Assert
+    assert.equal(next, undefined)
+    assert.equal(result.exitCode, 0)
+    assert.deepEqual(
+      structuredClone(result.stopsNotReached)?.map(
+        ({ declaredIndex }) => declaredIndex,
+      ),
+      [1],
+    )
+  } finally {
+    await harness.run.stop()
+    await harness.cleanup()
+  }
+})
+
+// Protects from: a run that offers a pause it no longer holds, because the breakpoint it could not place could not be removed either.
+test('a next stop that can neither be placed nor removed ends the run with the placement’s refusal', async () => {
+  // Arrange: the second stop is answered at 2:1, and the learner continues the test by hand while its breakpoint is removed.
+  let retirements = 0
+  const harness = await nodeRunHarness({
+    declaredStops: 2,
+    acknowledgements: [
+      { verified: true, line: 1, column: 14 },
+      { verified: true, line: 2, column: 1 },
+    ],
+    duringRetire: () => {
+      retirements += 1
+      // The first retirement is the first stop's own; the second is the one that could not be placed.
+      if (retirements === 2) harness.requestResume('continue')
+    },
   })
   try {
     await harness.run.prepare()
@@ -3206,32 +3354,11 @@ test('a second Node test stop answered as pending and then bound on another line
       refusal,
       'Error: Declared breakpoint 1:14 is bound at 2:1; this stop is captured on its declared line, so declare 2:1 or another statement.',
     )
-    // Only the continuation from the entry pause to the first stop was sent.
-    assert.equal(harness.calls.filter((call) => call === 'continue').length, 1)
-  } finally {
-    await harness.run.stop()
-    await harness.cleanup()
-  }
-})
-
-test('a second Node test stop acknowledged on another line is refused before the test continues past the first stop', async () => {
-  // Arrange: the first stop is acknowledged at its declared 1:14; the next one, armed while the test is paused, is answered at 2:1.
-  const harness = await nodeRunHarness({
-    declaredStops: 2,
-    acknowledgements: [
-      { verified: true, line: 1, column: 14 },
-      { verified: true, line: 2, column: 1 },
-    ],
-  })
-  try {
-    await harness.run.prepare()
-    // Act / Assert
+    assert.deepEqual(structuredClone(harness.run.stopsNotReached), [])
     await assert.rejects(
       harness.run.advance(),
-      /Selected adapter did not acknowledge the breakpoint registration/,
+      /Node test has no next declared source stop to capture/,
     )
-    // Only the continuation from the entry pause to the first stop was sent.
-    assert.equal(harness.calls.filter((call) => call === 'continue').length, 1)
   } finally {
     await harness.run.stop()
     await harness.cleanup()
@@ -3548,7 +3675,7 @@ for (const when of [
 ] as const)
   // Value: protects=a second stop answered pending and then verified by news on another line is refused before the test continues, with the sentence that names both positions and says the stop is captured on its declared line; fails_when=the news is missed (the stop ends at its budget) or the refusal names another position or the old wording; why_new=Cycle 0046 (row 130); why_changed=F299: the sentence says the stop is captured on its declared line (D16), not at its declared position; seam=the fake session's breakpoint news; no_claim=js-debug's own news timing
   // Cycle 0046 (row 130): red while the read of a binding had to name its column and the adapter's news never reached the owned breakpoint: both editors drop the column from the news about a breakpoint requested at column 1, so nothing was refused and the test was resumed towards a stop that could not be captured at its declared position.
-  test(`a second Node test stop declared at column 1 that the adapter answers as pending and verifies by news on another line ${when} is refused before the test continues, naming both positions`, async () => {
+  test(`a second Node test stop declared at column 1 that the adapter answers as pending and verifies by news on another line ${when} is left out before the test continues, naming both positions`, async () => {
     // Arrange: both stops are declared at 1:1. The first is acknowledged there; the next one is answered pending and then verified by news at 2:14, and the editor answers its binding without a column.
     const harness = await nodeRunHarness({
       declaredStops: 2,
@@ -3563,15 +3690,17 @@ for (const when of [
       await harness.run.prepare()
 
       // Act
-      const refusal = await harness.run.advance().then(
-        () => 'advanced',
-        (error: unknown) => String(error),
-      )
+      const next = await harness.run.advance()
 
       // Assert
-      assert.equal(
-        refusal,
-        'Error: Declared breakpoint 1:1 is bound at 2:14; this stop is captured on its declared line, so declare 2:14 or another statement.',
+      assert.equal(next, undefined)
+      assert.deepEqual(
+        structuredClone(harness.run.stopsNotReached).map(
+          ({ reason }) => reason,
+        ),
+        [
+          'The debugger could not place this stop, so the run went on without it. Declared breakpoint 1:1 is bound at 2:14; this stop is captured on its declared line, so declare 2:14 or another statement.',
+        ],
       )
       // Only the continuation from the entry pause to the first stop was sent.
       assert.equal(
@@ -3586,7 +3715,7 @@ for (const when of [
 
 // Value: protects=news that names another line and no column refuses the stop before the test continues, naming that line and saying the stop is captured on its declared line; fails_when=a binding without a column decides nothing, or the refusal keeps the old wording; why_new=Cycle 0046 (row 130); why_changed=F299: the sentence says the stop is captured on its declared line (D16); seam=the fake session's breakpoint news; no_claim=which editor drops the column
 // Cycle 0046 (row 130): without a column from the editor or from the adapter, the line decides. Red while a binding without a column decided nothing, also on another line.
-test('a second Node test stop declared at column 1 whose news names another line and no column is refused before the test continues, naming that line', async () => {
+test('a second Node test stop declared at column 1 whose news names another line and no column is left out before the test continues, naming that line', async () => {
   // Arrange: the next stop is answered pending and then verified by news that names line 2 and no column.
   const harness = await nodeRunHarness({
     declaredStops: 2,
@@ -3601,15 +3730,15 @@ test('a second Node test stop declared at column 1 whose news names another line
     await harness.run.prepare()
 
     // Act
-    const refusal = await harness.run.advance().then(
-      () => 'advanced',
-      (error: unknown) => String(error),
-    )
+    const next = await harness.run.advance()
 
     // Assert
-    assert.equal(
-      refusal,
-      'Error: Declared breakpoint 1:1 is bound on line 2; this stop is captured on its declared line, so declare a statement of line 2 or another statement.',
+    assert.equal(next, undefined)
+    assert.deepEqual(
+      structuredClone(harness.run.stopsNotReached).map(({ reason }) => reason),
+      [
+        'The debugger could not place this stop, so the run went on without it. Declared breakpoint 1:1 is bound on line 2; this stop is captured on its declared line, so declare a statement of line 2 or another statement.',
+      ],
     )
     assert.equal(harness.calls.filter((call) => call === 'continue').length, 1)
   } finally {
@@ -3638,7 +3767,7 @@ test('a second Node test stop declared at column 1 whose news names its declared
 
     // Assert
     assert.deepEqual(
-      [next.index, next.source.line, next.source.column],
+      [next?.index, next?.source.line, next?.source.column],
       [1, 1, 1],
     )
     assert.equal(harness.calls.filter((call) => call === 'continue').length, 2)
@@ -3932,7 +4061,7 @@ test('a second Node test stop answered as pending and then bound at another colu
     const next = await harness.run.advance()
 
     // Assert
-    assert.deepEqual([next.index, next.source.column], [1, 14])
+    assert.deepEqual([next?.index, next?.source.column], [1, 14])
     assert.equal(harness.calls.filter((call) => call === 'continue').length, 2)
   } finally {
     await harness.run.stop()

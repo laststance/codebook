@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {
   chmod,
+  cp,
   mkdir,
   mkdtemp,
   readdir,
@@ -9,6 +10,7 @@ import {
   rename,
   stat,
   symlink,
+  unlink,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -32,6 +34,7 @@ import {
   verifyRustBinBinaryIdentity,
 } from '../utils/buildRustBinBinary'
 import type { RustBinExecutionPlan } from '../utils/planRustBinExecution'
+import { sealCargoFolder } from '../utils/sealCargoFolder'
 import { verifyRustBinCwd } from '../utils/verifyRustBinCwd'
 
 import { createLibraryClock } from './utils/libraryRouteFixture'
@@ -42,6 +45,20 @@ import {
   recorderOutputPath,
   writeCaptureRecord,
 } from './utils/rustCommandSpawner'
+
+/** What every seal of these tests needs beside its folders. */
+const sealIn = (repositoryRoot: string) => ({
+  repositoryRoot,
+  refuse: (reason: string, message: string) =>
+    new StudyError(
+      'RUST_BIN_SOURCE_REFUSED',
+      message,
+      undefined,
+      undefined,
+      undefined,
+      { reason },
+    ),
+})
 
 type BinBuildHarness = {
   outer: string
@@ -72,18 +89,31 @@ async function createBinBuildHarness(context: {
     join(workspace, 'crates/cli/Cargo.toml'),
     '[package]\nname = "fallow-cli"\n',
   )
+  await writeFile(
+    join(workspace, 'Cargo.toml'),
+    '[workspace]\nmembers = ["crates/*"]\n',
+  )
   await writeFile(binary, '#!/bin/sh\nexit 0\n')
   await chmod(binary, 0o755)
   const cwd = await verifyRustBinCwd(workspace, '.')
   const plan: RustBinExecutionPlan = {
     workspace,
+    cargoRoot: workspace,
+    cargoFeatures: {},
+    cargoFolderSeal: await sealCargoFolder({
+      ...sealIn(workspace),
+      declaredFolder: '.',
+      cargoRoot: workspace,
+      cargoWorkspaceRoot: workspace,
+      packageManifests: [join(workspace, 'crates/cli/Cargo.toml')],
+    }),
     hostTriple: 'aarch64-apple-darwin',
     packageId: 'path+file:///ws/crates/cli#fallow-cli@0.1.0',
     packageName: 'fallow-cli',
     packageRoot: join(workspace, 'crates/cli'),
     manifestPath: join(workspace, 'crates/cli/Cargo.toml'),
     targetDirectory,
-    bin: { name: 'fallow', srcRealPath: await realpath(srcPath) },
+    bin: { kind: 'bin', name: 'fallow', srcRealPath: await realpath(srcPath) },
     cwd,
     args: ['list', '--secret-token', 'do-not-pass-to-cargo-run'],
     argsPreview: ', 3 arguments ["list", "--secret-token", [masked]]',
@@ -100,6 +130,7 @@ async function createBinBuildHarness(context: {
       },
     ],
     debugInfoPackages: ['fallow-cli'],
+    stopDependencies: [],
   }
   return { outer, workspace, cargoHome, binary: await realpath(binary), plan }
 }
@@ -860,4 +891,233 @@ test('buildAndVerifyRustBinBinary redacts multi-line PEM private keys in Cargo c
   assert.equal(await built.captured.retryCleanup(), false)
   assert.equal(await readFile(victimFile, 'utf8'), 'must-survive')
   if (captureDir) await removeTestFolder(captureDir)
+})
+
+/** Builds with the harness's plan and returns the refusal and which Cargo commands ran. */
+async function refusedBuild(
+  harness: BinBuildHarness,
+  scripts: Parameters<typeof createBinBuildSpawner>[1] = {},
+) {
+  const { spawner, requests } = createBinBuildSpawner(harness, scripts)
+  const failure = await buildAndVerifyRustBinBinary(
+    { cargo: 'cargo', rustc: 'rustc' },
+    harness.plan,
+    new AbortController().signal,
+    {
+      spawner,
+      clock: createLibraryClock(),
+      env: { PATH: '/usr/bin', CARGO_HOME: harness.cargoHome },
+      platform: 'linux',
+      homeDirectory: harness.outer,
+    },
+  ).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  assert.ok(failure instanceof StudyError, String(failure))
+  assert.equal(failure.code, 'RUST_BIN_FAILED')
+  return { failure, commands: requests.map((entry) => entry.arguments[0]) }
+}
+
+// protects=the learner's Yes covers the project they were asked about; fails_when=Cargo runs in a folder that was replaced, or climbs to another manifest because the approved one is gone, while the dialog was open: its build scripts would run before anything is checked
+test('a Cargo folder or manifest that changed while the learner was asked is refused before Cargo runs', async (context) => {
+  // Arrange
+  const removed = await createBinBuildHarness(context)
+  await unlink(join(removed.workspace, 'Cargo.toml'))
+  const edited = await createBinBuildHarness(context)
+  await writeFile(
+    join(edited.workspace, 'crates/cli/Cargo.toml'),
+    '[package]\nname = "fallow-cli"\nbuild = "other.rs"\n',
+  )
+  const replaced = await createBinBuildHarness(context)
+  await rename(replaced.workspace, `${replaced.workspace}-old`)
+  await cp(`${replaced.workspace}-old`, replaced.workspace, { recursive: true })
+
+  // Act
+  const refusals = await Promise.all(
+    [removed, edited, replaced].map((harness) => refusedBuild(harness)),
+  )
+
+  // Assert
+  assert.deepEqual(
+    refusals.map(({ failure }) => failure.details),
+    ['Cargo.toml', 'crates/cli/Cargo.toml', '.'].map((path) => ({
+      reason: 'cargo-folder-changed',
+      path,
+      sideEffects: 'none',
+    })),
+  )
+  assert.equal(
+    refusals[0]?.failure.message,
+    '"Cargo.toml" changed after the run was approved; nothing was built or started. Start a new run.',
+  )
+  assert.deepEqual(
+    refusals.flatMap(({ commands }) => commands),
+    [],
+  )
+})
+
+/** A harness whose declared Cargo folder is the member `crates/cli`, reached through the link `cli`. */
+async function harnessInLinkedMember(
+  context: Parameters<typeof createBinBuildHarness>[0],
+): Promise<BinBuildHarness> {
+  const harness = await createBinBuildHarness(context)
+  const { workspace } = harness
+  await symlink('crates/cli', join(workspace, 'cli'))
+  const cargoRoot = join(workspace, 'crates/cli')
+  return {
+    ...harness,
+    plan: {
+      ...harness.plan,
+      cargoRoot,
+      cargoFolderSeal: await sealCargoFolder({
+        ...sealIn(workspace),
+        declaredFolder: 'cli',
+        cargoRoot,
+        cargoWorkspaceRoot: workspace,
+        packageManifests: [join(cargoRoot, 'Cargo.toml')],
+      }),
+    },
+  }
+}
+
+// protects=a member gets its version, dependencies and patches from the manifest of its workspace, and the dialog names the folder as it was declared; fails_when=only the member's own manifest is compared, or a turned link still builds the folder it led to before
+test('a changed workspace manifest above the Cargo folder, or a turned link to it, is refused before Cargo runs', async (context) => {
+  // Arrange
+  const inherited = await harnessInLinkedMember(context)
+  await writeFile(
+    join(inherited.workspace, 'Cargo.toml'),
+    '[workspace]\nmembers = ["crates/*"]\n\n[workspace.package]\nversion = "2.0.0"\n',
+  )
+  const turned = await harnessInLinkedMember(context)
+  await cp(
+    join(turned.workspace, 'crates/cli'),
+    join(turned.workspace, 'crates/other'),
+    { recursive: true },
+  )
+  await unlink(join(turned.workspace, 'cli'))
+  await symlink('crates/other', join(turned.workspace, 'cli'))
+
+  // Act
+  const refusals = await Promise.all(
+    [inherited, turned].map((harness) => refusedBuild(harness)),
+  )
+
+  // Assert
+  assert.deepEqual(
+    refusals.map(({ failure }) => failure.details?.path),
+    ['Cargo.toml', 'cli'],
+  )
+  assert.deepEqual(
+    refusals.flatMap(({ commands }) => commands),
+    [],
+  )
+})
+
+// protects=a project whose Cargo.toml is a link builds like any other; fails_when=an unchanged link is reported as a change
+test('an unchanged Cargo.toml that is a link is no change', async (context) => {
+  // Arrange
+  const harness = await createBinBuildHarness(context)
+  const manifest = join(harness.workspace, 'Cargo.toml')
+  await rename(manifest, join(harness.workspace, 'Cargo.actual.toml'))
+  await symlink('Cargo.actual.toml', manifest)
+  const cargoFolderSeal = await sealCargoFolder({
+    ...sealIn(harness.workspace),
+    declaredFolder: '.',
+    cargoRoot: harness.workspace,
+    cargoWorkspaceRoot: harness.workspace,
+    packageManifests: [harness.plan.manifestPath],
+  })
+  const { spawner } = createBinBuildSpawner(harness)
+
+  // Act
+  const built = await buildAndVerifyRustBinBinary(
+    { cargo: 'cargo', rustc: 'rustc' },
+    { ...harness.plan, cargoFolderSeal },
+    new AbortController().signal,
+    {
+      spawner,
+      clock: createLibraryClock(),
+      env: { PATH: '/usr/bin', CARGO_HOME: harness.cargoHome },
+      platform: 'linux',
+      homeDirectory: harness.outer,
+    },
+  )
+
+  // Assert
+  assert.equal(built.executable, harness.binary)
+})
+
+// protects=nothing outside the opened repository decides what a run builds; fails_when=a workspace manifest that is a link to a foreign file is read and sealed because the package itself lies inside
+test('a workspace manifest that is a link out of the repository is refused before the learner is asked', async (context) => {
+  // Arrange
+  const harness = await createBinBuildHarness(context)
+  const manifest = join(harness.workspace, 'Cargo.toml')
+  await rename(manifest, join(harness.outer, 'Cargo.toml'))
+  await symlink(join(harness.outer, 'Cargo.toml'), manifest)
+
+  // Act
+  const sealing = sealCargoFolder({
+    ...sealIn(harness.workspace),
+    declaredFolder: '.',
+    cargoRoot: harness.workspace,
+    cargoWorkspaceRoot: harness.workspace,
+    packageManifests: [harness.plan.manifestPath],
+  })
+
+  // Assert
+  await assert.rejects(sealing, {
+    message:
+      '"Cargo.toml" is a link out of the opened repository, so Codebook does not build with it. Nothing was built or run.',
+  })
+})
+
+// protects=`cargo run`, which reads the manifests again and would rebuild a changed project with its build scripts, is still about the approved one; fails_when=the last look comes before the recorder is compiled, which takes seconds
+test('a manifest that changes while the environment recorder is compiled is refused before cargo run', async (context) => {
+  // Arrange
+  const harness = await createBinBuildHarness(context)
+
+  // Act
+  const { failure, commands } = await refusedBuild(harness, {
+    recorder: async (control) => {
+      await writeFile(join(harness.workspace, 'Cargo.toml'), '[workspace]\n')
+      const recorder = recorderOutputPath(control.request)
+      await writeFile(recorder, '#!/bin/sh\nexit 0\n')
+      await chmod(recorder, 0o755)
+      control.exit(0)
+    },
+  })
+
+  // Assert
+  assert.equal(failure.details?.reason, 'cargo-folder-changed')
+  assert.equal(failure.details?.sideEffects, 'partial')
+  assert.equal(commands[0], 'build')
+  assert.equal(commands.includes('run'), false)
+})
+
+// protects=a stop in a package the program does not contain is told as such for a binary too, and the program never runs; fails_when=`cargo run` starts first
+test('a stop in a package Cargo did not compile ends a binary run before cargo run', async (context) => {
+  // Arrange
+  const harness = await createBinBuildHarness(context)
+  const plan: RustBinExecutionPlan = {
+    ...harness.plan,
+    stopDependencies: [
+      {
+        name: 'engine-check',
+        root: join(harness.workspace, 'vendor/check'),
+        stops: harness.plan.stops,
+      },
+    ],
+  }
+
+  // Act
+  const { failure, commands } = await refusedBuild({ ...harness, plan })
+
+  // Assert
+  assert.equal(failure.details?.reason, 'breakpoint-unbound')
+  assert.match(
+    failure.message,
+    /stands in package "engine-check", which Cargo did not compile .* The binary did not run\./,
+  )
+  assert.deepEqual(commands, ['build'])
 })

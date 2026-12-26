@@ -155,9 +155,10 @@ test('the next run’s output takes the column of the one before it', async () =
 })
 
 // protects=an old output stays readable while the next run cannot show its own, and is then in its place; fails_when=a refused reservation closes the kept output first.
-test('an output stays while the next run waits for the window’s focus', async () => {
+test('in Cursor an output stays while the next run waits for the window’s focus', async () => {
   // Arrange
   const harness = await windowWithDw()
+  harness.useHostAppName('Cursor')
   try {
     await runThatPrinted(harness)
     harness.changeWindowFocus(false)

@@ -7,6 +7,7 @@ import type {
 import { recordedPath } from './recordedPath'
 import {
   dedupeRecordedSources,
+  recordedCargoOptions,
   recordedRustQuestion,
 } from './rustHistoryShared'
 
@@ -60,6 +61,10 @@ export function buildRustBinHistoryHeader(
     ...(configuration.bin !== undefined
       ? { declaredBin: configuration.bin }
       : {}),
+    ...(configuration.example !== undefined
+      ? { declaredExample: configuration.example }
+      : {}),
+    ...recordedCargoOptions(configuration, pathHider),
     cwd: configuration.cwd,
     argCount: configuration.args.length,
     configurationHash: input.configurationHash,

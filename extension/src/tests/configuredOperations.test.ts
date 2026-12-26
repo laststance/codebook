@@ -13,8 +13,12 @@ import {
 import { REPOSITORY_RUN_TIMEOUT_MS } from '../constants'
 import type { RepositoryOperation } from '../repositoryConfigSchemas'
 import type { Cdp } from '../runtimeSupport/cdp'
+import { CdpRequestTimeoutError } from '../runtimeSupport/utils/cdpRequestTimeoutError'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { classifySecretControl } from '../utils/classifySecretControl'
+import { operationRefusedOf } from '../utils/operationRefusedOf'
 
+import { NEVER_HELD } from './utils/neverHeld'
 import {
   closeRealChrome,
   openRealChromePage,
@@ -94,6 +98,7 @@ function portOf(page: RealChromePage): OperationPort {
     origins: () => [page.origin],
     assertCurrent: (): void => {},
     millisecondsSinceNavigation: () => Number.POSITIVE_INFINITY,
+    ...NEVER_HELD,
     isPagePaused: () => false,
     sleep: (delayMs): Promise<void> => delay(delayMs),
     readClickPoint: async (selector) => {
@@ -519,6 +524,7 @@ test('a click re-reads its target right before the press and refuses one that is
     origins: () => [],
     assertCurrent: (): void => {},
     millisecondsSinceNavigation: () => Number.POSITIVE_INFINITY,
+    ...NEVER_HELD,
     isPagePaused: () => false,
     sleep: (): Promise<void> => delay(1),
     readClickPoint: async () => {
@@ -566,6 +572,7 @@ test('the settle wait passes a quiet complete page and refuses a page that keeps
     origins: () => [],
     assertCurrent: (): void => {},
     millisecondsSinceNavigation: sinceNavigationMs,
+    ...NEVER_HELD,
     isPagePaused: () => false,
     sleep: (): Promise<void> => delay(5),
     readClickPoint: async () => ({ x: 0, y: 0 }),
@@ -790,6 +797,61 @@ test('a page that moves the focus away right after the focus step receives no te
   assert.equal(await read(page, 'document.getElementById("landing").value'), '')
 })
 
+// Protects from: a run that says nothing happened and takes the text again elsewhere, although the app opened a dialog when the refused field took the focus.
+test('a text refused after its field took the focus reports unknown side effects, so the run does not go on', async (context) => {
+  for (const { page: html, change, effect } of [
+    {
+      page: `<input id="field"><dialog><input id="inner"></dialog><script>
+        field.addEventListener('focus', () => { document.querySelector('dialog').showModal(); inner.focus() })</script>`,
+      change: '0',
+      effect: 'document.querySelector("dialog").open',
+    },
+    {
+      page: `<input id="field"><p id="note"></p><script>
+        field.addEventListener('focus', () => { note.textContent = 'opened'; field.name = 'accessToken' })</script>`,
+      change: '0',
+      effect: 'note.textContent === "opened"',
+    },
+    {
+      page: `<input id="field"><script>
+        field.addEventListener('focus', () => { window.focused = true })</script>`,
+      change: 'field.disabled = true',
+      effect: 'window.focused === undefined',
+    },
+  ]) {
+    // Arrange
+    const page = await openRealChromePage(context, `<!doctype html>${html}`)
+    if (!page) return
+    const operation: RepositoryOperation = {
+      kind: 'text',
+      title: 'Search',
+      selector: '#field',
+      text: 'cats',
+    }
+    const prepared = await prepareOperation(portOf(page), {
+      index: 1,
+      total: 1,
+      operation,
+    })
+    await read(page, change)
+    // Act
+    const refusal = await prepared.send(recordingHooks().hooks).then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    // Assert: only the field that was disabled before the focus step left the app untouched.
+    const isUntouched = change !== '0'
+    assert.ok(refusal instanceof OperationRefusal)
+    assert.equal(refusal.sent, 'not-sent')
+    assert.equal(await read(page, effect), true)
+    assert.equal(refusal.sideEffects, isUntouched ? 'none' : 'unknown')
+    assert.equal(
+      operationRefusedOf(refusal, operation) !== undefined,
+      isUntouched,
+    )
+  }
+})
+
 // protects=ENG-8 page facts for the saved-session confirmation: an enabled option is named by its label, a disabled option, a secret select, a password control and a missing control are not, and the read sends no input event; fails_when=a value or disabled label is read, a secret select's label leaves the page, or the read sends an Input request; no_claim=the dialog's wording; real headless Chrome
 test('the confirmation read names an enabled option by its label, hides secrets, finds no absent field and sends no input', async (context) => {
   // Arrange
@@ -864,6 +926,7 @@ test('the confirmation facts mark a control secret by any one attribute, keep a 
     origins: () => ['http://127.0.0.1:1'],
     assertCurrent: (): void => {},
     millisecondsSinceNavigation: () => Number.POSITIVE_INFINITY,
+    ...NEVER_HELD,
     isPagePaused: () => false,
     sleep: async (): Promise<void> => {},
     readClickPoint: async () => ({ x: 0, y: 0 }),
@@ -889,4 +952,102 @@ test('the confirmation facts mark a control secret by any one attribute, keep a 
     { index: 6, found: true, secret: false, optionLabel: 'Alice' },
     { index: 7, found: true, secret: false },
   ])
+})
+
+/** A page whose search field meets something once it holds the whole word, right in the handler of the last key. */
+const pageThat = (happens: string): string => `<!doctype html>
+  <input id="search" type="search"><input id="next"><script>
+  const search = document.querySelector('#search')
+  search.addEventListener('input', () => {
+    if (search.value === 'cats') { ${happens} }
+  })
+</script>`
+const TYPE_CATS: RepositoryOperation = {
+  kind: 'text',
+  title: 'Type the term',
+  selector: '#search',
+  text: 'cats',
+  typing: { everyMs: 30 },
+}
+
+// Value: protects=the learner from "the app changed the field" when nobody read another text there: after the last key the field may be covered by its own suggestions, disabled, replaced, or gone with its page; fails_when=one of them is told as a changed text or ends the run, or a field that still reads the text and only lost the focus is told as changed; why_new=only a rewritten field was tried; seam=a real headless Chrome, and one call held until the page has left; no_claim=what the run says of each (typedTextSaved.test.ts)
+test('the check after a typed text says that the field reads another text only when it read one', async (context) => {
+  // Arrange
+  const cases = [
+    { happens: `search.value = 'CATS'`, check: 'value-checked:false' },
+    {
+      happens: `document.querySelector('#next').focus()`,
+      check: 'value-checked:true',
+    },
+    {
+      happens: `document.body.insertAdjacentHTML('beforeend', '<div style="position:fixed;inset:0;background:white">suggestions</div>')`,
+      check: 'value-checked:undefined',
+    },
+    { happens: `search.disabled = true`, check: 'value-checked:undefined' },
+    { happens: `search.remove()`, check: 'value-checked:undefined' },
+  ]
+  for (const { happens, check } of cases) {
+    const page = await openRealChromePage(context, pageThat(happens))
+    if (!page) return
+
+    // Act
+    const moments = await send(page, TYPE_CATS)
+
+    // Assert
+    assert.deepEqual(moments, ['before-input', 'acknowledged', check], happens)
+  }
+})
+
+// Value: protects=the same words when the last key opened another page before the check: Chrome answers that the field's document is gone; and a run whose channel to Chrome no longer answers, which must not go on as if the typing had ended well; fails_when=the gone document ends the run, or the missing answer is swallowed; why_new=the check's own request never failed in a test; seam=a real headless Chrome whose page is taken away, and whose answer is withheld, right before the check; no_claim=how long a real request waits
+test('a typed text goes on when its page left before the check, and ends when the browser does not answer the check', async (context) => {
+  // Arrange
+  const beforeCheck = async (
+    page: RealChromePage,
+    happens: () => Promise<void>,
+  ): Promise<string[]> => {
+    const { cdp } = page
+    const recorded = recordingHooks()
+    const watched = new Proxy(cdp, {
+      get: (target, name) =>
+        name === 'request'
+          ? async (...call: Parameters<Cdp['request']>): Promise<unknown> => {
+              if (JSON.stringify(call[1] ?? {}).includes('"phase":"verify"'))
+                await happens()
+              return target.request(...call)
+            }
+          : Reflect.get(target, name),
+    })
+    const prepared = await prepareOperation(
+      { ...portOf(page), pageCdp: async () => watched },
+      { index: 1, total: 1, operation: TYPE_CATS, learnerSecret: undefined },
+    )
+    await prepared.send(recorded.hooks)
+    return recorded.moments
+  }
+  const page = await openRealChromePage(context, pageThat(''))
+  const silent = await openRealChromePage(context, pageThat(''))
+  if (!page || !silent) return
+
+  // Act
+  const left = await beforeCheck(page, async () => {
+    await page.cdp.request('Page.navigate', { url: `${page.origin}/results` })
+    await waitUntil(
+      async () => (await read(page, 'location.pathname')) === '/results',
+      'the next page',
+    )
+  })
+  const unanswered = beforeCheck(silent, () =>
+    Promise.reject(new CdpRequestTimeoutError('Runtime.callFunctionOn')),
+  )
+
+  // Assert
+  assert.deepEqual(left, [
+    'before-input',
+    'acknowledged',
+    'value-checked:undefined',
+  ])
+  await assert.rejects(unanswered, {
+    code: 'INPUT_NOT_ACCEPTED',
+    message: /Runtime\.callFunctionOn timed out/,
+  })
 })

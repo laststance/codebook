@@ -73,7 +73,8 @@ export function readNodeStopResource(
       'No Node test source stop exists for this run.',
     )
   const index = Number(route[1])
-  const stop = record.nodeStops?.[index]
+  // The address names the declared stop: a run that went on without one holds fewer stops than that.
+  const stop = record.nodeStops?.find((candidate) => candidate.index === index)
   if (!stop)
     throw new StudyError(
       'NOT_FOUND',

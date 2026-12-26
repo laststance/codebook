@@ -8,6 +8,7 @@ import {
   RUN_OUTPUT_RETRY_DELAY_MS,
 } from '../constants'
 import {
+  NodeTestOutputReceipts,
   OutputTerminalFocusLostError,
   RunOutputTerminal,
   type NodeTestOutputTerminal,
@@ -16,6 +17,7 @@ import {
   type PrepareOutputTerminalPlace,
 } from '../nodeTestOutputTerminal'
 
+import type { NodeTestOutputEvent } from './launchNodeTest'
 import { OutputBacklog } from './outputBacklog'
 import type { RunClock } from './runningTimeLimit'
 import { sanitizeCause, type CauseRoots } from './sanitizeCause'
@@ -218,17 +220,29 @@ interface OpenBestEffortOutputTerminalInput {
   readonly onUnavailable: (error: unknown) => void
 }
 
+/** What a test run does with its output, whether its terminal stands or still waits for a column ({@link WaitingNodeTestOutput}). */
+export type NodeTestOutputSurface = Pick<
+  NodeTestOutputTerminal,
+  'write' | 'reveal' | 'dispose'
+>
+
 /** Input to {@link openNodeTestOutputTerminal} for strict test runs. */
 interface OpenNodeTestOutputTerminalInput {
+  /** The owning run, whose first eight characters name a terminal that opens later. */
+  readonly runId: string
+  /** Opens a terminal that had to wait for its column. */
+  readonly editor?: OutputTerminalEditor
   readonly signal: AbortSignal
   readonly createTerminal: (
     location?: vscode.TerminalEditorLocationOptions,
     onPlacementTerminalClosed?: () => void,
   ) => NodeTestOutputTerminal
   readonly preparePlace?: PrepareOutputTerminalPlace
-  readonly fallbackViewColumn?: vscode.ViewColumn
   readonly releaseBound?: OutputTerminalCloseBoundSource
+  /** Hears that the column or its lock was refused, once for each attempt while the run goes on. */
   readonly onPlacementFallback: (error: unknown) => void
+  /** Hears that the learner closed a terminal that had to wait for its column. */
+  readonly onClosedByLearner: () => void
 }
 
 /**
@@ -386,7 +400,7 @@ export async function openBestEffortOutputTerminal(
 /**
  * Opens a best-effort left-column output terminal for an {@link OwnedNodeScriptRun} or {@link OwnedNodeServerRun}, journaling benign close and unavailable causes under `node-server.output-surface-*`.
  * Returns `undefined` immediately when no editor presentation hook is injected (plain-Node tests).
- * @param input - Run kind label (`Script` or `Server`), run id, optional presentation/editor hooks, abort signal, optional private roots for cause sanitization, and run event recorder.
+ * @param input - Run kind label (`Script` or `Server`), run id, optional presentation/editor hooks, abort signal, optional private roots for cause sanitization, run event recorder, and what a run with a journal of its own hears instead of the two entries.
  * @returns The opened {@link OpenedRunOutputTerminal}, or `undefined` when unavailable or not injected.
  * @example
  * const surface = await openNodeProcessOutputTerminal({ kind: 'Server', runId: this.id, editor, preparePlace, signal, privateRoots, record })
@@ -402,6 +416,8 @@ export function openNodeProcessOutputTerminal(input: {
   readonly onReleaseBoundExhausted?: () => void
   readonly privateRoots?: CauseRoots
   readonly record: (type: string, detail?: unknown) => unknown
+  readonly onClosedByLearner?: () => void
+  readonly onUnavailable?: (error: unknown) => void
 }): Promise<OpenedRunOutputTerminal | undefined> {
   if (!input.preparePlace || !input.editor) return Promise.resolve(undefined)
   return openBestEffortOutputTerminal({
@@ -412,14 +428,18 @@ export function openNodeProcessOutputTerminal(input: {
     releaseBound: input.releaseBound,
     onReleaseStarted: input.onReleaseStarted,
     onReleaseBoundExhausted: input.onReleaseBoundExhausted,
-    onUnexpectedClose: () => {
-      input.record('node-server.output-surface-closed')
-    },
-    onUnavailable: (error) => {
-      input.record('node-server.output-surface-unavailable', {
-        cause: sanitizeCause(error, input.privateRoots ?? { storage: [] }),
-      })
-    },
+    onUnexpectedClose:
+      input.onClosedByLearner ??
+      ((): void => {
+        input.record('node-server.output-surface-closed')
+      }),
+    onUnavailable:
+      input.onUnavailable ??
+      ((error): void => {
+        input.record('node-server.output-surface-unavailable', {
+          cause: sanitizeCause(error, input.privateRoots ?? { storage: [] }),
+        })
+      }),
   })
 }
 
@@ -484,6 +504,15 @@ export class ProcessOutputTerminalSlot {
     }
   }
 
+  /**
+   * Asks for a place that was refused already, beside a run that starts without its terminal; called by {@link WaitingNodeTestOutput}, whose run made the first attempt itself.
+   * @param input - What {@link open} is given.
+   * @example slot.openLater({ kind: 'Test', runId, editor, preparePlace, record }) // the terminal opens 500 ms after the window has the focus
+   */
+  openLater(input: Parameters<typeof openNodeProcessOutputTerminal>[0]): void {
+    if (this.canStartOpen()) this.startRetrying(input)
+  }
+
   /** Performs the underlying terminal open and gives the result its place in the slot ({@link attach}). */
   private async openAndAttach(
     input: Parameters<typeof openNodeProcessOutputTerminal>[0],
@@ -494,6 +523,11 @@ export class ProcessOutputTerminalSlot {
       // The journal of a run that is over is sealed.
       record: (type, detail) =>
         this.closed ? undefined : input.record(type, detail),
+      onUnavailable:
+        input.onUnavailable &&
+        ((error): void => {
+          if (!this.closed) input.onUnavailable?.(error)
+        }),
       onReleaseStarted: (release) => {
         this.pendingRelease = release
         this.pendingReleaseBudgetSpent = false
@@ -536,7 +570,7 @@ export class ProcessOutputTerminalSlot {
   }
 
   /**
-   * Goes on asking for a refused output column beside the run, which starts without it; called by {@link open} after its first attempt.
+   * Goes on asking for a refused output column beside the run, which starts without it; called by {@link open} after its first attempt, and by {@link openLater}.
    * @param input - What {@link open} was given. An editor that tells no focus (plain-Node tests) is not asked again.
    * @example this.startRetrying(input)
    */
@@ -676,6 +710,53 @@ export class ProcessOutputTerminalSlot {
   }
 }
 
+/**
+ * The output of a test that starts without its terminal, because the editor refused the terminal its column: while the learner reads the browser, the window has no focus to give one.
+ * Made by {@link openNodeTestOutputTerminal}. The terminal opens like a script's ({@link ProcessOutputTerminalSlot}), with all the test printed until then: in the left column as soon as the window has the focus, also after the test's end, and never over the learner's source before that.
+ * @example
+ * const output = new WaitingNodeTestOutput(input, preparePlace)
+ * output.write({ sequence: 1, elapsedMs: 12, channel: 'stdout', text: 'RUN\n' }) // shown once the terminal opens
+ */
+class WaitingNodeTestOutput implements NodeTestOutputSurface {
+  private readonly slot = new ProcessOutputTerminalSlot()
+  private readonly receipts = new NodeTestOutputReceipts()
+
+  /** @param input - The run's input. @param preparePlace - Reserves the place of each later attempt. */
+  constructor(
+    input: OpenNodeTestOutputTerminalInput,
+    preparePlace: PrepareOutputTerminalPlace,
+  ) {
+    this.slot.openLater({
+      kind: 'Test',
+      runId: input.runId,
+      editor: input.editor,
+      preparePlace,
+      record: () => undefined,
+      onClosedByLearner: input.onClosedByLearner,
+      onUnavailable: input.onPlacementFallback,
+    })
+  }
+
+  /** Shows the test's next output, or keeps it for the terminal. @example output.write(event) */
+  write(event: NodeTestOutputEvent): void {
+    this.receipts.accept(event)
+    this.slot.writeText(event.text)
+  }
+
+  /** Does nothing: a column of its own needs no reveal, and beside the learner's tabs one would cover the paused source. @example output.reveal() */
+  reveal(): void {}
+
+  /** Ends the test's output: a terminal that shows some stays with the window, and one that still waits opens later. @example output.dispose() */
+  dispose(): void {
+    void this.release()
+  }
+
+  /** Waits for what {@link dispose} began. @param bound - How long to wait. @example await output.release({ timeoutMs: 5_000 }) */
+  release(bound?: OutputTerminalCloseBound): Promise<void> {
+    return this.slot.close(bound)
+  }
+}
+
 /** Creates a {@link NodeTestOutputTerminal}, names it to its reserved `placement`, and disposes it immediately if `ready` fails or aborts. */
 async function createReadyNodeTestTerminal(
   input: OpenNodeTestOutputTerminalInput,
@@ -721,24 +802,27 @@ async function finalizeNodeTestPlacement(
 
 /**
  * Opens the strict output terminal for {@link OwnedNodeTestRun} in a reserved left editor column when presentation is injected.
- * Falls back to `location: { viewColumn: fallbackViewColumn, preserveFocus: true }` (never opening the bottom panel) if reservation itself throws while presentation is injected, and omits `location` only when no presentation hook is provided (plain-Node tests).
- * @param input - Abort signal, terminal factory, optional presentation reservation hook, fallback column, release bound, and where a missing column or lock is told.
- * @returns The opened {@link NodeTestOutputTerminal}, an idempotent release function for any owned empty terminal group, and what leaves the terminal to the window at the run's end ({@link leaveOutputToWindow}).
+ * A test whose reservation is refused starts all the same, and its terminal opens later in that column ({@link WaitingNodeTestOutput}): opened at once beside the learner's tabs, it covered the source for the whole run (Devin Desktop 3.18.13, a question asked before the learner went to the browser). `location` is omitted only when no presentation hook is provided (plain-Node tests), never opening the bottom panel otherwise.
+ * @param input - Abort signal, terminal factory, optional presentation reservation hook, what a later terminal is opened with, release bound, and where a missing column or lock is told.
+ * @returns The test's output, its terminal's name (`undefined` while the terminal waits), an idempotent release function for any owned empty terminal group, and what leaves the terminal to the window at the run's end ({@link leaveOutputToWindow}).
  * @throws When terminal creation, readiness, or post-open finalization fails after reservation (releasing the reserved empty group first), except a finalization that only missed the window's focus ({@link finalizeNodeTestPlacement}).
  * @example
  * const { terminal, release } = await openNodeTestOutputTerminal({
+ *   runId,
+ *   editor: vscode,
  *   signal,
  *   createTerminal: (location, onPlacementTerminalClosed) =>
  *     new NodeTestOutputTerminal(runId, vscode, onPlacementTerminalClosed, location),
  *   preparePlace,
- *   fallbackViewColumn: vscode.ViewColumn.One,
  *   onPlacementFallback: (error) => record('node-test.output-surface-placement-fallback', { error }),
+ *   onClosedByLearner: () => abort.abort(),
  * })
  */
 export async function openNodeTestOutputTerminal(
   input: OpenNodeTestOutputTerminalInput,
 ): Promise<{
-  readonly terminal: NodeTestOutputTerminal
+  readonly terminal: NodeTestOutputSurface
+  readonly terminalName: string | undefined
   readonly release: (bound?: OutputTerminalCloseBound) => Promise<void>
   readonly leaveToWindow: () => boolean
 }> {
@@ -747,6 +831,7 @@ export async function openNodeTestOutputTerminal(
     const terminal = await createReadyNodeTestTerminal(input, undefined)
     return {
       terminal,
+      terminalName: terminal.terminal.name,
       release: async () => undefined,
       leaveToWindow: () => false,
     }
@@ -763,22 +848,13 @@ export async function openNodeTestOutputTerminal(
       )
     if (input.signal.aborted) throw error
     input.onPlacementFallback(error)
-    const fallbackLocation =
-      input.fallbackViewColumn === undefined
-        ? undefined
-        : { viewColumn: input.fallbackViewColumn, preserveFocus: true }
-    // The place beside the tabs only names who keeps the output after the run; the terminal opens in the fallback column.
-    const beside = await input
-      .preparePlace(input.signal, true)
-      .catch(() => undefined)
-    const terminal = await createReadyNodeTestTerminal(input, fallbackLocation)
+    const waiting = new WaitingNodeTestOutput(input, input.preparePlace)
     return {
-      terminal,
-      release: async () => undefined,
-      leaveToWindow: () =>
-        leaveOutputToWindow(terminal, beside, async () =>
-          safeDisposeTerminal(terminal),
-        ),
+      terminal: waiting,
+      terminalName: undefined,
+      release: (bound): Promise<void> => waiting.release(bound),
+      // Its own end leaves it, also when the terminal comes only then.
+      leaveToWindow: () => false,
     }
   }
   const activePlacement = placement
@@ -813,6 +889,7 @@ export async function openNodeTestOutputTerminal(
   }
   return {
     terminal: opened,
+    terminalName: opened.terminal.name,
     release,
     leaveToWindow: () =>
       leaveOutputToWindow(opened, activePlacement, async () => {

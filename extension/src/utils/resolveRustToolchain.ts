@@ -2,7 +2,10 @@ import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 
-import { RUST_TOOLCHAIN_VERSION_LINE_MAX_CHARS } from '../constants'
+import {
+  RUST_CARGO_OPTIONS_API,
+  RUST_TOOLCHAIN_VERSION_LINE_MAX_CHARS,
+} from '../constants'
 import type {
   MacDeveloperModeState,
   RustToolchainStatus,
@@ -37,8 +40,10 @@ type RustToolLookup =
 /** Finds a program's bare name on `PATH` as an absolute path ({@link findProgramOnPath}), or `undefined` when no absolute `PATH` folder holds it. */
 type ProgramLocator = (programName: string) => Promise<string | undefined>
 
-/** Dependencies injectable into {@link probeRustToolchain}. */
+/** Dependencies injectable into {@link probeRustToolchain}, and the declared Cargo folder. */
 export type ResolveRustToolchainDependencies = {
+  /** The declared folder Cargo runs in. Whether it holds a `Cargo.toml` is a matter of the declaration, not of the machine: the planner refuses a wrong one by its own reason ({@link resolveCargoFolder}), so the probe asks for no manifest then. */
+  cargoFolder?: string
   probe?: RustToolProbe
   platform?: NodeJS.Platform
   home?: string
@@ -281,6 +286,7 @@ export async function probeRustToolchain(
   const platform = deps.platform ?? process.platform
   const answered = await statusWithoutProbing(
     workspace,
+    deps.cargoFolder,
     platform,
     deps.fileExists ?? defaultFileExists,
   )
@@ -308,16 +314,18 @@ export async function probeRustToolchain(
  * Answers the toolchain status of a workspace that needs no tool probe, before any process or folder: Windows, where this version does not run Rust tests, and a workspace with no root `Cargo.toml`.
  * Called by {@link probeRustToolchain} first.
  * @param workspace - Opened repository root.
+ * @param cargoFolder - The declared Cargo folder.
  * @param platform - The editor host's system.
  * @param fileExists - Whether a path is a regular file.
  * @returns
  * - On Windows: not ready with {@link WINDOWS_UNSUPPORTED_SENTENCE}, with no file read and so no `hasCargoManifest`
- * - Without a root `Cargo.toml`: not ready, `hasCargoManifest: false`, from that one `stat`
+ * - Without a root `Cargo.toml`, when no other folder is declared: not ready, `hasCargoManifest: false`, from that one `stat`
  * - `undefined` when the tools must be probed
- * @example await statusWithoutProbing('/repo', 'win32', fileExists) // => { ready: false, missing: ['Rust test runs are not available on Windows in this version of Codebook.'], executables: {} }
+ * @example await statusWithoutProbing('/repo', undefined, 'win32', fileExists) // => { ready: false, missing: ['Rust test runs are not available on Windows in this version of Codebook.'], executables: {} }
  */
 async function statusWithoutProbing(
   workspace: string,
+  cargoFolder: string | undefined,
   platform: NodeJS.Platform,
   fileExists: (path: string) => Promise<boolean>,
 ): Promise<RustToolchainStatus | undefined> {
@@ -329,10 +337,16 @@ async function statusWithoutProbing(
       executables: {},
     }
   // A workspace that is no Cargo workspace (every JavaScript repository `codebook_status` reads) costs no process and no folder.
-  if (await fileExists(join(workspace, 'Cargo.toml'))) return undefined
+  if (
+    cargoFolder !== undefined ||
+    (await fileExists(join(workspace, 'Cargo.toml')))
+  )
+    return undefined
   return {
     ready: false,
-    missing: ['The opened workspace has no root Cargo.toml.'],
+    missing: [
+      `The opened workspace has no root Cargo.toml. If a folder below it holds one, declare that folder as cargoFolder (API ${RUST_CARGO_OPTIONS_API}).`,
+    ],
     hasCargoManifest: false,
     executables: {},
   }

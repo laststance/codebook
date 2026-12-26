@@ -29,7 +29,7 @@ import { buildNodeServerEnvironment } from './utils/buildNodeServerEnvironment'
 import { describeBashLeftProgram } from './utils/describeBashLeftProgram'
 import {
   createCliArgKnownValueMask,
-  createRustBinArgSanitizer,
+  createCliArgSanitizer,
 } from './utils/maskRustBinArgValues'
 import {
   type BashScriptPlan,
@@ -38,7 +38,6 @@ import {
 import type { CheckedRustStop } from './utils/planRustTestExecution'
 import { readBashStop } from './utils/readBashStop'
 import { redactSecretText } from './utils/redactSecretText'
-import { secretCliArguments } from './utils/secretCliArguments'
 import type { LldbStopReading } from './vscodeRustLldbDebugger'
 
 /** What {@link OwnedBashScriptRun} runs with; everything but the declaration has a stand-in in tests. */
@@ -93,11 +92,7 @@ export class OwnedBashScriptRun
         runProfile: 'bash-script',
         runTimeoutMs: BASH_SCRIPT_RUN_TIMEOUT_MS,
         sanitizeText: (hideRoots) =>
-          createRustBinArgSanitizer(
-            hideRoots,
-            secretCliArguments(deps.configuration.args),
-            deps.workspace,
-          ),
+          createCliArgSanitizer(hideRoots, deps.configuration.args),
       },
       'preparing',
     )
@@ -234,8 +229,7 @@ export class OwnedBashScriptRun
       }),
       knownOutput: createCliArgKnownValueMask(
         this.privateRootHider,
-        secretCliArguments(this.deps.configuration.args),
-        plan.workspace,
+        this.deps.configuration.args,
         () => undefined,
       )?.knownValues,
       sanitizeValue: (text) => redactSecretText(this.hideRoots(text)),

@@ -359,54 +359,65 @@ test("a run's output column with the learner's file is unlocked at the next wind
   }
 })
 
-// Value: protects=a learner who looks at another window while a test is starting: the reader refuses only the column's lock, so the test starts with its output on the left, and the column goes when the run ends; fails_when=the reader's refusal is not the one a test start goes on after, so the start fails, or the unfinished column stays after the run; why_new=Issue 436 comment, second bullet; seam=changeWindowFocus right after the terminal was made, openNodeTestOutputTerminal as OwnedNodeTestRun calls it; no_claim=where a real editor opens the stop's file beside a column without the lock
-test('a test whose window lost the focus after its output terminal opened starts with the output in the left column', async () => {
-  // Arrange
-  const harness = await harnessWithSource()
-  const fallbacks: string[] = []
-  try {
-    // Act
-    const opened = await openNodeTestOutputTerminal({
-      signal: new AbortController().signal,
-      createTerminal: (location, onPlacementTerminalClosed) => {
-        const terminal = new NodeTestOutputTerminal(
-          '43600006-test',
-          terminalEditorOf(harness),
-          onPlacementTerminalClosed,
-          location,
-        )
-        harness.changeWindowFocus(false)
-        return terminal
-      },
-      preparePlace: harness.reader.presentation.prepareOutputTerminalPlace!,
-      fallbackViewColumn: 1,
-      onPlacementFallback: (error) => {
-        fallbacks.push((error as Error).message)
-      },
-    })
-
-    // Assert
-    assert.deepEqual(fallbacks, [
+for (const { host, isLocked, refusals } of [
+  { host: 'Visual Studio Code', isLocked: true, refusals: [] },
+  {
+    host: 'Cursor',
+    isLocked: false,
+    refusals: [
       'Focus this Codebook window before locking its output terminal group.',
-    ])
-    assert.equal(harness.createdTerminals[0]!.disposed, false)
-    assert.deepEqual(
-      harness.groups.map((group) => group.tabs.map((tab) => tab.label)),
-      [['Codebook · Test output 43600006'], ['actions.ts']],
-    )
+    ],
+  },
+])
+  // Value: protects=a learner who looks at another window while a test is starting: the test starts with its output on the left, the column gets its lock where no focus command is needed for it, and the reader refuses only that lock elsewhere, and the column goes when the run ends; fails_when=the reader's refusal is not the one a test start goes on after, so the start fails, a stop's file can open over the output in VS Code, or the unfinished column stays after the run; why_new=Issue 436 comment, second bullet; seam=changeWindowFocus right after the terminal was made, openNodeTestOutputTerminal as OwnedNodeTestRun calls it; no_claim=where a real editor opens the stop's file beside a column without the lock
+  test(`in ${host} a test whose window lost the focus after its output terminal opened starts with the output in the left column`, async () => {
+    // Arrange
+    const harness = await harnessWithSource()
+    harness.useHostAppName(host)
+    const fallbacks: string[] = []
+    try {
+      // Act
+      const opened = await openNodeTestOutputTerminal({
+        signal: new AbortController().signal,
+        createTerminal: (location, onPlacementTerminalClosed) => {
+          const terminal = new NodeTestOutputTerminal(
+            '43600006-test',
+            terminalEditorOf(harness),
+            onPlacementTerminalClosed,
+            location,
+          )
+          harness.changeWindowFocus(false)
+          return terminal
+        },
+        preparePlace: harness.reader.presentation.prepareOutputTerminalPlace!,
+        runId: '12345678-test',
+        onClosedByLearner: () => undefined,
+        onPlacementFallback: (error) => {
+          fallbacks.push((error as Error).message)
+        },
+      })
 
-    // Act: the learner comes back, and the run ends.
-    harness.changeWindowFocus(true)
-    opened.terminal.dispose()
-    await opened.release()
+      // Assert
+      assert.deepEqual(fallbacks, refusals)
+      assert.equal(Boolean(harness.groups[0]!.locked), isLocked)
+      assert.equal(harness.createdTerminals[0]!.disposed, false)
+      assert.deepEqual(
+        harness.groups.map((group) => group.tabs.map((tab) => tab.label)),
+        [['Codebook · Test output 43600006'], ['actions.ts']],
+      )
 
-    // Assert
-    assert.deepEqual(
-      harness.groups.map((group) => group.tabs.map((tab) => tab.label)),
-      [['actions.ts']],
-    )
-  } finally {
-    harness.changeWindowFocus(true)
-    await harness.close()
-  }
-})
+      // Act: the learner comes back, and the run ends.
+      harness.changeWindowFocus(true)
+      opened.terminal.dispose()
+      await opened.release()
+
+      // Assert
+      assert.deepEqual(
+        harness.groups.map((group) => group.tabs.map((tab) => tab.label)),
+        [['actions.ts']],
+      )
+    } finally {
+      harness.changeWindowFocus(true)
+      await harness.close()
+    }
+  })

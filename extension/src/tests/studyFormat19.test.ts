@@ -323,7 +323,7 @@ test('refuses a format 19 study whose apiRequest is missing, misplaced or incons
 })
 
 // Value: protects=AC4 apiRequest in a format other than 19 is refused on read, and a format 19 study whose configuration declares no apiServer (or a format 15 study that declares one) is refused; fails_when=apiRequest decodes in format 8, or the format and the apiServer declaration may disagree; no_claim=the wording of the refusal
-test('refuses apiRequest outside format 19 and a format that disagrees with the apiServer declaration', () => {
+test('refuses apiRequest outside its formats and a format that disagrees with the apiServer declaration', () => {
   // Arrange
   const nextStudy = createOperationsStudy()
   nextStudy.observations[1] = {
@@ -352,7 +352,7 @@ test('refuses apiRequest outside format 19 and a format that disagrees with the 
   // Assert
   assert.equal(
     results[0],
-    'Only a study of format 19 or 20 keeps an apiRequest.',
+    'Only a study of format 19, 20 or 30 keeps an apiRequest.',
   )
   assert.equal(results[1], 'Configured archive and intent versions disagree.')
   assert.equal(results[2], 'Configured archive and intent versions disagree.')
@@ -378,8 +378,8 @@ test('the evidence check refuses a format 19 server observation outside apiServe
   )
 })
 
-// Value: protects=AC4 this Codebook reads format 19, stores it as .study.v19.json, refuses format 30 as saved by a newer Codebook, and Codebook 0.2.100 (readable up to 18) lists a .study.v19.json file as saved by a newer one; fails_when=the row is missing, the readable limit stays 18, or the file name rule stops recognising v19; no_claim=the 0.2.100 binary
-test('format 19 is stored and readable, format 30 is saved by a newer Codebook, and a reader limited to 18 lists v19 as newer', async () => {
+// Value: protects=AC4 this Codebook reads format 19, stores it as .study.v19.json, refuses format 33 as saved by a newer Codebook, and Codebook 0.2.100 (readable up to 18) lists a .study.v19.json file as saved by a newer one; fails_when=the row is missing, the readable limit stays 18, or the file name rule stops recognising v19; no_claim=the 0.2.100 binary
+test('format 19 is stored and readable, format 33 is saved by a newer Codebook, and a reader limited to 18 lists v19 as newer', async () => {
   // Arrange
   const frozenConstants = { READABLE_STUDY_VERSION: 18 }
   const newerStudyArchive = await loadModule<typeof NewerStudyArchiveModule>(
@@ -398,11 +398,11 @@ test('format 19 is stored and readable, format 30 is saved by a newer Codebook, 
     metadataSuffix: '.study.meta.v19.json',
   })
   assert.equal(EXPO_WEB_API_SERVER_STUDY_VERSION, 19)
-  assert.equal(READABLE_STUDY_VERSION, 29)
+  assert.equal(READABLE_STUDY_VERSION, 32)
   assert.doesNotThrow(() => assertReadableStudyFormat({ version: 19 }))
   assert.throws(
-    () => assertReadableStudyFormat({ version: 30 }),
-    /saved in format 30 by a newer Codebook; this Codebook reads formats up to 29/,
+    () => assertReadableStudyFormat({ version: 33 }),
+    /saved in format 33 by a newer Codebook; this Codebook reads formats up to 32/,
   )
   assert.deepEqual({ ...archive }, { id: 'a_b', version: 19 })
   assert.equal(sidecar, undefined)

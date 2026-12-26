@@ -1,17 +1,20 @@
 import { pathToFileURL } from 'node:url'
 
+import { isSameExistingFile } from './isSameExistingFile'
 import {
   APP_ROUTE_CALLER,
   PAGES_API_CALLER,
   type RouteHandlerCaller,
 } from './routeHandlerStackOf'
+import { viteServerScriptPathOf } from './viteServerScriptPathOf'
 
-/** The forms of server stop that pause in a request handler the run arms by source: an App Router route handler and a Pages API route (Next compiles both on demand), and a handler of the app's own Node API server (Cycle 0099, `apiServer`). */
-export type RouteHandlerKind = 'app-route' | 'pages-api' | 'node-api'
+/** The forms of server stop that pause in a request handler the run arms by source: an App Router route handler and a Pages API route (Next compiles both on demand), a handler of the app's own Node API server (Cycle 0099, `apiServer`), and code the Vite dev server runs in its own process (Cycle 0203). */
+export type RouteHandlerKind =
+  'app-route' | 'pages-api' | 'node-api' | 'vite-server'
 
 /** What differs between {@link RouteHandlerKind}s; everything else (arming, holding, sealing, identity) is one machinery (E-0, Cycle 0088). */
 interface RouteHandlerProfile {
-  /** The webpack layer of the route file's script address (`webpack-internal:///(<layer>)/./<file>`); `node` for a plain module the Node API loads from disk. */
+  /** The webpack layer of the route file's script address (`webpack-internal:///(<layer>)/./<file>`); `node` for a plain module the Node API loads from disk or Vite's module runner evaluates. */
   layer: 'rsc' | 'api-node' | 'node'
   /** The Next frame that calls the handler; none for an API server stop, which is not found by a framework frame. */
   caller: RouteHandlerCaller | undefined
@@ -21,8 +24,9 @@ interface RouteHandlerProfile {
   field: 'routeHandler' | 'apiRoute' | undefined
   /** Where the pause's method comes from: the handler's exported name, the request object the handler holds, or nowhere (the page's request is judged by time). */
   methodSource: 'handler-name' | 'request-object' | 'none'
-  /** How a pause is matched to the stop's script: Next's webpack address, or the module's `file://` URL plus the acknowledged breakpoint id (D19). */
-  scriptMatch: 'webpack-address' | 'file-url-and-breakpoint'
+  /** How a pause is matched to the stop's script: Next's webpack address, or the module's `file://` URL or path plus the acknowledged breakpoint id (D19). */
+  scriptMatch:
+    'webpack-address' | 'file-url-and-breakpoint' | 'file-path-and-breakpoint'
   /** Which lines of the stop's file the debugger may bind the stop to: any line from the declared one to the end of its citation, or the requested line only. */
   linePolicy: 'citation-range' | 'requested-line'
 }
@@ -69,14 +73,24 @@ const ROUTE_HANDLER_PROFILES: Record<RouteHandlerKind, RouteHandlerProfile> = {
     scriptMatch: 'file-url-and-breakpoint',
     linePolicy: 'requested-line',
   },
+  'vite-server': {
+    layer: 'node',
+    caller: undefined,
+    execution: 'server-action',
+    field: undefined,
+    methodSource: 'request-object',
+    scriptMatch: 'file-path-and-breakpoint',
+    // A framework's compiler may leave the declared line without a position of its own, as Next's compile does.
+    linePolicy: 'citation-range',
+  },
 }
 
 /**
  * Gives the profile of a webpack-addressed kind with its Next caller and field present.
- * Called by the Next route-handler path of {@link ConfiguredBrowserRun}, which never sees an API server stop.
- * @param kind - A kind other than `node-api`.
+ * Called by the Next route-handler path of {@link ConfiguredBrowserRun}, which never sees an API server stop or a Vite server stop.
+ * @param kind - A kind other than `node-api` and `vite-server`.
  * @returns The narrowed profile.
- * @throws For `node-api`, which has no webpack address and is never judged by the Next path (a programming error).
+ * @throws For `node-api` and `vite-server`, which have no webpack address and are never judged by the Next path (a programming error).
  * @example
  * webpackProfileOf('pages-api').caller === PAGES_API_CALLER // => true
  */
@@ -117,6 +131,26 @@ export function isNodeApiHit(input: {
     input.scriptUrl === pathToFileURL(input.realSourcePath).href &&
     input.acknowledgedId !== undefined &&
     input.hitIds.includes(input.acknowledgedId)
+  )
+}
+
+/**
+ * Tells whether a server pause is a hit of a stop in the Vite dev server's process: the paused script is a module of the stop's file and the pause names the stop's own acknowledged breakpoint.
+ * Why it exists: Vite's module runner names a server module by its file's path, not by a `file://` address, and a hot reload evaluates the same file again under the same name, so the file and the breakpoint decide together. Called by the run when it looks for the stop a server pause belongs to.
+ * @param input - The stop file's real path, the paused script's address, the id the adapter acknowledged for the stop's breakpoint and the ids the pause names.
+ * @returns `true` only when the script belongs to the file and the acknowledged id is among the hit ids; a pause that names no id never matches.
+ * @example
+ * isViteServerHit({ realSourcePath: '/repo/src/db.ts', scriptUrl: '/repo/src/db.ts', acknowledgedId: 41, hitIds: [41] }) // => true
+ */
+export function isViteServerHit(
+  input: Parameters<typeof isNodeApiHit>[0],
+): boolean {
+  const { realSourcePath, scriptUrl, acknowledgedId, hitIds } = input
+  return (
+    acknowledgedId !== undefined &&
+    hitIds.includes(acknowledgedId) &&
+    scriptUrl !== undefined &&
+    isSameExistingFile(viteServerScriptPathOf(scriptUrl), realSourcePath)
   )
 }
 

@@ -8,6 +8,7 @@ import {
   livePropertySelector,
   type LiveSelectorBranch,
 } from './livePropertySelector'
+import { pointerAtMiddleOf } from './pointerAtMiddleOf'
 
 /**
  * Serializes declared DOM conditions as data for owned runtime evaluation; callers receive no executable expression slot.
@@ -29,10 +30,10 @@ export function configuredDomExpression(
   )
   // Only a condition that names a live state is selected another way, so every other read stays as it was.
   if (!liveSelectors.some(Boolean))
-    return `(${inspectDom.toString()})(${parameters},${selectAsWritten.toString()})`
+    return `(${inspectDom.toString()})(${parameters},${selectAsWritten.toString()},${pointerAtMiddleOf.toString()})`
   return `((liveConditions) => {
   const select = (${liveSelection.toString()})(${JSON.stringify(liveSelectors.map((branches) => branches ?? null))},${selectAsWritten.toString()},${matchesLiveValues.toString()},${secretControlExpression()},liveConditions)
-  const answer = (${inspectDom.toString()})(${parameters},select)
+  const answer = (${inspectDom.toString()})(${parameters},select,${pointerAtMiddleOf.toString()})
   return liveConditions.length ? { ...answer, liveConditions } : answer
 })([])`
 }
@@ -146,6 +147,7 @@ function liveSelection(
  * @param conditions - The declared conditions of one phase.
  * @param selector - The click target's selector, before input only.
  * @param select - Finds the elements a selector matches, for the condition at an index or for the click target; `undefined` for a selector the page refuses ({@link selectAsWritten}, {@link liveSelection}).
+ * @param pointerAt - {@link pointerAtMiddleOf}, as the page has it.
  * @returns Counts and reasons only, never page text or attribute values:
  * - Every condition holds: `ready: true`, the click center when a selector was given and that center lies inside the viewport (a target outside it holds without a center, since the hit test reads viewport points only), and `textReadings` when a text condition's selector matched several elements (how many matched and how many read the text)
  * - Otherwise: `ready: false` and the first failure; a text condition whose several matched elements all read other text fails as `text-mismatch` with `matchedElements`
@@ -160,8 +162,9 @@ function inspectDom(
     selector: string,
     conditionIndex?: number,
   ) => ArrayLike<Element> | undefined,
+  pointerAt: typeof pointerAtMiddleOf,
 ) {
-  const visible = (element: Element) => {
+  const hasShownBox = (element: Element) => {
     const rect = element.getBoundingClientRect(),
       style = getComputedStyle(element)
     return (
@@ -170,9 +173,29 @@ function inspectDom(
       rect.height > 0 &&
       style.display !== 'none' &&
       style.visibility !== 'hidden' &&
-      style.visibility !== 'collapse' &&
-      style.opacity !== '0'
+      style.visibility !== 'collapse'
     )
+  }
+  const isTransparent = (element: Element) =>
+    getComputedStyle(element).opacity === '0'
+  const isDisabled = (element: Element) =>
+    element.matches(':disabled') ||
+    element.getAttribute('aria-disabled') === 'true'
+  // A control the page draws by other means (a check box with opacity 0 under a drawn circle) is there for the learner when a pointer at its middle operates it; a transparent text or message is not shown to anybody.
+  const isOperableControl = (element: Element) =>
+    element.matches(
+      'a[href],button,input,select,textarea,summary,[role="button"],[role="checkbox"],[role="link"],[role="menuitem"],[role="option"],[role="radio"],[role="switch"],[role="tab"],[contenteditable]:not([contenteditable="false"])',
+    ) &&
+    !isDisabled(element) &&
+    pointerAt(element).meets !== 'other'
+  // The conditions that held on such a transparent control, so the run can say so.
+  const transparentConditions: number[] = []
+  const isVisible = (element: Element, conditionIndex: number) => {
+    if (!hasShownBox(element)) return false
+    if (!isTransparent(element)) return true
+    if (!isOperableControl(element)) return false
+    transparentConditions.push(conditionIndex)
+    return true
   }
   // Text is compared on textContent, on both sides: whitespace runs collapse to one space and both ends are trimmed. Child texts join without a space, and CSS white-space, zero-width spaces and soft hyphens are not applied.
   const collapseWhitespace = (value: string | null) =>
@@ -240,7 +263,7 @@ function inspectDom(
         ready: false,
         failure: { conditionIndex, reason: 'selector-not-unique' },
       }
-    if (condition.kind === 'visible' && !visible(element))
+    if (condition.kind === 'visible' && !isVisible(element, conditionIndex))
       return {
         ready: false,
         failure: { conditionIndex, reason: 'not-visible' },
@@ -260,8 +283,11 @@ function inspectDom(
         failure: { conditionIndex, reason: 'attribute-mismatch' },
       }
   }
-  // The readings are named only when a text condition held on one of several elements.
-  const held = textReadings.length ? { textReadings } : {}
+  // The readings and the transparent controls are named only when there are any.
+  const held = {
+    ...(textReadings.length ? { textReadings } : {}),
+    ...(transparentConditions.length ? { transparentConditions } : {}),
+  }
   if (selector === undefined) return { ready: true, ...held }
   const elements = select(selector),
     element = elements?.[0]
@@ -284,21 +310,15 @@ function inspectDom(
     }
   if (elements.length !== 1 || !element)
     return { ready: false, failure: { reason: 'click-target-not-unique' } }
-  if (!visible(element))
+  // The target's own opacity says nothing: whether a click reaches it is what the hit test below answers.
+  if (!hasShownBox(element))
     return { ready: false, failure: { reason: 'click-target-not-visible' } }
-  if (
-    element.matches(':disabled') ||
-    element.getAttribute('aria-disabled') === 'true'
-  )
+  if (isDisabled(element))
     return { ready: false, failure: { reason: 'click-target-disabled' } }
-  const rect = element.getBoundingClientRect(),
-    x = rect.x + rect.width / 2,
-    y = rect.y + rect.height / 2
+  const { x, y, meets } = pointerAt(element)
   // A centre outside the viewport cannot be hit-tested where it lies (a button below the fold would read as obscured): the target holds without a point, and the click step scrolls it into view before it reads the point.
-  if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight)
-    return { ready: true, ...held }
-  const hit = document.elementFromPoint(x, y)
-  return hit && (hit === element || element.contains(hit))
-    ? { ready: true, x, y, ...held }
-    : { ready: false, failure: { reason: 'click-target-obscured' } }
+  if (meets === 'outside') return { ready: true, ...held }
+  return meets === 'other'
+    ? { ready: false, failure: { reason: 'click-target-obscured' } }
+    : { ready: true, x, y, ...held }
 }

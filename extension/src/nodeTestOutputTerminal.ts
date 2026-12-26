@@ -76,6 +76,32 @@ interface RunOutputTerminalOptions {
 }
 
 /**
+ * Checks that a Node test's output arrives whole and in order, whether its terminal stands ({@link RunOutputTerminal.write}) or still waits for its column ({@link openNodeTestOutputTerminal}).
+ * @example
+ * const receipts = new NodeTestOutputReceipts()
+ * receipts.accept({ sequence: 1, elapsedMs: 12, channel: 'stdout', text: 'RUN\n' })
+ */
+export class NodeTestOutputReceipts {
+  private sequence = 0
+  private elapsedMs = 0
+
+  /** Takes the next receipt. @param event - What the test printed. @throws For a missing, repeated, older or oversized one. @example receipts.accept(event) */
+  accept(event: NodeTestOutputEvent): void {
+    if (
+      event.sequence !== this.sequence + 1 ||
+      !Number.isFinite(event.elapsedMs) ||
+      event.elapsedMs < this.elapsedMs ||
+      event.text.length > 4_096
+    )
+      throw new Error(
+        'Node test output receipt is missing, repeated or out of order.',
+      )
+    this.sequence = event.sequence
+    this.elapsedMs = event.elapsedMs
+  }
+}
+
+/**
  * Presents a non-page run's actual live output in a native, read-only editor-area terminal (or panel when `location` is omitted in plain-Node tests).
  * Called by {@link OwnedNodeTestRun}, {@link OwnedNodeScriptRun} and {@link OwnedNodeServerRun} via {@link openNodeTestOutputTerminal} and {@link openBestEffortOutputTerminal}.
  * @example
@@ -100,8 +126,7 @@ export class RunOutputTerminal {
   private onUnexpectedClose?: () => void
   private disposed = false
   private emitterDisposed = false
-  private sequence = 0
-  private elapsedMs = 0
+  private readonly receipts = new NodeTestOutputReceipts()
 
   constructor(options: RunOutputTerminalOptions) {
     this.strictSequence = options.strictSequence ?? true
@@ -193,17 +218,7 @@ export class RunOutputTerminal {
   write(event: NodeTestOutputEvent): void {
     if (!this.isOpen || this.closed)
       throw new Error(`${this.surfaceLabel} was closed.`)
-    if (
-      event.sequence !== this.sequence + 1 ||
-      !Number.isFinite(event.elapsedMs) ||
-      event.elapsedMs < this.elapsedMs ||
-      event.text.length > 4_096
-    )
-      throw new Error(
-        'Node test output receipt is missing, repeated or out of order.',
-      )
-    this.sequence = event.sequence
-    this.elapsedMs = event.elapsedMs
+    this.receipts.accept(event)
     this.print(event.text)
   }
 

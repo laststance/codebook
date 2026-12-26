@@ -14,6 +14,7 @@ import {
   NO_CONFIRMED_IMAGE_TEXT,
   OPERATIONS_CONFIG_VERSION,
   REDACTED_CITATION_STUDY_VERSION,
+  UNMET_DECLARATION_STUDY_VERSION,
   REDACTION_MASK,
   REPOSITORY_BROWSER_ACTION,
   REPOSITORY_BROWSER_PROFILE,
@@ -23,6 +24,7 @@ import type { LibraryRunFacts } from '../libraryRunFactsSchema'
 import type { RecordingContext } from '../recordingSchemas'
 import { readResource } from '../resources'
 import type { RetainedStudy } from '../retainedStudySchemas'
+import type { StopNotReached } from '../runtime'
 import type { RecordedEvent } from '../runtimeSupport/evidence'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { Explanation, StudyRecord, StudyService } from '../service'
@@ -56,6 +58,7 @@ import {
   usesServerRenderEvidence,
 } from './studyFormatOfConfiguration'
 import { studyHoldsLibraryFacts } from './studyHoldsLibraryFacts'
+import { holdsUnmetDeclarations } from './unmetDeclarations'
 
 /** One unprojected observation captured from live snapshot state before secret projection against disk state. */
 interface RawCapturedObservation {
@@ -104,6 +107,7 @@ export interface CapturedStudyRaw {
   readonly firstExecutionObserved?: boolean
   readonly operation: ConfiguredStudy['operation']
   readonly operations?: ConfiguredStudy['operations']
+  readonly stopsNotReached?: ConfiguredStudy['stopsNotReached']
   readonly observations: readonly RawCapturedObservation[]
   readonly captures: readonly RawCapturedImage[]
   readonly summaryExplanation?: Explanation
@@ -277,16 +281,21 @@ function projectCaptureEntry(
   }
 }
 
-/** Projects one observation: preserving already-persisted observations verbatim (appending only new explanations) and projecting unpersisted ones via {@link projectUnpersistedObservation}. */
+/** Projects one observation: preserving already-persisted observations verbatim (appending only new explanations) and projecting unpersisted ones via {@link projectUnpersistedObservation}. A persisted one saved in a format without `declaredIndex` gets it back from the run, because a later checkpoint can move the study to format 31, which names the stop of every observation; {@link observationOfFormat} drops it again for every other format. */
 function projectObservationEntry(
   rawObs: RawCapturedObservation,
   priorObservations: readonly ConfiguredObservation[],
   secrets: ReadonlySet<string>,
 ): ConfiguredObservation {
-  const prior = priorObservations.find(
+  const persisted = priorObservations.find(
     (entry) => entry.id === rawObs.baseObservation.id,
   )
-  if (prior) {
+  if (persisted) {
+    const { declaredIndex } = rawObs.baseObservation
+    const prior =
+      persisted.declaredIndex === undefined && declaredIndex !== undefined
+        ? { ...persisted, declaredIndex }
+        : persisted
     const persistedIds = new Set(prior.interpretations.map((item) => item.id))
     const appended = rawObs.explanations
       .filter((explanation) => !persistedIds.has(explanation.id))
@@ -681,7 +690,41 @@ function optionalRuntimeFields(
           ),
         }
       : {}),
+    stopsNotReached: savedStopsNotReached(runtime?.stopsNotReached),
   }
+}
+
+/**
+ * Gives why a run failed, was not cleaned up, or is partial, for {@link captureStudyRaw}.
+ * @param state - The run resource's state.
+ * @returns The first of them in this order; `undefined` for a run that lacks nothing.
+ * @example runReasonOf({ ...state, unmetDeclarations: ['Declared stop …'] }) // => 'Declared stop …'
+ */
+function runReasonOf(
+  state: Pick<
+    ReturnType<StudyService['state']>,
+    'terminalReason' | 'cleanupError' | 'unmetDeclarations'
+  >,
+): string | undefined {
+  return (
+    state.terminalReason ??
+    state.cleanupError?.message ??
+    state.unmetDeclarations?.join(' ')
+  )
+}
+
+/**
+ * Gives the stops a run did not reach as a study keeps them, called by {@link captureStudyRaw}; the live facts of a server stop stay out.
+ * @param stops - The run view's list.
+ * @returns Each stop's index and reason; `undefined` for a run that reached every stop, whose study then has no such field.
+ * @example savedStopsNotReached([{ declaredIndex: 3, afterOperation: 3, stop: 'src/todo-item.tsx:8', reason: '…' }]) // => [{ declaredIndex: 3, reason: '…' }]
+ */
+function savedStopsNotReached(
+  stops: readonly StopNotReached[] | undefined,
+): ConfiguredStudy['stopsNotReached'] {
+  return stops?.length
+    ? stops.map(({ declaredIndex, reason }) => ({ declaredIndex, reason }))
+    : undefined
 }
 
 /** Snapshots the live runtime's in-memory structural events (falling back to regular view events when absent). */
@@ -763,7 +806,7 @@ export async function captureStudyRaw(
     terminal: record.stopped || state.resourcesReleased,
     finalOutcome: state.finalOutcome,
     materialSignature: signature,
-    rawReason: state.terminalReason ?? state.cleanupError?.message,
+    rawReason: runReasonOf(state),
     canonicalConfiguration,
     configurationHash: sha256(JSON.stringify(canonicalConfiguration)),
     descriptor: record.definition?.descriptor,
@@ -842,7 +885,6 @@ function optionalStudyFields(
     ...(raw.viteVersion ? { viteVersion: raw.viteVersion } : {}),
     ...(raw.expoVersion ? { expoVersion: raw.expoVersion } : {}),
     ...optionalStudyEvidenceFlags(raw, studyVersion, rulesVersion),
-    ...(raw.operations ? { operations: raw.operations } : {}),
     ...(reason !== undefined ? { reason } : {}),
     ...(learningSummary !== undefined ? { learningSummary } : {}),
   }
@@ -893,10 +935,48 @@ export function projectCapturedStudy(
   const holdsFormat28 =
     hasFormat28Fields({ observations, learningSummary }, captures) ||
     priorArchive?.version === REDACTED_CITATION_STUDY_VERSION
+  // Codebook's own reasons can quote a declared selector or text, so a learner secret is masked in them as in every saved text.
+  const maskedReason = (reason: string): string =>
+    formatMaskedBoundedText(reason, secrets, MAX_UI_TEXT_CHARS) ||
+    REDACTION_MASK
+  const unmet = {
+    ...(raw.operations
+      ? {
+          operations: raw.operations.map((operation) => ({
+            ...operation,
+            ...(operation.afterNotMet === undefined
+              ? {}
+              : { afterNotMet: maskedReason(operation.afterNotMet) }),
+            ...(operation.correctedSelector === undefined
+              ? {}
+              : {
+                  correctedSelector: maskedReason(operation.correctedSelector),
+                }),
+          })),
+        }
+      : {}),
+    ...(raw.stopsNotReached
+      ? {
+          stopsNotReached: raw.stopsNotReached.map((stop) => ({
+            ...stop,
+            reason: maskedReason(stop.reason),
+          })),
+        }
+      : {}),
+  }
   const studyVersion = studyFormatOfEvidence(
     raw.canonicalConfiguration,
     observations,
     holdsFormat28,
+    // Kept once taken: a later summary may no longer cite what moved the study to it, and a corrected selector that was refused too is taken back.
+    priorArchive?.version === UNMET_DECLARATION_STUDY_VERSION ||
+      holdsUnmetDeclarations({
+        configuration: raw.canonicalConfiguration,
+        finalOutcome: raw.finalOutcome,
+        observations,
+        learningSummary,
+        ...unmet,
+      }),
   )
   const rulesVersion = studyRulesVersionOf({
     version: studyVersion,
@@ -933,6 +1013,7 @@ export function projectCapturedStudy(
         learningSummary,
         secrets,
       ),
+      ...unmet,
       observations: observations.map((observation) =>
         observationOfFormat(observation, {
           version: studyVersion,

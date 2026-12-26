@@ -1466,7 +1466,7 @@ test('deleting a completed node-test replay downgrades recording/study outcomes 
       configuration: header.configuration,
       signature: 'sig',
       createdAt: 1,
-      deadlineAt: 999_999,
+      deadlineAt: Date.now() + 3_600_000,
       cancellation: new AbortController(),
       prepared: true,
       preparation: Promise.resolve(),

@@ -88,8 +88,8 @@ test('a stop whose getter inspection is refused as a possible side effect still 
   await record.preparation
   service.action({ ...receipt, key: 'one', action: 'repository-click' })
   await waitUntil(
-    () => harness.run.view().status === 'failed',
-    'required getter refused',
+    () => harness.run.view().status === 'paused-browser',
+    'the stop with the refused getter',
   )
   await service.stop(receipt)
   // Act
@@ -103,138 +103,130 @@ test('a stop whose getter inspection is refused as a possible side effect still 
     ),
     {
       path: 'value:nextTheme',
-      reason: 'Evaluation unavailable or rejected for possible side effects.',
+      reason:
+        "Required inspection value:nextTheme could not be read: reading it runs code of the app (a getter, such as a fetch Response's status or a Map's size, or a proxy, such as a reactive store), which Codebook never runs. The native debugger state of this stop shows the object it belongs to.",
     },
   )
   assert.equal('sideEffectRefused' in archive.observations[0]!, false)
 })
 
-for (const failure of ['renderer acknowledgement', 'required inspection'])
-  test(`a failed ${failure} retains verified source and available facts offline without granting Continue`, async (context) => {
-    // Arrange: real coordinator/storage with controlled protocol failure, not native paint evidence.
-    let service: StudyService | undefined,
-      books: RepositoryBookStore | undefined
-    context.after(async () => {
-      await service?.shutdown()
-      books?.dispose()
-    })
-    const harness = await configuredRuntimeHarness(context),
-      directory = join(harness.directory, '.learning')
-    const library = new LearningLibrary(directory, '0'.repeat(64)),
-      store = new RecordingStore(directory, library.workspaceKey)
-    books = new RepositoryBookStore(harness.sources, library)
-    await books.publish({
-      bookId: 'interface',
-      expectedRevision: 0,
-      key: 'article',
-      document: {
-        title: 'Interface',
-        summary: 'Two citations.',
-        nodes: [
-          {
-            id: 'theme',
-            title: 'Theme',
-            sections: [{ title: 'Theme', text: 'Source-derived explanation.' }],
-            anchors: harness.definition.descriptor.anchors,
-            observations: [],
-          },
-        ],
-        edges: [],
-      },
-    })
-    service = new StudyService(
-      {
-        workspace: harness.directory,
-        host: {
-          id: 'vscode',
-          productVersion: 'test',
-          apiVersion: 'test',
-          commit: 'test',
-        },
-        build: {
-          revision: 'controlled-runtime',
-          dirty: false,
-          sourceHash: '0'.repeat(64),
-        },
-        prerequisites: async () => ({ ready: true, missing: [] }),
-        createRuntime: async () => harness.run,
-      },
-      join(harness.directory, '.service'),
-    )
-    service.repository = books
-    service.recordings = store
-    const receipt = service.start({
-      instanceId: service.instanceId,
-      profile: 'repository-browser',
-      key: 'partial',
-      configuration: harness.definition.configuration,
-    })
-    const record = service.record(receipt)
-    harness.observeRecording(() => createRecordingObserver(record))
-    await record.preparation
-    if (failure === 'renderer acknowledgement')
-      harness.rejectCapture('paused-browser')
-    else harness.requireUnavailableValue()
-    // Act
-    service.action({ ...receipt, key: 'one', action: 'repository-click' })
-    await waitUntil(
-      () => harness.run.view().status === 'failed',
-      'explicit incomplete observation',
-    )
-    await service.stop(receipt)
-    const archive = await captureStudy(service, record, library.workspaceKey)
-    assert.ok(archive)
-    const revision = service.beginHistory(record, archive.materialSignature)
-    assert.ok(revision)
-    await library.saveStudy(archive)
-    service.reportHistory(record, archive.materialSignature, revision, 'saved')
-    await service.saveRecordingContext(record, archive, revision)
-    const restarted = new RecordingStore(directory, library.workspaceKey),
-      saved = await restarted.readContext(archive.id),
-      index = await restarted.read(archive.id)
-    const projection = projectRecording(
-      index,
-      saved.context,
-      index.endMs ?? index.lastVerifiedMs,
-    )
-    // Assert
-    assert.equal(service.state(record).participants.browser.resumable, false)
-    assert.equal(
-      service.state(record).participants.browser.continueArguments,
-      undefined,
-    )
-    assert.equal(service.state(record).recordedStudyOutcome, 'not-demonstrated')
-    assert.equal(archive.observations.length, 1)
-    assert.equal(projection.observation, undefined)
-    assert.equal(projection.debugger, undefined)
-    assert.equal(
-      archive.observations[0]!.source.text,
-      'const nextTheme = "dark";\n',
-    )
-    assert.equal(archive.observations[0]!.values['value:enabled'], false)
-    assert.equal(archive.observations[0]!.values['value:selection'], null)
-    assert.equal(projection.rendererConfirmed, false)
-    assert.equal(
-      harness.commands.filter((command) => command === 'continue').length,
-      0,
-    )
-    const snapshot = harness.run.view().snapshots[0]!
-    await assert.rejects(
-      harness.run.continue('browser', snapshot.pause),
-      /conflict/,
-    )
-    if (failure === 'required inspection') {
-      assert.equal(snapshot.values['value:nextTheme'], undefined)
-      assert.equal(snapshot.unavailableValues[0]?.path, 'value:nextTheme')
-    } else {
-      assert.equal(snapshot.values['value:nextTheme'], 'dark')
-      assert.equal(
-        archive.captures.find((capture) => capture.phase === 'paused-browser')
-          ?.status,
-        'failed',
-      )
-    }
+test('a failed renderer acknowledgement retains verified source and available facts offline without granting Continue', async (context) => {
+  // Arrange: real coordinator/storage with controlled protocol failure, not native paint evidence.
+  let service: StudyService | undefined, books: RepositoryBookStore | undefined
+  context.after(async () => {
+    await service?.shutdown()
+    books?.dispose()
   })
+  const harness = await configuredRuntimeHarness(context),
+    directory = join(harness.directory, '.learning')
+  const library = new LearningLibrary(directory, '0'.repeat(64)),
+    store = new RecordingStore(directory, library.workspaceKey)
+  books = new RepositoryBookStore(harness.sources, library)
+  await books.publish({
+    bookId: 'interface',
+    expectedRevision: 0,
+    key: 'article',
+    document: {
+      title: 'Interface',
+      summary: 'Two citations.',
+      nodes: [
+        {
+          id: 'theme',
+          title: 'Theme',
+          sections: [{ title: 'Theme', text: 'Source-derived explanation.' }],
+          anchors: harness.definition.descriptor.anchors,
+          observations: [],
+        },
+      ],
+      edges: [],
+    },
+  })
+  service = new StudyService(
+    {
+      workspace: harness.directory,
+      host: {
+        id: 'vscode',
+        productVersion: 'test',
+        apiVersion: 'test',
+        commit: 'test',
+      },
+      build: {
+        revision: 'controlled-runtime',
+        dirty: false,
+        sourceHash: '0'.repeat(64),
+      },
+      prerequisites: async () => ({ ready: true, missing: [] }),
+      createRuntime: async () => harness.run,
+    },
+    join(harness.directory, '.service'),
+  )
+  service.repository = books
+  service.recordings = store
+  const receipt = service.start({
+    instanceId: service.instanceId,
+    profile: 'repository-browser',
+    key: 'partial',
+    configuration: harness.definition.configuration,
+  })
+  const record = service.record(receipt)
+  harness.observeRecording(() => createRecordingObserver(record))
+  await record.preparation
+  harness.rejectCapture('paused-browser')
+  // Act
+  service.action({ ...receipt, key: 'one', action: 'repository-click' })
+  await waitUntil(
+    () => harness.run.view().status === 'failed',
+    'explicit incomplete observation',
+  )
+  await service.stop(receipt)
+  const archive = await captureStudy(service, record, library.workspaceKey)
+  assert.ok(archive)
+  const revision = service.beginHistory(record, archive.materialSignature)
+  assert.ok(revision)
+  await library.saveStudy(archive)
+  service.reportHistory(record, archive.materialSignature, revision, 'saved')
+  await service.saveRecordingContext(record, archive, revision)
+  const restarted = new RecordingStore(directory, library.workspaceKey),
+    saved = await restarted.readContext(archive.id),
+    index = await restarted.read(archive.id)
+  const projection = projectRecording(
+    index,
+    saved.context,
+    index.endMs ?? index.lastVerifiedMs,
+  )
+  // Assert
+  assert.equal(service.state(record).participants.browser.resumable, false)
+  assert.equal(
+    service.state(record).participants.browser.continueArguments,
+    undefined,
+  )
+  assert.equal(service.state(record).recordedStudyOutcome, 'not-demonstrated')
+  assert.equal(archive.observations.length, 1)
+  assert.equal(projection.observation, undefined)
+  assert.equal(projection.debugger, undefined)
+  assert.equal(
+    archive.observations[0]!.source.text,
+    'const nextTheme = "dark";\n',
+  )
+  assert.equal(archive.observations[0]!.values['value:enabled'], false)
+  assert.equal(archive.observations[0]!.values['value:selection'], null)
+  assert.equal(projection.rendererConfirmed, false)
+  assert.equal(
+    harness.commands.filter((command) => command === 'continue').length,
+    0,
+  )
+  const snapshot = harness.run.view().snapshots[0]!
+  await assert.rejects(
+    harness.run.continue('browser', snapshot.pause),
+    /conflict/,
+  )
+  assert.equal(snapshot.values['value:nextTheme'], 'dark')
+  assert.equal(
+    archive.captures.find((capture) => capture.phase === 'paused-browser')
+      ?.status,
+    'failed',
+  )
+})
 
 for (const captureUndefined of [false, true])
   test(`a configured action preserves ${captureUndefined ? 'undefined' : 'string'} facts and explanations through recording restart`, async (context) => {

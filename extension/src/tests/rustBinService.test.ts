@@ -234,7 +234,7 @@ test('codebook_status reports the rust-bin profile, help resource names every sc
   const help = JSON.parse(
     z.object({ text: z.string() }).parse(read.contents[0]).text,
   )
-  const guidance = `${JSON.stringify(help.walkthrough)} ${Object.keys(help.configurationExample).join(' ')}`
+  const guidance = `${JSON.stringify(help.walkthrough)} ${JSON.stringify(help.cargo)} ${Object.keys(help.configurationExample).join(' ')}`
   const unnamedFields = Object.keys(rustBinConfigSchema.shape).filter(
     (field) => !guidance.includes(field),
   )

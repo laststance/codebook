@@ -23,6 +23,9 @@ import {
   PAGE_NOT_DRAWN_STUDY_VERSION,
   PAGE_REQUESTS_STUDY_VERSION,
   DEV_SERVER_STUDY_VERSION,
+  TYPED_TEXT_STUDY_VERSION,
+  TYPING_CHARACTER_LIMIT,
+  UNMET_DECLARATION_STUDY_VERSION,
   REDACTED_CITATION_STUDY_VERSION,
   REDACTION_MASK,
   PAGE_REQUEST_FACT_LIMIT,
@@ -47,6 +50,7 @@ import {
   REACT_SCRIPTS_STUDY_VERSION,
   VITE_LIBRARY_STUDY_VERSION,
   VITE_PACKAGE_ROOT_STUDY_VERSION,
+  VITE_SERVER_STUDY_VERSION,
   SERVER_RENDER_STUDY_VERSION,
   REPOSITORY_OPERATION_LIMIT,
   MAX_UI_TEXT_CHARS,
@@ -204,7 +208,8 @@ const apiRequestFactSchema = z.union([
     method: requestMethodSchema,
     path: requestPathSchema,
     operation: z.number().int().min(1).max(REPOSITORY_OPERATION_LIMIT),
-    basis: z.literal('time-window'),
+    // `time-window`: matched by time (an `apiServer` run); `server-request`: read inside the Vite dev server's process (format 30). Which format admits which is checked by `assertObservationFormatFields`.
+    basis: z.enum(['time-window', 'server-request']),
     sentence: z.string().min(1).max(MAX_UI_TEXT_CHARS),
     // Proxy-aware (`vite-dev`) runs only; which format admits them is checked by `assertObservationFormatFields`.
     route: apiRequestRouteSchema.optional(),
@@ -215,6 +220,8 @@ const apiRequestFactSchema = z.union([
       state: z.literal('unattributed'),
       reason: z.enum(['none', 'several']),
       count: z.number().int().nonnegative().max(API_REQUEST_COUNT_LIMIT),
+      // Format 30 only: the pause in the Vite dev server's process is known by its time alone. `assertObservationFormatFields` checks where it stands.
+      basis: z.literal('timing').optional(),
       sentence: z.string().min(1).max(MAX_UI_TEXT_CHARS),
       watched: apiRequestWatchedSchema.optional(),
     })
@@ -329,7 +336,7 @@ export const configuredObservationSchema = z.strictObject({
     .enum(['entry-load', 'after-operation', 'unconfirmed', 'preparation'])
     .optional(),
   scope: z.literal('module').optional(),
-  // Format 19 only (checked by assertObservationFormatFields): on every server observation of an `expo-web-dev` run that declared `apiServer`, the page request the API pause was tied to, or why none was.
+  // Formats 19, 20 and 30 only (checked by assertObservationFormatFields): on every server observation of a run that declared `apiServer`, the page request the API pause was tied to, or why none was; on every server observation of a run with a stop in the Vite dev server's process, the page request that code served.
   apiRequest: apiRequestFactSchema.optional(),
   // Format 26 only (checked by assertObservationFormatFields): the requests Codebook observed the page send to the application at this pause, as the pause carried them.
   pageRequests: pageRequestsFactSchema.optional(),
@@ -380,6 +387,19 @@ export const configuredObservationSchema = z.strictObject({
       }),
     )
     .max(REPOSITORY_INSPECTION_LIMIT),
+  // Formats 31 and 32 only (checked by assertUnmetDeclarations): the declared inspections, by index, whose value is the property a proxy reported, because reading it would have run the proxy's own code.
+  reportedByProxy: z
+    .array(z.number().int().nonnegative())
+    .min(1)
+    .max(REPOSITORY_INSPECTION_LIMIT)
+    .optional(),
+  // Format 32 only: how many characters of its operation's typed text the page had received at this pause; the declared text, never a secret, gives the words ({@link typedSoFarOf}).
+  typedCharacters: z
+    .number()
+    .int()
+    .min(0)
+    .max(TYPING_CHARACTER_LIMIT)
+    .optional(),
   interpretations: z
     .array(
       z.strictObject({
@@ -409,6 +429,17 @@ const configuredOperationRecordSchema = z.strictObject({
   ack: z.enum(['pending', 'yes']),
   valueCheck: z.enum(['pending', 'passed', 'failed', 'n/a']),
   effect: z.enum(['pending', 'dispatched', 'after-verified']),
+  /** Formats 31 and 32 only: why the operation's own `after` did not hold in time, for an operation the run went on from. */
+  afterNotMet: z.string().min(1).max(MAX_UI_TEXT_CHARS).optional(),
+  /** Formats 31 and 32 only: the selector the operation was sent to in place of its declared one, which the run had refused unsent. */
+  correctedSelector: z.string().min(1).max(MAX_UI_TEXT_CHARS).optional(),
+  /** Format 32 only: how many characters of a text typed key by key the page had received. */
+  typedCharacters: z
+    .number()
+    .int()
+    .min(0)
+    .max(TYPING_CHARACTER_LIMIT)
+    .optional(),
 })
 const configuredPhaseSchema = z.enum(CROSS_RUNTIME_CAPTURE_PHASES)
 export const configuredImageSchema = z.discriminatedUnion('status', [
@@ -450,6 +481,9 @@ export const configuredStudySchema = z.strictObject({
     z.literal(PAGE_NOT_DRAWN_STUDY_VERSION),
     z.literal(REDACTED_CITATION_STUDY_VERSION),
     z.literal(DEV_SERVER_STUDY_VERSION),
+    z.literal(VITE_SERVER_STUDY_VERSION),
+    z.literal(UNMET_DECLARATION_STUDY_VERSION),
+    z.literal(TYPED_TEXT_STUDY_VERSION),
   ]),
   workspaceKey: repositoryHashSchema,
   id: studyIdSchema,
@@ -493,6 +527,17 @@ export const configuredStudySchema = z.strictObject({
     .array(configuredOperationRecordSchema)
     .min(1)
     .max(REPOSITORY_OPERATION_LIMIT)
+    .optional(),
+  // Formats 31 and 32 only (checked by assertUnmetDeclarations): the declared stops, by index, their operation did not reach in time, each with what Codebook knows about why.
+  stopsNotReached: z
+    .array(
+      z.strictObject({
+        declaredIndex: z.number().int().nonnegative(),
+        reason: z.string().min(1).max(MAX_UI_TEXT_CHARS),
+      }),
+    )
+    .min(1)
+    .max(CONFIGURED_OBSERVATION_LIMIT)
     .optional(),
   learningSummary: savedLearningSummarySchema.optional(),
   // Format 8 only: present (and false) when the configuration has a server stop, so the replay can say the first execution of the page was not observed.

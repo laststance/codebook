@@ -21,7 +21,10 @@ test('the public repository-browser catalog names the vite-dev adapter and its s
     scope,
     /vite-dev \(Vite 6, 7 or 8 and vite-plus, since API 1\.11; Vite 6, 7 and vite-plus since API 1\.58; standalone appType custom HTML servers and launcher-verified direct plain-JS import-rewrite sealing since API 1\.59; \.svelte and \.vue Single-File Component browser stops since API 1\.60\)/,
   )
-  assert.match(scope, /no SSR, no implicit server or worker participant/)
+  assert.match(
+    scope,
+    /server stops in code that server runs in its own process \(since API 1\.67, version 3, after an operation: [^)]*; not the server render of the entry page, and nothing in workerd, a worker thread or another process\)/,
+  )
   assert.match(scope, /up to eight ordered verified pauses/)
   assert.doesNotMatch(scope, /eight ordered verified browser pauses/)
   assert.match(

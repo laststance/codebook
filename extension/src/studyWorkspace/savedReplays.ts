@@ -16,14 +16,17 @@ import type { RetainedStudy } from '../retainedStudySchemas'
 import type { StudyCatalogEntry } from '../studySchemas'
 import { STUDY_UI_OPTIONS } from '../ui/constants'
 import type { StudyRemovalView } from '../ui/studyHtml'
+import { describeBrowserCapture } from '../utils/describeBrowserCapture'
 import { describeHistoryReplayRow } from '../utils/describeHistoryReplayRow'
 import { describeLibraryReadFailure } from '../utils/describeLibraryReadFailure'
+import { describeRunGaps } from '../utils/describeRunGaps'
 import {
   describeSavedReplay,
   type SavedReplayFacts,
   type UnderstandingMarks,
 } from '../utils/describeSavedReplay'
 import { explainedStopsOf } from '../utils/explainedStopsOf'
+import { isDeclaredResultNotSeen } from '../utils/isDeclaredResultNotSeen'
 import { savedReplayKind } from '../utils/savedReplayKind'
 import { savedReplayLabel } from '../utils/savedReplayLabel'
 import { hashSteps, stepUnderstandingState } from '../utils/stepUnderstanding'
@@ -64,19 +67,50 @@ export type SavedReplayList = {
   failure?: string
 }
 
-/** The words a recording's status gives the hover text of a browser replay. */
-const RECORDING_STATUS_WORDS: Record<RecordingCatalogEntry['status'], string> =
-  {
-    recording: 'recording',
-    finalized: 'capture complete',
-    partial: 'capture partial',
-    interrupted: 'capture partial',
-    unfinalized: 'capture partial',
-  }
-
 /** Names a row: its profile, or `browser`, and its study id. @example keyOf('a_b', 'rust-test') // => 'rust-test:a_b' */
 function keyOf(studyId: string, profile?: NodeHistoryProfile): string {
   return `${profile ?? 'browser'}:${studyId}`
+}
+
+/**
+ * Words how a browser run ended, as the Study pane does: a run that went to its end without its declared result did not fail.
+ * @param study - The validated archive.
+ * @returns The outcome's word.
+ * @example outcomeWordsOf(studyWithoutResult) // => 'declared result not seen'
+ */
+function outcomeWordsOf(study: RetainedStudy): string {
+  return 'operations' in study && isDeclaredResultNotSeen(study)
+    ? 'declared result not seen'
+    : study.finalOutcome
+}
+
+/**
+ * Reads from a browser study what its hover text says beside the outcome: its question, what the run went on without, and how many stops the chat explained.
+ * Called by {@link SavedReplays.details} for a study that could be read.
+ * @param study - The validated archive.
+ * @returns The question, absent without a saved summary; the gaps, absent for a run without any; and the stops: one counts as explained when an explanation or a step of the summary cites it.
+ * @example studyFactsOf(study) // => { gaps: 'Went on without 1 declared stop', stops: { total: 2, explained: 1 } }
+ */
+function studyFactsOf(
+  study: RetainedStudy,
+): Pick<SavedReplayFacts, 'question' | 'gaps' | 'stops'> {
+  const summary = study.learningSummary?.content
+  const cited = new Set(
+    summary?.steps.flatMap(({ reference }) =>
+      reference && 'snapshotUri' in reference ? [reference.snapshotUri] : [],
+    ),
+  )
+  return {
+    ...(summary ? { question: summary.question } : {}),
+    gaps: describeRunGaps(study),
+    stops: {
+      total: study.observations.length,
+      explained: study.observations.filter(
+        ({ snapshotUri, interpretations }) =>
+          interpretations.length > 0 || cited.has(snapshotUri),
+      ).length,
+    },
+  }
 }
 
 /** The newest first, as the Saved studies list has them. */
@@ -639,7 +673,13 @@ export class SavedReplays {
     return {
       ...(material ? { question: material.content.question } : {}),
       ...(history.profile === 'node-test'
-        ? { result: words }
+        ? {
+            result: words,
+            // A test can pass although the run went on without a declared stop; `capture partial` alone does not say so.
+            ...(history.status === 'partial' && history.reason
+              ? { gaps: history.reason }
+              : {}),
+          }
         : {
             // The words of these kinds start with the label, which the hover text says apart.
             result: words.slice(
@@ -667,43 +707,36 @@ export class SavedReplays {
   private async browserFacts(
     replay: SavedReplay,
   ): Promise<Omit<SavedReplayFacts, 'savedAt'>> {
-    const { library, recordings } = this.host
+    const { library } = this.host
     const study = await library
       ?.readStudy(replay.studyId)
       .catch(() => undefined)
-    const recording = (await recordings?.list().catch(() => []))?.find(
-      ({ studyId }) => studyId === replay.studyId,
-    )
-    const summary = study?.learningSummary?.content
-    const cited = new Set(
-      summary?.steps.flatMap(({ reference }) =>
-        reference && 'snapshotUri' in reference ? [reference.snapshotUri] : [],
-      ),
-    )
+    const facts = study && studyFactsOf(study)
     return {
-      ...(summary ? { question: summary.question } : {}),
+      ...facts,
       result: [
         replay.kind,
-        ...(study ? [study.finalOutcome] : []),
-        recording ? RECORDING_STATUS_WORDS[recording.status] : 'no recording',
+        ...(study ? [outcomeWordsOf(study)] : []),
+        describeBrowserCapture(
+          await this.recordingStatusOf(replay.studyId),
+          facts?.gaps,
+        ),
       ].join(' · '),
-      ...(study
-        ? {
-            stops: {
-              total: study.observations.length,
-              explained: study.observations.filter(
-                ({ snapshotUri, interpretations }) =>
-                  interpretations.length > 0 || cited.has(snapshotUri),
-              ).length,
-            },
-          }
-        : {}),
       understanding: await this.marksOf(
         library,
         replay.studyId,
-        summary?.steps,
+        study?.learningSummary?.content.steps,
       ),
     }
+  }
+
+  /** Reads the state of a browser replay's recording; `undefined` without one, and when the recordings cannot be listed. @example await this.recordingStatusOf(studyId) // => 'finalized' */
+  private async recordingStatusOf(
+    studyId: string,
+  ): Promise<RecordingCatalogEntry['status'] | undefined> {
+    const recordings = await this.host.recordings?.list().catch(() => [])
+    return recordings?.find((recording) => recording.studyId === studyId)
+      ?.status
   }
 
   /**

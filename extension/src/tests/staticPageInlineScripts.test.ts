@@ -52,6 +52,8 @@ async function bindInlineScripts(
   >
   Object.assign(run, {
     stops,
+    // The run went on without no stop so far.
+    stopsNotReached: [],
     adapter: { isScriptOfModule: () => true },
     fail: (text: string) => failures.push(text),
     track: () => undefined,

@@ -61,6 +61,10 @@ import {
   freePort,
   type StubViteBehavior,
 } from './utils/createViteRepository'
+import {
+  leadsOtherLettersToOneFile,
+  TELLS_LETTER_CASES_APART,
+} from './utils/leadsOtherLettersToOneFile'
 import { readBundledSkillFile } from './utils/readBundledSkillFile'
 import { removeTestFolder } from './utils/removeTestFolder'
 
@@ -1638,6 +1642,61 @@ test('viteLauncher closes server once on mid-createServer shutdown without emitt
   assert.equal(seenTypes.includes(VITE_LAUNCHER_MESSAGES.listening), false)
   assert.equal(seenTypes.includes(VITE_LAUNCHER_MESSAGES.failed), false)
   await assert.rejects(fetch(`http://127.0.0.1:${port}/`))
+})
+
+// Protects from: a run that ends with VITE_SEAL_FAILED, because the page loads a plain JavaScript file as /src/Events.js where it is events.js on disk, and the launcher then proves nothing about it.
+test("the launcher proves Vite's import rewrite of a plain JavaScript file the page loaded under another letter case", async (context) => {
+  // Arrange
+  if (!(await leadsOtherLettersToOneFile()))
+    return context.skip(TELLS_LETTER_CASES_APART)
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'vite-letters-')))
+  context.after(() => removeTestFolder(root))
+  const preCode =
+    "import { a } from './dep.js';\nexport const run = () => a + 1;\n"
+  const postCode =
+    'import { a } from "/dep.js";\nexport const run = () => a + 1;\n'
+  await writeFile(join(root, 'events.js'), preCode)
+  const loadedPath = join(root, 'Events.js')
+  const observer = createViteTransformObserver()
+  observer.plugin.configResolved({
+    plugins: [
+      { name: 'vite:esbuild' },
+      observer.plugin,
+      { name: 'vite:client-inject' },
+      { name: 'vite:css-analysis' },
+      { name: 'vite:import-analysis' },
+    ],
+  })
+  observer.plugin.transform.call(
+    { environment: { name: 'client' }, parse: parseEstreeJs },
+    preCode,
+    loadedPath,
+  )
+  // Act
+  const answer = observer.verifyModuleTransform(
+    {
+      urlToModuleMap: new Map([
+        [
+          '/Events.js',
+          {
+            id: loadedPath,
+            file: loadedPath,
+            transformResult: { code: postCode },
+          },
+        ],
+      ]),
+    },
+    {
+      type: VITE_LAUNCHER_MESSAGES.moduleTransformEvidence,
+      requestId: 1,
+      modulePath: '/Events.js',
+      expectedRealPath: join(root, 'events.js'),
+      expectedPreHash: sha256(preCode),
+      expectedPostHash: sha256(postCode),
+    },
+  )
+  // Assert
+  assert.equal(answer.verified, true)
 })
 
 test('createViteTransformObserver rejects hook-level post transforms, late configureServer plugins, SSR transforms, and backslash specifiers while resolving ?v= and percent-encoded paths', async (context) => {

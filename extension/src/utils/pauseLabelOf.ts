@@ -14,6 +14,8 @@ type PauseLabel = Pick<
   | 'executionIndex'
   | 'pageRequests'
   | 'pageDrawn'
+  | 'reportedByProxy'
+  | 'typedCharacters'
 >
 
 /**
@@ -50,5 +52,11 @@ export function pauseLabelOf(snapshot: PauseLabel): PauseLabel {
     label.pageRequests = snapshot.pageRequests
   // The server stop paused before the browser drew anything of the page, so it owes no image (a format 27 study saves the same field).
   if (snapshot.pageDrawn !== undefined) label.pageDrawn = snapshot.pageDrawn
+  // Which declared values are the property a proxy reported (a format 31 study saves the same field).
+  if (snapshot.reportedByProxy !== undefined)
+    label.reportedByProxy = snapshot.reportedByProxy
+  // How much of a text typed key by key the page had received (a format 32 study saves the same field).
+  if (snapshot.typedCharacters !== undefined)
+    label.typedCharacters = snapshot.typedCharacters
   return label
 }

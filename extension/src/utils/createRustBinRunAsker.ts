@@ -7,6 +7,7 @@ import type {
 import { askRunConfirmation } from './askRunConfirmation'
 import type { ShowModalQuestion } from './askToSendStateChangingRequest'
 import { RUN_SCRIPT_LABEL } from './createNodeScriptRunAsker'
+import { describeCargoOptions } from './describeCargoOptions'
 
 /**
  * Builds the native confirmation prompt shown before a `rust-bin` run compiles or executes a Cargo binary target.
@@ -19,7 +20,7 @@ import { RUN_SCRIPT_LABEL } from './createNodeScriptRunAsker'
  * @returns {@link RustBinRunAsker} resolving `true` only when the learner clicks **Run once** while the run is still waiting.
  * @example
  * const ask = createRustBinRunAsker(show, notifyEnded)
- * await ask({ runId: 'r1', packageName: 'fallow-cli', binName: 'fallow', cwd: '.', argsPreview: ', 1 argument ["list"]' }, signal)
+ * await ask({ runId: 'r1', packageName: 'fallow-cli', kind: 'bin', binName: 'fallow', cargoFeatures: {}, cwd: '.', argsPreview: ', 1 argument ["list"]' }, signal)
  */
 export function createRustBinRunAsker(
   show: ShowModalQuestion,
@@ -29,13 +30,17 @@ export function createRustBinRunAsker(
     question: RustBinRunQuestion,
     signal: AbortSignal,
   ): Promise<boolean> => {
+    const options = describeCargoOptions({
+      cargoFolder: question.cargoFolder,
+      ...question.cargoFeatures,
+    })
     const shortRunId = question.runId.slice(0, NODE_SERVER_MODAL_RUN_ID_CHARS)
     return askRunConfirmation(
       show,
       notifyEnded,
       {
-        title: `Build and run Rust binary ${question.binName} once?`,
-        detail: `Codebook will build Cargo package ${question.packageName} (bin ${question.binName}) and run it once under the debugger in working folder ${question.cwd}${question.argsPreview} for run ${shortRunId}. Building runs Cargo build scripts and running the binary does whatever it does: it may change files, databases or remote services. Run it only if that is safe here. If this question stays after Codebook gave up waiting, Cancel it: an answer to it starts nothing.`,
+        title: `Build and run Rust ${question.kind === 'example' ? 'example' : 'binary'} ${question.binName} once?`,
+        detail: `Codebook will build Cargo package ${question.packageName} (${question.kind} ${question.binName})${options && ` ${options}`} and run it once under the debugger in working folder ${question.cwd}${question.argsPreview} for run ${shortRunId}. Building runs Cargo build scripts and running the binary does whatever it does: it may change files, databases or remote services. Run it only if that is safe here. If this question stays after Codebook gave up waiting, Cancel it: an answer to it starts nothing.`,
         label: RUN_SCRIPT_LABEL,
         shortRunId,
       },

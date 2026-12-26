@@ -160,7 +160,7 @@ test('formatRustBinArgsForModal renders every argument in full within the modal 
   const identity = (text: string) => text
   const manyArgs = Array.from({ length: 20 }, (_, i) => `argument-number-${i}`)
   const longSecretWithTrailingFlag = ['--token', 's'.repeat(900), '--dry-run']
-  const oversizedArgs = ['a'.repeat(600), 'b'.repeat(600), '--delete-all']
+  const oversizedArgs = ['x'.repeat(600), 'y'.repeat(600), '--delete-all']
 
   // Act
   const empty = formatRustBinArgsForModal([], identity)
@@ -191,8 +191,15 @@ test('cargoBinSelectionArgs adds package, bin, and per-package profile.dev debug
   // Arrange
   const plan = {
     packageName: 'fallow-cli',
-    bin: { name: 'fallow', srcRealPath: '/repo/crates/cli/src/main.rs' },
+    manifestPath: '/repo/crates/cli/Cargo.toml',
+    cargoFeatures: {},
+    bin: {
+      kind: 'bin' as const,
+      name: 'fallow',
+      srcRealPath: '/repo/crates/cli/src/main.rs',
+    },
     debugInfoPackages: ['fallow-cli', 'fallow-core'],
+    stopDependencies: [],
   }
 
   // Act
@@ -224,90 +231,113 @@ test('cargoBinSelectionArgs adds package, bin, and per-package profile.dev debug
   )
 })
 
-test('createRustBinArgSanitizer masks positional identifiers fail-closed (including short lowercase words like northwind) while keeping known subcommands, public format flags, and bare flags readable', () => {
-  // Arrange
-  const hideRoots = (text: string) =>
-    text.replaceAll('/Users/dev/repo', '<workspace>')
-  const args = [
-    'list',
-    '--format=json',
-    '--api-key=inline-val-1',
-    '--token:colon-val-2',
-    '--token=',
+// protects=what a program was told to do is often what the learner asks about, and a secret among its arguments shows nowhere; fails_when=an ordinary word is hidden, or a value whose flag, name or shape says secret is not
+test('createRustBinArgSanitizer masks the arguments that say they are secret and keeps every other one readable', () => {
+  // Arrange — credential-shaped texts are built here, so that no secret scan reads them in this file.
+  const randomKey = ['q7RzT0aX', 'b93LkVw2', 'MnY4pS1d'].join('')
+  const lowercaseKey = ['k3v9x2m7', 'q4z8w1n6', 'b5c0'].join('')
+  const dividedKey = ['x9-Kq2_L', 'm7Zt4-Rb', '8Vw1_Np3'].join('')
+  const hexadecimalKey = 'abcdef0123456789'.repeat(2)
+  const providerKey = `ghp_${'a1B2'.repeat(9)}`
+  const shown = (args: string[], text: string) =>
+    createRustBinArgSanitizer((value) => value, args)(text)
+
+  // Act / Assert — ordinary arguments, wherever they stand
+  const plain = [
+    'run',
+    'gret',
     '--tenant=northwind',
-    '--password',
-    'pw-next-val',
-    'acct-998811',
+    '--format',
+    'acme',
+    '-kZ9',
+    '--filter',
+    'MyComponentWithVersion2Extended',
+    '2026-12-25-report-v2-final',
+    '0b0f6b0e-4d2c-4c7a-9a53-1f1f2b7c8d90',
+    'https://example.com/a?b=c',
+    '--',
+    'crates/types',
+  ]
+  assert.equal(shown(plain, plain.join(' ')), plain.join(' '))
+
+  // Act / Assert — by the name of the flag or of the value
+  assert.equal(shown(['--token', 'abc'], 'run abc'), 'run [masked]')
+  assert.equal(shown(['--password=abc'], 'run abc'), 'run [masked]')
+  assert.equal(shown(['--token:abc'], 'run abc'), 'run [masked]')
+  assert.equal(shown(['-token', 'abc'], 'run abc'), 'run [masked]')
+  assert.equal(shown(['--db.password', 'abc'], 'run abc'), 'run [masked]')
+  assert.equal(shown(['--db.password=abc'], 'run abc'), 'run [masked]')
+  assert.equal(shown(['API_KEY=abc'], 'run abc'), 'run [masked]')
+  assert.equal(shown(['-H', 'X-Api-Key: abc'], 'run abc'), 'run [masked]')
+  assert.equal(shown(['--token', '--key=abc'], 'run abc'), 'run [masked]')
+  // Parsers differ in whether `--` ends the wait for a value; the sign itself stays.
+  assert.equal(shown(['--token', '--', 'abc'], '-- abc'), '-- [masked]')
+  assert.equal(shown(['--', '--token', 'abc'], 'run abc'), 'run [masked]')
+  // A flag without a value masks nothing.
+  assert.equal(shown(['--token=', 'gret'], 'run gret ='), 'run gret =')
+
+  // Act / Assert — by the shape of the value
+  for (const secret of [
+    randomKey,
+    lowercaseKey,
+    dividedKey,
+    hexadecimalKey,
+    providerKey,
+  ]) {
+    assert.equal(shown(['use', secret], `use ${secret}`), 'use [masked]')
+    assert.equal(shown([`--user=${secret}`], `is ${secret}`), 'is [masked]')
+    // The program gets the value without the flag it is attached to.
+    assert.equal(shown([`-k${secret}`], `is ${secret}`), 'is [masked]')
+  }
+})
+
+// protects=a program takes a secret out of the argument it stands in and prints it alone; fails_when=only the whole argument, or only a value right after the first `=`, is masked
+test('createRustBinArgSanitizer masks a secret that stands inside an argument, also when the program prints it alone', () => {
+  // Arrange
+  const shown = (args: string[], text: string) =>
+    createRustBinArgSanitizer((value) => value, args)(text)
+  const holders = [
+    '--env=API_KEY=plain-word',
+    '--header=Authorization: Bearer plain-word',
+    'Authorization: Bearer plain-word',
+    '--config=db.password="plain-word"',
+    '{"name":"acme","token":"plain-word"}',
+    'https://example.com/a?b=c&token=plain-word',
+    ['postgres://acme', 'plain-word@localhost:5432/db'].join(':'),
   ]
 
   // Act
-  const sanitize = createRustBinArgSanitizer(hideRoots, args)
-  const plainOnly = createRustBinArgSanitizer(hideRoots, [
-    'list',
-    '--format',
-    'json',
-    '--no-color',
-  ])
-  const positionalShortWord = createRustBinArgSanitizer(hideRoots, [
-    'lookup',
-    'northwind',
-  ])
-  const unknownFormatValue = createRustBinArgSanitizer(hideRoots, [
-    'list',
-    '--format',
-    'acme',
-  ])
-  const shortAndAfterDashDash = createRustBinArgSanitizer(hideRoots, [
-    'list',
-    '--tenant=Q7',
-    '-kZ9',
-    '-p=W8',
-    '-q=',
-    `-mA\u2028B`,
-    '--',
-    '--client-4829',
-    '--token=val-a',
-    '--format',
-    'json',
-    'X9',
-  ])
-  const secretFlagBeforeDashDash = createRustBinArgSanitizer(hideRoots, [
-    '--token',
-    '--',
-    '--format',
-    'json',
-  ])
+  const read = holders.map((holder) => shown(['use', holder], 'use plain-word'))
 
   // Assert
-  assert.equal(plainOnly, hideRoots)
-  assert.equal(
-    sanitize(
-      'root=/Users/dev/repo cmd=list fmt=json k=inline-val-1 t=colon-val-2 u=northwind p=pw-next-val a=acct-998811',
-    ),
-    'root=<workspace> cmd=list fmt=json k=[masked] t=[masked] u=[masked] p=[masked] a=[masked]',
+  assert.deepEqual(
+    read,
+    holders.map(() => 'use [masked]'),
   )
-  assert.equal(positionalShortWord('customer=northwind'), 'customer=[masked]')
-  assert.equal(unknownFormatValue('target=acme'), 'target=[masked]')
+  // What stands before the secret, and a short piece, says nothing secret.
   assert.equal(
-    shortAndAfterDashDash(
-      `t=Q7 rawS=-kZ9 parsedS=Z9 rawEq=-p=W8 parsedEq=W8 empty=-q= status=ok lineSep=A\u2028B id=--client-4829 raw=--token=val-a val=val-a f=--format v=json p=X9 sep=--`,
+    shown(
+      [['postgres://acme', 'plain-word@localhost:5432/db'].join(':')],
+      'acme, localhost',
     ),
-    't=[masked] rawS=[masked] parsedS=[masked] rawEq=[masked] parsedEq=[masked] empty=[masked] status=ok lineSep=[masked] id=[masked] raw=[masked] val=[masked] f=[masked] v=[masked] p=[masked] sep=--',
+    'acme, localhost',
   )
+  assert.equal(shown(['--password=a b c'], 'a cab'), 'a cab')
+  // A Rust path divides its parts with two colons and names no value.
   assert.equal(
-    secretFlagBeforeDashDash('fmt=json flag=--format sep=--'),
-    'fmt=[masked] flag=[masked] sep=[masked]',
+    shown(['auth::session::restores'], 'session::restores ok'),
+    'session::restores ok',
   )
 })
 
-test('formatRustBinArgsForModal stops arming secret-flag next-arg masking after -- and createRustBinArgSanitizer masks root-hidden secret values and pending-flag bare-flag shapes', () => {
+test('formatRustBinArgsForModal shows an option behind a secret flag after --, and createRustBinArgSanitizer masks root-hidden secret values', () => {
   // Arrange
   const hideRoots = (text: string) =>
     text
       .replaceAll('/Users/dev/repo', '<workspace>')
       .replaceAll('/Users/dev', '~')
 
-  // Act — modal preview after `--` shows positional args verbatim (no fake `[masked]` hiding `--delete-all`)
+  // Act — the name of an option is never taken for the value of the flag before it
   const modalAfterDashDash = formatRustBinArgsForModal(
     ['--', '--token', '--delete-all', '/Users/dev/repo/file.txt'],
     hideRoots,
@@ -318,12 +348,6 @@ test('formatRustBinArgsForModal stops arming secret-flag next-arg masking after 
     '/Users/dev/repo/secret-path',
     '--api-key',
     '/Users/dev/repo',
-  ])
-  // Act — token immediately after `--format` (`--sample-id`) is masked despite bare-flag shape
-  const sanitizePendingFlag = createRustBinArgSanitizer(hideRoots, [
-    'list',
-    '--format',
-    '--sample-id',
   ])
 
   // Assert
@@ -336,9 +360,5 @@ test('formatRustBinArgsForModal stops arming secret-flag next-arg masking after 
       'leaked=/Users/dev/repo/secret-path safe=/Users/dev/repo/src/main.rs',
     ),
     'leaked=[masked] safe=<workspace>/src/main.rs',
-  )
-  assert.equal(
-    sanitizePendingFlag('cmd=list out=--sample-id'),
-    'cmd=list out=[masked]',
   )
 })

@@ -109,6 +109,7 @@ import { maskTestInspections } from './utils/maskTestInspections'
 import { nodeTestVitestFailure } from './utils/nodeTestVitestFailure'
 import {
   openNodeTestOutputTerminal,
+  type NodeTestOutputSurface,
   type OutputTerminalCloseBound,
 } from './utils/openRunOutputTerminal'
 import {
@@ -150,6 +151,10 @@ import {
   sourceImportBindings,
   type SourceImports,
 } from './utils/sourceImportBindings'
+import {
+  StopNotPlacedError,
+  stopNotPlacedReason,
+} from './utils/stopNotPlacedError'
 import { thrownMessage } from './utils/thrownMessage'
 import { titlesEqual } from './utils/titlesEqual'
 import { unboundBunStopText } from './utils/unboundBunStopText'
@@ -201,6 +206,16 @@ type StopCandidate = {
   attribution?: NodeTestSourceStop['attribution']
 }
 
+/** A declared stop the debugger could not place, so the test ran on without it (API 1.68); the run resource lists it as a browser run lists its own. */
+export type NodeTestStopNotReached = {
+  /** The stop's position in the declared stop list. */
+  declaredIndex: number
+  /** `<path>:<line>` as declared. */
+  stop: string
+  /** What the debugger answered, with the position it would take. */
+  reason: string
+}
+
 export type NodeTestSourceStop = {
   index: number
   runId: string
@@ -219,6 +234,8 @@ export type NodeTestSourceStop = {
   attribution?: 'timing'
   /** What became of the timeout that the test gives itself ({@link OwnedNodeTestRun.ownTimeout}); absent for a test without one. */
   ownTimeout?: OwnTimeoutFact
+  /** The declared stops between the captured stop before this one and this one, which the test ran on without ({@link OwnedNodeTestRun.stopsNotReached}); absent without one. The history's journal keeps them with the stop, because its stop indexes then have a gap. */
+  stopsNotReached?: readonly NodeTestStopNotReached[]
 }
 
 /** The sealed command of one run: a Vitest command, a `bun test` command, or a `node --test` (`node-native`) command. */
@@ -633,7 +650,7 @@ export class OwnedNodeTestRun {
   private readonly termination: vscode.Disposable
   private owned?: Awaited<ReturnType<typeof launchNodeTest>>
   private breakpoint?: OwnedRepositoryBreakpoint
-  private outputTerminal?: NodeTestOutputTerminal
+  private outputTerminal?: NodeTestOutputSurface
   private releaseOutputTerminalPlace?: (
     bound?: OutputTerminalCloseBound,
   ) => Promise<void>
@@ -689,6 +706,8 @@ export class OwnedNodeTestRun {
   /** The adapter's id for the breakpoint of the stop being awaited, from its registration receipt. */
   private ownedBreakpointId?: number
   private advancing = false
+  /** The declared stops the debugger could not place while the test stood at an earlier stop, in declared order: the test ran on without them ({@link giveUpUnplacedStop}), and the run resource lists them. */
+  readonly stopsNotReached: NodeTestStopNotReached[] = []
   /** Listings whose process group could not be confirmed as ended, each with the retry that releases it; {@link releaseOwned} runs them, and a release fails while one still cannot be confirmed. */
   private readonly unreleasedListings: RetryVitestListingRelease[] = []
   /** The `node-test.stop-outside-test` records the run journaled already, each by its stop, its tests entered and its resume ({@link recordStopOutsideTest}). */
@@ -1113,7 +1132,15 @@ export class OwnedNodeTestRun {
       AbortSignal.timeout(NODE_TEST_ATTACH_TIMEOUT_MS),
     ])
     signal.throwIfAborted()
+    const onClosedByLearner = (): void => {
+      this.record('node-test.output-surface-closed')
+      this.abort.abort(
+        new Error('Owned Node test output surface closed during capture.'),
+      )
+    }
     const openedTerminal = await openNodeTestOutputTerminal({
+      runId: this.id,
+      editor: vscode,
       signal,
       createTerminal: (location, onPlacementTerminalClosed) =>
         new NodeTestOutputTerminal(
@@ -1121,17 +1148,12 @@ export class OwnedNodeTestRun {
           vscode,
           () => {
             onPlacementTerminalClosed?.()
-            this.record('node-test.output-surface-closed')
-            this.abort.abort(
-              new Error(
-                'Owned Node test output surface closed during capture.',
-              ),
-            )
+            onClosedByLearner()
           },
           location,
         ),
       preparePlace: this.prepareOutputTerminalPlace,
-      fallbackViewColumn: vscode.ViewColumn?.One,
+      onClosedByLearner,
       releaseBound: () => ({
         timeoutMs: this.remainingTerminalReleaseMs(performance.now()),
       }),
@@ -1144,9 +1166,10 @@ export class OwnedNodeTestRun {
     this.outputTerminal = openedTerminal.terminal
     this.releaseOutputTerminalPlace = openedTerminal.release
     this.leaveOutputToWindow = openedTerminal.leaveToWindow
-    this.record('node-test.output-surface-ready', {
-      terminal: this.outputTerminal.terminal.name,
-    })
+    if (openedTerminal.terminalName !== undefined)
+      this.record('node-test.output-surface-ready', {
+        terminal: openedTerminal.terminalName,
+      })
     await this.verifyLaunchBeforeSpawn(launch, signal)
     // Read last, with nothing awaited from here to the spawn: a Stop, a closed output or the attach budget's end during the checks above starts no test process, its bunfig.toml preloads and test file included.
     signal.throwIfAborted()
@@ -2183,7 +2206,7 @@ export class OwnedNodeTestRun {
 
   /**
    * Arms one declared stop: adds its owned breakpoint, waits for the adapter's acknowledgement, and makes sure it binds as declared before the test runs on. A Bun test runs the loaded module on as it is, so its stop is waited for until the debugger verifies it ({@link waitForBunBinding}); a Vitest stop whose reply was pending is asked about once more while the test is still paused.
-   * Called by {@link prepareFirstBunStop} for a Bun test's first stop and by {@link advance} for every later stop.
+   * Called by {@link prepareFirstBunStop} for a Bun test's first stop and by {@link placeDeclaredStop} for every later stop.
    * @param index - The declared stop's index.
    * @param signal - The caller's budget and the run's cancellation.
    * @returns The adapter's receipt.
@@ -2250,7 +2273,7 @@ export class OwnedNodeTestRun {
    */
   private unboundBunStopRefusal(index: number): Error {
     const stop = this.launch!.stops[index]!
-    return new Error(
+    return new StopNotPlacedError(
       unboundBunStopText(
         {
           declaredStopIndex: index,
@@ -2264,7 +2287,7 @@ export class OwnedNodeTestRun {
 
   /**
    * Refuses the next declared stop right before the test is released or resumed to it when the adapter's news since its arming put its breakpoint away from the declared position, or, on Bun, withdrew its binding: a Bun test never binds it again, while a pending Vitest stop still binds when its module loads.
-   * Called by {@link advance} after its last wait (the accepted pause's check reads the paused frame of a refreshed pause again), so news that arrived meanwhile is refused before the continuation and not one resume later, and by {@link prepareFirstBunStop} for a Bun test's first stop right before the hold's release, after its wait for a pause that held the test.
+   * Called by {@link placeDeclaredStop} after its last wait (the accepted pause's check reads the paused frame of a refreshed pause again), so news that arrived meanwhile is refused before the continuation and not one resume later, and by {@link prepareFirstBunStop} for a Bun test's first stop right before the hold's release, after its wait for a pause that held the test.
    * @param index - The next declared stop's index.
    * @throws The refusal of {@link boundElsewhereRefusalText} for a breakpoint the news put elsewhere; on Bun, the refusal of {@link unboundBunStopRefusal} for one it left unverified.
    * @example this.assertNextStopArmed(1) // throws 'Declared breakpoint 4:3 is bound at 6:3; …' once the adapter reported 6:3
@@ -2349,7 +2372,7 @@ export class OwnedNodeTestRun {
    * @param declared - The position the stop was declared at.
    * @param signal - The caller's cancellation and budget.
    * @returns The adapter's receipt, `pending` or `bound`.
-   * @throws The refusal of {@link boundElsewhereRefusalText} when the adapter's news names another place; every other failure of the registration unchanged.
+   * @throws The refusal of {@link boundElsewhereRefusalText} when the adapter's reply or news names another place; every other failure of the registration unchanged.
    * @example
    * ```ts
    * const registered = await this.registeredAsDeclared(next.source, signal) // { status: 'pending', breakpointId: 4, ... }
@@ -2362,13 +2385,18 @@ export class OwnedNodeTestRun {
     try {
       return await this.breakpoint!.registered(this.bound!.session, signal)
     } catch (error) {
-      if (!(error instanceof OwnedBreakpointMovedError)) throw error
-      throw new Error(boundElsewhereRefusalText(declared, error.place))
+      // The adapter names the other place in its reply, or in later news about the breakpoint.
+      const place =
+        error instanceof OwnedBreakpointMovedError
+          ? error.place
+          : this.breakpoint?.refusedPlace(this.bound!.session)
+      if (!place) throw error
+      throw new StopNotPlacedError(boundElsewhereRefusalText(declared, place))
     }
   }
 
   /**
-   * Refuses a stop whose owned breakpoint the adapter's news put away from the declared position, at the moment that news arrives; {@link advance} asks it right before it resumes the test ({@link assertNextStopArmed}), {@link waitForBunBinding} while a Bun stop is armed and {@link captureStop} at every look while the test runs, so the stop does not end one resume later or at its budget.
+   * Refuses a stop whose owned breakpoint the adapter's news put away from the declared position, at the moment that news arrives; {@link placeDeclaredStop} asks it right before the test is resumed ({@link assertNextStopArmed}), {@link waitForBunBinding} while a Bun stop is armed and {@link captureStop} at every look while the test runs, so the stop does not end one resume later or at its budget.
    * @param declared - The position the stop was declared at.
    * @throws The refusal of {@link boundElsewhereRefusalText}, naming both positions.
    * @example
@@ -2381,7 +2409,8 @@ export class OwnedNodeTestRun {
     column: number
   }): void {
     const place = this.breakpoint?.refusedPlace(this.bound!.session)
-    if (place) throw new Error(boundElsewhereRefusalText(declared, place))
+    if (place)
+      throw new StopNotPlacedError(boundElsewhereRefusalText(declared, place))
   }
 
   /**
@@ -2475,23 +2504,37 @@ export class OwnedNodeTestRun {
 
   /** Reports whether another declared checked source stop must be captured before the test may finish. @example while (run.hasNextStop()) await run.advance() */
   hasNextStop(): boolean {
-    return Boolean(
-      this.acceptedStop &&
-      this.launch &&
-      this.acceptedStop.index + 1 < this.launch.stops.length,
+    return this.nextStopIndex() !== undefined
+  }
+
+  /**
+   * Finds the declared stop the test is continued to next: the one after the captured stop, or after the last one the debugger could not place.
+   * Called by {@link hasNextStop} and by {@link advance} for each stop it tries to place.
+   * @returns The stop's index; `undefined` before the first stop, and once no declared stop is left.
+   * @example this.nextStopIndex() // => 3 at stop 1 when stop 2 could not be placed
+   */
+  private nextStopIndex(): number | undefined {
+    if (!this.acceptedStop || !this.launch) return undefined
+    const passedIndex = Math.max(
+      this.acceptedStop.index,
+      this.stopsNotReached.at(-1)?.declaredIndex ?? 0,
     )
+    return passedIndex + 1 < this.launch.stops.length
+      ? passedIndex + 1
+      : undefined
   }
 
   /**
    * Retires the last owned breakpoint, arms the next declared stop, resumes the test and captures the stop's actual paused state; called by the service for a continuation that has a next declared stop.
-   * @returns The next declared stop, captured at its native pause.
-   * @throws When no next stop can be captured, the accepted pause changed, the next breakpoint is not bound as declared (on Bun, also when the debugger never verifies it: {@link unboundBunStopText}) or the capture fails; a `SOURCE_CHANGED` {@link StudyError}, without a resume, while the editor holds other text for a cited source than the article cites. Every failure releases the run.
+   * A stop the debugger cannot place while the test still stands at the last one is given up ({@link giveUpUnplacedStop}), and the one after it is armed instead.
+   * @returns The next declared stop the debugger could place, captured at its native pause; `undefined` when it could place none of those left: nothing was resumed then, and {@link complete} runs the test to its end.
+   * @throws When no next stop can be captured, the accepted pause changed, the debugger moves the next breakpoint once the test runs on, or the capture fails; a `SOURCE_CHANGED` {@link StudyError}, without a resume, while the editor holds other text for a cited source than the article cites. Every failure releases the run.
    * @example
    * ```ts
    * const next = await run.advance() // => { index: 1, frame: { line: 1, column: 14, ... }, ... }
    * ```
    */
-  async advance(): Promise<NodeTestSourceStop> {
+  async advance(): Promise<NodeTestSourceStop | undefined> {
     const previous = this.acceptedStop,
       bound = this.bound,
       launch = this.launch,
@@ -2507,22 +2550,20 @@ export class OwnedNodeTestRun {
     )
       throw new Error('Node test has no next declared source stop to capture.')
     this.advancing = true
+    let index = this.nextStopIndex()
     // Set once Codebook asked the test to run on: only then can the test have ended before the next declared stop.
     let continued = false
     try {
-      const signal = AbortSignal.any([
-        this.abort.signal,
-        AbortSignal.timeout(NODE_TEST_ATTACH_TIMEOUT_MS),
-      ])
       await this.assertAcceptedPause(previous, 'the next declared stop')
-      await breakpoint.retire(bound.session, signal)
+      await breakpoint.retire(bound.session, this.armingSignal())
       // Armed during the previous pause, as the first stop of a Bun test is armed during its hold.
-      await this.armDeclaredStop(previous.index + 1, signal)
-      // The learner can resume or step while retirement and registration are awaited.
-      await this.assertAcceptedPause(previous, 'the next declared stop')
-      // Read after the last wait: news that arrived meanwhile, also while the paused frame of a refreshed pause was read again, refuses the stop while the test is still paused.
-      this.assertNextStopArmed(previous.index + 1)
-      // Nor is the test resumed on a cited source the learner changed in the editor without saving: the next pause would mark a line of that text. Compared last, so nothing is awaited between this and the resume.
+      while (
+        index !== undefined &&
+        !(await this.placeDeclaredStop(index, previous))
+      )
+        index = this.nextStopIndex()
+      if (index === undefined) return undefined
+      // The test is not resumed on a cited source the learner changed in the editor without saving: the next pause would mark a line of that text. Compared last, so nothing is awaited between this and the resume.
       assertConfiguredSourceDocuments(
         this.workspace,
         this.citedSources,
@@ -2537,21 +2578,98 @@ export class OwnedNodeTestRun {
         'the continuation to the next declared stop',
         this.abort.signal,
       )
-      return await this.captureStop(previous.index + 1, fromIndex)
+      return await this.captureStop(index, fromIndex)
     } catch (error) {
       // A test that ended before the next declared stop is named as such, with its exit, before the release ends the evidence of it. A refusal before the continuation (the learner resumed or stopped, a changed source, a breakpoint bound elsewhere) keeps its own words.
-      // The next stop's index is previous.index + 1; its number counts from 1.
-      const nextStopNumber = previous.index + 2
       // Only a test that ran on and did not reach the next stop ended early; a failure while a reached stop is captured keeps its own words.
       const failure =
-        continued && this.reachedStopIndex !== previous.index + 1
-          ? await this.explainEarlyExit(error, nextStopNumber)
+        continued && index !== undefined && this.reachedStopIndex !== index
+          ? // The stop's number counts from 1.
+            await this.explainEarlyExit(error, index + 1)
           : error
       await this.release()
       throw failure
     } finally {
       this.advancing = false
     }
+  }
+
+  /**
+   * Arms a declared stop while the test stands at the last one, or gives it up when the debugger cannot place it; called by {@link advance} for each stop it tries.
+   * @param index - The declared stop's index.
+   * @param previous - The stop the test stands at.
+   * @returns `true` once the stop is armed and the test still stands at `previous`; `false` for a stop that was given up.
+   * @throws Every other failure, which ends the run: the pause was resumed, the adapter did not answer, or a breakpoint that could not be placed could not be removed either.
+   * @example if (!(await this.placeDeclaredStop(2, previous))) index = this.nextStopIndex()
+   */
+  private async placeDeclaredStop(
+    index: number,
+    previous: NodeTestSourceStop,
+  ): Promise<boolean> {
+    try {
+      await this.armDeclaredStop(index, this.armingSignal())
+      // The learner can resume or step while the registration is awaited.
+      await this.assertAcceptedPause(previous, 'the next declared stop')
+      // Read after the last wait, and nothing is awaited between this and the resume: news that arrived meanwhile, also while the paused frame of a refreshed pause was read again, refuses the stop while the test is still paused.
+      this.assertNextStopArmed(index)
+      return true
+    } catch (error) {
+      if (!(error instanceof StopNotPlacedError)) throw error
+      await this.giveUpUnplacedStop(index, previous, error)
+      return false
+    }
+  }
+
+  /**
+   * Goes on without a declared stop the debugger could not place: removes its breakpoint and lists the stop with what the debugger answered, the position it would take included.
+   * Why it exists: one wrong line in the declaration ended a run that stood at its fourth stop, and the learner had to be asked again (Cycle 0204). Called by {@link placeDeclaredStop} before anything is resumed.
+   * @param index - The declared stop's index.
+   * @param previous - The stop the test stands at.
+   * @param refusal - Why the stop could not be placed.
+   * @throws `refusal` when the breakpoint's removal is not confirmed or the test no longer stands at `previous`: a breakpoint that may still be set could pause the test where nothing expects it.
+   * @example await this.giveUpUnplacedStop(2, previous, new StopNotPlacedError('Declared breakpoint 9:1 is bound at 11:5; …'))
+   */
+  private async giveUpUnplacedStop(
+    index: number,
+    previous: NodeTestSourceStop,
+    refusal: StopNotPlacedError,
+  ): Promise<void> {
+    try {
+      await this.breakpoint!.retire(this.bound!.session, this.armingSignal())
+      await this.assertAcceptedPause(previous, 'the next declared stop')
+    } catch {
+      throw refusal
+    }
+    const { path, line } = this.launch!.stops[index]!.source
+    this.stopsNotReached.push({
+      declaredIndex: index,
+      stop: `${path}:${line}`,
+      reason: stopNotPlacedReason(refusal),
+    })
+    this.record('node-test.stop-not-placed', { index, path, line })
+  }
+
+  /** Bounds one step of a stop's arming, and ends it with the run. @example await this.armDeclaredStop(2, this.armingSignal()) */
+  private armingSignal(): AbortSignal {
+    return AbortSignal.any([
+      this.abort.signal,
+      AbortSignal.timeout(NODE_TEST_ATTACH_TIMEOUT_MS),
+    ])
+  }
+
+  /**
+   * Gives the declared stops the test ran on without since the last captured stop, as the field of what the run observes next; called by {@link captureStop} for a stop and by {@link completeOwned} for the result.
+   * @returns `{ stopsNotReached }`, or an empty object when every stop up to now was captured.
+   * @example this.stopsNotReachedSinceLastStop() // => { stopsNotReached: [{ declaredIndex: 2, stop: 'src/slug.ts:9', reason: 'The debugger could not place …' }] }
+   */
+  private stopsNotReachedSinceLastStop(): {
+    stopsNotReached?: NodeTestStopNotReached[]
+  } {
+    const lastIndex = this.acceptedStop?.index ?? -1
+    const stopsNotReached = this.stopsNotReached.filter(
+      ({ declaredIndex }) => declaredIndex > lastIndex,
+    )
+    return stopsNotReached.length ? { stopsNotReached } : {}
   }
 
   /**
@@ -2753,6 +2871,7 @@ export class OwnedNodeTestRun {
       debuggerSnapshot,
       ...(withdrawal === undefined ? {} : { unattributed: withdrawal }),
       ...this.notedFactsOf(target),
+      ...this.stopsNotReachedSinceLastStop(),
     })
     this.record('node-test.source-stopped', {
       index,
@@ -3906,6 +4025,7 @@ export class OwnedNodeTestRun {
         ? {}
         : { reportFailure: report.failure }),
       ...(reportStatus === undefined ? {} : { reportStatus }),
+      ...this.stopsNotReachedSinceLastStop(),
     }
   }
 

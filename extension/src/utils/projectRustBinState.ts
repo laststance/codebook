@@ -39,6 +39,7 @@ export function projectRustBinState(input: RustBinProjectionInput) {
             ...common.commonBlock,
             ...(view.packageName ? { packageName: view.packageName } : {}),
             ...(view.binName ? { binName: view.binName } : {}),
+            ...(view.targetKind ? { targetKind: view.targetKind } : {}),
             cwd: view.cwd,
             argCount: view.argCount,
             outcome: view.outcome,

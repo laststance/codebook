@@ -246,7 +246,7 @@ test('oversized redacted args preview is refused as args-preview-too-long before
   const run = createOwnedNodeScriptRun({
     workspace: WORKSPACE,
     configuration: scriptConfig({
-      args: ['a'.repeat(600), 'b'.repeat(600)],
+      args: ['x'.repeat(600), 'y'.repeat(600)],
     }),
     record: () => undefined,
     citedSources: [],
@@ -279,8 +279,7 @@ test('pre-spawn CLI arg mask hides sentinels across stdout/stderr chunk boundari
   const escapedArg = 'quote"and&space val'
   const mask = createCliArgKnownValueMask(
     hideRoots,
-    ['--token', sentinel, pathArg, escapedArg],
-    workspace,
+    ['--token', sentinel, '--api-key', pathArg, '--password', escapedArg],
     () => undefined,
   )
   assert.ok(mask)
@@ -364,7 +363,8 @@ test('pre-spawn CLI arg mask hides sentinels across stdout/stderr chunk boundari
   assert.ok(tail.includes('tail-[masked]'))
 })
 
-test('OwnedNodeScriptRun masks nested debugger locals, facts, view, events, errors, and saved v3 history while keeping 1-char args from desyncing verified source paths', async (t) => {
+// protects=a secret argument reads `[masked]` wherever Codebook shows or keeps the run, and an ordinary one, often what the learner asks about, reads plainly in the same values, output and replay; fails_when=the value of a secret flag leaks into one of them, or a plain word is hidden
+test('OwnedNodeScriptRun masks a secret argument in nested debugger locals, facts, view, events, errors, and saved v3 history, and keeps an ordinary one readable', async (t) => {
   // Arrange — Part 1: full run with sentinel arg in nested debugger variables, stdout, heldPause, events, and saved v3 history.
   const { learningDirectory, repository } = await openServerRepository(t)
   const store = openV3ScriptStore(
@@ -376,7 +376,7 @@ test('OwnedNodeScriptRun masks nested debugger locals, facts, view, events, erro
   const runId = randomUUID()
   const studyId = `${instanceId}_${runId}`
   const configuration = scriptConfig({
-    args: ['--token', sentinel, 'positional-tag-33'],
+    args: ['--token', sentinel, 'gret'],
   })
   const order: string[] = []
   const events: Array<{ type: string; detail: unknown }> = []
@@ -426,7 +426,7 @@ test('OwnedNodeScriptRun masks nested debugger locals, facts, view, events, erro
       },
       {
         name: 'nested',
-        value: `inner:${sentinel}:positional-tag-33`,
+        value: `inner:${sentinel}:gret`,
         type: 'string',
         children: [],
       },
@@ -461,7 +461,6 @@ test('OwnedNodeScriptRun masks nested debugger locals, facts, view, events, erro
         sanitize: createCliArgSanitizer(
           (text) => text,
           configuration.args ?? [],
-          WORKSPACE,
         ),
         hidePathRoots: (text) => text,
       })
@@ -538,7 +537,7 @@ test('OwnedNodeScriptRun masks nested debugger locals, facts, view, events, erro
 
   // Act
   await run.prepare()
-  emitOutput(`echo ${sentinel} and positional-tag-33\n`)
+  emitOutput(`echo ${sentinel} and gret\n`)
   debugInstance!.hit(0)
   await settle()
   const pausedView = run.view()
@@ -562,8 +561,8 @@ test('OwnedNodeScriptRun masks nested debugger locals, facts, view, events, erro
   const serializedView = JSON.stringify({ pausedView, endedView })
   const serializedEvents = JSON.stringify(events)
 
-  // Assert — zero sentinel or positional tag anywhere across view, events, header, events.jsonl, or reopened history.
-  for (const secret of [sentinel, 'positional-tag-33']) {
+  // Assert — zero sentinel anywhere across view, events, header, events.jsonl, or reopened history.
+  for (const secret of [sentinel]) {
     assert.equal(
       serializedView.includes(secret),
       false,
@@ -595,13 +594,15 @@ test('OwnedNodeScriptRun masks nested debugger locals, facts, view, events, erro
   assert.equal(headerDisk.includes('"args"'), false)
   assert.equal(
     pausedView.captures[0]?.snapshot?.variables[1]?.value,
-    'inner:[masked]:[masked]',
+    'inner:[masked]:gret',
   )
   assert.equal(pausedView.captures[0]?.facts['value:payload'], 'got [masked]')
   assert.equal(
-    endedView.end?.output.tail.includes('echo [masked] and [masked]'),
+    endedView.end?.output.tail.includes('echo [masked] and gret'),
     true,
   )
+  assert.equal(serializedReopened.includes('inner:[masked]:gret'), true)
+  assert.equal(serializedReopened.includes('echo [masked] and gret'), true)
 
   // Assert — legacy v1 reader neither lists nor deletes the v3 history.
   const olderStore = new NodeHistoryStore(
@@ -633,7 +634,7 @@ test('1-char CLI arg masks runtime values without corrupting verified source pat
     workspace: WORKSPACE,
     configuration: scriptConfig({
       entry: longPath,
-      args: ['x'],
+      args: ['--token', 'x'],
       source: { path: longPath, hash: SOURCE_HASH, line: 3, column: 1 },
     }),
     record: () => undefined,
@@ -995,11 +996,11 @@ test('nodeScriptHistoryHeaderFormatOf and nodeScriptHeaderSupportsLibrary handle
 })
 
 test('1-char CLI args preserve pre-spawn refusal text, post-spawn StudyError protocol details, continue/stop masking, and structured journal event fields', async () => {
-  // Arrange 1: `args: ["n"]` + modal Cancel -> pre-spawn `SCRIPT_NOT_CONFIRMED` stays completely unmangled.
+  // Arrange 1: a secret argument `n` + modal Cancel -> pre-spawn `SCRIPT_NOT_CONFIRMED` stays completely unmangled.
   const declinedBase = createScriptHarness({ confirm: 'no' })
   const declinedRun = createOwnedNodeScriptRun({
     workspace: WORKSPACE,
-    configuration: scriptConfig({ args: ['n'] }),
+    configuration: scriptConfig({ args: ['--token', 'n'] }),
     record: () => undefined,
     citedSources: [],
     runId: 'one-char-cancel-run',
@@ -1024,7 +1025,7 @@ test('1-char CLI args preserve pre-spawn refusal text, post-spawn StudyError pro
     confirmation: 'declined',
   })
 
-  // Arrange 2: `args: ["n"]` + post-spawn crash -> protocol keys (`sideEffects`, `trace`) stay intact even though they contain `"n"`.
+  // Arrange 2: a secret argument `n` + post-spawn crash -> protocol keys (`sideEffects`, `trace`) stay intact even though they contain `"n"`.
   const crashClock = createManualClock()
   const crashOrder: string[] = []
   const crashState: {
@@ -1048,7 +1049,7 @@ test('1-char CLI args preserve pre-spawn refusal text, post-spawn StudyError pro
   })
   const crashRun = createOwnedNodeScriptRun({
     workspace: WORKSPACE,
-    configuration: scriptConfig({ args: ['n'] }),
+    configuration: scriptConfig({ args: ['--token', 'n'] }),
     record: () => undefined,
     citedSources: [],
     runId: 'one-char-crash-run',
@@ -1116,7 +1117,7 @@ test('1-char CLI args preserve pre-spawn refusal text, post-spawn StudyError pro
     'codebook://runs/one-char-crash-run/events',
   )
 
-  // Arrange 3: `args: ["o", "sentinel-stop-44109"]` -> `node-server.started` & `node-server.output` & `node-server.learner-paused` keep structured protocol fields intact, while free-text `text` / `reason` / `cause` and post-spawn `continue()` / `stop()` `StudyError`s mask the sentinel.
+  // Arrange 3: secret arguments `o` and `sentinel-stop-44109` -> `node-server.started` & `node-server.output` & `node-server.learner-paused` keep structured protocol fields intact, while free-text `text` / `reason` / `cause` and post-spawn `continue()` / `stop()` `StudyError`s mask the sentinel.
   const sentinel = 'sentinel-stop-44109'
   const eventLog: Array<{ type: string; detail: unknown }> = []
   const clock3 = createManualClock()
@@ -1133,7 +1134,9 @@ test('1-char CLI args preserve pre-spawn refusal text, post-spawn StudyError pro
     undefined
   const run3 = createOwnedNodeScriptRun({
     workspace: WORKSPACE,
-    configuration: scriptConfig({ args: ['o', sentinel] }),
+    configuration: scriptConfig({
+      args: ['--token', 'o', '--password', sentinel],
+    }),
     record: (type, detail) => eventLog.push({ type, detail }),
     citedSources: [],
     runId: 'one-char-events-run',
@@ -1176,7 +1179,7 @@ test('1-char CLI args preserve pre-spawn refusal text, post-spawn StudyError pro
           loader: 'node',
           args: ['<entry>'],
           nodeVersion: '24.23.0',
-          scriptArgCount: 2,
+          scriptArgCount: 4,
         })
         emitOut3 = (text, channel) =>
           void onOutput?.({ sequence: 1, elapsedMs: 5, channel, text })
@@ -1290,7 +1293,7 @@ test('startNodeScriptHistory passes hidePathRoots and preserves frame.source.nam
   const begun = await startNodeScriptHistory({
     repository,
     workspace: WORKSPACE,
-    args: ['s', '1', 'v'],
+    args: ['--token', 's', '--token', '1', '--token', 'v'],
     hideRoots: (text) => text.replaceAll('/private/root', '<workspace>'),
     describeCause: String,
     startBoundMs: HISTORY_TEST_START_BOUND_MS,
@@ -1304,7 +1307,7 @@ test('startNodeScriptHistory passes hidePathRoots and preserves frame.source.nam
       declaredStops: [{ path: 'scripts/verify.mts', line: 3 }],
       sourceHashes: [{ path: 'scripts/verify.mts', hash: SOURCE_HASH }],
       library: { package: '@acme/lib-1', packageRoot: 'packages/lib' },
-      argCount: 3,
+      argCount: 6,
     },
   })
   assert.ok('recorder' in begun)
@@ -1461,7 +1464,9 @@ test('short CLI args matching truncation marker keep every replay snapshot field
     limitations: [truncatedOf('l')],
   }
 
-  const configuration = scriptConfig({ args: ['a', 't', 'cat'] })
+  const configuration = scriptConfig({
+    args: ['--token', 'a', '--token', 't', '--token', 'cat'],
+  })
   const order: string[] = []
   const clock = createManualClock()
   const state: {
@@ -1687,7 +1692,7 @@ test('macOS /private/tmp symlink aliases of sensitive path CLI args are masked i
       workspace: canonicalWorkspace,
       home: '/private/tmp/codebook-home',
     },
-    configuration: scriptConfig({ args: ['--key', canonicalArgPath] }),
+    configuration: scriptConfig({ args: ['--api-key', canonicalArgPath] }),
     record: (type, detail) => events.push({ type, detail }),
     citedSources: [],
     runId: 'alias-mask-run',
@@ -1842,7 +1847,7 @@ test('unavailable inspection metadata stays unmasked in live view and events.jso
   const instanceId = randomUUID()
   const runId = randomUUID()
   const studyId = `${instanceId}_${runId}`
-  const configuration = scriptConfig({ args: ['v', 'e'] })
+  const configuration = scriptConfig({ args: ['--token', 'v', '--token', 'e'] })
 
   const order: string[] = []
   const clock = createManualClock()
@@ -2432,7 +2437,7 @@ test('OwnedNodeScriptRun classifies unmasked secret variable names and process.e
   const { liveSnapshot, persistedSnapshot, onFaultCalls, onAppendFailedCalls } =
     await runScriptStopAndReadHistory({
       testContext,
-      args: ['_', 'A', 'Tok', 'tok'],
+      args: ['_', 'A', 'Tok', 'tok'].flatMap((value) => ['--token', value]),
       buildSnapshot: async () => unmaskedSnapshot,
     })
 
@@ -2490,7 +2495,7 @@ test('symlink-aliased path CLI arg straddling 4096-char truncation boundary leak
   const { liveSnapshot, persistedSnapshot, onFaultCalls, onAppendFailedCalls } =
     await runScriptStopAndReadHistory({
       testContext,
-      args: ['--key', canonicalArgPath],
+      args: ['--api-key', canonicalArgPath],
       workspace: canonicalWorkspace,
       privateRoots,
       hideRoots: (text) =>
@@ -2566,9 +2571,9 @@ test('symlink-aliased path CLI arg straddling 4096-char truncation boundary leak
   }
 })
 
-test('formatCliArgsForModal and formatRustBinArgsForModal mask inline secret-flag assignments after -- while keeping positional semantics for standalone flags', () => {
+test('formatCliArgsForModal and formatRustBinArgsForModal mask a secret after -- behind its flag and in one argument with it', () => {
   // Arrange
-  const args = ['--', '--token=opaque-73912', '--token', 'positional-keep']
+  const args = ['--', '--token=opaque-73912', '--token', 'opaque-90125']
 
   // Act
   const scriptPreview = formatCliArgsForModal(args, (text) => text, {
@@ -2579,7 +2584,7 @@ test('formatCliArgsForModal and formatRustBinArgsForModal mask inline secret-fla
 
   // Assert
   const expected =
-    ', 4 arguments ["--", "--token=[masked]", "--token", "positional-keep"]'
+    ', 4 arguments ["--", "--token=[masked]", "--token", [masked]]'
   assert.equal(scriptPreview, expected)
   assert.equal(rustPreview, expected)
   assert.equal(scriptPreview.includes('opaque-73912'), false)
@@ -2626,7 +2631,7 @@ test('library.observed otherCopyPath masks CLI-arg-derived path tails in both ev
   const begun = await startNodeScriptHistory({
     repository,
     workspace: WORKSPACE,
-    args: ['--key', secretPath],
+    args: ['--api-key', secretPath],
     hideRoots: (text) => text.replaceAll('/private/root', '<workspace>'),
     describeCause: String,
     startBoundMs: HISTORY_TEST_START_BOUND_MS,
@@ -2709,7 +2714,7 @@ test('library.observed otherCopyPath masks CLI-arg-derived path tails in both ev
     runId: randomUUID(),
     workspace: '/private/root',
     configuration: scriptConfig({
-      args: ['--key', secretPath],
+      args: ['--api-key', secretPath],
       library: { packageRoot: 'packages/lib' },
     }),
     citedSources: [],

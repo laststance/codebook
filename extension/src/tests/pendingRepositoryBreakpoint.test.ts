@@ -10,7 +10,12 @@ import type { DebugSession } from 'vscode'
 import * as constants from '../constants'
 import type * as OwnedRepositoryBreakpointModule from '../ownedRepositoryBreakpoint'
 
+import {
+  leadsOtherLettersToOneFile,
+  TELLS_LETTER_CASES_APART,
+} from './utils/leadsOtherLettersToOneFile'
 import { loadModule } from './utils/loadModule'
+import { removeTestFolder } from './utils/removeTestFolder'
 import { sourceBreakpointRequest } from './utils/sourceBreakpointRequest'
 
 /** Supplies native API identities and explicit adapter messages without starting an editor or application; `acceptsOtherLine` is the owner's rule for a verified reply on another line. The default request is what an editor sends: a breakpoint at character 0 carries no column. @example const harness = await breakpointHarness(); const configuredStop = await breakpointHarness((line) => line === 21) */
@@ -1300,4 +1305,33 @@ test('news naming the same file through a symlinked folder keeps the binding and
   // Assert
   assert.equal(afterSameFile, '{"line":20,"column":5}')
   assert.equal(harness.breakpoint.boundPlace(harness.session), undefined)
+})
+
+// Protects from: a stop that waits for its registration without end, because the editor sends the file under the name js-debug announced last, in other letters than the breakpoint was added under (a page that loads src/App.tsx and src/app.tsx).
+test('a registration sent and answered under the same file in another letter case is the owned one', async (context) => {
+  // Arrange
+  if (!(await leadsOtherLettersToOneFile()))
+    return context.skip(TELLS_LETTER_CASES_APART)
+  const folder = mkdtempSync(join(tmpdir(), 'codebook-letters-'))
+  context.after(() => removeTestFolder(folder))
+  writeFileSync(join(folder, 'app.ts'), '')
+  const { breakpoint, session, request, response, signal } =
+    await breakpointHarness(undefined, 5, undefined, join(folder, 'app.ts'))
+  const sent = request()
+  sent.arguments.source.path = join(folder, 'App.ts')
+  // Act
+  breakpoint.onRequest(session, sent)
+  breakpoint.onResponse(
+    session,
+    response(1, {
+      id: 8,
+      verified: true,
+      line: 20,
+      column: 5,
+      source: { path: join(folder, 'App.ts') },
+    }),
+  )
+  const receipt = await breakpoint.registered(session, signal)
+  // Assert
+  assert.equal(receipt.status, 'bound')
 })
