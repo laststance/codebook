@@ -19,6 +19,8 @@ export type NodeServerSaveMessage =
       responseRecorded: boolean
       /** How many declared requests a run with several has not sent yet; nothing is lost when it is 0. */
       requestsLeft?: number
+      /** How many requests of such a run are out without the beginning of an answer; one whose headers arrived is saved as still open. */
+      requestsUnanswered?: number
     }
   | { kind: 'saved' }
   | {
@@ -36,6 +38,26 @@ export type NodeServerSaveMessage =
 
 /** The words of one message and the actions it offers; the question's Cancel is the modal dialog's own. */
 type NodeServerSaveText = { text: string; actions?: readonly string[] }
+
+/** Words what a save of a run with several requests leaves out beside the stops; nothing for a run with one. @example describeRequestsLeft({ requestsLeft: 2 }) // => '; 2 declared requests not sent yet' */
+function describeRequestsLeft({
+  requestsLeft = 0,
+  requestsUnanswered = 0,
+  responseRecorded,
+}: Extract<NodeServerSaveMessage, { kind: 'question' }>): string {
+  const requests = (count: number): string =>
+    count === 1 ? 'request' : 'requests'
+  // Without any response the sentence says already that none will be saved.
+  const unanswered =
+    responseRecorded && requestsUnanswered > 0
+      ? `; ${requestsUnanswered} sent ${requests(requestsUnanswered)} not answered yet`
+      : ''
+  const left =
+    requestsLeft > 0
+      ? `; ${requestsLeft} declared ${requests(requestsLeft)} not sent yet`
+      : ''
+  return `${unanswered}${left}`
+}
 
 /**
  * Words what a server run's Save says: the refusals before there is anything to save, the question that precedes stopping the run, and the one notice after the seal.
@@ -60,9 +82,7 @@ export function describeNodeServerLearningSave(
       }
     case 'question': {
       const recorded = `${message.reached} of ${message.declared} stops recorded`
-      const left = message.requestsLeft
-        ? `; ${message.requestsLeft} declared ${message.requestsLeft === 1 ? 'request' : 'requests'} not sent yet`
-        : ''
+      const left = describeRequestsLeft(message)
       return {
         text: message.responseRecorded
           ? `Saving stops the server run (${recorded}, response recorded${left}). Save now?`

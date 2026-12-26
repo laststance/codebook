@@ -60,6 +60,30 @@ test('the failed notice strips controls from the cause', () => {
   )
 })
 
+// protects=a learner who presses Save while the second request is out reads that the first answer is kept and the second is not there yet; fails_when=the question says that no response will be saved although one is recorded, or hides the open one; no_claim=the dialog itself
+test('the save question of a run with several requests says how many are not answered yet', () => {
+  // Arrange
+  const question = {
+    kind: 'question',
+    reached: 1,
+    declared: 2,
+    requestsLeft: 1,
+    requestsUnanswered: 1,
+  } as const
+
+  // Act
+  const texts = [true, false].map(
+    (responseRecorded) =>
+      describeNodeServerLearningSave({ ...question, responseRecorded }).text,
+  )
+
+  // Assert
+  assert.deepEqual(texts, [
+    'Saving stops the server run (1 of 2 stops recorded, response recorded; 1 sent request not answered yet; 1 declared request not sent yet). Save now?',
+    'Saving stops the server run (1 of 2 stops recorded; no response recorded yet, so the response will not be saved; 1 declared request not sent yet). Save now?',
+  ])
+})
+
 // protects=a learner who presses Save after the second of four requests reads what the replay will lack; fails_when=the question says the response is recorded and hides the unsent ones, or a run with one request changes its words; no_claim=the dialog itself
 test('the save question of a run with several requests says how many are not sent yet', () => {
   // Arrange

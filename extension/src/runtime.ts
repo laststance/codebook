@@ -241,7 +241,7 @@ export type NodeServerSentRequest = {
 export type NodeServerResponse = {
   status: number
   contentType?: string
-  /** The response headers that answer a question by themselves (`content-language`, `etag`, `retry-after`, an application's own `x-…`), masked; absent when the server sent none of them. Never a cookie. */
+  /** The response headers that answer a question by themselves (`content-language`, `etag`, `retry-after`), a closed list ({@link SHOWN_RESPONSE_HEADERS}), masked; absent when the server sent none of them. Never a cookie, and none of an application's own `x-…`. */
   headers?: Record<string, string>
   /** The shown body, redacted: up to its first 8,192 bytes as UTF-8 text (cut at a code point with `… <n> more bytes`; invalid UTF-8 as U+FFFD with `(not valid UTF-8)`), or `(binary, <n> bytes)`. */
   body: string

@@ -159,6 +159,39 @@ test('the Save question says the response is recorded once the server answered',
   ])
 })
 
+// protects=a save while the second request is out: the first answer is recorded and stays; fails_when=the question says that no response will be saved, because it looks at the request sent last alone; no_claim=the words for more than one open request
+test('the Save question of a run with several requests counts an earlier answer as recorded', async (context) => {
+  // Arrange
+  const { save, record, run, asked } = await saveOverRun(context)
+  await run.sendRequest('k1')
+  const sent = { method: 'GET', path: '/api/healthz' }
+  run.change({
+    requests: [
+      {
+        ...sent,
+        number: 1,
+        state: 'ended',
+        response: {
+          status: 200,
+          body: 'ok',
+          bodyBytes: 2,
+          readCut: false,
+          elapsedMs: 5,
+        },
+      },
+      { ...sent, number: 2, state: 'written' },
+    ],
+  })
+
+  // Act
+  await save.save(record)
+
+  // Assert
+  assert.deepEqual(asked, [
+    'Saving stops the server run (0 of 2 stops recorded, response recorded; 1 sent request not answered yet). Save now?',
+  ])
+})
+
 // protects=a request sent with no stop reached asks with 0 of the declared stops and seals partial; fails_when=the count reads another number; no_claim=the reason list
 test('Save with the request sent and no stop reached asks 0 of 2 and seals partial', async (context) => {
   // Arrange
