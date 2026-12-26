@@ -71,12 +71,12 @@ test('one click pauses in the page and then in the server code it reached, which
       operation: 1,
       basis: 'server-request',
       sentence:
-        'This server code was serving the page\'s POST /api/notes, sent after operation 1 "Add", when it paused here; Codebook read the request inside the Vite dev server.',
+        'This server code ran for the page\'s POST /api/notes, sent after operation 1 "Add", which had no answer yet when the code paused here; Codebook read the request inside the Vite dev server. Code that works for several requests at once (a batch) names the one that started it.',
     },
   )
   assert.equal(
     harness.run.view().renderMessage,
-    'This server code was serving the page\'s POST /api/notes, sent after operation 1 "Add", when it paused here; Codebook read the request inside the Vite dev server. The paused server code holds the page\'s request; continue to let it answer, or stop it with codebook_stop.',
+    'This server code ran for the page\'s POST /api/notes, sent after operation 1 "Add", which had no answer yet when the code paused here; Codebook read the request inside the Vite dev server. Code that works for several requests at once (a batch) names the one that started it. The paused server code holds the page\'s request; continue to let it answer, or stop it with codebook_stop.',
   )
   assert.deepEqual([...harness.run.view().failures], [])
 })

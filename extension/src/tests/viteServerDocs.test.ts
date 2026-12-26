@@ -64,6 +64,7 @@ test('the help says which server code is not paused and what the chat does inste
     'adds a one-time header (x-codebook-request)',
     'never say that the click caused it',
     'server-stop-path-with-space',
+    'names the one that started it, so do not say that it served no other',
   ])
     assert.ok(text.includes(sentence), sentence)
 })

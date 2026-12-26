@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict'
 import { subscribe, unsubscribe } from 'node:diagnostics_channel'
-import { createServer, type RequestListener } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import {
+  createServer,
+  type RequestListener,
+  type ServerResponse,
+} from 'node:http'
+import {
+  connect,
+  createServer as createSocketServer,
+  type AddressInfo,
+  type Socket,
+} from 'node:net'
 import { test, type TestContext } from 'node:test'
 
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
@@ -168,6 +177,66 @@ test('code that goes on after the response ended names no request', async (conte
   await waitUntil(() => seen.length === 2, 'the work after the response')
   // Assert
   assert.deepEqual(seen, ['click', undefined])
+})
+
+// Protects from: an event stream the page opened while it loaded taking the click's place: its handler opened the connection to the database, so what every later query calls back ran as code of the stream, and the click's own hit was passed over as one from before the click.
+test('code called back on what an open event stream has opened names no request, and the stream itself is named only until its answer begins', async (context) => {
+  // Arrange
+  const database = createSocketServer((socket) => socket.pipe(socket))
+  await new Promise<void>((resolve) =>
+    database.listen(0, '127.0.0.1', () => resolve()),
+  )
+  const { port } = database.address() as AddressInfo
+  const seen: Record<string, unknown> = {}
+  const answers: (() => void)[] = []
+  let connection: Socket | undefined
+  /** Asks through one connection for all requests and calls back, as callback drivers do. */
+  const query = (then: () => void): void => {
+    connection ??= connect(port, '127.0.0.1').on('data', () =>
+      answers.shift()?.(),
+    )
+    answers.push(then)
+    connection.write('?')
+  }
+  let stream: ServerResponse | undefined
+  const { send } = await trackedServer(
+    context,
+    (scope) =>
+      (request, response): void => {
+        const name = (place: string): void => {
+          seen[place] = scope.__codebookViteRequest?.()
+        }
+        if (request.url === '/events') {
+          stream = response
+          name('the stream before its answer')
+          query(() => {
+            response.writeHead(200, { 'content-type': 'text/event-stream' })
+            response.write('data: open\n\n')
+            name('the stream after its answer began')
+          })
+          return
+        }
+        query(() => {
+          name('the callback of the click')
+          response.end()
+        })
+      },
+  )
+  context.after(() => {
+    stream?.destroy()
+    connection?.destroy()
+    database.close()
+  })
+  // Act
+  const events = await send('/events', 'stream')
+  await send('/api/notes', 'click')
+  await events.body?.cancel()
+  // Assert
+  assert.deepEqual(seen, {
+    'the stream before its answer': 'stream',
+    'the stream after its answer began': undefined,
+    'the callback of the click': undefined,
+  })
 })
 
 // Protects from: a request of another tab, or a timer, taking the name of the page's.

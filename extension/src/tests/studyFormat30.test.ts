@@ -27,7 +27,7 @@ const SERVED: ApiRequestFact = {
   operation: 4,
   basis: 'server-request',
   sentence:
-    'This server code was serving the page\'s POST /api/notes, sent after operation 4 "Save", when it paused here; Codebook read the request inside the Vite dev server.',
+    'This server code ran for the page\'s POST /api/notes, sent after operation 4 "Save", which had no answer yet when the code paused here; Codebook read the request inside the Vite dev server. Code that works for several requests at once (a batch) names the one that started it.',
 }
 
 /**

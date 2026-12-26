@@ -59,7 +59,7 @@ const REQUEST_START_CHANNEL = 'http.server.request.start'
 /**
  * Makes the Vite dev server's process able to say which request of the page the code that asks is serving.
  *
- * Why it exists: at a pause in server code nothing in the paused frame names the page's request, and a method and a path are the same for a poll, another tab and the click. The page's browser stamps each request ({@link PageRequestStamps}); every stamped request is handled inside an `AsyncLocalStorage`, which Node carries through `await` and {@link keepRequestInEvents} into the request's own events, so the paused frame can ask {@link VITE_SERVER_REQUEST_READER} for the stamp of its own request. Work that goes on after the response ended serves nobody and gets no answer. Created by the Vite launcher (`viteLauncher.ts`) before it loads any code of the project, only in a run with a server stop; the app's handlers get the same calls in the same order.
+ * Why it exists: at a pause in server code nothing in the paused frame names the page's request, and a method and a path are the same for a poll, another tab and the click. The page's browser stamps each request ({@link PageRequestStamps}); every stamped request is handled inside an `AsyncLocalStorage`, which Node carries through `await` and {@link keepRequestInEvents} into the request's own events, so the paused frame can ask {@link VITE_SERVER_REQUEST_READER} for the stamp of its own request. Work that goes on once the response began or was cut off gets no answer: it may serve another request, or nobody. Created by the Vite launcher (`viteLauncher.ts`) before it loads any code of the project, only in a run with a server stop; the app's handlers get the same calls in the same order.
  * @example
  * const tracker = new ViteRequestTracker() // before Vite and the project's config load
  * tracker.track(server.httpServer) // before the server listens
@@ -121,11 +121,11 @@ export class ViteRequestTracker {
     if (taken) this.stamps.set(request, taken)
   }
 
-  /** Gives the stamp of the request the calling code serves, while its response is still open. @example this.stampOfRunningCode() // => '7f0c…' */
+  /** Gives the stamp of the request the calling code works for, as long as that request has no answer yet. Behind the first byte of an answer nothing is certain: an event stream stays open for as long as the page does, and what Node opened for it, such as the connection to a database, carries its request into the callbacks of every later one. @example this.stampOfRunningCode() // => '7f0c…' */
   private stampOfRunningCode(): string | undefined {
     const request = this.served.getStore()
     if (!request) return undefined
     const { stamp, response } = request
-    return response.writableFinished || response.destroyed ? undefined : stamp
+    return response.headersSent || response.destroyed ? undefined : stamp
   }
 }

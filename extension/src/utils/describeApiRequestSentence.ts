@@ -65,15 +65,15 @@ export function describeApiRequestSentence(
 ): string {
   // Attributed: matched by time only; never claim the API read the request.
   if (input.state === 'attributed') {
-    // Read in the paused process itself: the code serves this request, no other.
+    // Read in the paused process itself: the request that led to this code. A batch works for others too, and nothing in the process tells.
     if (input.basis === 'server-request')
-      return `This server code was serving the page's ${input.method} ${input.path}, sent after operation ${input.operation} "${input.title}", when it paused here; Codebook read the request inside the Vite dev server.`
+      return `This server code ran for the page's ${input.method} ${input.path}, sent after operation ${input.operation} "${input.title}", which had no answer yet when the code paused here; Codebook read the request inside the Vite dev server. Code that works for several requests at once (a batch) names the one that started it.`
     // Proxied: the forward is a declared relation, never an observed one.
     if (input.proxyPath !== undefined)
       return `While the API paused here, the page's ${input.method} ${input.path}, sent to the dev server after operation ${input.operation} "${input.title}" under ${input.proxyPath}, which apiServer.proxyPaths declares as forwarded to the API, was the only request waiting for it; Codebook matched it by time and did not observe the forward or read the request inside the API.`
     return `While the API paused here, the page's ${input.method} ${input.path}, sent after operation ${input.operation} "${input.title}", was the only request waiting for it; Codebook matched it by time and did not read it inside the API.`
   }
-  // The Vite dev server's own process: after the operation in time, and nothing more.
+  // The Vite dev server's own process: after the operation in time, and nothing more, as for an answer that is under way (an open event stream).
   if (input.basis === 'timing')
     return `This server code paused after operation ${input.operation} was sent, and only the time ties the two together: Codebook could not tie the pause to one request of the page, so it does not say that this operation made the code run.`
   // None: no cause is claimed, because a request from before the window may be the cause (OV-2).
