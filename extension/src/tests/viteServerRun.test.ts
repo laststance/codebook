@@ -309,6 +309,44 @@ test('a server stop that only a request from before the click reached is named a
   )
 })
 
+// Protects from: a page that polls deciding whether its run survives: the wait for a stop ended in the moment in which the server stood at a poll's hit, and the run failed instead of going on without the stop.
+test('a run goes on without its server stop also when the wait ends while the hit of a poll is being judged', async (context) => {
+  // Arrange
+  const harness = await viteServerRunHarness(context)
+  harness.serves(await sendPageRequest(harness, '5', 'GET', '/api/notes'))
+  await clickAndLeavePageStop(harness)
+  // Act: the hit has just come, and nobody has judged it yet.
+  await viteServerHit(harness)
+  harness.advance(ACTIVE_TIMEOUT_MS)
+  await waitUntil(
+    () => ['completed', 'failed'].includes(harness.run.view().status),
+    'the end of the run',
+  )
+  // Assert
+  const view = harness.run.view()
+  assert.deepEqual([...view.failures], [])
+  assert.deepEqual(
+    view.stopsNotReached?.map(({ stop }) => stop).join(),
+    'src/server/notes.ts:1',
+  )
+  assert.equal(harness.server!.continues.length, 1)
+})
+
+// Protects from: the click's own pause being lost because the wait ended while it was being judged.
+test("the click's own hit is shown also when the wait ends while it is being judged", async (context) => {
+  // Arrange
+  const harness = await viteServerRunHarness(context)
+  await clickAndLeavePageStop(harness)
+  harness.serves(await sendPageRequest(harness, '9', 'POST', '/api/notes'))
+  // Act
+  await viteServerHit(harness)
+  harness.advance(ACTIVE_TIMEOUT_MS)
+  const pause = await publishedPause(harness)
+  // Assert
+  assert.equal(pause.apiRequest?.state, 'attributed')
+  assert.deepEqual([...harness.run.view().failures], [])
+})
+
 // Protects from: a click that is sent for nothing in a repository below a folder such as `My Projects`: the debugger pauses on another line than the declared one, and the run ends with an unexpected stop.
 test('a server stop in a file whose path has a space is refused before anything starts, with the reason and what works there', async (context) => {
   // Arrange / Act

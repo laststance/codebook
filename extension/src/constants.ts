@@ -4247,6 +4247,8 @@ export const SERVER_RENDER_CLASSIFICATION_MS = 1_000
 export const API_PROCESS_PROBE_MS = 5_000
 /** The longest route string a render hit's route read accepts; a real Next route pattern is far shorter, so a longer answer is unreadable and never journaled. */
 export const SERVER_RENDER_ROUTE_MAX_CHARS = 2_048
+/** The longest an expired deadline waits for a server hit the run is still judging, before it decides without it ({@link ConfiguredBrowserRun}): longer than the wait for the page's request ({@link ROUTE_HANDLER_REQUEST_WAIT_MS}) and the reads of the seal together, which take well under a second each. */
+export const SERVER_HIT_SETTLE_MS = 3_000
 /** How often the run looks for the pause behind a server `stopped` while the pause has not arrived yet; the two channels of one pause arrive within milliseconds of each other. */
 export const SERVER_RENDER_PAUSE_POLL_MS = 5
 /** The longest the run holds the judgment of a page pause that names a breakpoint it cannot place while the browser's adapter has yet to answer the registration of a declared server stop's breakpoint (the editor sends it to the page too, and React's copy of the module can pause at it first); past it the pause is judged as it is (Cycle 0136, F2). Shorter than {@link REPOSITORY_ADAPTER_PAUSE_LIMIT_MS}, the bound such a pause in React's copy of a declared stop's module runs against, so the judgment comes before that bound ends the run. */

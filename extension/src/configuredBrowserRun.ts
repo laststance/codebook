@@ -77,6 +77,7 @@ import {
   PAGES_UNANNOUNCED_SCRIPT_READ_LIMIT,
   PAGES_UNANNOUNCED_SCRIPT_RUN_READ_LIMIT,
   NEXT_PAGES_RENDERER_SCRIPT_PATH,
+  SERVER_HIT_SETTLE_MS,
   SERVER_RENDER_CLASSIFICATION_MS,
   SERVER_RENDER_PAUSE_POLL_MS,
   BROWSER_STOP_REGISTRATION_ANSWER_MS,
@@ -17333,8 +17334,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       stop.inspections,
       current,
       this.maskNonLearnerKnownText,
-      // A source name webpack renamed (an import) is read through the module object the executed text binds.
-      // A name a minifier renamed in a library build is read through the build's source map names and the paused frame's scopes.
+      // A variable the compiler renamed is read as the module's map proves it; an import webpack renamed is read through the module object the executed text binds.
       (path) =>
         renamedVariableOf(path) ??
         webpackImportPathOf(path, stop.bundle.source, executed.scriptSource),
@@ -19803,12 +19803,18 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Called by the timer of {@link progressDeadline}. The read is bounded by {@link API_PROCESS_PROBE_MS}; the run ends only after it, and every other deadline fails at once.
    * @param reason - The deadline's text, or a function that reads it at expiry.
    * @param milliseconds - The deadline's length.
+   * @param isHitSettled - Whether a server hit that was being judged at the expiry was waited for already ({@link expireOnceHitIsSettled}).
    * @example this.expireProgressDeadline('after timed out', 20_000)
    */
   private expireProgressDeadline(
     reason: string | (() => string),
     milliseconds: number,
+    isHitSettled = false,
   ): void {
+    if (!isHitSettled && this.isServerHitUnderWay()) {
+      this.track(this.expireOnceHitIsSettled(reason, milliseconds))
+      return
+    }
     this.isApiProcessReadWanted = false
     // What an earlier deadline measured says nothing about the API process now: each deadline that names an API stop reads it again.
     this.apiProcessAtExpiry = undefined
@@ -19845,6 +19851,47 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         stillUnreached,
       )
     })
+  }
+  /**
+   * Tells whether the server stands at a hit of a request-handler stop that the run is still judging or resuming: a poll's, or the one it waits for.
+   * Called by {@link expireProgressDeadline} and {@link expireOnceHitIsSettled}.
+   * @returns `true` from the pause of an armed stop's file until the run published or resumed it.
+   * @example this.isServerHitUnderWay() // true while the run asks a paused handler which request it serves
+   */
+  private isServerHitUnderWay(): boolean {
+    return (
+      this.judgingRouteHandler ||
+      (this.participants.server.unannouncedPause !== undefined &&
+        this.routeHandlerStops.some(
+          (entry) => entry.breakpoint !== undefined && !entry.prepared,
+        ))
+    )
+  }
+  /**
+   * Lets an expired deadline decide once the hit the server stands at is settled: a page that polls pauses the server again and again for a moment, and whether a run goes on without its stop must not depend on that moment.
+   * Called by {@link expireProgressDeadline}. A hit that is not settled within {@link SERVER_HIT_SETTLE_MS} is decided as it is; one that was published, or anything else that set a new deadline, makes this one stale.
+   * @param reason - The deadline's text, or a function that reads it at expiry.
+   * @param milliseconds - The deadline's length.
+   * @example await this.expireOnceHitIsSettled('after timed out', 20_000)
+   */
+  private async expireOnceHitIsSettled(
+    reason: string | (() => string),
+    milliseconds: number,
+  ): Promise<void> {
+    const generation = this.deadlineGeneration
+    await waitUntil(
+      () => !this.isServerHitUnderWay(),
+      'the server hit under way at an expired deadline',
+      SERVER_HIT_SETTLE_MS,
+      this.abort.signal,
+      SERVER_RENDER_PAUSE_POLL_MS,
+    ).catch(() => undefined)
+    const isStale =
+      this.cleaning ||
+      this.status === 'failed' ||
+      this.status === 'completed' ||
+      generation !== this.deadlineGeneration
+    if (!isStale) this.expireProgressDeadline(reason, milliseconds, true)
   }
   /**
    * Ends a wait whose deadline expired, called by {@link expireProgressDeadline}: an operation that is done but for its declared stops goes on without them, every other wait ends the run.
