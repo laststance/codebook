@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.2.196.0] - 2026-12-26 (development candidate)
+
+Cycle 0198 ([Issue #500](https://github.com/laststance/codebook/issues/500)), a feature cycle. **A Wiki page and a saved replay answer a question about your code with figures you operate: five more of the fifty [Explainer Patterns](https://ryota-murakami.github.io/explainer/). Codebook draws them from your source and from the recording; the chat writes no code and no value into them. MCP API is `1.65` (additive). Every earlier saved study, history and Wiki stays readable.**
+
+### Added
+
+- **Decision Table, Code Step Tour and Numbered Callouts in the LLM Wiki.** Press yes or no at a condition and the row that fits lights up; walk through the files of one action with the running lines in view; press a reason and its line lights up. By mouse and by keyboard, in the light and the dark theme; every cited line opens in your editor.
+- **Figures that cannot drift from the code.** Codebook refuses a figure whose cited line does not hold the piece it names and says which line does, a Decision Table without exactly one row for each combination, a row that contradicts the condition on its own cited line, and a tour that goes on in a function which has already returned. What a figure says beyond its line is labelled **Reasoning**.
+- **Trace Table and carry (運搬型) in a saved replay.** A Trace Table has one row for each stop and one column for each value, in bold where the recording shows a change in the same function; a carry figure follows one value through its steps. For test, server, script, Rust, Swift, Bash and Chrome Extension replays. Press a row, a value or a step, and the application, the source and the debugger move there.
+- **A draft from the recording.** When values you asked about changed from stop to stop, Codebook hands the chat a Trace Table of them, so the chat only adds the words or leaves it out.
+- **Values come from the recording, never from the chat.** Codebook reads each value, its order and its time, masked as in the debugger. What a stop does not hold reads **Not recorded at this moment**.
+- **Secrets stay out of figures.** A figure whose words repeat a password, a key or another hidden value is refused; the message names the place, not the value.
+
+### Changed
+
+- **No Wiki page needs a number of diagrams.** A page holds a figure where it answers sooner than a sentence, and none otherwise.
+- **Setting up the skill** checks every file the Wiki publisher loads, so an incomplete installation is named at once instead of failing at each Wiki update.
+- **A Wiki too large for a reader to open is refused** before anything is written.
+- **Bundled skill `1.1.13`** has two more reference files, one for the figures of a Wiki and one for those of a replay.
+- **Maintainers use Fallow 4.0.1.** A pull request above 300 files gets four reviews by area before its first gate.
+
+### Verified in the editors
+
+On macOS 26.5.2, on clones of `nextjs-dashboard`: Wikis with figures written and updated by VS Code 1.151.1 (Copilot Chat with MAI Code 2 High; Claude Code extension with Sonnet 5.6 Low), Cursor 3.36.4 (Grok 4.6 High) and Devin Desktop 3.18.13 (SWE-2 Max), operated in Chrome, with links into the editor that serves the Wiki; test runs saved with figures and replayed in the same editors. **Not verified in an editor:** Windows, Ubuntu, Antigravity.
+
 ## [0.2.195.0] - 2026-12-26 (development candidate)
 
 Cycles 0195 and 0197 ([Issue #495](https://github.com/laststance/codebook/issues/495), [Issue #498](https://github.com/laststance/codebook/issues/498)), feature cycles. **The chat explains a Bash script while it runs, your saved replays have a list of their own, and the window arranges itself: output or application on the left, source on the right. MCP API is `1.64` (additive). Every earlier saved study, history and Wiki stays readable.**
