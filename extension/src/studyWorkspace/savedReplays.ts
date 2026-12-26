@@ -12,6 +12,7 @@ import {
 } from '../nodeHistoryRepository'
 import type { NodeHistorySummary } from '../nodeHistorySummary'
 import type { RecordingCatalogEntry } from '../recordingSchemas'
+import type { RetainedStudy } from '../retainedStudySchemas'
 import type { StudyCatalogEntry } from '../studySchemas'
 import { STUDY_UI_OPTIONS } from '../ui/constants'
 import type { StudyRemovalView } from '../ui/studyHtml'
