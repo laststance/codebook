@@ -37,7 +37,7 @@ export type RustCargoWorkspace = {
   refuse: RustRefusal
 }
 
-/** A package outside the run's workspace that holds declared stops. Whether the chosen target compiles it is known once Cargo has built ({@link assertStopDependenciesCompiled}). */
+/** A package outside the run's workspace that holds declared stops. Whether the chosen target compiles it is known once Cargo has built ({@link assertStopsCompiled}). */
 export type RustStopDependency = RustPackageFolder & {
   stops: CheckedRustStop[]
 }
@@ -98,6 +98,16 @@ export async function ownerOfRustFile<Package extends RustPackageFolder>(
 ): Promise<Package | undefined> {
   const nearest = await nearestCargoFolder(workspaceRoot, file)
   return members.find(({ root }) => root === nearest)
+}
+
+/** Finds the deepest member whose folder holds a file of another package: its code can take that file in (`#[path]`, `include!`), and Cargo then compiles the file as the member's. */
+function memberAround(
+  members: readonly RustPackageFolder[],
+  file: string,
+): RustPackageFolder | undefined {
+  return members
+    .filter(({ root }) => isInsideFolder(root, file))
+    .toSorted((first, second) => second.root.length - first.root.length)[0]
 }
 
 /** Reads the name of the package in a folder from its manifest; `undefined` for a manifest that names none, cannot be read, or is a link out of the repository. */
@@ -181,13 +191,13 @@ export function cargoFolderAdvice(cargoFolder: string | undefined): string {
 /**
  * Finds the package that holds each declared stop: a workspace member, or another package inside the repository, named by the nearest `Cargo.toml`.
  *
- * Why it exists: a run can bind a line of a dependency only when its debug information is asked for by name. It reads manifests and runs nothing, because a `rust-bin` plan is made before the learner agrees; whether the target really compiles such a package is read from the build itself ({@link assertStopDependenciesCompiled}).
+ * Why it exists: a run can bind a line of a dependency only when its debug information is asked for by name. It reads manifests and runs nothing, because a `rust-bin` plan is made before the learner agrees; whether the target really compiles such a package is read from the build itself ({@link assertStopsCompiled}).
  * Called by {@link planRustTestExecution} and {@link planRustBinExecution} once the target is selected.
  *
  * @param workspace - The run's workspace.
  * @param builtPackage - The name of the package whose target is built.
  * @param stops - The checked stops.
- * @returns The packages that need debug information, the built package first, and those outside the workspace.
+ * @returns The packages that need debug information, the built package first, with the member around a package of its own, and those outside the workspace.
  * @throws The refusal `outside-package` for a stop in no package.
  * @example (await findRustStopOwners(workspace, 'nub-cli', stops)).stopDependencies[0]?.name // => 'aube-lockfile'
  */
@@ -215,6 +225,8 @@ export async function findRustStopOwners(
       )
     debugInfoPackages.add(name)
     if (member) continue
+    const around = memberAround(members, stop.realPath)
+    if (around) debugInfoPackages.add(around.name)
     const dependency = dependencies.get(root) ?? { name, root, stops: [] }
     dependency.stops.push(stop)
     dependencies.set(root, dependency)

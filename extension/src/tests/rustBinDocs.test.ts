@@ -38,7 +38,7 @@ const RUST_BIN_RUN_MODULES = [
   'utils/buildRustBinBinary.js',
   'utils/resolveCargoFolder.js',
   'utils/rustFileOwners.js',
-  'utils/assertStopDependenciesCompiled.js',
+  'utils/assertStopsCompiled.js',
   'utils/rustCargoShared.js',
   'utils/sealCargoFolder.js',
   'utils/captureRustBinEnvironment.js',

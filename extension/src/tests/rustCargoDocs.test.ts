@@ -89,6 +89,8 @@ test('the README says how Cargo is called and what a long first build shows', as
     'a package inside the repository that the tested package depends on by path or through a `[patch]` in use, also when that package belongs to another Cargo workspace',
     'A file belongs to the package whose `Cargo.toml` is the nearest above it',
     'nothing is built (`cargo-folder-changed`), and a new run asks again',
+    'A stop in a package that Cargo reaches through a link to its folder is refused the same way, with the path of the link',
+    'unless the package around it takes the file in with `#[path]`',
     'which executes nothing of the project',
     'a stop in one that was not compiled ends the run before the test starts (`breakpoint-unbound`)',
     "with Cargo's sentence and the list to declare",

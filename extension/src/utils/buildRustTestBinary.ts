@@ -17,7 +17,7 @@ import {
 import { StudyError } from '../errors'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
-import { assertStopDependenciesCompiled } from './assertStopDependenciesCompiled'
+import { assertStopsCompiled } from './assertStopsCompiled'
 import type { BuildClock, BuildSpawner } from './buildProcessTypes'
 import {
   captureRustTestEnvironment,
@@ -396,11 +396,7 @@ export async function buildAndVerifyRustTestBinary(
     )
   const failure = buildFailureOf(end, plan, buildState)
   if (failure) throw failure
-  await assertStopDependenciesCompiled(
-    plan.stopDependencies,
-    compiledManifests,
-    'rust-test',
-  )
+  await assertStopsCompiled(plan, compiledManifests, 'rust-test')
   const matched: string[] = []
   for (const candidate of candidates) {
     const realSrc = await realpath(candidate.srcPath).catch(() => undefined)

@@ -274,6 +274,29 @@ test('a stop in an independent crate inside the tested package is planned as tha
   )
 })
 
+// protects=a member can take a file of an independent crate in its folder into its own code (`#[path]`), and the stop there then needs the member's debug information; fails_when=only the crate the file belongs to is compiled for the debugger
+test('a stop in an independent crate has the member around it compiled for the debugger too', async (context) => {
+  // Arrange
+  const repository = await vendoredRepository(context)
+  const { workspace } = repository
+
+  // Act
+  const { plan, failure } = await planIn(repository, {
+    testFile: 'crates/cli/tests/api.rs',
+    testHash: workspace.hash('crates/cli/tests/api.rs'),
+    testName: 'api_works',
+    source: vendoredStop(repository, OTHER),
+  })
+
+  // Assert
+  assert.ok(plan, String(failure))
+  assert.deepEqual(plan.debugInfoPackages, [
+    'fallow-cli',
+    'other',
+    'fallow-types',
+  ])
+})
+
 // protects=a stop whose package has no name, or whose manifest lies outside the repository, never reaches a build; fails_when=the folder above it answers, or the link is followed
 test('a stop whose nearest manifest names no package of the repository is refused', async (context) => {
   // Arrange
@@ -365,6 +388,26 @@ test('a package whose Cargo.toml is a link inside the repository keeps its folde
   assert.equal(plan.packageRoot, workspace.file('crates/types'))
   // Cargo takes no manifest of another name.
   assert.equal(plan.manifestPath, workspace.file('crates/types/Cargo.toml'))
+})
+
+// protects=a member behind a linked folder is built in the workspace the run was planned in; fails_when=Cargo gets the folder's own path beside the features, finds no member there, and builds the folder as a workspace of its own with its own Cargo.lock and target folder
+test('a member whose folder is a link is built by the path Cargo knows it by', async (context) => {
+  // Arrange
+  const repository = await vendoredRepository(context)
+  const { workspace } = repository
+  await rename(workspace.file('crates/types'), workspace.file('vendor/types'))
+  await symlink('../vendor/types', workspace.file('crates/types'))
+
+  // Act
+  const { plan, failure } = await planIn(repository, { features: ['runtime'] })
+
+  // Assert
+  assert.ok(plan, String(failure))
+  assert.equal(plan.packageRoot, workspace.file('vendor/types'))
+  assert.deepEqual(cargoTestSelectionArgs(plan, 'linux').slice(3, 5), [
+    '--manifest-path',
+    workspace.file('crates/types/Cargo.toml'),
+  ])
 })
 
 /** Lets the question about another workspace exit cleanly and leave a child behind that no signal ends. */

@@ -292,7 +292,7 @@ const RUST_RUN_MODULES = [
   'utils/planRustTestExecution.js',
   'utils/buildRustTestBinary.js',
   'utils/resolveCargoFolder.js',
-  'utils/assertStopDependenciesCompiled.js',
+  'utils/assertStopsCompiled.js',
   'utils/rustCargoShared.js',
   'utils/rustFileOwners.js',
   'utils/captureRustTestEnvironment.js',

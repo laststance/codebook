@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -52,15 +52,26 @@ async function planWithVendoredStop(
       {
         name: 'engine-lock',
         root: workspace.file(ENGINE),
-        stops: [{ ...ownStop, citedPath: `${ENGINE}/src/lib.rs`, line: 2 }],
+        stops: [
+          {
+            ...ownStop,
+            citedPath: `${ENGINE}/src/lib.rs`,
+            realPath: workspace.file(`${ENGINE}/src/lib.rs`),
+            line: 2,
+          },
+        ],
       },
     ],
   }
 }
 
-/** Cargo's messages of a build: `engine-lock` as the given kind of target, then the test binary. */
+/** Cargo's messages of a build: `engine-lock` as the given kind of target, reached by the given folder, then the test binary. */
 const buildWith =
-  (workspace: RustWorkspace, engineKind: string | undefined) =>
+  (
+    workspace: RustWorkspace,
+    engineKind: string | undefined,
+    engineFolder = ENGINE,
+  ) =>
   (control: RustProcessControl): void => {
     if (engineKind)
       control.stdout(
@@ -69,7 +80,7 @@ const buildWith =
           name: 'engine_lock',
           kind: engineKind,
           srcPath: workspace.file(`${ENGINE}/src/lib.rs`),
-          manifestPath: join(workspace.file(ENGINE), 'Cargo.toml'),
+          manifestPath: join(workspace.file(engineFolder), 'Cargo.toml'),
           executable: null,
           test: false,
         }),
@@ -80,6 +91,7 @@ const buildWith =
         name: 'fallow_types',
         kind: 'lib',
         srcPath: workspace.file('crates/types/src/lib.rs'),
+        manifestPath: workspace.file('crates/types/Cargo.toml'),
         executable: workspace.binary,
       }),
     )
@@ -138,6 +150,70 @@ test('a stop in a dependency Cargo compiled lets the run go on', async (context)
   // Assert
   assert.equal(failure, undefined)
   assert.equal(captures, 1)
+})
+
+// protects=a stop that ran before keeps running: the tested package takes a file of an independent crate in its folder into its own code (`#[path]`), so Cargo compiles the file and never names that crate; fails_when=the crate's absence from the build refuses the stop
+test('a stop in a crate inside a compiled package is left to the debugger', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const root = workspace.file('crates/types/other')
+  await mkdir(root, { recursive: true })
+  const [ownStop] = rustPlan(workspace).stops
+  assert.ok(ownStop)
+  const stop = { ...ownStop, realPath: join(root, 'src/lib.rs'), line: 2 }
+
+  // Act
+  const { failure, captures } = await build(
+    workspace,
+    {
+      stopDependencies: [{ name: 'other', root, stops: [stop] }],
+    },
+    buildWith(workspace, undefined),
+  )
+
+  // Assert
+  assert.equal(failure, undefined)
+  assert.equal(captures, 1)
+})
+
+// protects=the learner is told why the debugger can never pause in a linked package, instead of reading that its line holds no code; fails_when=the run goes on to the debugger, which looks for the file's own path in code that holds the link's
+test('a stop in a package Cargo reaches through a link ends the run with the path of the link', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const plan = await planWithVendoredStop(workspace)
+  await symlink('vendor/engine/crates/lock', workspace.file('linked'))
+  const [ownStop] = rustPlan(workspace).stops
+  assert.ok(ownStop)
+  const stop = {
+    ...ownStop,
+    citedPath: `${ENGINE}/src/lib.rs`,
+    realPath: workspace.file(`${ENGINE}/src/lib.rs`),
+    line: 2,
+  }
+
+  // Act
+  const { failure, captures } = await build(
+    workspace,
+    { ...plan, stops: [stop] },
+    buildWith(workspace, 'lib', 'linked'),
+  )
+
+  // Assert
+  assert.ok(failure instanceof StudyError, String(failure))
+  assert.equal(
+    failure.message,
+    'A declared stop was not placed: stop 0 (vendor/engine/crates/lock/src/lib.rs:2) stands in a package that Cargo reaches as "linked", another path to its folder, so the debugger finds no code of this file. The test did not run. Declare a stop in a package the target compiles; code of another Cargo workspace runs with the folder of that workspace as cargoFolder.',
+  )
+  assert.equal(failure.details?.reason, 'breakpoint-unbound')
+  assert.deepEqual(failure.details?.stops, [
+    {
+      index: 0,
+      path: 'vendor/engine/crates/lock/src/lib.rs',
+      line: 2,
+      reachedAs: 'linked',
+    },
+  ])
+  assert.equal(captures, 0)
 })
 
 // protects=a target behind a feature is answered with the exact list to declare, also in a project that colors Cargo's output; fails_when=Cargo's sentence is lost, or the features already declared are missing from the list

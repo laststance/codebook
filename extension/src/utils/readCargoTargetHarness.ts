@@ -90,7 +90,7 @@ async function findTargetEntry(
  *
  * Covered, as Cargo's book ("Cargo Targets") defines them: the `[lib]` table for the library target; a `[[bin]]` or `[[test]]` entry whose `name` is the target's name; an entry without `name` whose `path`, resolved against the manifest's folder, is the target's root file (Cargo requires `name` for every target but `[lib]` and refuses such an entry, so this match only fails toward a refusal); a target with no entry, which Cargo discovered by itself, has Cargo's default `harness = true`. `[[bench]]` and `[[example]]` entries are not read: the planner selects no bench or example target.
  *
- * @param manifestPath - The package's `Cargo.toml`: in the package's canonical folder; a link is followed.
+ * @param manifestPath - The package's `Cargo.toml` as Cargo names it; a link is followed.
  * @param target - The selected target: its kind and name as `cargo metadata` names them, and its canonical root file.
  * @returns
  * - `libtest` when no entry configures the target or its entry keeps the harness

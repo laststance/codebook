@@ -1,5 +1,5 @@
 import { realpath } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname } from 'node:path'
 
 import { z } from 'zod'
 
@@ -401,7 +401,7 @@ export function metadataTimeoutSentence(isInstalling: boolean): string {
  * @param packageName - Package name from `cargo metadata`.
  * @param manifestPath - Raw `manifest_path` from `cargo metadata`.
  * @param workspaceRoot - Canonical workspace root.
- * @returns The canonical folder and the `Cargo.toml` in it, or `undefined`. A `Cargo.toml` that is a link keeps its place: Cargo takes the folder it stands in for the package's, and no other file name.
+ * @returns The canonical folder, which says whose file a file is, and the `Cargo.toml` as Cargo names it, or `undefined`. A member behind a link keeps the link's path: started on the canonical one, Cargo finds no member there and builds the folder as a workspace of its own.
  * @example await resolvePackageFolder('fallow-cli', '/repo/crates/cli/Cargo.toml', '/repo') // => { root: '/repo/crates/cli', manifestPath: '/repo/crates/cli/Cargo.toml' }
  */
 export async function resolvePackageFolder(
@@ -419,7 +419,7 @@ export async function resolvePackageFolder(
     return undefined
   if (!root || (root !== workspaceRoot && !isInsideFolder(workspaceRoot, root)))
     return undefined
-  return { root, manifestPath: join(root, 'Cargo.toml') }
+  return { root, manifestPath }
 }
 
 /**

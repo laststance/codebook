@@ -85,7 +85,7 @@ export type RustTestExecutionPlan = {
   packageId: string
   packageName: string
   packageRoot: string
-  /** The `Cargo.toml` in the package's canonical folder, which {@link assertTargetRunsLibtest} reads before the build, after the build and again before the binary's `--list`. */
+  /** The package's `Cargo.toml` as Cargo names it, which {@link assertTargetRunsLibtest} reads before the build, after the build and again before the binary's `--list`. */
   manifestPath: string
   targetDirectory: string
   target: {
@@ -177,7 +177,7 @@ function supportedTargetKind(
 
 type ResolvedPackage = RustPackageFolder & {
   id: string
-  /** The `Cargo.toml` in the package's canonical folder. */
+  /** Its `Cargo.toml` as Cargo names it. */
   manifestPath: string
   targets: Array<{
     kind: 'lib' | 'bin' | 'test'

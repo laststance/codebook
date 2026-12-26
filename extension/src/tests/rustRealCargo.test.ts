@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  realpath,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -114,8 +121,8 @@ async function buildTest(
   root: string,
   declaration: Pick<
     RustTestConfiguration,
-    'testFile' | 'testName' | 'source' | 'cargoFolder' | 'features'
-  >,
+    'testFile' | 'testName' | 'source' | 'cargoFolder' | 'features' | 'target'
+  > & { testHash?: string },
 ) {
   assert.ok(TOOLCHAIN)
   const { signal } = new AbortController()
@@ -350,5 +357,78 @@ test(
     assert.equal(failure.code, 'RUST_TEST_BUILD_FAILED')
     assert.equal(failure.details?.reason, 'required-features')
     assert.deepEqual(failure.details?.features, ['fancy'])
+  },
+)
+
+// protects=a member behind a linked folder is tested with its features in the workspace that has it, and nothing is written into the folder the link leads to; fails_when=Cargo is given the folder's own manifest, which belongs to another workspace here
+test(
+  'a real member behind a link is built with its features in the planned workspace',
+  { skip: SKIP },
+  async (context) => {
+    // Arrange
+    const root = await createRepository(context)
+    const LINKED = 'vendor/linked/src/lib.rs'
+    const source =
+      '#[test]\nfn is_fancy() {\n    assert!(cfg!(feature = "fancy"));\n}\n'
+    await mkdir(join(root, 'vendor/linked/src'), { recursive: true })
+    await writeFile(
+      join(root, 'vendor/linked/Cargo.toml'),
+      '[package]\nname = "linked"\nversion = "0.1.0"\nedition = "2021"\n\n[features]\nfancy = []\n',
+    )
+    await writeFile(join(root, LINKED), source)
+    await symlink('../vendor/linked', join(root, 'crates/linked'))
+    await writeFile(
+      join(root, 'Cargo.toml'),
+      '[workspace]\nmembers = ["crates/cli", "crates/linked"]\nexclude = ["vendor"]\nresolver = "2"\n',
+    )
+
+    // Act
+    const { built } = await buildTest(root, {
+      testFile: LINKED,
+      testHash: sha256(source),
+      testName: 'is_fancy',
+      features: ['fancy'],
+      source: stopAt('crates/cli/src/lib.rs', 2),
+    })
+
+    // Assert
+    assert.equal(built.executable.startsWith(join(root, 'target')), true)
+    assert.deepEqual((await readdir(join(root, 'vendor/linked'))).sort(), [
+      'Cargo.toml',
+      'src',
+    ])
+  },
+)
+
+// protects=a stop in a file the tested package takes in from a crate of its own goes on to the debugger, as it did before a stop in a dependency was possible; fails_when=the crate's absence from the build is taken for the file's
+test(
+  'a real stop in a file taken in with #[path] from a crate inside the package is built',
+  { skip: SKIP },
+  async (context) => {
+    // Arrange
+    const root = await createRepository(context)
+    const HELPER = 'crates/cli/helper/src/util.rs'
+    const helper = 'pub fn three() -> u8 {\n    3\n}\n'
+    const library =
+      '#[path = "../helper/src/util.rs"]\npub mod util;\n\n#[test]\nfn is_three() {\n    assert_eq!(util::three(), 3);\n}\n'
+    await mkdir(join(root, 'crates/cli/helper/src'), { recursive: true })
+    await writeFile(
+      join(root, 'crates/cli/helper/Cargo.toml'),
+      '[package]\nname = "helper"\nversion = "0.1.0"\nedition = "2021"\n',
+    )
+    await writeFile(join(root, HELPER), helper)
+    await writeFile(join(root, 'crates/cli/src/lib.rs'), library)
+
+    // Act
+    const { built } = await buildTest(root, {
+      testFile: 'crates/cli/src/lib.rs',
+      testHash: sha256(library),
+      testName: 'is_three',
+      target: { kind: 'lib' },
+      source: { path: HELPER, hash: sha256(helper), line: 2, column: 5 },
+    })
+
+    // Assert
+    assert.equal(built.executable.startsWith(join(root, 'target')), true)
   },
 )

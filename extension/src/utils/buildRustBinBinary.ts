@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { RUST_TEST_BUILD_FAILURE_STDERR_LINES } from '../constants'
 import { StudyError } from '../errors'
 
-import { assertStopDependenciesCompiled } from './assertStopDependenciesCompiled'
+import { assertStopsCompiled } from './assertStopsCompiled'
 import type { BuildClock, BuildSpawner } from './buildProcessTypes'
 import {
   captureRustBinEnvironment,
@@ -290,11 +290,7 @@ export async function buildAndVerifyRustBinBinary(
     )
   const buildFailure = binBuildFailureOf(end, plan, compilerErrors, buildState)
   if (buildFailure) throw buildFailure
-  await assertStopDependenciesCompiled(
-    plan.stopDependencies,
-    compiledManifests,
-    'rust-bin',
-  )
+  await assertStopsCompiled(plan, compiledManifests, 'rust-bin')
   const selectedExecutable = await selectBuiltBinExecutable(candidates, plan)
   const verified = await verifyCompiledBinExecutable(
     selectedExecutable,
