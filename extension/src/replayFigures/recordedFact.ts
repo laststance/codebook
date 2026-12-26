@@ -223,17 +223,20 @@ function wholeValueOf(text: string): string | undefined {
   return /^(["'`])([^"'`\\…]*)\1$/.exec(text)?.[2]
 }
 /**
- * Says whether two stops hold different values at a path, only where their records prove it: two texts of the same kind of record that differ, else two whole values. A masked text proves nothing, and neither do two equal texts, which can be previews.
+ * Says whether two stops hold different values at a path, only where their records prove it: two texts of the same kind of record that differ, else two whole values. A masked text proves nothing, and neither do two equal texts, which can be previews: a Bash array reads `(3)` as a variable and `([0]="3" …)` where it was inspected, so one equal record never outweighs the other.
  * Called for a cell of a Trace Table and the one above it.
  * @example isOtherValue({ variables: '900' }, { inspected: '412', variables: '412' }) // => true
+ * @example isOtherValue({ variables: '(3)', inspected: '([0]="3")' }, { variables: '(3)', inspected: '([0]="1")' }) // => true
  * @example isOtherValue({ variables: "'ada'" }, { inspected: '"ada"' }) // => false
  */
 export function isOtherValue(above: FactReadings, here: FactReadings): boolean {
   const texts = [above, here].flatMap((readings) => Object.values(readings))
   if (texts.some((text) => text.includes(REDACTION_MASK))) return false
-  for (const record of ['variables', 'inspected'] as const)
-    if (above[record] !== undefined && here[record] !== undefined)
-      return above[record] !== here[record]
+  const shared = (['variables', 'inspected'] as const).filter(
+    (record) => above[record] !== undefined && here[record] !== undefined,
+  )
+  if (shared.length > 0)
+    return shared.some((record) => above[record] !== here[record])
   const [one, other] = texts.map(wholeValueOf)
   return one !== undefined && other !== undefined && one !== other
 }

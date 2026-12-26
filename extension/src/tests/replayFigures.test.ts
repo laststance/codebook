@@ -513,6 +513,38 @@ test('a change is told where the records of two stops of one function prove it, 
   ])
 })
 
+// Value: protects=the learner of a sorting Bash script: the row in which the array changes is the one the figure is there for; fails_when=a variable that reads only the array's size, `(3)`, outweighs the inspected elements, so the change is not in bold; why_new=0.2.196 review, a Bash array that keeps its size; seam=none
+test('an array that changes its elements and keeps its size is marked as changed, and one that stays the same is not', () => {
+  // Arrange
+  const stopWith = (sequence: number, elements: string) =>
+    recordedStopEntry(sequence, {
+      values: { list: elements },
+      scopes: [['Script variables', { list: { value: '(3)', type: 'array' } }]],
+    })
+  const stops = [
+    stopWith(3, '([0]="3" [1]="1" [2]="2")'),
+    stopWith(5, '([0]="1" [1]="3" [2]="2")'),
+    stopWith(8, '([0]="1" [1]="3" [2]="2")'),
+  ]
+
+  // Act
+  const figure = drawnFrom(
+    {
+      ...RETRIES,
+      columns: [{ label: 'list', fact: 'list' }],
+      rows: [{ stop: 3 }, { stop: 5 }, { stop: 8 }],
+    },
+    stops,
+  )
+
+  // Assert
+  assert.deepEqual(textsOf(figure).flat(), [
+    '([0]="3" [1]="1" [2]="2")',
+    '([0]="1" [1]="3" [2]="2")*',
+    '([0]="1" [1]="3" [2]="2")',
+  ])
+})
+
 // Value: protects=the pane and the learner from a value of thousands of characters; fails_when=a long value is shown whole, or its cut is not told; why_new=Cycle 0199; seam=none
 test('a long value is shown in a table by its first 80 characters, in a carry figure by 200, and says that it is cut', () => {
   // Arrange
