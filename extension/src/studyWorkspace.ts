@@ -8480,7 +8480,12 @@ export class StudyWorkspace {
         error instanceof StudyError ? error.causeDetail : String(error),
       )
       // A refusal the presentation reason already shows (the status line outside the controls) is not told a second time as an error row; both are retired together by {@link retireRefusalLines} (F400).
-      if (isShownRefusal(this.presentationReason, cause)) this.publish()
+      // The state's own reason stands on that line too, in the learner's words ({@link PresentationReceipts.presentationForLearner}).
+      if (
+        isShownRefusal(this.presentationReason, cause) ||
+        isShownRefusal(this.presentationState().reason, cause)
+      )
+        this.publish()
       else this.report('layout', new Error(cause))
     }
   }
@@ -13827,7 +13832,7 @@ export class StudyWorkspace {
       model: browserReplay
         ? projectPlaybackStudy(projectionInput, bundle)
         : projectStudy(projectionInput),
-      presentation: this.presentationState(),
+      presentation: this.presentationReceipts.presentationForLearner(),
       contentTab: browserReplay ? 'recording' : this.selection.tab,
       repositoryReturnAvailable: Boolean(
         this.controls.returnToRepository &&

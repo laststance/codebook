@@ -288,8 +288,17 @@ test('a browser replay opened over a test replay keeps the widths the learner dr
   }
 })
 
-// protects=the truth of the record: a pane that the learner moved after the change of replays is still told; fails_when=the correction confirms a layout nobody checked.
-test('a source that the learner moves into the application’s column after a change of replays is not reported as arranged', async () => {
+/** Finds the tab of the Application pane. */
+function applicationTab(harness: Harness): Harness['groups'][0]['tabs'][0] {
+  const tab = harness.groups
+    .flatMap((group) => group.tabs)
+    .find(({ label }) => label.startsWith('codebook · '))
+  assert.ok(tab)
+  return tab
+}
+
+// protects=the truth of the record, and the learner's way out: a source that the learner moved is still told, in words a learner knows, and the command those words name puts it back; fails_when=the correction confirms a layout nobody checked, the summary repeats the chat's sentence about receipts and destinations, or the command does not repair the state.
+test('a source that the learner moves into the application’s column is told in the Learning summary with the command that puts it back, and the chat keeps its detail', async () => {
   // Arrange
   const { harness, testReplayId } = await windowWithTwoReplays('VS Code')
   try {
@@ -298,14 +307,117 @@ test('a source that the learner moves into the application’s column after a ch
 
     // Act
     harness.moveSource(1)
+    const line = layoutLineOfSummary(harness)
+    const readByChat = harness.reader.presentationState()
+    await harness.reader.action('arrange')
 
     // Assert
-    assert.equal(harness.reader.presentationState().layoutConfirmed, false)
-    assert.notEqual(layoutLineOfSummary(harness), undefined)
+    assert.equal(
+      line,
+      'The source is not in its column. Run "Codebook: Arrange Study Workspace" to put it back.',
+    )
+    assert.equal(readByChat.layoutConfirmed, false)
+    assert.equal(
+      readByChat.reason,
+      'The application or source pane is no longer in its Study destination. Focus the existing Study or Application pane, then restore its layout. Opening Repository Wiki does not repair Study.',
+    )
+    assert.equal(layoutLineOfSummary(harness), undefined)
+    assert.equal(harness.reader.presentationState().layoutConfirmed, true)
   } finally {
     await harness.close()
   }
 })
+
+// protects=a learner who moved the application's column to the right during a replay: Arrange keeps the order of two columns, so the line names the editor's own command; fails_when=the line sends the learner to a command that changes nothing, or stays after the column is back.
+test('an application that the learner moves to the right column is told, and moving its column back ends the line', async () => {
+  // Arrange
+  const { harness } = await windowWithTwoReplays('VS Code')
+  try {
+    await openBrowserReplay(harness)
+    const [left, right] = harness.groups
+    harness.swapEditorGroups(left!, right!)
+
+    // Act
+    const line = layoutLineOfSummary(harness)
+    harness.swapEditorGroups(left!, right!)
+
+    // Assert
+    assert.equal(
+      line,
+      'The application is not in the left column. Click it, then run "View: Move Editor Group Left".',
+    )
+    assert.equal(layoutLineOfSummary(harness), undefined)
+    assert.equal(harness.reader.presentationState().layoutConfirmed, true)
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=the learner who tried Arrange first: the refusal is on the line already, and after the column is back Arrange ends it; fails_when=the refusal stands a second time below it, in the chat's words about receipts and destinations.
+test('Arrange pressed while the application stands on the right tells the same one line, and arranges the panes once the column is back', async () => {
+  // Arrange
+  const { harness } = await windowWithTwoReplays('VS Code')
+  try {
+    await openBrowserReplay(harness)
+    const [left, right] = harness.groups
+    harness.swapEditorGroups(left!, right!)
+
+    // Act
+    await harness.reader.action('arrange')
+    const afterFirst = {
+      line: layoutLineOfSummary(harness),
+      errors: [...harness.reader['message']().errors],
+    }
+    harness.swapEditorGroups(left!, right!)
+    await harness.reader.action('arrange')
+
+    // Assert
+    assert.deepEqual(afterFirst, {
+      line: 'The application is not in the left column. Click it, then run "View: Move Editor Group Left".',
+      errors: [],
+    })
+    assert.equal(layoutLineOfSummary(harness), undefined)
+    assert.equal(harness.reader.presentationState().layoutConfirmed, true)
+  } finally {
+    await harness.close()
+  }
+})
+
+for (const [kind, line, control] of [
+  [
+    'browser',
+    'The application is closed. Use Reload saved recording in Playback details to open it again.',
+    'reload-recording',
+  ],
+  [
+    'test',
+    'The application is closed. Use Focus application to open it again.',
+    'focus-app',
+  ],
+] as const)
+  // protects=a learner who closed the application's tab during a replay; fails_when=the line tells them that the source is missing, or names a control that does not open the application again.
+  test(`an application closed during a ${kind} replay is told, and the control the line names opens it again`, async () => {
+    // Arrange
+    const { harness, testReplayId } = await windowWithTwoReplays('VS Code')
+    try {
+      if (kind === 'browser') await openBrowserReplay(harness)
+      else await openTestReplay(harness, testReplayId)
+      harness.closeTabByHand(applicationTab(harness))
+
+      // Act
+      const told = layoutLineOfSummary(harness)
+      await harness.reader.action(control)
+      await harness.controller.settle()
+
+      // Assert
+      assert.equal(told, line)
+      assert.match(tabsInFront(harness)[0] ?? '', /^codebook · /)
+      assert.equal(layoutLineOfSummary(harness), undefined)
+      assert.equal(harness.reader.presentationState().layoutConfirmed, true)
+    } finally {
+      await harness.close()
+    }
+  })
 
 // protects=the same record in the Study with its three panes; fails_when=a pane that the learner closed and opened again with Codebook's own command stands right while the Study says that the layout is not confirmed.
 for (const [pane, tabName] of [

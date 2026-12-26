@@ -2307,13 +2307,10 @@ test('opening a recording never tells the learner the captured source is not rea
       .slice(publishedBefore)
       .map((message) => message.presentation?.reason ?? '')
     assert.equal(
-      reasons.some((reason) => reason.includes('not ready in its native pane')),
+      reasons.some((reason) => reason.startsWith('The source is not shown.')),
       false,
     )
-    assert.equal(
-      reasons.includes('The recorded source is opening in its native pane.'),
-      true,
-    )
+    assert.equal(reasons.includes('The recorded source is opening.'), true)
   } finally {
     await harness.close()
   }
