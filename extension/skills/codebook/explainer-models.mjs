@@ -1395,7 +1395,7 @@ const MODEL_STYLES = `
 .xp-cases{display:grid;grid-template-columns:repeat(auto-fill,minmax(12.5rem,1fr));gap:.4rem 1.4rem;margin-top:.6rem}.xp-cases.xp-two{grid-template-columns:repeat(auto-fit,minmax(18rem,1fr))}.xp-case{min-width:0;border-top:1px solid var(--border);padding-top:.2rem}.wiki-article .codebook-explainer .xp-case-name{margin:.2rem 0 .3rem;font-weight:600}
 .xp-cases .xp-lane{grid-template-columns:minmax(0,1fr);gap:0}.xp-cases .xp-lane .xp-name{line-height:1.5}.xp-cases .xp-tracks{padding-inline:.75rem}
 .wiki-article .codebook-explainer .xp-prose{margin:.3rem 0 .7rem;font-size:1.05rem;line-height:2.1}.xp-stepper{display:inline-flex;align-items:baseline;gap:.25rem;white-space:nowrap;margin:0 .1rem}.xp-stepper button{width:1.5rem;height:1.5rem;padding:0;line-height:1;color:var(--link)}.xp-stepper input{border:0;border-bottom:2px solid var(--link);background:none;color:var(--link);font-weight:700;text-align:center;padding:0;appearance:textfield;-moz-appearance:textfield}.xp-stepper input::-webkit-inner-spin-button{appearance:none}${Array.from({ length: 12 }, (_nothing, index) => `.xp-wide-${index + 1}{width:${index + 2.2}ch}`).join('')}
-.codebook-explainer input:focus-visible{outline:2px solid var(--link);outline-offset:3px;border-radius:3px}
+.xp-model input:focus-visible{outline:2px solid var(--link);outline-offset:3px;border-radius:3px}
 @container (min-width:40rem){.xp-operate:has(.xp-fields){grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}@container (max-width:28rem){.xp-lane{grid-template-columns:minmax(0,1fr);gap:0}.xp-lane .xp-name{line-height:1.5}}
 `.trim();
 

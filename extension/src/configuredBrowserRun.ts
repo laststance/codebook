@@ -23,6 +23,10 @@ import {
   apiServerExitedRefusal,
   apiStopFileMissingRefusal,
 } from './apiServerRefusals'
+import { PauseBinding } from './configuredBrowserRun/pauseBinding'
+import { createPauseBindingHost } from './configuredBrowserRun/pauseBindingHost'
+import { StopBinding } from './configuredBrowserRun/stopBinding'
+import { createStopBindingHost } from './configuredBrowserRun/stopBindingHost'
 import {
   OperationRefusal,
   prepareOperation,
@@ -59,8 +63,6 @@ import {
   REPOSITORY_ADAPTER_PAUSE_JOURNAL_LIMIT,
   REPOSITORY_ADAPTER_PAUSE_LIMIT_MS,
   REPOSITORY_ANNOUNCED_PAUSE_RESUME_LIMIT_MS,
-  REPOSITORY_BINDING_HINT_EDGE_LINES,
-  REPOSITORY_BINDING_HINT_NEAR_LINES,
   REPOSITORY_BROWSER_ACTION,
   REDACTED_MODULE_LABEL,
   REPOSITORY_BROWSER_PROFILE,
@@ -106,15 +108,10 @@ import {
   VITE_TRANSFORM_EVIDENCE_TIMEOUT_MS,
   REPOSITORY_STACK_FRAME_LIMIT,
   REPOSITORY_UNOWNED_PAGE_PAUSE_LIMIT_MS,
-  SOURCE_BOUND_PAUSE_WAIT_DESCRIPTION,
   SECRET_FRAME_VALUE_COPY_MIN_CHARS,
   SIGN_IN_REPOSITORY_NAME_FALLBACK,
   ROUTE_HANDLER_FILE_NAME,
   UI_CAUSE_MAX_CHARS,
-  REPLAY_DEBUG_CAPTURE_TIMEOUT_MS,
-  REPLAY_DEBUG_MAX_DEPTH,
-  REPLAY_DEBUG_MAX_FRAMES,
-  REPLAY_DEBUG_MAX_VARIABLES,
   STATIC_PAGE_FILE_LIMIT_BYTES,
   PAGE_REQUEST_FLUSH_TIMEOUT_MS,
 } from './constants'
@@ -167,13 +164,7 @@ import {
 import type { LibraryRunView } from './nodeScriptRuntimeTypes'
 import type { OperationConfirmationFact } from './operationsConfirmationTypes'
 import { OwnedApiServer, type CheckedApiServer } from './ownedApiServer'
-import {
-  OwnedBreakpointMovedError,
-  OwnedBreakpointRemovedError,
-  OwnedRepositoryBreakpoint,
-  verifiedLineSchema,
-  type verifiedPlaceSchema,
-} from './ownedRepositoryBreakpoint'
+import { OwnedRepositoryBreakpoint } from './ownedRepositoryBreakpoint'
 import { REACT_SCRIPTS_DEV_ADAPTER } from './reactScriptsDevAdapter'
 import { ReactScriptsLibraryRoute } from './reactScriptsLibraryRoute'
 import {
@@ -282,10 +273,6 @@ import { assessExpoWebWorkspace } from './utils/assessExpoWebWorkspace'
 import { assessViteWorkspace } from './utils/assessViteWorkspace'
 import { ApiRequestTracker } from './utils/attributeApiRequest'
 import { blankCommentsAndTemplates } from './utils/blankCommentsAndTemplates'
-import {
-  type BreakLocationsOnTheWay,
-  type MappedBreakLocation,
-} from './utils/breakLocationLinesOnTheWay'
 import { bundleOfExecutedNodeModule } from './utils/bundleOfExecutedNodeModule'
 import { bundleOfViteServerModule } from './utils/bundleOfViteServerModule'
 import {
@@ -297,14 +284,9 @@ import { causeRootsFor } from './utils/causeRootsFor'
 import { CdnImportRedirect } from './utils/cdnImportRedirect'
 import { collectApiEnvFileValues } from './utils/collectApiEnvFileValues'
 import {
-  completeBindingPlace,
-  type CompletedBindingPlace,
-} from './utils/completeBindingPlace'
-import {
   API_SEAL_CODE_OF_ADAPTER,
   EDGE_RUNTIME_DECLARATION,
   PAGE_REQUEST_END_EVENTS,
-  bindingReceiptSchema,
   declaredLineOf,
   domResultSchema,
   type PageBreakpointStop,
@@ -315,11 +297,8 @@ import {
   isApiSealCode,
   isPreparationOrigin,
   libraryFreezeKey,
-  pausedServerBindingSchema,
   requestPauseFieldsOf,
   scrollResultSchema,
-  sourceLineOf,
-  sourceTermsOf,
   type ApiBeforeInputVerdict,
   type ApiServerDeclaration,
   type BrowserLibraryCopyVerdict,
@@ -338,7 +317,6 @@ import {
   type PreparationWindow,
   type PreparedStop,
   type ProvisionalStop,
-  type RegistrationStatus,
   type ResumeHitVerdict,
   type RouteHandlerHitResumeVerdict,
   type RouteHandlerStop,
@@ -369,7 +347,6 @@ import { createViteLibraryModuleSource } from './utils/createViteLibraryModuleSo
 import { cutCauseForDisplay } from './utils/cutCauseForDisplay'
 import { deadlineText } from './utils/deadlineText'
 import { declarationStatementEndLine } from './utils/declarationStatementEndLine'
-import { declaredAndArmedPlace } from './utils/declaredAndArmedPlace'
 import { declaredOperationsOf } from './utils/declaredOperationsOf'
 import { declaresEdgeApiRuntime } from './utils/declaresEdgeApiRuntime'
 import { declaresEntryBrowserStop } from './utils/declaresEntryBrowserStop'
@@ -406,7 +383,6 @@ import { isAtOrInsideFolder } from './utils/isAtOrInsideFolder'
 import { isBrowserOnEntryRoute } from './utils/isBrowserOnEntryRoute'
 import { isDebugTargetSession } from './utils/isDebugTargetSession'
 import { isEntryAnswerFailure } from './utils/isEntryAnswerFailure'
-import type { GeneratedPosition } from './utils/isGeneratedPositionBefore'
 import { isHotUpdateScriptUrl } from './utils/isHotUpdateScriptUrl'
 import { isInsideFolder } from './utils/isInsideFolder'
 import { isModuleEntryPause } from './utils/isModuleEntryPause'
@@ -427,7 +403,6 @@ import {
   type FrameDocument,
   isSameFrameDocument,
 } from './utils/isSameFrameDocument'
-import { isSameGeneratedPosition } from './utils/isSameGeneratedPosition'
 import { isUndrawnPaintRead } from './utils/isUndrawnPaintRead'
 import { isViteServedCopyOfSource } from './utils/isViteServedCopyOfSource'
 import type { TextMasker } from './utils/keptRequestPathOf'
@@ -611,13 +586,13 @@ import { serverStopSetOf } from './utils/serverStopSetOf'
 import {
   createSfcScopedBindingRule,
   declarationScopeForStop,
-  effectiveSfcCitationEndLine,
   isPositionAllowedForStop,
   isStopLineBlankOrComment,
   requiredBindingsDeclaredOn,
   resolveSealedSfcStopRegion,
 } from './utils/sfcStopPlacement'
 import { signInRequiredMessage } from './utils/signInRequiredMessage'
+import { snapshotLimitsOf } from './utils/snapshotLimitsOf'
 import { sourceMapLocationsOf } from './utils/sourceMapLocationsOf'
 import type { MappedPositionsScan } from './utils/sourceMapMappedPositions'
 import {
@@ -629,39 +604,16 @@ import {
   stopNotPlacedReason,
 } from './utils/stopNotPlacedError'
 import {
-  armsInsideDeclarationUnasked,
-  boundAt,
   boundColumnIn,
-  breakLocationsOnTheWayTo,
   canLaterLineBind,
-  frameAttributionOf,
-  hasPausableColumn,
-  hasTopFrameInScriptOf,
-  isAcknowledgedInSource,
-  isBoundAt,
-  isBoundAtHeldColumn,
   isCoexistingModule,
-  isDeclaredElsewhereInFile,
   isFrameAtOwnedPlace,
-  isJudgedInScript,
   isLibraryModuleIn,
   isModuleInAnotherLayerOfStop,
   isPauseInModuleOf,
-  isRefusalJudged,
-  isRefusedBeforeRequest,
-  isScriptOfModule,
   isScriptOfRouteHandlerStop,
   isSealedAsAnotherScript,
-  isStillRefusedAt,
-  isUnacknowledged,
-  keepsMapRuleUnasked,
-  keepsPlaceUnasked,
   moduleOf,
-  nearestPausableColumn,
-  placeAfterLine,
-  receiptStatus,
-  requestedAt,
-  requestedElsewhere,
   translateLibraryFrame,
 } from './utils/stopPlacementRules'
 import {
@@ -1311,6 +1263,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private readonly cancel = (): void => {
     void this.stop().catch((error) => this.failures.push(String(error)))
   }
+  /** Requests the breakpoints of the declared stops and judges where the debugger bound them. */
+  private readonly stopBinding = new StopBinding(createStopBindingHost(this))
+  /** Finds where the program stands at an accepted stop. */
+  private readonly pauseBinding = new PauseBinding(createPauseBindingHost(this))
 
   constructor(readonly options: ConfiguredBrowserOptions) {
     options.control?.signal.throwIfAborted()
@@ -2710,7 +2666,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Gives the start request of the development server the declared port and identity of a `reverseProxy` run.
-   * Called by {@link prepareOwned}; spread into the request.
+   * Called by {@link developmentServerStart}; spread into the request.
    * @returns `{ reverseProxy }` after a passing resolution, else an empty object.
    * @example this.reverseProxyStartFacts() // => { reverseProxy: { upstreamPort: 4310, identity: { … } } }
    */
@@ -2891,7 +2847,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Tells whether the app's own server starts with an inspector: for a server stop in it, and for every Next library run, which observes the server's scripts whatever its stops are (decision D21).
-   * With `apiServer` the server participant is the API's process, so the app's server needs none. Called by {@link prepareOwned}.
+   * With `apiServer` the server participant is the API's process, so the app's server needs none. Called by {@link developmentServerStart}.
    * @example this.isAppServerInspected(true, undefined) // true for a Vite server stop
    */
   private isAppServerInspected(
@@ -2902,8 +2858,14 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     return needsServer && this.apiServerDeclaration() === undefined
   }
 
-  /** Acquires source/build/browser in order while every returned resource remains owned across cancellation. @example await this.prepareOwned() */
-  private async prepareOwned(): Promise<void> {
+  /**
+   * Starts the run's two deadlines, the preparation's and the whole run's, each from the service's own moment when it gave one.
+   * Called first by {@link prepareOwned}.
+   * @returns When the whole run ends, which also bounds the preparation of the sources.
+   * @throws When one of them has passed already.
+   * @example const deadlineAt = this.startDeadlines()
+   */
+  private startDeadlines(): number {
     const now = Date.now(),
       preparationDeadlineAt =
         this.options.control?.preparationDeadlineAt ??
@@ -2928,6 +2890,68 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         ),
       deadlineAt - now,
     )
+    return deadlineAt
+  }
+
+  /**
+   * Gathers what the adapter needs to start the app's server: the library route's preload, the resolved package, the declarations, and what the run notes while the server starts.
+   * Called by {@link prepareOwned} right before the start.
+   * @param library - What {@link planLibrary} answered; empty for a run without a library.
+   * @param hasPagesFolder - Whether the app is a Next app with a Pages folder, whose output is masked.
+   * @param needsServer - Whether the configuration declares a server stop.
+   * @returns The start's options.
+   * @example await adapter.start(this.developmentServerStart({}, false, true))
+   */
+  private developmentServerStart(
+    {
+      viteLibrary,
+      reactScriptsLibrary,
+      nextLibrary,
+    }: Awaited<ReturnType<ConfiguredBrowserRun['planLibrary']>>,
+    hasPagesFolder: boolean,
+    needsServer: boolean,
+  ): DevelopmentServerStart {
+    return {
+      ...(viteLibrary
+        ? {
+            viteLibrary,
+            prepareLibrary: (signal): Promise<void> =>
+              this.buildViteLibrary(signal),
+          }
+        : {}),
+      ...(reactScriptsLibrary ? { reactScriptsLibrary } : {}),
+      ...(nextLibrary ? { nextLibrary } : {}),
+      ...this.reverseProxyStartFacts(),
+      ...(hasPagesFolder ? { outputMask: maskNextServerOutput } : {}),
+      workspace: this.packageRoot,
+      ...this.resolvedPackageFields(),
+      devServer: this.devServerDeclaration(),
+      entryPath: this.definition.configuration.entryPath ?? '/',
+      node: this.options.node,
+      record: (type, detail) => this.evidence.record(type, detail),
+      inspectServer: this.isAppServerInspected(needsServer, nextLibrary),
+      signal: this.abort.signal,
+      alive: (): void => this.alive(),
+      assertPortFree: (declared, refuse): Promise<void> =>
+        this.assertAppPortFree(declared, refuse),
+      onStep: (step): void => {
+        this.setupStep = step
+      },
+      onDeclaredPort: (declared): void => {
+        this.portSource = declared.source
+      },
+      onStartNotes: (notes): void => {
+        this.startNotes = notes.length > 0 ? [...notes] : undefined
+      },
+      onApp: (app): void => {
+        this.app = app
+      },
+    }
+  }
+
+  /** Acquires source/build/browser in order while every returned resource remains owned across cancellation. @example await this.prepareOwned() */
+  private async prepareOwned(): Promise<void> {
+    const deadlineAt = this.startDeadlines()
     await this.evidence.initialize()
     this.alive()
     // A run that declares reverseProxy resolves its host before anything starts or is leased (D20, D25).
@@ -2987,48 +3011,14 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     if (hasPagesFolder) await this.refuseLexicalPagesServerStops()
     this.nextSetupStep = NEXT_SETUP_STEPS.startingNext
     // Seam 1 of the Vite library route: checks, learner confirmation and the private folder, before any server exists.
-    const { viteLibrary, reactScriptsLibrary, nextLibrary } =
-      await this.planLibrary()
+    const library = await this.planLibrary()
     // The app's own API starts, is attached to and listens before Metro starts, so the page's first request already finds it.
     await this.startApiServer()
     this.alive()
     // The app runs on the port the project declares (its auth origin points there); a busy port refuses the start instead of moving the app.
-    const starting = adapter.start({
-      ...(viteLibrary
-        ? {
-            viteLibrary,
-            prepareLibrary: (signal): Promise<void> =>
-              this.buildViteLibrary(signal),
-          }
-        : {}),
-      ...(reactScriptsLibrary ? { reactScriptsLibrary } : {}),
-      ...(nextLibrary ? { nextLibrary } : {}),
-      ...this.reverseProxyStartFacts(),
-      ...(hasPagesFolder ? { outputMask: maskNextServerOutput } : {}),
-      workspace: this.packageRoot,
-      ...this.resolvedPackageFields(),
-      devServer: this.devServerDeclaration(),
-      entryPath: this.definition.configuration.entryPath ?? '/',
-      node: this.options.node,
-      record: (type, detail) => this.evidence.record(type, detail),
-      inspectServer: this.isAppServerInspected(needsServer, nextLibrary),
-      signal: this.abort.signal,
-      alive: () => this.alive(),
-      assertPortFree: (declared, refuse) =>
-        this.assertAppPortFree(declared, refuse),
-      onStep: (step) => {
-        this.setupStep = step
-      },
-      onDeclaredPort: (declared) => {
-        this.portSource = declared.source
-      },
-      onStartNotes: (notes) => {
-        this.startNotes = notes.length > 0 ? [...notes] : undefined
-      },
-      onApp: (app) => {
-        this.app = app
-      },
-    })
+    const starting = adapter.start(
+      this.developmentServerStart(library, hasPagesFolder, needsServer),
+    )
     // B5: a Vite refusal after the API launched ends the API group and says so before it reaches the agent.
     const started = await starting.catch(async (error: unknown) => {
       throw await this.viteStartFailureAfterApi(error)
@@ -5013,13 +5003,16 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       finishing: false,
       loaderId: undefined,
       startedAtMs: performance.now(),
-      pausedStops: this.stopsPausedSoFar().map((stop) => this.declaredAt(stop)),
+      pausedStops: this.stopsPausedSoFar().map((stop) =>
+        this.stopBinding.declaredAt(stop),
+      ),
     }
     this.entryLoad = entry
     // Every stop of the entry render is armed and acknowledged before the page is asked to load (X14).
     for (const stop of this.entryRenderStops()) {
-      if (isEntryBrowserStop(stop)) await this.armBrowserEntryStop(stop)
-      else await this.armStop(stop)
+      if (isEntryBrowserStop(stop))
+        await this.stopBinding.armBrowserEntryStop(stop)
+      else await this.stopBinding.armStop(stop)
       this.armedStops.add(stop)
       this.alive()
     }
@@ -5212,7 +5205,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example this.entryBrowserNotReachedText(stop) // 'The entry load reached no verified pause at the declared browser stop app/ui/Posts.tsx:14 …'
    */
   private entryBrowserNotReachedText(stop: PreparedStop): string {
-    return `The entry load reached no verified pause at the declared browser stop ${this.declaredAt(stop)} within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s after the page finished loading. Move the stop to a line that runs while the page loads (code that runs on mount, such as an effect), or declare it with afterOperation 1 or more after an operation that runs it, then start a new run.`
+    return `The entry load reached no verified pause at the declared browser stop ${this.stopBinding.declaredAt(stop)} within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s after the page finished loading. Move the stop to a line that runs while the page loads (code that runs on mount, such as an effect), or declare it with afterOperation 1 or more after an operation that runs it, then start a new run.`
   }
 
   /**
@@ -5278,7 +5271,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Tells whether a server `stopped` must be classified by {@link settleServerStop} before the stop machinery sees it.
-   * Why it exists: a library-declaring Next run attaches the server debugger with only browser stops, and Next renders a client component on the server too, so the server session can pause at a browser entry stop's file and line (D5, {@link entryBrowserCopyVerdictOf}) although no server stop is declared and {@link rendersServerStops} is false. Called by {@link onEvent} for the server's `stopped`.
+   * Why it exists: a library-declaring Next run attaches the server debugger with only browser stops, and Next renders a client component on the server too, so the server session can pause at a browser entry stop's file and line (D5, {@link entryBrowserCopyVerdictOf}) although no server stop is declared and {@link rendersServerStops} is false. Called by {@link onStopped} for the server's `stopped`.
    * @returns `true` when {@link rendersServerStops} is, or a version 3 run has an attached server session and a browser entry stop not yet continued; `false` for versions 1 and 2 and for runs whose entry browser stops are all behind.
    * @example this.classifiesServerStops() // true for a library run with a browser entry stop and an attached server session
    */
@@ -5295,7 +5288,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Tells whether a server `stopped` is a new hit for the preparation window rather than the end of a stack refresh of a held pause.
-   * Why it exists: the refreshing `stopped` (after the debugger's `continued`) must reach the refresh check of {@link onEvent}, not the window's hit intake. Called by {@link settleServerStop}.
+   * Why it exists: the refreshing `stopped` (after the debugger's `continued`) must reach the refresh check of {@link takesStackRefreshStop}, not the window's hit intake. Called by {@link settleServerStop}.
    * @returns `true` while a preparation window is open and no refresh or deferred refresh of the server's pause is pending.
    * @example if (this.isPreparationHit()) await this.settlePreparationStop(session, event)
    */
@@ -5321,7 +5314,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Settles what a server `stopped` event is before the stop machinery sees it: a hit in React's copy of an owned stop's module, a hit of the run's own browser library breakpoint in the server's copy of that module, or a repeat hit of a stop that already paused, is resumed by the run and journaled (F1, X15); every other stop goes on to {@link onEvent} unchanged.
-   * Why it exists: the debugger's two channels have no common order, and these hits are nobody's declared pause, so the event must not fail the run as an unexpected stop. Called by {@link onEvent} for the server's `stopped` in a run that renders server stops.
+   * Why it exists: the debugger's two channels have no common order, and these hits are nobody's declared pause, so the event must not fail the run as an unexpected stop. Called by {@link onStopped} for the server's `stopped` in a run that renders server stops.
    * @param session - The server session that sent the event.
    * @param event - The `stopped` event.
    * @example this.track(this.settleServerStop(session, event))
@@ -6344,7 +6337,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Records what a published Pages pause was found to be: the data function it is inside (a live run resource field, never saved in a study) and the run's attribution counts, or the reason it is unconfirmed (the run resource's note for the chat).
-   * Called by {@link inspect} when the pause is committed.
+   * Called by {@link noteClassifiedPause} when the pause is committed.
    * @param snapshotId - The id of the pause's snapshot.
    * @param verdict - The `pause` verdict.
    * @example this.notePagesPause('s1:1', { action: 'pause', attribution: 'entry-load', dataFunction: 'getServerSideProps', evidence: 'frame' })
@@ -6515,7 +6508,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.isPagesServerStop(stop) &&
       verdict.event !== 'breakpoint.react-copy' &&
       verdict.event !== 'breakpoint.repeat-hit'
-        ? this.pagesLedger.recordResumed(this.declaredAt(stop), {
+        ? this.pagesLedger.recordResumed(this.stopBinding.declaredAt(stop), {
             ...verdict,
             ...(verdict.event === 'breakpoint.other-route'
               ? { route: this.maskRunText(verdict.route) }
@@ -6534,7 +6527,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       await this.endPagesStopAtResumedHitLimit(stop)
       return
     }
-    // A hit that arrived before the answer to this resume was accepted meanwhile ({@link onEvent} set the flag again and held its pause): that pause's hold is no bound of this stop to replace, and the hit gives the bound back itself if it is resumed too.
+    // A hit that arrived before the answer to this resume was accepted meanwhile ({@link acceptStop} set the flag again and held its pause): that pause's hold is no bound of this stop to replace, and the hit gives the bound back itself if it is resumed too.
     if (this.acceptedStop) return
     this.restoreActiveBound()
   }
@@ -6576,7 +6569,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       isOfGroup = (other: PreparedStop): boolean =>
         other.participant === 'server' &&
         afterOperationOf(other) === operationIndex,
-      place = this.declaredAt(stop),
+      place = this.stopBinding.declaredAt(stop),
       isPages = this.isPagesServerStop(stop)
     this.operationFailure ??= {
       code: 'SERVER_STOP_NOT_REACHED',
@@ -6589,11 +6582,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         stop: place,
         pausedStops: this.stopsPausedSoFar()
           .filter(isOfGroup)
-          .map((other) => this.declaredAt(other)),
+          .map((other) => this.stopBinding.declaredAt(other)),
         notReachedStops: this.stops
           .slice(this.stopIndex)
           .filter(isOfGroup)
-          .map((other) => this.declaredAt(other)),
+          .map((other) => this.stopBinding.declaredAt(other)),
         ...(isPages ? { pages: this.pagesFailureFacts(place) } : {}),
       },
     }
@@ -6780,7 +6773,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private nextStopNotReachedText(nextStop: PreparedStop): string {
     return afterOperationOf(nextStop) === 0
       ? this.entryRenderNotReachedText('not-hit')
-      : this.unreachedNextStopReason(nextStop)
+      : this.stopBinding.unreachedNextStopReason(nextStop)
   }
 
   /**
@@ -6806,7 +6799,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       )
       return
     }
-    entry?.pausedStops.push(this.declaredAt(continuedStop))
+    entry?.pausedStops.push(this.stopBinding.declaredAt(continuedStop))
     this.stopIndex++
     this.acceptedStop = false
     this.snapshotReady = false
@@ -6833,7 +6826,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         .slice(this.stopIndex)
         .filter((stop) => afterOperationOf(stop) === 0),
       stop = limitedStop ?? remaining[0] ?? this.stops[this.stopIndex]!,
-      place = this.declaredAt(stop),
+      place = this.stopBinding.declaredAt(stop),
       isPages = this.isPagesServerStop(stop)
     this.operationFailure ??= {
       code: 'SERVER_STOP_NOT_REACHED',
@@ -6847,7 +6840,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         phase: 'entry-render',
         stop: place,
         pausedStops: [...(this.entryLoad?.pausedStops ?? [])],
-        notReachedStops: remaining.map((other) => this.declaredAt(other)),
+        notReachedStops: remaining.map((other) =>
+          this.stopBinding.declaredAt(other),
+        ),
         ...(isPages ? { pages: this.pagesFailureFacts(place) } : {}),
       },
     }
@@ -7384,9 +7379,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     // Later stops are armed only in their turn, so a line that can never bind is refused here, before any application effect.
     const unmappedStop = this.unbindableStop()
     if (unmappedStop)
-      throw this.bindingFailure(
+      throw this.stopBinding.bindingFailure(
         unmappedStop,
-        `Declared stop ${this.declaredAt(unmappedStop)} has no mapped position on that line in the sealed module`,
+        `Declared stop ${this.stopBinding.declaredAt(unmappedStop)} has no mapped position on that line in the sealed module`,
       )
   }
 
@@ -7654,7 +7649,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Closes Codebook's readiness request with outcome `timeout` when the setup budget ends while it is still unanswered, then words the deadline's failure.
-   * Why it exists: the request's own time limit starts later than the setup budget, so the budget always ends an unanswered request first; its record then says the clock ended it, not a stop of the run (`aborted`), and the deadline's error reads that record ({@link withSetupDeadlineSideEffects}). Called at expiry by the setup budget's progress deadline, which {@link prepareOwned} arms.
+   * Why it exists: the request's own time limit starts later than the setup budget, so the budget always ends an unanswered request first; its record then says the clock ended it, not a stop of the run (`aborted`), and the deadline's error reads that record ({@link withSetupDeadlineSideEffects}). Called at expiry by the setup budget's progress deadline, which {@link startDeadlines} arms.
    * @param budgetMs - The setup budget that expired.
    * @returns The failure text of {@link setupDeadlineText}.
    * @example this.expireSetupBudget(90_000) // an open readinessRequest now reads { state: 'closed', sentAtMs, outcome: 'timeout' }
@@ -8210,7 +8205,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       if (established.kind === 'server-only')
         throw nextRefusal(
           'NEXT_SERVER_ONLY_STOP',
-          nextServerOnlyStopMessage(this.declaredAt(stop), established.reason),
+          nextServerOnlyStopMessage(
+            this.stopBinding.declaredAt(stop),
+            established.reason,
+          ),
           { details: PAGES_STOP_REFUSAL_DETAILS },
         )
     }
@@ -8218,7 +8216,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     if (!unmapped) return
     throw nextRefusal(
       'NEXT_STOP_NOT_SEALED',
-      `Codebook could not verify a browser source mapping for ${this.declaredAt(unmapped)}. This does not establish that the code is server-only.`,
+      `Codebook could not verify a browser source mapping for ${this.stopBinding.declaredAt(unmapped)}. This does not establish that the code is server-only.`,
       { details: PAGES_STOP_REFUSAL_DETAILS },
     )
   }
@@ -8644,7 +8642,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Refuses a library stop whose bound built place does not map back to exactly its armed source line.
-   * Called by {@link bindBoundPlace} for a stop with a library state.
+   * Called by {@link StopBinding.bindBoundPlace} for a stop with a library state.
    * @param stop - The stop with its library state.
    * @param place - The built place the debugger bound.
    * @returns The library source place of the built place (also used to record the capture); `undefined` for a stop that is no library stop.
@@ -8716,8 +8714,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param citationEndLine - The last line of the stop's citation.
    * @param journalDecision - Whether to journal the decision; false for a renewal, which reaches the first seal's decision again.
    * @returns `armed` and `earliestLine`:
-   * - `armed`: the first mapped position after the declaring statement's last line within the citation ({@link declarationStatementEndLine}, {@link placeAfterDeclaringLine}), after the journal entry `breakpoint.armed-after-self-declaring-line` with the participant, the declared and the armed place and the bindings; `undefined` when the declared line declares no required binding of the stop, the statement does not end within the citation (or the text cannot tell where it ends), or the scan finds no later line of the citation to request (a partial scan may have missed it): the stop is then placed by {@link resolveArmedPlace}, and nothing is journaled; a server stop so placed by a partial scan is refused at its arming when its module is not loaded yet ({@link confirmRequestedPlace})
-   * - `earliestLine`: the line after the declaring statement when the statement's end is known, otherwise the declared line; {@link confirmRequestedPlace} searches the debugger's break locations from it when the scan was partial
+   * - `armed`: the first mapped position after the declaring statement's last line within the citation ({@link declarationStatementEndLine}, {@link placeAfterDeclaringLine}), after the journal entry `breakpoint.armed-after-self-declaring-line` with the participant, the declared and the armed place and the bindings; `undefined` when the declared line declares no required binding of the stop, the statement does not end within the citation (or the text cannot tell where it ends), or the scan finds no later line of the citation to request (a partial scan may have missed it): the stop is then placed by {@link resolveArmedPlace}, and nothing is journaled; a server stop so placed by a partial scan is refused at its arming when its module is not loaded yet ({@link StopBinding.confirmRequestedPlace})
+   * - `earliestLine`: the line after the declaring statement when the statement's end is known, otherwise the declared line; {@link StopBinding.confirmRequestedPlace} searches the debugger's break locations from it when the scan was partial
    * @example
    * ```ts
    * this.requestAfterSelfDeclaringLine(stop, lines, scan, 25) // => { armed: { line: 24, column: 3 }, earliestLine: 24 } for `const total = useMemo(() => {` on line 21 whose statement ends on line 23, with value:total required
@@ -8756,7 +8754,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Compares the module the page executes for a browser stop with the stop's sealed bundle, for {@link armStop} and for the check of later stops before input in {@link prepareOwned}.
+   * Compares the module the page executes for a browser stop with the stop's sealed bundle, for {@link StopBinding.armStop} and for the check of later stops before input in {@link prepareOwned}.
    * The script is compared with its own sealed text: for an accepted instance of the module for another webpack layer ({@link moduleOf}) that is the instance's, never the sealed script's. A server stop's instance is also compared at its capture, where {@link inspect} reads the executed script again and {@link createBundleVerifier}'s `verify` checks its hash against the instance's own, so a text that changed between the instance's acceptance and the pause refuses the capture.
    * @param stop - A stop whose module is loaded (`stop.script` is set).
    * @param phase - When the check runs, for the failure text.
@@ -8787,7 +8785,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       const library = this.viteLibraries.libraryOf(stop.source)
       if (library) throw this.viteLibraryChanged(stop, library)
       throw new Error(
-        `Executed module of declared stop ${this.declaredAt(stop)} differs from its sealed bundle (checked ${phase})`,
+        `Executed module of declared stop ${this.stopBinding.declaredAt(stop)} differs from its sealed bundle (checked ${phase})`,
       )
     }
   }
@@ -8818,7 +8816,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Refuses a library stop whose module the page has not parsed when the stop is armed before its operation is sent.
-   * Called first by {@link armStop} for a browser stop (decision D11): a module that only the operation loads (a click-triggered `import()`) can never be waited for here, because arming comes before the operation.
+   * Called first by {@link StopBinding.armStop} for a browser stop (decision D11): a module that only the operation loads (a click-triggered `import()`) can never be waited for here, because arming comes before the operation.
    * @param stop - The browser stop being armed.
    * @param beforeOperation - Whether the stop is armed before its operation is sent (before input, or in its operation's turn); a stop armed inside the preceding continuation may wait for its module.
    * @throws `VITE_SEAL_FAILED` with `details.reason` `library-build-unmapped` and `details.cause` `lazy-import` (`sideEffects: "unknown"`, the page's own code ran).
@@ -8843,7 +8841,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Waits until the page has loaded the file of a stop, called by {@link armStop} for a page stop.
+   * Waits until the page has loaded the file of a stop, called by {@link StopBinding.armStop} for a page stop.
    * A page that stands paused loads nothing: Chrome parses no script before it goes on, whatever is under way. So a file it has not loaded by then is not waited for.
    * @param stop - The page stop being armed.
    * @param phase - When it is armed, for the text of a run that ends here.
@@ -8857,7 +8855,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     beforeOperation: boolean,
   ): Promise<void> {
     if (stop.script) return
-    const place = this.declaredAt(stop)
+    const place = this.stopBinding.declaredAt(stop)
     try {
       await waitUntil(
         () => stop.script,
@@ -8884,1363 +8882,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Arms the next expected stop before any input or resume can reach it, called by {@link prepareOwned} for the first stop and by {@link continue} for each later one.
-   * The breakpoint is requested at {@link PreparedStop.armed}: the declared position, or, because the debugger verifies nothing on a line without a mapped position, the first mapped position after such a declared line ({@link resolveArmedPlace}). The stop's rule is measured from that requested line. The requested column is a preference: a browser stop records the debugger's verified binding as its position, on the requested line or on a line the rule accepts, and a server stop's owned breakpoint is given the same rule for its acknowledgement.
-   * For both participants, a binding acknowledged on a later line although the requested line can pause is answered with one more request, at that line's break location before the requested column ({@link rearmOnRequestedLine}), whether the stop's rule accepts that later line or refuses it; the stop is refused only when the second request is bound on a later line again, or no break location lies before the requested column. A later line the rule refuses is refused as such only when the requested line cannot pause, or the debugger cannot say.
-   * @param stop - The declared stop that is next in order.
-   * @param beforeOperation - Whether the stop is armed before its operation is sent; a library stop whose module is not yet parsed is then refused ({@link refuseLazyLibraryModule}).
-   * @throws When a browser binding lands on a line the rule refuses or never verifies, a server registration is refused, a second request is bound past its line again, or a server stop's place lies inside the statement that declares a binding it requires and its module is not loaded yet ({@link confirmRequestedPlace}); each failure names the declared stop.
-   * @example
-   * ```ts
-   * await this.armStop(this.stops[0]!)
-   * ```
-   */
-  private async armStop(
-    stop: PreparedStop,
-    beforeOperation = false,
-  ): Promise<void> {
-    const position = stop.source,
-      participant = this.participants[stop.participant]
-    if (!participant.selected || !participant.cdp)
-      throw new Error('Declared debugger was not acquired')
-    if (stop.participant === 'browser') {
-      // The first stop is armed before input; every later one inside the continuation that precedes it.
-      const phase =
-        stop === this.stops[0]
-          ? 'before input'
-          : 'while arming it inside the preceding continuation'
-      this.refuseLazyLibraryModule(stop, beforeOperation)
-      await this.untilModuleIsLoaded(stop, phase, beforeOperation)
-      await this.assertExecutedModuleSealed(stop, phase)
-    }
-    // A map too large to scan left the place of a stop on a line it found no position for undecided; the parsed module's break locations decide it now.
-    if (!stop.breakpoint) await this.confirmRequestedPlace(stop)
-    let armed = stop.armed
-    if (!stop.breakpoint && armed.line !== position.line)
-      this.evidence.record('breakpoint.armed-after-declared-line', {
-        participant: stop.participant,
-        declared: { line: position.line, column: position.column },
-        armed,
-      })
-    stop.breakpoint ??= this.requestBreakpoint(stop)
-    if (stop.participant === 'server') {
-      await this.acknowledgedOnRequestedLine(stop, armed)
-      await this.verifySources()
-      return
-    }
-    let binding = await this.verifiedBrowserBinding(stop)
-    this.alive()
-    // A binding on a later line of the statement the requested line begins is that statement's own break location: no second request, no slide.
-    const insideStatement = this.acceptBindingInsideRequestedStatement(
-      stop,
-      binding,
-    )
-    // A line after the requested one is the stop's place only when the debugger could not pause on the requested line at all; when it can, the stop is requested once more at that line's break location before the requested column.
-    if (
-      !insideStatement &&
-      binding.line > armed.line &&
-      (await this.rearmOnRequestedLine(stop, binding))
-    ) {
-      const firstRequest = armed
-      armed = stop.armed
-      binding = await this.verifiedBrowserBinding(stop)
-      this.alive()
-      if (binding.line > armed.line)
-        throw this.slideRefusal(stop, binding, firstRequest)
-    }
-    // No second request could be made (the requested line cannot pause, or the debugger cannot say): a later line the stop's rule refuses is refused now.
-    if (!insideStatement) await this.assertBindingAccepted(stop, binding)
-    this.bindBoundPlace(stop, binding)
-    this.evidence.record('breakpoint.bound', {
-      ...binding,
-      requested: { line: position.line, column: position.column },
-      ...declaredAndArmedPlace(position, armed),
-    })
-    await this.verifySources()
-  }
-
-  /**
-   * Arms a browser stop of the entry load (`afterOperation: 0`) before the first navigation, without waiting for its module.
-   * Why it exists: client code that runs while the entry page loads executes as soon as its module is parsed, so {@link armStop}'s wait for the module and its verified binding would arm the stop after the code ran. The breakpoint is requested and its registration awaited (a pending registration is accepted: the debugger binds it when the module's script is parsed, before it runs, because the browser launches with `pauseForSourceMap`); the module is sealed at parse ({@link bindParsedScript}) and the binding is read at the pause ({@link inspect}).
-   * Called by {@link loadEntryWithRenderStops} for each such stop, which then adds it to {@link armedStops}.
-   * @param stop - A browser stop with `afterOperation: 0`.
-   * @throws The registration failure ({@link registrationFailure}) when the adapter refuses or revokes the registration; `Declared debugger was not acquired` without a browser session.
-   * @example
-   * ```ts
-   * await this.armBrowserEntryStop(this.stops[1]!)
-   * ```
-   */
-  private async armBrowserEntryStop(stop: PreparedStop): Promise<void> {
-    const participant = this.participants.browser
-    if (!participant.selected || !participant.cdp)
-      throw new Error('Declared debugger was not acquired')
-    stop.breakpoint ??= this.requestBreakpoint(stop)
-    const receipt = await this.registeredStop(stop)
-    this.alive()
-    this.evidence.record('breakpoint.registered', {
-      participant: stop.participant,
-      declaredIndex: stop.declaredIndex,
-      ...receipt,
-    })
-    await this.verifySources()
-  }
-
-  /**
-   * Refuses a browser stop's verified binding on a line the stop's rule does not accept, also by the debugger's own break locations ({@link acceptsByBreakLocations}), for {@link armStop} once no second request could move it back to the requested line.
-   * @param stop - The browser stop being armed.
-   * @param binding - The verified binding the stop would be bound at.
-   * @throws The binding failure that names the declared stop, the place and the rule's reason ({@link refusedBindingText}), with the mapping hints.
-   * @example
-   * ```ts
-   * await this.assertBindingAccepted(stop, { line: 26, column: 5 }) // throws 'Declared stop app/page.tsx:22 bound at 26:5, refused: line 23 between the declared line 22 and line 26 has a mapped position. …'
-   * ```
-   */
-  private async assertBindingAccepted(
-    stop: PreparedStop,
-    binding: { line: number; column: number },
-  ): Promise<void> {
-    const accepted = await this.acceptsByBreakLocations(stop, binding)
-    this.alive()
-    if (!accepted)
-      throw this.bindingFailure(stop, this.refusedBindingText(stop, binding))
-  }
-
-  /**
-   * Waits until the adapter acknowledged a server stop's registration while the stop is armed, for {@link armStop}; a pending registration is judged at its pause.
-   * An acknowledgement on a later line, one the stop's rule accepts or one it refuses, is answered with one more request on the requested line when that line can pause ({@link rearmOnRequestedLine}).
-   * @param stop - The server stop being armed; its owned breakpoint exists.
-   * @param firstRequest - Where the stop was requested first ({@link PreparedStop.armed} before a second request).
-   * @throws The registration's refusal when no second request could be made for it; the slide refusal ({@link slideRefusal}) when the second request was acknowledged on a later line again.
-   * @example
-   * ```ts
-   * await this.acknowledgedOnRequestedLine(stop, stop.armed)
-   * ```
-   */
-  private async acknowledgedOnRequestedLine(
-    stop: PreparedStop,
-    firstRequest: { line: number; column: number },
-  ): Promise<void> {
-    let acknowledged = await this.serverAcknowledgement(stop)
-    const laterPlace = placeAfterLine(acknowledged.place, firstRequest.line)
-    if (laterPlace && (await this.rearmOnRequestedLine(stop, laterPlace)))
-      acknowledged = await this.secondServerAcknowledgement(stop, firstRequest)
-    if (acknowledged.refusal !== undefined)
-      await this.requestRefusedAgain(stop, acknowledged)
-  }
-
-  /**
-   * Decides a refused server registration for {@link acknowledgedOnRequestedLine}, once no second request on the requested line stands in its place: a reply the source map alone refused on a later line is requested again when the debugger's own break locations accept that line ({@link requestAgainUnderBreakLocations}).
-   * @param stop - The server stop being armed.
-   * @param refused - The refused acknowledgement ({@link serverAcknowledgement} with its `refusal`).
-   * @returns Once the new request was acknowledged without a refusal.
-   * @throws The registration's refusal when the break locations do not accept its place, and the new request's refusal when it was refused too.
-   * @example
-   * ```ts
-   * if (acknowledged.refusal !== undefined) await this.requestRefusedAgain(stop, acknowledged)
-   * ```
-   */
-  private async requestRefusedAgain(
-    stop: PreparedStop,
-    refused: Awaited<ReturnType<ConfiguredBrowserRun['serverAcknowledgement']>>,
-  ): Promise<void> {
-    // A reply the source map alone refused on a later line is requested again when the debugger's own break locations accept that line.
-    const acknowledged =
-      refused.place && (await this.acceptsByBreakLocations(stop, refused.place))
-        ? await this.requestAgainUnderBreakLocations(stop, refused.place)
-        : refused
-    // No second request could be made for a refused registration, or the second one was refused too: the refusal stands.
-    if (acknowledged.refusal !== undefined) throw acknowledged.refusal
-  }
-
-  /**
-   * Requests a server stop's breakpoint once more at the same place after its registration reply was refused on a later line that the debugger's own break locations accept ({@link acceptsByBreakLocations}), for {@link requestRefusedAgain}: a refused reply is never taken back, so the refused registration is retired, confirmed by the adapter, and the new one is judged by the stop's rebuilt rule.
-   * @param stop - The server stop being armed; its rule was just rebuilt from the break locations.
-   * @param place - Where the adapter verified the refused registration.
-   * @returns The acknowledgement of the new request ({@link serverAcknowledgement}).
-   * @throws When the refused registration's retirement is not confirmed, naming the stop and the place; a cancelled run keeps its own reason.
-   * @example
-   * ```ts
-   * acknowledged = await this.requestAgainUnderBreakLocations(stop, { line: 32, column: 11 })
-   * ```
-   */
-  private async requestAgainUnderBreakLocations(
-    stop: PreparedStop,
-    place: { line: number; column: number },
-  ): Promise<
-    Awaited<ReturnType<ConfiguredBrowserRun['serverAcknowledgement']>>
-  > {
-    try {
-      // A page pause held for this stop's page answer is judged before the retirement forgets the breakpoint's ids.
-      await this.judgeHeldBrowserStopsOf(stop)
-      this.rememberServerCopyId(stop)
-      await stop.breakpoint!.retire(
-        this.participants[stop.participant].selected!,
-        this.abort.signal,
-      )
-    } catch (error) {
-      if (this.abort.signal.aborted) throw error
-      throw new Error(
-        `Declared stop ${this.declaredAt(stop)} bound at ${place.line}:${place.column}, which the debugger's break locations accept, and its refused breakpoint could not be retired before a new request: ${thrownMessage(error)}`,
-      )
-    }
-    this.alive()
-    stop.breakpoint = this.requestBreakpoint(stop)
-    this.evidence.record('breakpoint.requested-again-after-break-locations', {
-      participant: stop.participant,
-      ...declaredAndArmedPlace(
-        sourceTermsOf(stop).declared,
-        sourceTermsOf(stop).armed,
-      ),
-      refusedPlace: { line: place.line, column: place.column },
-    })
-    return this.serverAcknowledgement(stop)
-  }
-
-  /**
-   * Reads the acknowledgement of a server stop's second request, for {@link acknowledgedOnRequestedLine} right after {@link rearmOnRequestedLine} made it.
-   * @param stop - The server stop being armed, requested a second time.
-   * @param firstRequest - Where the stop was requested first.
-   * @returns The acknowledgement of the second request, on the requested line or before it.
-   * @throws The slide refusal ({@link slideRefusal}) when the adapter acknowledged the second request on a later line again: the stop cannot be bound on the line it was requested on.
-   * @example
-   * ```ts
-   * acknowledged = await this.secondServerAcknowledgement(stop, firstRequest)
-   * ```
-   */
-  private async secondServerAcknowledgement(
-    stop: PreparedStop,
-    firstRequest: { line: number; column: number },
-  ): Promise<
-    Awaited<ReturnType<ConfiguredBrowserRun['serverAcknowledgement']>>
-  > {
-    const acknowledged = await this.serverAcknowledgement(stop)
-    const laterPlace = placeAfterLine(acknowledged.place, firstRequest.line)
-    if (laterPlace) throw this.slideRefusal(stop, laterPlace, firstRequest)
-    return acknowledged
-  }
-
-  /**
-   * Waits for the adapter's answer to a server stop's registration while the stop is armed and journals an acknowledged one as `breakpoint.registered`; called by {@link acknowledgedOnRequestedLine} for the first request and by {@link secondServerAcknowledgement} for the second.
-   * A registration the adapter verified at a place the stop's rule refuses is returned with that place instead of thrown, so the caller can first ask whether the requested line can pause.
-   * @param stop - The server stop being armed.
-   * @returns
-   * - `{ place }` for an acknowledged registration: where the adapter verified it on another line than requested (the receipt's `movedTo`), `undefined` on the requested line or while pending
-   * - `{ place, refusal }` for a registration refused because of its place ({@link OwnedRepositoryBreakpoint.refusedPlace}): that place and the failure to throw when no second request is made
-   * @throws The registration's failure when it was refused for another reason than its place, and for a cancelled run.
-   * @example
-   * ```ts
-   * await this.serverAcknowledgement(stop) // { place: { line: 23, column: 5 } } for a stop requested at 22:40
-   * ```
-   */
-  private async serverAcknowledgement(stop: PreparedStop): Promise<{
-    place: { line: number; column: number } | undefined
-    refusal?: unknown
-  }> {
-    try {
-      const receipt = await this.registeredStop(stop)
-      this.alive()
-      this.evidence.record('breakpoint.registered', {
-        participant: stop.participant,
-        // The stops of a set are armed together, so the entry names its own stop for the reader of the journal ({@link journaledBindingOfSnapshot}).
-        declaredIndex: stop.declaredIndex,
-        ...receipt,
-      })
-      return { place: receipt.movedTo }
-    } catch (refusal) {
-      const place = stop.breakpoint!.refusedPlace(
-        this.participants[stop.participant].selected!,
-      )
-      // A cancelled run and a refusal that names no place keep their own failure.
-      if (this.abort.signal.aborted || !place) throw refusal
-      return { place, refusal }
-    }
-  }
-
-  /**
-   * Adds a stop's owned breakpoint to the editor at the place the stop is requested at ({@link PreparedStop.armed}), with the stop's line rule for its acknowledgement; {@link armStop} calls it for the first request and {@link rearmOnRequestedLine} for the second.
-   * @param stop - The stop being armed.
-   * @returns The owner of the new editor breakpoint; the adapter has not acknowledged it yet.
-   * @example
-   * ```ts
-   * stop.breakpoint ??= this.requestBreakpoint(stop)
-   * ```
-   */
-  private requestBreakpoint(stop: PreparedStop): OwnedRepositoryBreakpoint {
-    return new OwnedRepositoryBreakpoint(
-      stop.bundle.sourcePath,
-      stop.armed.line,
-      stop.armed.column,
-      // The stop's rule is read at each acknowledgement, so a rule built again from the debugger's break locations ({@link acceptsByBreakLocations}) also judges the adapter's later news.
-      (line) => stop.acceptsBoundLine(line),
-    )
-  }
-
-  /**
-   * Waits until the debugger verifies a browser stop's breakpoint, for {@link armStop}: once for the first request and once more after {@link rearmOnRequestedLine}.
-   * @param stop - A browser stop whose owned breakpoint exists.
-   * @returns The verified line and column: on a line the stop's rule accepts, or on a line after the requested one that the rule refuses, which {@link armStop} answers with a second request or refuses ({@link assertBindingAccepted}).
-   * @throws When the binding lands before the declared line (at once, naming the condition) or never verifies within the bound (with the mapping hints); cancellation and an adapter failure keep their own reason.
-   * @example
-   * ```ts
-   * const binding = await this.verifiedBrowserBinding(stop) // { verified: true, line: 23, column: 5 }
-   * ```
-   */
-  private async verifiedBrowserBinding(
-    stop: PreparedStop,
-  ): Promise<z.infer<typeof verifiedPlaceSchema>> {
-    const session = this.participants[stop.participant].selected!
-    let boundElsewhere: z.infer<typeof verifiedPlaceSchema> | undefined,
-      pollFailure: unknown
-    try {
-      return await waitUntil(
-        async () => {
-          let result: unknown
-          try {
-            result = await awaitResponse(
-              session.getDebugProtocolBreakpoint(stop.breakpoint!.breakpoint),
-              'repository binding',
-              this.abort.signal,
-            )
-          } catch (error) {
-            pollFailure = error
-            throw error
-          }
-          const binding = this.verifiedBinding(stop, result)
-          if (!binding) return undefined
-          // The debugger chose a line the stop's rule refuses and no later poll moves it back, so the wait ends at once. A refused line after the requested one is returned: the requested line may still pause at an earlier column.
-          if (isRefusedBeforeRequest(stop, binding.line)) {
-            boundElsewhere = binding
-            throw new Error('Repository breakpoint bound on another line')
-          }
-          return binding
-        },
-        `a verified binding of declared stop ${this.declaredAt(stop)} on its declared line or a later line its binding rule accepts (${requestedAt(stop)}); declare the stop on an executable statement the action reaches (${this.declaredField(stop)})`,
-        ACTIVE_TIMEOUT_MS,
-        this.abort.signal,
-      )
-    } catch (error) {
-      throw this.bindingWaitFailure(stop, error, boundElsewhere, pollFailure)
-    }
-  }
-
-  /**
-   * Reads a browser stop's verified binding from what the editor answered while the stop is armed, for each look of {@link verifiedBrowserBinding}; a binding the editor answered without a column gets the adapter's ({@link completedPlace}).
-   * @param stop - The browser stop being armed.
-   * @param answered - What the editor answered for the stop's owned breakpoint.
-   * @returns The verified line and column; `undefined` while the binding is unverified, absent, or names no column the adapter reported either.
-   * @example
-   * ```ts
-   * this.verifiedBinding(stop, { id: 12, verified: true, line: 22 }) // { verified: true, line: 22, column: 3 } once the adapter's news named 22:3
-   * ```
-   */
-  private verifiedBinding(
-    stop: PreparedStop,
-    answered: unknown,
-  ): z.infer<typeof verifiedPlaceSchema> | undefined {
-    const place = this.completedPlace(
-      stop,
-      verifiedLineSchema.safeParse(answered).data,
-    )
-    return place && { verified: true, line: place.line, column: place.column }
-  }
-
-  /**
-   * Gives a verified binding the editor answered its whole place: a binding without a column, as both editors answer for a stop requested at column 1 once the adapter sent news about it, takes the column the adapter itself reported for that breakpoint, or, at a pause, the paused top frame's on that line ({@link completeBindingPlace}). Called wherever the run reads a binding from the editor: {@link verifiedBinding}, {@link pauseAtMovedColumn}, {@link serverBindingAtPause} and {@link movedBrowserBinding}.
-   * @param stop - The stop whose owned breakpoint was read.
-   * @param binding - The verified binding's line and, when the editor kept it, its column; `undefined` for an answer that is no verified binding.
-   * @param pausedAt - The generated place of the paused top frame, when the binding is read at the stop's pause; left out where no pause can vouch for a column.
-   * @returns The binding's line and column with where the column came from; `undefined` for no verified binding, and for one without a column when neither the adapter nor the paused frame names one on its line.
-   * @example
-   * ```ts
-   * this.completedPlace(stop, { line: 32 }) // { line: 32, column: 11, columnFrom: 'adapter' } for a breakpoint the adapter reported verified at 32:11
-   * ```
-   */
-  private completedPlace(
-    stop: PreparedStop,
-    binding: { line: number; column?: number } | undefined,
-    pausedAt?: Protocol.Debugger.Location,
-  ): CompletedBindingPlace | undefined {
-    if (!binding) return undefined
-    const session = this.participants[stop.participant].selected!
-    return completeBindingPlace(
-      binding,
-      stop.breakpoint!.reportedPlace(session),
-      pausedAt && this.sourcePlaceOf(stop, pausedAt),
-    )
-  }
-
-  /**
-   * Maps a generated location of a stop's module back to its place in the sealed original, for {@link completedPlace} (the paused top frame) and {@link mappedBreakLocations} (each listed break location).
-   * @param stop - The stop whose sealed map is asked.
-   * @param location - A generated position in the stop's module.
-   * @returns The one-based source line and column; `undefined` for unmapped generated code and for a place in another original.
-   * @example
-   * ```ts
-   * this.sourcePlaceOf(stop, { lineNumber: 32, columnNumber: 52 }) // { line: 32, column: 11 }
-   * ```
-   */
-  private sourcePlaceOf(
-    stop: PreparedStop,
-    location: Pick<Protocol.Debugger.Location, 'lineNumber' | 'columnNumber'> &
-      Partial<Pick<Protocol.Debugger.Location, 'scriptId'>>,
-  ): { line: number; column: number } | undefined {
-    // A location in an instance of the module for another layer is mapped by that instance's own map.
-    const { verifier } = moduleOf(stop, location.scriptId),
-      line = verifier.originalLine(location),
-      column = verifier.originalColumn(location)
-    return line === undefined || column === undefined
-      ? undefined
-      : { line, column }
-  }
-
-  /**
-   * Chooses what {@link verifiedBrowserBinding} throws when its wait ended without a verified binding on an accepted line, at the moment the wait ends.
-   * @param stop - The browser stop whose binding was waited for.
-   * @param error - What the wait threw.
-   * @param boundElsewhere - The verified place on a line the stop's rule refuses, when a poll found one.
-   * @param pollFailure - What a poll of the adapter threw, when one failed; `undefined` otherwise.
-   * @returns
-   * - The binding failure that names the refused place, for a binding on a refused line
-   * - `error` itself, for a failed poll and for a cancelled run: they keep their own reason
-   * - The binding failure with the wait's text and the mapping hints, for the expired wait
-   * @example
-   * ```ts
-   * throw this.bindingWaitFailure(stop, error, undefined, undefined)
-   * ```
-   */
-  private bindingWaitFailure(
-    stop: PreparedStop,
-    error: unknown,
-    boundElsewhere: z.infer<typeof verifiedPlaceSchema> | undefined,
-    pollFailure: unknown,
-  ): unknown {
-    if (boundElsewhere)
-      return this.bindingFailure(
-        stop,
-        this.refusedBindingText(stop, boundElsewhere),
-      )
-    // Cancellation and an adapter failure keep their own reason; only the expired wait gains the mapping hints.
-    if (pollFailure !== undefined || this.abort.signal.aborted) return error
-    return this.bindingFailure(stop, thrownMessage(error))
-  }
-
-  /**
-   * Requests a stop's breakpoint once more on the line it was requested on, when the debugger acknowledged it on a later line although that line can pause: the requested column lay after the line's last break location, so the break location before it is asked for instead of taking the later line as the stop. {@link armStop} calls it for both participants while the stop is armed, before any input or resume.
-   * The first registration is retired, and its retirement confirmed by the adapter ({@link OwnedRepositoryBreakpoint.retire}), before the second replaces it: afterwards exactly one owned breakpoint exists, and none after a failure or a cancellation.
-   * @param stop - The stop being armed; the adapter acknowledged its owned breakpoint.
-   * @param binding - Where the debugger acknowledged the breakpoint, on a later line than requested.
-   * @returns
-   * - `true` when the stop was requested again: {@link PreparedStop.armed} names the new request and `stop.breakpoint` owns the new registration, whose acknowledgement the caller waits for
-   * - `false` when the requested line cannot pause, the adapter cannot list break locations, or the stop's module is not parsed yet: the binding is left to the stop's line rule
-   * @throws The slide refusal ({@link slideRefusal}) when the requested line can pause but has no break location before the requested column; and when the first registration's retirement is not confirmed.
-   * @example
-   * ```ts
-   * if (await this.rearmOnRequestedLine(stop, { line: 23, column: 5 })) binding = await this.verifiedBrowserBinding(stop)
-   * ```
-   */
-  private async rearmOnRequestedLine(
-    stop: PreparedStop,
-    binding: { line: number; column: number },
-  ): Promise<boolean> {
-    // A server module the runtime has not announced has no break locations to ask for.
-    if (!stop.script) return false
-    const firstRequest = stop.armed,
-      pausableColumns = await this.pausableColumns(stop, firstRequest.line)
-    // An adapter that cannot list break locations, and a line that cannot pause, leave the binding to the line rule.
-    if (!hasPausableColumn(pausableColumns)) return false
-    const column = this.secondRequestColumn(
-      stop,
-      binding,
-      pausableColumns,
-      firstRequest.column,
-    )
-    try {
-      // A page pause held for this stop's page answer is judged before the retirement forgets the breakpoint's ids.
-      await this.judgeHeldBrowserStopsOf(stop)
-      this.rememberServerCopyId(stop)
-      await stop.breakpoint!.retire(
-        this.participants[stop.participant].selected!,
-        this.abort.signal,
-      )
-    } catch (error) {
-      throw this.retirementFailure(
-        stop,
-        binding,
-        firstRequest.line,
-        column,
-        error,
-      )
-    }
-    this.alive()
-    stop.armed = { line: firstRequest.line, column }
-    stop.firstRequest = firstRequest
-    stop.breakpoint = this.requestBreakpoint(stop)
-    this.evidence.record('breakpoint.rearmed-on-requested-line', {
-      participant: stop.participant,
-      declared: { line: stop.source.line, column: stop.source.column },
-      armed: stop.armed,
-      firstRequest,
-      firstBinding: { line: binding.line, column: binding.column },
-    })
-    return true
-  }
-
-  /**
-   * Accepts a browser stop's verified binding that lies on a later line of the statement the requested line begins, for {@link armStop} before any second request.
-   * The debugger binds a breakpoint requested on the first line of a statement that spans several lines at the statement's own break location, which can sit on a later line (`return f({` on line 32 binds inside the object on line 34). That place is the requested statement, so the stop's rule takes the lines of the statement as its own and the stop is journaled as `breakpoint.bound-inside-requested-statement`.
-   * @param stop - The stop being armed; a library stop is not judged (its lines are built lines).
-   * @param binding - Where the debugger bound the first request.
-   * @returns `true` when the binding lies after the requested line and no later than the last line of the statement that begins on the requested line ({@link declarationStatementEndLine}); `false` when the text cannot tell where the statement ends, or the binding lies past it.
-   * @example
-   * ```ts
-   * this.acceptBindingInsideRequestedStatement(stop, { line: 34, column: 44 }) // true for a stop requested on line 32 of a statement that ends on line 35
-   * ```
-   */
-  private acceptBindingInsideRequestedStatement(
-    stop: PreparedStop,
-    binding: { line: number; column: number },
-  ): boolean {
-    if (
-      stop.library ||
-      binding.line <= stop.armed.line ||
-      !isPositionAllowedForStop(stop, binding.line, binding.column)
-    )
-      return false
-    const scope = declarationScopeForStop(
-      stop.sourceLines ?? stop.bundle.source.split(/\r\n|\r|\n/),
-      this.definition.descriptor.anchors[stop.anchorIndex]!.endLine,
-      stop.sfcRegion,
-    )
-    if (!scope) return false
-    const statementEnd = declarationStatementEndLine(
-      scope.lines,
-      stop.armed.line,
-      scope.endLine,
-    )
-    // A statement whose end the text cannot tell, and a binding past that end, stay with the slide rules.
-    if (statementEnd === undefined || binding.line > statementEnd) return false
-    const { acceptsBoundLine, bindingRefusal } = stop,
-      requestedLine = stop.armed.line
-    stop.acceptsBoundLine = (line) =>
-      acceptsBoundLine(line) || (line > requestedLine && line <= statementEnd)
-    stop.bindingRefusal = (line) =>
-      line > requestedLine && line <= statementEnd
-        ? undefined
-        : bindingRefusal(line)
-    this.evidence.record('breakpoint.bound-inside-requested-statement', {
-      participant: stop.participant,
-      declared: { line: stop.source.line, column: stop.source.column },
-      armed: stop.armed,
-      bound: { line: binding.line, column: binding.column },
-      statementEndLine: statementEnd,
-    })
-    return true
-  }
-
-  /**
-   * Chooses the column of a stop's second request on the line it was requested on, for {@link rearmOnRequestedLine}: the line's last break location before the first requested column.
-   * @param stop - The stop being armed.
-   * @param binding - Where the debugger acknowledged the first request, on a later line.
-   * @param pausableColumns - The break locations of the requested line, ascending and not empty.
-   * @param requestedColumn - The column of the first request.
-   * @returns The column to request instead.
-   * @throws The slide refusal ({@link slideRefusal}) when no break location lies before the requested column.
-   * @example
-   * ```ts
-   * this.secondRequestColumn(stop, { line: 23, column: 5 }, [3, 20], 12) // 3
-   * ```
-   */
-  private secondRequestColumn(
-    stop: PreparedStop,
-    binding: { line: number; column: number },
-    pausableColumns: number[],
-    requestedColumn: number,
-  ): number {
-    const column = pausableColumns.findLast(
-      (pausableColumn) => pausableColumn < requestedColumn,
-    )
-    if (column !== undefined) return column
-    // A column before the line's first break location is told from one after its statement: the text names the break location the debugger bound on a later line.
-    const firstBreak = pausableColumns[0]!
-    throw this.slideRefusal(
-      stop,
-      binding,
-      undefined,
-      firstBreak > requestedColumn ? firstBreak : undefined,
-    )
-  }
-
-  /**
-   * Chooses what {@link rearmOnRequestedLine} throws when the first registration could not be retired before the second request.
-   * @param stop - The stop being armed.
-   * @param binding - Where the debugger acknowledged the first request.
-   * @param requestedLine - The line of the first request, which can pause.
-   * @param column - The column the second request would have taken on that line.
-   * @param error - What the retirement threw.
-   * @returns `error` itself for a cancelled run, otherwise the error that names the stop, the binding, the column and the retirement's reason.
-   * @example
-   * ```ts
-   * throw this.retirementFailure(stop, { line: 23, column: 5 }, 22, 3, error)
-   * ```
-   */
-  private retirementFailure(
-    stop: PreparedStop,
-    binding: { line: number; column: number },
-    requestedLine: number,
-    column: number,
-    error: unknown,
-  ): unknown {
-    if (this.abort.signal.aborted) return error
-    return new Error(
-      `Declared stop ${this.declaredAt(stop)} bound at ${binding.line}:${binding.column} although line ${requestedLine} can pause at column ${column}, and its first breakpoint could not be retired before a second request there: ${thrownMessage(error)}`,
-    )
-  }
-
-  /**
-   * Waits for a declared stop's acknowledged registration, called wherever the run needs that receipt (arming, the final input check and the pause).
-   * The tracker's refusal carries positions only as JSON, so the failure gains the declared stop and the mapping hints here; a breakpoint that was removed gets no hints, because another line would not help.
-   * When the adapter's news moved the acknowledged breakpoint to a later line that the source map alone refuses (js-debug verifies a pending server breakpoint when its module loads), the debugger's own break locations judge that line once more ({@link acceptsByBreakLocations}); when they accept it, the owned breakpoint takes that place again ({@link OwnedRepositoryBreakpoint.retakeRefusedPlace}) and its receipt is read once more.
-   * @param stop - A declared server stop whose owned breakpoint exists.
-   * @param pausedAt - The generated place of the paused top frame, when the receipt is read at the stop's pause ({@link inspect}): refused news is then judged up to that place.
-   * @returns The adapter's current receipt, `pending` until the module loads and `bound` afterwards.
-   * @throws When the adapter refuses or revokes the registration, for example by acknowledging a line the stop's binding rule refuses, also by the break locations.
-   * @example
-   * ```ts
-   * const receipt = await this.registeredStop(stop) // { status: 'pending', ... }
-   * ```
-   */
-  private async registeredStop(
-    stop: PreparedStop,
-    pausedAt?: Protocol.Debugger.Location,
-  ): Promise<Awaited<ReturnType<OwnedRepositoryBreakpoint['registered']>>> {
-    const session = this.participants[stop.participant].selected!
-    try {
-      return await stop.breakpoint!.registered(session, this.abort.signal)
-    } catch (error) {
-      if (this.abort.signal.aborted) throw error
-      // Only news that moved the breakpoint to a refused place is judged once more; every other failure stands.
-      if (!(error instanceof OwnedBreakpointMovedError))
-        throw this.registrationFailure(stop, error)
-      return this.registeredAfterRefusedNews(stop, session, error, pausedAt)
-    }
-  }
-
-  /**
-   * Reads a server stop's receipt once more after the adapter's news moved its acknowledged breakpoint to a place the source map alone refuses, for {@link registeredStop} when its read failed for that reason.
-   * @param stop - The declared server stop whose receipt was read.
-   * @param session - The stop's selected session.
-   * @param moved - The failure of the read, which carries the refused place.
-   * @param pausedAt - The generated place of the paused top frame, when the receipt is read at the stop's pause.
-   * @returns The receipt read again ({@link registeredStop}), once the debugger's own break locations accepted the place and the owned breakpoint took it again ({@link OwnedRepositoryBreakpoint.retakeRefusedPlace}), or once later news moved the breakpoint away from that place while this judgement waited ({@link isStillRefusedAt}).
-   * @throws The registration failure ({@link registrationFailure}) when the breakpoint still stands at the refused place and the break locations refuse it too, or the module is not announced within the bound ({@link moduleAnnouncedForJudgement}) and the map's rule stands.
-   * @example
-   * ```ts
-   * return this.registeredAfterRefusedNews(stop, session, error) // { status: 'bound', movedTo: { line: 32, column: 11 }, ... }
-   * ```
-   */
-  private async registeredAfterRefusedNews(
-    stop: PreparedStop,
-    session: vscode.DebugSession,
-    moved: OwnedBreakpointMovedError,
-    pausedAt?: Protocol.Debugger.Location,
-  ): ReturnType<ConfiguredBrowserRun['registeredStop']> {
-    // The adapter can report the breakpoint verified before the run's own channel announced the module, and the break locations cannot be asked without it.
-    await this.moduleAnnouncedForJudgement(stop, moved.place.line)
-    // The wait lasts up to the capture bound, and later news may have moved the breakpoint meanwhile: the receipt is read for the place it has now, and nothing is judged or refused for a place it left.
-    if (!isStillRefusedAt(stop, session, moved.place))
-      return this.registeredStop(stop, pausedAt)
-    // The news named a place the map alone refused; the debugger's break locations may accept it, and then the breakpoint stands there (it may already, when {@link retakeNewsByBreakLocations} judged that news first), so the receipt is read once more.
-    if (await this.acceptsByBreakLocations(stop, moved.place, pausedAt)) {
-      stop.breakpoint!.retakeRefusedPlace(session)
-      return this.registeredStop(stop, pausedAt)
-    }
-    // The debugger's answer took time too: the refusal stands only for the place the breakpoint still has.
-    if (!isStillRefusedAt(stop, session, moved.place))
-      return this.registeredStop(stop, pausedAt)
-    throw this.registrationFailure(stop, moved)
-  }
-
-  /**
-   * Waits a bounded time for a stop's module to be announced when only the debugger's break locations could lift the refusal of a line, for {@link registeredAfterRefusedNews}: the adapter's news about a pending breakpoint can be read before the run's own channel announces the module, and a receipt read in that window (before the input, or while a later stop is armed) would be refused by the source map alone, with a reason the judgement at the module's announcement lifts milliseconds later.
-   * The wait ends with the module or after the capture bound; the map's reason is then given only when the module did not arrive.
-   * @param stop - The stop whose receipt was read.
-   * @param line - The line the adapter's news named, which the stop's rule refuses.
-   * @example
-   * ```ts
-   * await this.moduleAnnouncedForJudgement(stop, 32) // returns at once for a parsed module, and for a line the break locations could not judge
-   * ```
-   */
-  private async moduleAnnouncedForJudgement(
-    stop: PreparedStop,
-    line: number,
-  ): Promise<void> {
-    const citation = this.citationOf(stop)
-    // A parsed module can be asked at once; a line before the requested one or after the citation (or SFC `<script>` block) is refused whatever the debugger lists.
-    if (
-      stop.script ||
-      line <= stop.armed.line ||
-      line > effectiveSfcCitationEndLine(citation.endLine, stop.sfcRegion)
-    )
-      return
-    await waitUntil(
-      () => stop.script,
-      `the announcement of the module of declared stop ${this.declaredAt(stop)}`,
-      CAPTURE_TIMEOUT_MS,
-      this.abort.signal,
-    ).catch(() => undefined)
-    this.alive()
-  }
-
-  /**
-   * Words a refused or lost registration for {@link registeredStop} and for the synchronous receipt check before input in {@link dispatchInput}, so each place the run reads the receipt names the declared stop.
-   * @param stop - The declared server stop whose registration failed.
-   * @param error - What the tracker threw.
-   * @returns The error to throw. A refusal names the next step (a new run, then another statement of the citation) and the configuration field of the stop, followed by the mapping hints; a removed breakpoint gets neither, because another line would not help, and one the run itself removed ({@link givenUpBreakpoints}) says so. A breakpoint the adapter moved to a line the stop's rule refuses is worded as every refused binding ({@link refusedBindingText}): the place and the rule's reason.
-   * @example
-   * ```ts
-   * throw this.registrationFailure(stop, error) // 'Declared stop app/lib/actions.ts:36 was not registered: …. Start a new run; if the registration is refused again, declare this stop on another statement of its citation (configuration.source). Frozen source map positions …'
-   * ```
-   */
-  private registrationFailure(stop: PreparedStop, error: unknown): Error {
-    // The adapter's later news put the acknowledged breakpoint on a line the stop's rule refuses.
-    if (error instanceof OwnedBreakpointMovedError)
-      return this.bindingFailure(
-        stop,
-        this.refusedBindingText(stop, error.place),
-      )
-    if (
-      error instanceof OwnedBreakpointRemovedError &&
-      stop.breakpoint &&
-      this.givenUpBreakpoints.has(stop.breakpoint)
-    )
-      return new Error(
-        `Declared stop ${this.declaredAt(stop)} was reached in the moment the run gave it up after its wait: its breakpoint was already being removed, so Codebook cannot show this pause. Start a new run only when the learner asks.`,
-      )
-    const reason = thrownMessage(error),
-      message = `Declared stop ${this.declaredAt(stop)} was not registered: ${reason}`
-    // A removed breakpoint is told by its type, not by its text.
-    return error instanceof OwnedBreakpointRemovedError
-      ? new Error(message)
-      : this.bindingFailure(
-          stop,
-          `${message}. Start a new run; if the registration is refused again, declare this stop on another statement of its citation (${this.declaredField(stop)})`,
-          // A run that goes on gives no advice to start again, and leaves the tracker's own record of the answer out.
-          message.replace(/: \{.*\}$/s, ''),
-        )
-  }
-
-  /** Names the configuration field that holds a declared stop's position, for the refusals that tell the agent what to change ({@link registrationFailure}, {@link slideRefusal}). @example this.declaredField(stop) // 'configuration.source' for the first stop */
-  private declaredField(stop: PreparedStop): string {
-    return configuredStopFields(
-      this.definition.configuration.version,
-      stop.declaredIndex,
-    ).source
-  }
-
-  /** Names a declared stop by its file and line in the failures an agent reads, so it can tell which of its stops to change; stops that share one line (a line that runs twice) are told apart by their place in the declared order. @example this.declaredAt(stop) // 'app/lib/actions.ts:36', or 'app/lib/actions.ts:36 (stop 2 of 3)' when another stop names that line */
-  private declaredAt(stop: ServerStopPlace): string {
-    const place = `${stop.source.path}:${declaredLineOf(stop)}`,
-      sharesLine = this.stops.some(
-        (other) =>
-          other !== stop &&
-          other.source.path === stop.source.path &&
-          declaredLineOf(other) === declaredLineOf(stop),
-      )
-    return sharesLine
-      ? `${place} (stop ${stop.declaredIndex + 1} of ${this.stops.length})`
-      : place
-  }
-
-  /** Words a binding the stop's rule refuses, naming the condition that refused it, for {@link armStop} and {@link inspect}. @example this.refusedBindingText(stop, { line: 3, column: 1 }) // 'Declared stop src/theme.ts:1 bound at 3:1, refused: line 2 between the declared line 1 and line 3 has a mapped position' */
-  private refusedBindingText(
-    stop: PreparedStop,
-    place: { line: number; column: number },
-  ): string {
-    if (!isPositionAllowedForStop(stop, place.line, place.column))
-      return `Declared stop ${this.declaredAt(stop)} bound at ${place.line}:${place.column}, refused: position ${place.line}:${place.column} lies outside the declared SFC ${stop.sfcRegion!.kind} block`
-    return `Declared stop ${this.declaredAt(stop)} bound at ${place.line}:${place.column}, refused: ${stop.bindingRefusal(place.line) ?? 'the binding rule refused that line'}`
-  }
-
-  /**
-   * Records where the debugger bound a stop, refusing a place that an earlier stop of the same participant and file, declared on another line, already bound: one statement would then be committed twice as two different stops, or the later stop would wait for a line that already ran. Declaring one line twice stays allowed (a statement that runs twice). Called by {@link armStop} and {@link inspect} before anything is committed for the stop.
-   * @param stop - The declared stop whose binding was accepted by its rule.
-   * @param place - The verified binding.
-   * @throws When an earlier declared stop has the same bound place; the text names both declared stops and the place.
-   * @example
-   * ```ts
-   * this.bindBoundPlace(stop, { line: 23, column: 5 })
-   * ```
-   */
-  private bindBoundPlace(
-    stop: PreparedStop,
-    place: { line: number; column: number },
-  ): void {
-    if (!isPositionAllowedForStop(stop, place.line, place.column))
-      throw this.bindingFailure(
-        stop,
-        `Declared stop ${this.declaredAt(stop)} bound at ${place.line}:${place.column}, refused: position ${place.line}:${place.column} lies outside the declared SFC ${stop.sfcRegion!.kind} block`,
-      )
-    // `expectedStopFor` reorders `this.stops`, so "earlier" is the declared order, not the array position.
-    const earlier = this.stops
-      .filter((candidate) => candidate.declaredIndex < stop.declaredIndex)
-      .find(
-        (candidate) =>
-          isDeclaredElsewhereInFile(candidate, stop) &&
-          isBoundAt(candidate, place),
-      )
-    if (earlier)
-      throw this.bindingFailure(
-        stop,
-        `Declared stops ${this.declaredAt(earlier)} and ${this.declaredAt(stop)} both bound at ${place.line}:${place.column}; one bound place is one stop, so declare it once`,
-      )
-    // A library stop is accepted only where the built place maps back to its armed source line.
-    this.assertLibraryPlace(stop, place)
-    stop.bound = { line: place.line, column: place.column }
-  }
-
-  /**
-   * Journals that a binding first known at a stop's pause lies past a requested line that can pause, called by {@link inspect} for a server stop whose registration was still pending while it was armed and for a browser pause adopted after the debugger moved its breakpoint.
-   * The program already stands on the bound line, so the binding stays accepted under the stop's line rule and nothing is refused; the entry `breakpoint.slid-past-pausable-line` lets the stop's `place` sentence name the column that pauses on the requested line ({@link journaledBindingOfSnapshot}, {@link describeBoundPlace}).
-   * @param stop - The paused stop; its binding was accepted and recorded.
-   * @param bound - Where the debugger has the breakpoint at the pause.
-   * @example
-   * ```ts
-   * await this.journalSlidePastPausableLine(stop, { line: 36, column: 5 })
-   * ```
-   */
-  private async journalSlidePastPausableLine(
-    stop: PreparedStop,
-    bound: { line: number; column: number },
-  ): Promise<void> {
-    if (bound.line <= stop.armed.line || !stop.script) return
-    // The answer only words the stop's place, so it gets the short capture bound: an adapter that does not answer delays the stop's commit by that bound and no longer.
-    const pausableColumns = await this.pausableColumns(
-      stop,
-      stop.armed.line,
-      CAPTURE_TIMEOUT_MS,
-    )
-    // A requested line that cannot pause, or an adapter that cannot say or does not answer in time, leaves nothing to tell.
-    if (!hasPausableColumn(pausableColumns)) return
-    this.evidence.record('breakpoint.slid-past-pausable-line', {
-      participant: stop.participant,
-      ...declaredAndArmedPlace(
-        sourceTermsOf(stop).declared,
-        sourceTermsOf(stop).armed,
-      ),
-      bound: { line: bound.line, column: bound.column },
-      pausableColumn: nearestPausableColumn(pausableColumns, stop.armed.column),
-    })
-  }
-
-  /**
-   * Builds the refusal of a stop the debugger bound on a later line although the line it was requested on can pause: the requested column lay after that line's last break location, so the later line is not the requested statement. {@link rearmOnRequestedLine} throws it when no break location lies before the requested column, and {@link armStop} when a second request there was bound on a later line again.
-   * @param stop - The stop being armed.
-   * @param binding - Where the debugger bound the breakpoint, on a later line than requested.
-   * @param firstRequest - Where the stop was requested first, when it was then requested again at {@link PreparedStop.armed}; absent when no second request was made.
-   * @param firstBreakColumn - The line's first break location when the requested column lay before it; the text then says so instead of "after its statement".
-   * @returns The error to throw, with the mapping hints: it names the declared stop, the bound place, the line that can pause, the second request when there was one, and what to declare.
-   * @example
-   * ```ts
-   * throw this.slideRefusal(stop, { line: 23, column: 5 })
-   * ```
-   */
-  private slideRefusal(
-    stop: PreparedStop,
-    binding: { line: number; column: number },
-    firstRequest?: { line: number; column: number },
-    firstBreakColumn?: number,
-  ): Error {
-    const { armed, source } = stop,
-      requestedColumn = (firstRequest ?? armed).column
-    // A library stop's lines are built lines: the texts name the library source lines.
-    const pausableLine =
-        armed.line === source.line
-          ? `the declared line ${declaredLineOf(stop)}`
-          : `line ${sourceLineOf(stop, armed.line)}, where the stop was requested`,
-      secondRequest = firstRequest
-        ? `, and a second request at ${sourceLineOf(stop, armed.line)}:${armed.column} was bound on line ${sourceLineOf(stop, binding.line)} again`
-        : ''
-    const advice = this.slideAdvice(stop, firstBreakColumn)
-    const reason =
-      firstBreakColumn === undefined
-        ? `so requested column ${requestedColumn} lies after its statement${secondRequest}`
-        : `but requested column ${requestedColumn} lies before the line's first break location at column ${firstBreakColumn}, and the debugger bound that break location on a later line`
-    return this.bindingFailure(
-      stop,
-      `Declared stop ${this.declaredAt(stop)} bound at ${sourceLineOf(stop, binding.line)}:${binding.column}, refused: the debugger can pause on ${pausableLine}, ${reason}; ${advice}`,
-    )
-  }
-
-  /**
-   * Words what to declare instead, as the last part of the refusal {@link slideRefusal} builds.
-   * @param stop - The stop being armed.
-   * @param firstBreakColumn - The line's first break location when the requested column lay before it.
-   * @returns For a stop requested on its declared line, the column to declare; for a stop requested after it, the line and column to declare. Both name the configuration field.
-   * @example
-   * ```ts
-   * this.slideAdvice(stop) // 'declare the column where the statement begins (configuration.source.column)'
-   * ```
-   */
-  private slideAdvice(stop: PreparedStop, firstBreakColumn?: number): string {
-    const { armed, source } = stop,
-      field = this.declaredField(stop)
-    // A requested column before the line's first break location is told to move onto it.
-    if (firstBreakColumn !== undefined)
-      return armed.line === source.line
-        ? `declare column ${firstBreakColumn}, the line's first break location (${field}.column)`
-        : `declare the stop on line ${armed.line} at column ${firstBreakColumn}, the line's first break location (${field})`
-    // Codebook chose the column of a stop requested after its declared line, so the agent is told which line to declare.
-    return armed.line === source.line
-      ? `declare the column where the statement begins (${field}.column)`
-      : `declare the stop on line ${armed.line} at the column where its statement begins (${field})`
-  }
-
-  /**
-   * Asks the debugger where it can pause on one line of a stop's source, so a breakpoint the debugger moved to a later line because the line cannot pause is told from one requested after the line's last break location; {@link rearmOnRequestedLine} asks it for the line the stop was requested on.
-   * The request covers only the generated range the sealed map gives for the line; a map too large to scan completely is asked for the whole module, because a partial scan may have missed mappings of the line. Every answered location is mapped back, since the range can hold places of other lines.
-   * @param stop - The stop; its module is parsed (`stop.script` is set).
-   * @param line - One-based line of the stop's source.
-   * @param timeoutMs - How long the adapter's answer is waited for; left out while a stop is armed (the active bound), and the capture bound for {@link journalSlidePastPausableLine}, whose answer changes no decision.
-   * @returns
-   * - The one-based source columns of the line's break locations, ascending; empty when the debugger cannot pause on the line
-   * - `undefined` when the adapter cannot list break locations, or did not answer within the bound
-   * @example
-   * ```ts
-   * await this.pausableColumns(stop, 22) // [3] for a line whose statement begins at column 3
-   * ```
-   */
-  private async pausableColumns(
-    stop: PreparedStop,
-    line: number,
-    timeoutMs?: number,
-  ): Promise<number[] | undefined> {
-    const { range, complete } = stop.verifier.generatedRangeOfLine(line)
-    // A completely scanned map without a position on the line leaves the debugger no place to pause there.
-    if (complete && !range) return []
-    const places = await this.mappedBreakLocations(
-      stop,
-      complete ? range : undefined,
-      timeoutMs,
-    )
-    return places
-      ?.filter((place) => place.line === line)
-      .map((place) => place.column)
-      .sort((left, right) => left - right)
-  }
-
-  /**
-   * Asks the debugger for the break locations of a stop's module and maps each back to the sealed original, for {@link pausableColumns} (one line's generated range) and {@link confirmRequestedPlace} (the whole module, when its map was too large to scan).
-   * @param stop - The stop; its module is parsed (`stop.script` is set).
-   * @param range - The generated range to ask for, with an exclusive `end`; without it the whole module is asked.
-   * @param timeoutMs - How long the adapter's answer is waited for; the request's own default (the active bound) when left out.
-   * @param module - The script of the stop's module to ask: the sealed one, or an accepted instance for another layer (its locations are mapped by its own map).
-   * @returns
-   * - The one-based source place of every answered location the sealed map puts in the stop's original, with its zero-based generated position; a location in unmapped code or in another original is left out
-   * - `undefined` when the adapter cannot list break locations, or did not answer within the bound
-   * @example
-   * ```ts
-   * await this.mappedBreakLocations(stop) // [{ line: 22, column: 3, generated: { lineNumber: 21, columnNumber: 2 } }, { line: 23, column: 5, generated: { lineNumber: 22, columnNumber: 4 } }]
-   * ```
-   */
-  private async mappedBreakLocations(
-    stop: PreparedStop,
-    range?: NonNullable<
-      ReturnType<PreparedStop['verifier']['generatedRangeOfLine']>['range']
-    >,
-    timeoutMs?: number,
-    module: StopModule = stop,
-  ): Promise<MappedBreakLocation[] | undefined> {
-    const scriptId = module.script!.scriptId
-    let locations: Protocol.Debugger.BreakLocation[]
-    try {
-      ;({ locations } = await this.participants[stop.participant].cdp!.request(
-        'Debugger.getPossibleBreakpoints',
-        range
-          ? {
-              start: { scriptId, ...range.start },
-              end: { scriptId, ...range.end },
-            }
-          : { start: { scriptId, lineNumber: 0, columnNumber: 0 } },
-        timeoutMs,
-      ))
-    } catch {
-      this.alive()
-      return undefined
-    }
-    this.alive()
-    return locations.flatMap((location) => {
-      const place = this.sourcePlaceOf(stop, location)
-      if (!place || !isPositionAllowedForStop(stop, place.line, place.column))
-        return []
-      const { lineNumber, columnNumber = 0 } = location
-      return [{ ...place, generated: { lineNumber, columnNumber } }]
-    })
-  }
-
-  /**
-   * Chooses the place of a stop whose sealed map was too large to scan completely and whose scan found no position on the line it is requested on, when {@link armStop} first arms it: a partial scan cannot say whether that line, or which later line, holds code, so the debugger's break locations decide.
-   * The stop is requested at the first place the debugger can pause at from its earliest line ({@link PreparedStop.earliestRequestLine}) to the end of its citation: the declared line itself when it can pause there ("not found in a partial scan" is not "absent"), otherwise the first later line that can, and the stop's line rule is then measured from that line. A stop whose declared line declares a binding it requires is searched from the line after that whole declaration, so a break location inside a multi-line initializer or its callback, where the binding has no value yet, is never requested. A line that only looks like code in the text (the body of a block comment, a `>` that closes an opening tag) has no break location and is never requested.
-   * The place chosen at preparation is kept when the debugger cannot be asked: the module is not parsed yet (a server stop before the input), the adapter cannot list break locations, or none lies in the citation. A server stop whose module is not parsed yet and whose place lies before its earliest line, inside the statement that declares a binding it requires, is refused instead ({@link armsInsideDeclarationUnasked}): it would pause where that binding has no value yet.
-   * @param stop - The stop being armed for the first time.
-   * @throws The binding failure that names the declared stop, the declaring statement and the line to declare the stop on ({@link insideUnloadedDeclarationText}), for such a server stop: before the input for the first stop, before the preceding stop is resumed for a later one.
-   * @example
-   * ```ts
-   * await this.confirmRequestedPlace(stop) // stop.armed: { line: 39, column: 9 } for a blank declared line 38
-   * ```
-   */
-  private async confirmRequestedPlace(stop: PreparedStop): Promise<void> {
-    // No break locations can move this server stop past its declaring statement, so it is refused before it can pause inside it.
-    if (armsInsideDeclarationUnasked(stop))
-      throw this.bindingFailure(stop, this.insideUnloadedDeclarationText(stop))
-    if (keepsPlaceUnasked(stop)) return
-    const citation = this.citationOf(stop),
-      first = (await this.mappedBreakLocations(stop))
-        ?.filter(
-          (place) =>
-            place.line >= stop.earliestRequestLine &&
-            place.line <= citation.endLine,
-        )
-        .sort(
-          (left, right) => left.line - right.line || left.column - right.column,
-        )[0]
-    // The place chosen at preparation stands when it is the first place that can pause, or the debugger named none.
-    if (!first || first.line === stop.armed.line) return
-    stop.armed = { line: first.line, column: first.column }
-    // The rule was built for a request on the line chosen at preparation; it is measured from the line the stop is requested on.
-    const rule = createSfcScopedBindingRule(
-      stop.source.line,
-      citation,
-      stop.scan,
-      first.line,
-      stop.sfcRegion,
-    )
-    stop.acceptsBoundLine = rule.accepts
-    stop.bindingRefusal = rule.refusal
-  }
-
-  /**
-   * Words the refusal of a server stop that {@link armsInsideDeclarationUnasked} finds, for {@link confirmRequestedPlace}: it names the bindings, the declaring statement and the first line the stop may be declared on, so the agent can move the stop past the statement.
-   * @param stop - The server stop being armed; its declared line declares a binding it requires.
-   * @returns The text without a trailing period, for {@link bindingFailure}; a one-line declaration is named by its line alone.
-   * @example
-   * ```ts
-   * this.insideUnloadedDeclarationText(stop) // 'Declared stop src/mode.ts:1 requires mode, which line 1 declares in a statement that ends on line 3, so mode has no value before line 4; … Declare this stop on line 4 or a later line, within a citation that covers that line (configuration.source)'
-   * ```
-   */
-  private insideUnloadedDeclarationText(stop: PreparedStop): string {
-    const bindings = requiredBindingsDeclaredOn(
-        stop,
-        stop.sourceLines ?? stop.bundle.source.split(/\r\n|\r|\n/),
-        stop.sfcRegion,
-      ),
-      names = bindings.join(' and '),
-      declaredLine = declaredLineOf(stop),
-      // A library stop's lines are built lines: the text names the library source lines.
-      firstLine = sourceLineOf(stop, stop.earliestRequestLine),
-      statementEnd = firstLine - 1
-    // A statement that ends on its own line needs no second line number.
-    const declaration =
-      statementEnd === declaredLine
-        ? `which line ${declaredLine} declares`
-        : `which line ${declaredLine} declares in a statement that ends on line ${statementEnd}`
-    return `Declared stop ${this.declaredAt(stop)} requires ${names}, ${declaration}, so ${names} ${bindings.length === 1 ? 'has' : 'have'} no value before line ${firstLine}; the sealed map was too large to scan completely and the server has not loaded the module yet, so Codebook cannot find where the debugger can pause from line ${firstLine} on. Declare this stop on line ${firstLine} or a later line, within a citation that covers that line (${this.declaredField(stop)})`
-  }
-
-  /**
-   * Judges a binding the sealed map alone refuses once more from the debugger's own break locations, so a mapped line the debugger cannot pause on (a function head, its parameters, `try {`) does not lie between the requested and the bound line; {@link assertBindingAccepted}, {@link requestRefusedAgain}, {@link registeredAfterRefusedNews}, {@link retakeNewsByBreakLocations} and {@link bindAtPause} call it before they refuse a binding.
-   * A generated module does not keep the order of its source, so a break location lies between only when it lies, in the generated module, between the place the stop was requested at and the place of the binding ({@link breakLocationsOnTheWayTo}). When the debugger lists its break locations, the stop's rule is built again from them ({@link createBindingLineRule}) and kept for every later check of the stop, and `breakpoint.rule-from-break-locations` journals the lines that counted. The map's rule stands when the line lies before the requested one or after the citation, the module is not parsed yet, or the adapter cannot list break locations.
-   * @param stop - The stop whose binding is judged.
-   * @param bound - The line and column the debugger bound the stop at.
-   * @param pausedAt - The generated place of the paused top frame, when the binding is judged at the stop's pause: on the bound line it is the binding's generated place. Without it the sealed map's place of the bound line and column is taken.
-   * @returns `true` when the stop's rule, rebuilt from the break locations when they were read, accepts the line; `false` when it still refuses it.
-   * @example
-   * ```ts
-   * await this.acceptsByBreakLocations(stop, { line: 32, column: 11 }) // true for a stop requested on line 26 whose lines 27 to 31 are mapped but have no break location between the two generated places
-   * ```
-   */
-  private async acceptsByBreakLocations(
-    stop: PreparedStop,
-    bound: { line: number; column: number },
-    pausedAt?: Protocol.Debugger.Location,
-  ): Promise<boolean> {
-    if (!isPositionAllowedForStop(stop, bound.line, bound.column)) return false
-    const pausedThere = this.pausedOnLine(stop, bound.line, pausedAt)
-    const module = moduleOf(stop, pausedAt?.scriptId)
-    if (this.acceptsAsJudged(stop, bound.line, pausedThere, module)) return true
-    const citation = this.citationOf(stop)
-    if (
-      keepsMapRuleUnasked(stop, bound.line, citation) ||
-      isRefusalJudged(stop, bound, pausedThere, module)
-    )
-      return false
-    // The break locations are read for the script that paused, and mapped and measured by its own map.
-    const places = await this.mappedBreakLocations(
-      stop,
-      undefined,
-      undefined,
-      module,
-    )
-    return this.acceptsUnderBreakLocations(
-      stop,
-      bound,
-      citation,
-      places,
-      pausedThere,
-      module,
-    )
-  }
-
-  /**
-   * Gives the generated place of a paused top frame when it is the place of a binding on a line, for {@link acceptsByBreakLocations}: only a frame in the stop's module that the sealed map puts on the bound line says where that binding lies in the generated module.
-   * @param stop - The stop whose binding is judged.
-   * @param line - The line the debugger bound the stop on.
-   * @param pausedAt - The generated place of the paused top frame; `undefined` when the binding is judged before any pause.
-   * @returns The frame's generated position; `undefined` without a pause, for a frame in another script, and for one the map puts on another line.
-   * @example
-   * ```ts
-   * this.pausedOnLine(stop, 32, { scriptId: '1922', lineNumber: 32, columnNumber: 52 }) // { lineNumber: 32, columnNumber: 52 }
-   * ```
-   */
-  private pausedOnLine(
-    stop: PreparedStop,
-    line: number,
-    pausedAt: Protocol.Debugger.Location | undefined,
-  ): GeneratedPosition | undefined {
-    if (!pausedAt || !this.isInModuleOnLine(stop, pausedAt, line))
-      return undefined
-    const { lineNumber, columnNumber = 0 } = pausedAt
-    return { lineNumber, columnNumber }
-  }
-
-  /** Tells {@link pausedOnLine} whether a generated location lies in a stop's module (the sealed script or an accepted instance) and the map of that script puts it on a line. @example this.isInModuleOnLine(stop, { scriptId: '1922', lineNumber: 32, columnNumber: 52 }, 32) // true */
-  private isInModuleOnLine(
-    stop: PreparedStop,
-    location: Protocol.Debugger.Location,
-    line: number,
-  ): boolean {
-    // The pause is placed by the map of the script it is in: the sealed module or an accepted instance for another layer.
-    return (
-      isScriptOfModule(stop, location.scriptId) &&
-      moduleOf(stop, location.scriptId).verifier.originalLine(location) === line
-    )
-  }
-
-  /**
-   * Says whether a stop's rule already accepts a bound line for the generated place it is judged at, as the first check of {@link acceptsByBreakLocations} and of {@link acceptsUnderBreakLocations}, so the debugger is asked only for a line the rule refuses, or for a pause the rule was not built for.
-   * A rule rebuilt for this line before its pause took the binding's generated place from the sealed map ({@link PreparedStop.judgedBinding}); a pause at another generated place is judged once more, up to where the program really stands.
-   * @param stop - The stop whose binding is judged.
-   * @param line - The line the debugger bound the stop on.
-   * @param pausedThere - The generated place of the paused top frame on that line ({@link pausedOnLine}); `undefined` before any pause.
-   * @returns `false` for a line the rule refuses, and for a pause at another generated place than the rule was built for; `true` otherwise.
-   * @example
-   * ```ts
-   * this.acceptsAsJudged(stop, 23, undefined) // true for a stop requested on line 22: the next line has nothing between
-   * ```
-   */
-  private acceptsAsJudged(
-    stop: PreparedStop,
-    line: number,
-    pausedThere: GeneratedPosition | undefined,
-    module: StopModule = stop,
-  ): boolean {
-    if (!stop.acceptsBoundLine(line)) return false
-    return (
-      !pausedThere ||
-      (isJudgedInScript(stop, module) &&
-        this.isRuleBuiltForPlace(stop, line, pausedThere))
-    )
-  }
-
-  /**
-   * Says whether a stop's rule holds for a pause on a bound line, as the second check of {@link acceptsAsJudged}.
-   * @param stop - The stop whose binding is judged.
-   * @param line - The line the debugger bound the stop on, which the rule accepts.
-   * @param pausedThere - The generated place of the paused top frame on that line.
-   * @returns `true` when the rule was not built for a generated place of this line (the map's rule, or a judgement of another line), and when it was built for exactly this place; `false` when it was built for another generated place of the line.
-   * @example
-   * ```ts
-   * this.isRuleBuiltForPlace(stop, 32, { lineNumber: 32, columnNumber: 52 }) // true once the rule was built for the binding at generated 32:52
-   * ```
-   */
-  private isRuleBuiltForPlace(
-    stop: PreparedStop,
-    line: number,
-    pausedThere: GeneratedPosition,
-  ): boolean {
-    const judged = stop.judgedBinding
-    // A rule that was not built for a generated place of this line holds wherever the program stands on it.
-    if (judged?.line !== line || !judged.generated) return true
-    return isSameGeneratedPosition(judged.generated, pausedThere)
-  }
-
-  /**
-   * Judges a binding by the break locations the debugger listed, as the last step of {@link acceptsByBreakLocations}: the stop's rule is built again from them ({@link rebuildRuleFromBreakLocations}), kept on the stop and journaled as `breakpoint.rule-from-break-locations`.
-   * For the judged binding only the break locations between the two generated places count ({@link breakLocationsOnTheWayTo}); when either generated place cannot be known, every line with a break location counts, as for every other line the kept rule is asked about later.
-   * @param stop - The stop whose binding is judged.
-   * @param bound - The line and column the debugger bound the stop at.
-   * @param citation - The stop's article excerpt.
-   * @param places - The module's break locations mapped back to the source ({@link mappedBreakLocations}); `undefined` when the adapter could not list them.
-   * @param pausedThere - The generated place of the paused top frame on the bound line ({@link pausedOnLine}); `undefined` before any pause.
-   * @param module - The script of the stop's module that paused: the sealed one, or an accepted instance for another layer, whose own map places the stop's requested line.
-   * @returns What the stop's rule says without break locations (the rule in force stands) and when another judgement of the same stop already accepted the binding; otherwise what the rebuilt rule says.
-   * @example
-   * ```ts
-   * this.acceptsUnderBreakLocations(stop, { line: 32, column: 11 }, citation, places, undefined) // true for a stop requested on line 26 when no listed place lies between the two generated places
-   * ```
-   */
-  private acceptsUnderBreakLocations(
-    stop: PreparedStop,
-    bound: { line: number; column: number },
-    citation: { endLine: number },
-    places: MappedBreakLocation[] | undefined,
-    pausedThere: GeneratedPosition | undefined,
-    module: StopModule = stop,
-  ): boolean {
-    if (!places) return stop.acceptsBoundLine(bound.line)
-    // Another judgement of the same stop finished while the debugger answered: its rule stands, also when it refused this binding.
-    if (this.acceptsAsJudged(stop, bound.line, pausedThere, module)) return true
-    if (isRefusalJudged(stop, bound, pausedThere, module)) return false
-    this.rebuildRuleFromBreakLocations(
-      stop,
-      bound,
-      citation,
-      places,
-      pausedThere,
-      module,
-    )
-    return stop.acceptsBoundLine(bound.line)
-  }
-
-  /**
-   * Builds a stop's rule again for one binding from the break locations the debugger listed, keeps it on the stop with the generated place it was built for and journals it; the last step of {@link acceptsUnderBreakLocations}.
-   * @param stop - The stop whose binding is judged.
-   * @param bound - The line and column the debugger bound the stop at.
-   * @param citation - The stop's article excerpt.
-   * @param places - The module's break locations mapped back to the source.
-   * @param pausedThere - The generated place of the paused top frame on the bound line; `undefined` before any pause.
-   * @param module - The script of the stop's module that paused: the sealed one, or an accepted instance for another layer, whose own map places the stop's requested line.
-   * @example
-   * ```ts
-   * this.rebuildRuleFromBreakLocations(stop, { line: 32, column: 11 }, citation, places, undefined) // stop.acceptsBoundLine(32) is then true when nothing lies between the two generated places
-   * ```
-   */
-  private rebuildRuleFromBreakLocations(
-    stop: PreparedStop,
-    bound: { line: number; column: number },
-    citation: { endLine: number },
-    places: MappedBreakLocation[],
-    pausedThere: GeneratedPosition | undefined,
-    module: StopModule = stop,
-  ): void {
-    const onTheWay = breakLocationsOnTheWayTo(
-        stop,
-        bound,
-        places,
-        pausedThere,
-        module,
-      ),
-      breakLocationLines = [...new Set(places.map((place) => place.line))].sort(
-        (left, right) => left - right,
-      )
-    const rule = createSfcScopedBindingRule(
-      stop.source.line,
-      citation,
-      stop.scan,
-      stop.armed.line,
-      stop.sfcRegion,
-      breakLocationLines,
-      onTheWay && {
-        line: bound.line,
-        breakLocationLinesBetween: onTheWay.lines,
-      },
-    )
-    stop.acceptsBoundLine = rule.accepts
-    stop.bindingRefusal = rule.refusal
-    stop.judgedBinding = {
-      line: bound.line,
-      column: bound.column,
-      generated: onTheWay?.boundAt,
-      ...(module.coexisting && { scriptId: module.script?.scriptId }),
-    }
-    this.journalRuleFromBreakLocations(
-      stop,
-      bound.line,
-      citation,
-      onTheWay ?? breakLocationLines,
-    )
-  }
-
-  /**
-   * Journals `breakpoint.rule-from-break-locations` for {@link rebuildRuleFromBreakLocations}: the lines of the citation after the requested one whose break location counted for the judged binding.
-   * @param stop - The stop whose rule was rebuilt.
-   * @param boundLine - The line the debugger bound the stop on.
-   * @param citation - The stop's article excerpt.
-   * @param counted - The break locations on the way to the binding, with both generated places, which the entry then names one-based; or, when the generated places were not known, every source line with a break location.
-   * @example
-   * ```ts
-   * this.journalRuleFromBreakLocations(stop, 32, citation, { lines: [], requestedAt, boundAt }) // breakLocationLines: [32]
-   * ```
-   */
-  private journalRuleFromBreakLocations(
-    stop: PreparedStop,
-    boundLine: number,
-    citation: { endLine: number },
-    counted: BreakLocationsOnTheWay | readonly number[],
-  ): void {
-    const oneBased = (place: GeneratedPosition) => ({
-      line: place.lineNumber + 1,
-      column: place.columnNumber + 1,
-    })
-    // On the way to a binding, the lines passed and the bound line itself count; without the generated places every line with a break location does.
-    const lines = 'lines' in counted ? [...counted.lines, boundLine] : counted
-    this.evidence.record('breakpoint.rule-from-break-locations', {
-      participant: stop.participant,
-      ...declaredAndArmedPlace(
-        sourceTermsOf(stop).declared,
-        sourceTermsOf(stop).armed,
-      ),
-      boundLine,
-      breakLocationLines: [...new Set(lines)]
-        .sort((left, right) => left - right)
-        .filter(
-          (candidate) =>
-            candidate > stop.armed.line && candidate <= citation.endLine,
-        ),
-      ...('lines' in counted
-        ? {
-            generatedPlaces: {
-              requested: oneBased(counted.requestedAt),
-              bound: oneBased(counted.boundAt),
-            },
-          }
-        : {}),
-    })
-  }
-
-  /**
-   * Judges the adapter's news about a stop's owned breakpoint once more by the debugger's own break locations when the source map alone refused the place it names, for {@link onEvent} right after a `breakpoint` event changed that place and for {@link judgeNewsRefusedBeforeModule} once the stop's module is announced: when they accept it, the breakpoint stands there ({@link OwnedRepositoryBreakpoint.retakeRefusedPlace}), so its verified place is what a pause is compared with, and a pause of the stop that was held meanwhile is taken at once ({@link admitPauseHeldFor}).
-   * @param stop - The declared stop whose owned breakpoint the news is about.
-   * @param session - The session that sent the news.
-   * @example
-   * ```ts
-   * this.track(this.retakeNewsByBreakLocations(stop, session))
-   * ```
-   */
-  private async retakeNewsByBreakLocations(
-    stop: PreparedStop,
-    session: vscode.DebugSession,
-  ): Promise<void> {
-    const place = stop.breakpoint?.refusedPlace(session)
-    // News that restored an accepted place, or a refusal the break locations keep, leaves the registration as it is.
-    if (!place || !(await this.acceptsByBreakLocations(stop, place))) return
-    stop.breakpoint?.retakeRefusedPlace(session)
-    // The stop may have paused while the debugger was asked: that pause was held because its line was still refused.
-    this.admitPauseHeldFor(stop)
-  }
-
-  /**
-   * Takes a pause that is held for a stop as that stop's pause once the stop's rule accepts its place, for {@link retakeNewsByBreakLocations}: a pause that arrived while the debugger still had to answer the break-location request was held because its line was refused then, and nothing else looks at it again before the wait for the stop's own pause ends.
-   * The pause is stored as {@link admitPause} would have stored it had the judgement been finished when it arrived, so {@link pauseOfAcceptedStop} finds it at once and no adoption is journaled.
+   * Takes a pause that is held for a stop as that stop's pause once the stop's rule accepts its place, for {@link StopBinding.retakeNewsByBreakLocations}: a pause that arrived while the debugger still had to answer the break-location request was held because its line was refused then, and nothing else looks at it again before the wait for the stop's own pause ends.
+   * The pause is stored as {@link admitPause} would have stored it had the judgement been finished when it arrived, so {@link PauseBinding.pauseOfAcceptedStop} finds it at once and no adoption is journaled.
    * @param stop - The stop whose owned breakpoint just took its verified place.
    * @example
    * ```ts
@@ -10249,7 +8892,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private admitPauseHeldFor(stop: PreparedStop): void {
     const participant = this.participants[stop.participant],
-      held = this.pauseHeldForStop(stop)
+      held = this.pauseBinding.pauseHeldForStop(stop)
     // A pause elsewhere than the verified place stays held: the end of the wait judges it.
     if (!held || !this.isPauseOfStop(held.event, stop)) return
     participant.unannouncedPause = undefined
@@ -10257,387 +8900,6 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     if (this.continuation)
       this.pendingCdpStop = { participant: stop.participant, event: held.event }
     else participant.stopped = { event: held.event }
-  }
-
-  /**
-   * Reads where the debugger put a stop's breakpoint when that is another line than declared, for a deadline text that must point the agent at the line that has to run; {@link unreachedFirstStopReason} and {@link unreachedNextStopReason} call it when their deadline expires.
-   * A browser stop knows its binding from arming. A server stop knows it only at its pause, so before that the owned breakpoint's current acknowledgement is asked.
-   * @param stop - The declared stop that was not reached.
-   * @returns The bound line and column, or `undefined` when the stop is bound on the line it was declared on or its place is not known.
-   * @example
-   * ```ts
-   * this.movedPlace(stop) // { line: 23, column: 5 } for a stop declared at 22:3
-   * ```
-   */
-  private movedPlace(
-    stop: PreparedStop,
-  ): { line: number; column: number } | undefined {
-    if (stop.bound)
-      return stop.bound.line === stop.source.line ? undefined : stop.bound
-    const session = this.participants[stop.participant].selected
-    return session && stop.breakpoint?.movedTo(session)
-  }
-
-  /**
-   * Words the failure of an action whose first declared stop never paused, read when that deadline expires (see {@link action}).
-   * The deadline starts when the action is accepted, before the input is sent; before the input was sent no stop or place explains anything. Afterwards the text names the declared stop: paused there without the debugger announcing it, or not hit, with the place a moved breakpoint is bound at (that line can lie in a branch the action skips) or, for a server stop, its registration and that the action's request may still be running.
-   * @returns The bare text before the input, otherwise the text that names the declared stop and what is known about it.
-   * @example
-   * ```ts
-   * this.unreachedFirstStopReason() // 'Repository input reached no verified pause'
-   * ```
-   */
-  private unreachedFirstStopReason(): string {
-    const stop = this.stops[0]!,
-      opening = 'Repository input reached no verified pause'
-    if (!this.operation?.inputDispatched) return opening
-    const paused = this.unannouncedStopPlace(stop)
-    if (paused)
-      return `${opening}: declared stop ${this.declaredAt(stop)} is paused at ${paused}, but the debugger did not announce that stop within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s of the accepted action`
-    return this.notHitFirstStopReason(stop, opening)
-  }
-
-  /**
-   * Words the failure of an action whose first declared stop was not hit after the input was sent; the second half of {@link unreachedFirstStopReason}, reached when no pause of that stop is held.
-   * @param stop - The first declared stop.
-   * @param opening - The text every form of the failure begins with.
-   * @returns The opening alone while the page stands paused at a server stop's breakpoint under the run's own resume: the deadline's text names that pause next ({@link withPagePauseUnderResume}), and it, not a line that did not run, is why no stop followed. Otherwise the text that names the stop and, in this order, the place a moved breakpoint is bound at, a server stop's registration ({@link notHitServerFirstStopReason}), or that its line must execute.
-   * @example
-   * ```ts
-   * this.notHitFirstStopReason(stop, 'Repository input reached no verified pause') // '…: declared stop app/ui/login-form.tsx:74 was not hit within 20 s of the accepted action; its line must execute after the input'
-   * ```
-   */
-  private notHitFirstStopReason(stop: PreparedStop, opening: string): string {
-    // The page stands paused under the run's own resume: no line of a declared stop is to blame.
-    if (this.openPageResume()) return opening
-    const moved = this.movedPlace(stop),
-      notHit = `was not hit within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s of the accepted action`
-    if (moved)
-      return `${opening}: declared stop ${this.declaredAt(stop)} ${boundAt(moved)} ${notHit}; the bound line, not the declared one, must execute after the input`
-    if (stop.participant === 'server')
-      return this.notHitServerFirstStopReason(stop, opening, notHit)
-    return `${opening}: declared stop ${this.declaredAt(stop)} ${notHit}; its line must execute after the input`
-  }
-
-  /**
-   * Words the failure of an action whose first declared stop is a server stop that was not hit and whose breakpoint did not move; called by {@link notHitFirstStopReason}.
-   * @param stop - The first declared stop, a server stop.
-   * @param opening - The text every form of the failure begins with.
-   * @param notHit - The part that says the stop was not hit within the bound.
-   * @returns For a registration the adapter does not hold acknowledged, what {@link unacknowledgedText} says; otherwise the registration's status and that the action's request may still be running. Both name the place the stop was requested at when that is not the declared one.
-   * @example
-   * ```ts
-   * this.notHitServerFirstStopReason(stop, opening, notHit) // '…: declared server stop app/lib/actions.ts:12 (registration pending) was not hit within 20 s of the accepted action; the server action's request may still be running …'
-   * ```
-   */
-  private notHitServerFirstStopReason(
-    stop: PreparedStop,
-    opening: string,
-    notHit: string,
-  ): string {
-    const requested = requestedElsewhere(stop),
-      registration = this.registrationStatus(stop)
-    // Refused, revoked or without a current receipt: the adapter holds no acknowledged breakpoint for the stop, so its line is not the reason.
-    if (isUnacknowledged(registration.status))
-      return `${opening}: declared server stop ${this.declaredAt(stop)}${requested ? ` (${requested})` : ''} ${notHit}; ${this.unacknowledgedText(stop, registration)}`
-    return `${opening}: declared server stop ${this.declaredAt(stop)} (${requested ? `${requested}, ` : ''}registration ${registration.status}) ${notHit}; the server action's request may still be running (a first compilation after a cold start can take longer), or its line does not execute for this input. Start a new run; if the stop is not hit again, declare a line this action executes.`
-  }
-
-  /** Names where the expected stop's own pause is held when the debugger never announced it, for the two deadline texts; such a pause was admitted at the stop's place, so saying the stop was not hit would be wrong. @example this.unannouncedStopPlace(stop) // 'auth.ts:42' */
-  private unannouncedStopPlace(stop: PreparedStop): string | undefined {
-    const held = this.participants[stop.participant].stopped
-    return held && held.generation === undefined
-      ? this.placeOf(stop.participant, held.event)
-      : undefined
-  }
-
-  /**
-   * Reads a server stop's registration for the two deadline texts without throwing, so neither claims more than the adapter said; {@link unreachedFirstStopReason} and {@link unreachedNextStopReason} call it when their deadline expires.
-   * @param stop - The declared server stop that was not reached.
-   * @returns
-   * - `pending` until the stop's module loads, `bound` once the adapter verified it
-   * - `refused` with the reason the registration read threw, when the adapter refused or revoked it or the breakpoint is gone; and with `movedTo` when the adapter moved it to a place the stop's rule refuses
-   * - `unknown` when no current receipt can be read: a newer registration request is unanswered, or no session is selected
-   * @example
-   * ```ts
-   * this.registrationStatus(stop) // { status: 'refused', reason: 'Owned breakpoint was removed before registration' }
-   * ```
-   */
-  private registrationStatus(stop: PreparedStop): RegistrationStatus {
-    const session = this.participants[stop.participant].selected
-    if (!session || !stop.breakpoint) return { status: 'unknown' }
-    try {
-      return receiptStatus(stop.breakpoint.registration(session))
-    } catch (error) {
-      return this.refusedStatus(error)
-    }
-  }
-
-  /**
-   * Turns what a registration read threw into the refusal {@link registrationStatus} reports.
-   * @param error - What the read threw: the adapter refused or revoked the registration, the breakpoint is gone, or the adapter moved it to a place the stop's rule refuses.
-   * @returns `refused` with the thrown reason, and with `movedTo` for an {@link OwnedBreakpointMovedError}.
-   * @example
-   * ```ts
-   * this.refusedStatus(new Error('Owned breakpoint was removed before registration')) // { status: 'refused', reason: 'Owned breakpoint was removed before registration' }
-   * ```
-   */
-  private refusedStatus(error: unknown): RegistrationStatus {
-    return {
-      status: 'refused',
-      reason: thrownMessage(error),
-      ...(error instanceof OwnedBreakpointMovedError
-        ? { movedTo: error.place }
-        : {}),
-    }
-  }
-
-  /**
-   * Words what both deadline texts say for a server stop whose breakpoint the adapter does not hold acknowledged where the stop can use it; {@link unreachedFirstStopReason} and {@link unreachedNextStopReason} append it.
-   * @param stop - The declared server stop that was not reached.
-   * @param registration - What {@link registrationStatus} read: refused, or without a current receipt.
-   * @returns
-   * - For a breakpoint the adapter moved to a line the stop's rule refuses: the place, the rule's reason, and that the bound place is what to declare, because a new run would bind it there again
-   * - Otherwise what was read, and that only a new run helps, because no other declaration would
-   * @example
-   * ```ts
-   * this.unacknowledgedText(stop, { status: 'unknown' }) // 'the debugger no longer acknowledged its breakpoint (no current registration receipt could be read), so the stop could not pause. Stop this run and start a new one.'
-   * ```
-   */
-  private unacknowledgedText(
-    stop: PreparedStop,
-    registration: RegistrationStatus,
-  ): string {
-    // The adapter moved the acknowledged breakpoint to a refused line: the declaration, not the run, is what to change.
-    if (registration.status === 'refused' && registration.movedTo)
-      return this.movedToRefusedLineText(stop, registration.movedTo)
-    const read =
-      registration.status === 'refused'
-        ? registration.reason
-        : 'no current registration receipt could be read'
-    return `the debugger no longer acknowledged its breakpoint (${read}), so the stop could not pause. Stop this run and start a new one.`
-  }
-
-  /**
-   * Words the first form of {@link unacknowledgedText}: the adapter moved a server stop's acknowledged breakpoint to a line the stop's rule refuses.
-   * @param stop - The declared server stop that was not reached.
-   * @param movedTo - The place the adapter moved the breakpoint to.
-   * @returns The place, the rule's reason for refusing its line, and that the bound place is what to declare.
-   * @example
-   * ```ts
-   * this.movedToRefusedLineText(stop, { line: 40, column: 3 }) // 'the debugger moved its breakpoint to 40:3, refused: …, so the stop could not be captured there. Declare the bound place instead (configuration.source), in a citation that covers it.'
-   * ```
-   */
-  private movedToRefusedLineText(
-    stop: PreparedStop,
-    movedTo: { line: number; column: number },
-  ): string {
-    const { line, column } = movedTo
-    return `the debugger moved its breakpoint to ${line}:${column}, refused: ${stop.bindingRefusal(line) ?? 'the binding rule refused that line'}, so the stop could not be captured there. Declare the bound place instead (${this.declaredField(stop)}), in a citation that covers it.`
-  }
-
-  /**
-   * Words the failure of a continuation whose next declared stop never paused, read when that deadline expires (see {@link beginAfter}).
-   * @param stop - The declared stop that was armed inside the continuation.
-   * @returns The text that names the stop: paused there without the debugger announcing it, or what {@link notHitNextStopReason} says.
-   * @example
-   * ```ts
-   * this.unreachedNextStopReason(stop) // '... declared stop app/ui/login-form.tsx:74 (bound at 75:13) was not hit within 20 s; the bound line, not the declared one, must execute after the preceding continuation'
-   * ```
-   */
-  private unreachedNextStopReason(stop: PreparedStop): string {
-    if (isRenderStopAfterOperation(stop))
-      return this.afterOperationNotReachedText(stop)
-    const unreached = 'Repository continuation reached no next declared pause',
-      opening = `${unreached}: declared stop ${this.declaredAt(stop)}`,
-      paused = this.unannouncedStopPlace(stop)
-    // The stop's own pause arrived and was admitted, so the line ran; only the debugger's announcement is missing.
-    if (paused)
-      return `${opening} is paused at ${paused}, but the debugger did not announce that stop within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s of the preceding continuation`
-    // The page stands paused under the run's own resume: no line of a declared stop is to blame, and the deadline's text names that pause next.
-    if (this.openPageResume()) return unreached
-    return this.notHitNextStopReason(stop, opening)
-  }
-
-  /**
-   * Words the failure of a continuation whose next declared stop was not hit; the second half of {@link unreachedNextStopReason}, reached when no pause of that stop is held and the page does not stand paused under the run's own resume.
-   * @param stop - The declared stop that was armed inside the continuation.
-   * @param opening - The text that names the stop.
-   * @returns The text that names the stop and the order rule; for a breakpoint the debugger moved to a later line it names that place and says that this line must run, and for a server stop that is not bound yet what its registration explains ({@link unboundServerNextStopReason}).
-   * @example
-   * ```ts
-   * this.notHitNextStopReason(stop, opening) // '... declared stop app/ui/login-form.tsx:74 was not hit within 20 s; its line must execute after the preceding continuation'
-   * ```
-   */
-  private notHitNextStopReason(stop: PreparedStop, opening: string): string {
-    const moved = this.movedPlace(stop),
-      within = `was not hit within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s`
-    if (moved)
-      return `${opening} ${boundAt(moved)} ${within}; the bound line, not the declared one, must execute after the preceding continuation`
-    return (
-      this.unboundServerNextStopReason(stop, opening, within) ??
-      `${opening} ${within}; its line must execute after the preceding continuation`
-    )
-  }
-
-  /**
-   * Words the failure of a continuation whose next declared stop is a server stop that is not bound yet and whose registration explains more than the order rule; called by {@link notHitNextStopReason} when the breakpoint did not move.
-   * @param stop - The declared stop that was armed inside the continuation.
-   * @param opening - The text that names the stop.
-   * @param within - The part that says the stop was not hit within the bound.
-   * @returns
-   * - For a pending registration: that its breakpoint was still pending
-   * - For a registration the adapter does not hold acknowledged: what {@link unacknowledgedText} says
-   * - `undefined` for a browser stop, a bound server stop and a bound registration: the order rule is what to say
-   * @example
-   * ```ts
-   * this.unboundServerNextStopReason(stop, opening, within) // undefined for a browser stop
-   * ```
-   */
-  private unboundServerNextStopReason(
-    stop: PreparedStop,
-    opening: string,
-    within: string,
-  ): string | undefined {
-    const registration = this.unboundServerRegistration(stop),
-      serverOpening = this.withRequestedPlace(stop, opening)
-    if (!registration) return undefined
-    if (registration.status === 'pending')
-      return `${serverOpening} ${within}; its breakpoint was still pending (the debugger had not verified it in a loaded module), so the line may not be bound or may not have run after the preceding continuation. Start a new run; if the stop is not hit again, declare a line this action executes after the preceding stop.`
-    // Refused, revoked or without a current receipt: the adapter holds no acknowledged breakpoint for the stop.
-    if (isUnacknowledged(registration.status))
-      return `${serverOpening} ${within}; ${this.unacknowledgedText(stop, registration)}`
-    return undefined
-  }
-
-  /**
-   * Reads the registration of a server stop that is not bound yet, for {@link unboundServerNextStopReason}.
-   * @param stop - The declared stop that was not reached.
-   * @returns What {@link registrationStatus} reads, or `undefined` for a browser stop and for a server stop that was bound at an earlier pause.
-   * @example
-   * ```ts
-   * this.unboundServerRegistration(stop) // { status: 'pending' }
-   * ```
-   */
-  private unboundServerRegistration(
-    stop: PreparedStop,
-  ): RegistrationStatus | undefined {
-    // A server stop is bound only at its pause; until then the order rule would claim more than its registration says.
-    return stop.participant === 'server' && !stop.bound
-      ? this.registrationStatus(stop)
-      : undefined
-  }
-
-  /**
-   * Adds the place a stop's breakpoint was requested at to a deadline text's opening, for {@link unboundServerNextStopReason}.
-   * @param stop - The declared stop that was not reached.
-   * @param opening - The text that names the stop.
-   * @returns The opening followed by `(requested at L:C)` for a stop requested at another place than declared, otherwise the opening as it is.
-   * @example
-   * ```ts
-   * this.withRequestedPlace(stop, opening) // '… declared stop app/lib/actions.ts:38 (requested at 39:9)'
-   * ```
-   */
-  private withRequestedPlace(stop: PreparedStop, opening: string): string {
-    const requested = requestedElsewhere(stop)
-    // A server stop that was requested at another place than declared says so, because that place is where its breakpoint waits.
-    return requested ? `${opening} (${requested})` : opening
-  }
-
-  /**
-   * Builds the failure for a declared stop that cannot bind, called by the preparation line check, {@link armStop}, {@link registeredStop} and {@link inspect}.
-   * It appends the frozen map's positions in that stop's citation so the agent can choose another line; they are hints, never bindings.
-   * @param stop - The declared stop the failure is about.
-   * @param message - What happened, without a trailing period; it already names the stop.
-   * @param placement - What a run that goes on without the stop says instead of the message.
-   * @returns The error to throw; without hints when the sealed map cannot be scanned.
-   * @example
-   * ```ts
-   * throw this.bindingFailure(stop, this.refusedBindingText(stop, { line: 24, column: 5 }))
-   * ```
-   */
-  private bindingFailure(
-    stop: PreparedStop,
-    message: string,
-    placement = message,
-  ): Error {
-    const position = stop.source,
-      anchor = this.citationOf(stop)
-    try {
-      const mapped = stop.verifier.mappedPositions(
-        anchor.startLine,
-        effectiveSfcCitationEndLine(anchor.endLine, stop.sfcRegion),
-        stop.sfcRegion
-          ? (line, column) => isPositionAllowedForStop(stop, line, column)
-          : undefined,
-      )
-      const mappedPositions = mapped.positions
-      const edgeCount = REPOSITORY_BINDING_HINT_EDGE_LINES,
-        nearCount = REPOSITORY_BINDING_HINT_NEAR_LINES
-      // Keep the citation's boundaries and the attempted line represented when a long map needs a bounded hint.
-      const sampled =
-        mappedPositions.length <= edgeCount * 2 + nearCount
-          ? mappedPositions
-          : [
-              ...new Map(
-                [
-                  ...mappedPositions.slice(0, edgeCount),
-                  ...mappedPositions
-                    .toSorted(
-                      (left, right) =>
-                        Math.abs(left.line - position.line) -
-                        Math.abs(right.line - position.line),
-                    )
-                    .slice(0, nearCount),
-                  ...mappedPositions.slice(-edgeCount),
-                ].map((candidate) => [candidate.line, candidate]),
-              ).values(),
-            ].sort((left, right) => left.line - right.line)
-      const locations = sampled
-        .map((candidate) => `${candidate.line}:${candidate.column}`)
-        .join(', ')
-      const qualifier = mapped.complete ? '' : ' (partial map scan)'
-      this.evidence.record('breakpoint.mapping-hints', {
-        requested: position,
-        citation: { startLine: anchor.startLine, endLine: anchor.endLine },
-        mappedLineCount: mappedPositions.length,
-        returnedLineCount: sampled.length,
-        complete: mapped.complete,
-      })
-      const hints = `. Frozen source map positions in the selected citation${qualifier}: ${locations || 'none'}. These are mapped source positions, not verified debugger bindings or proof that the requested action reaches them.`
-      return new StopNotPlacedError(message + hints, placement + hints)
-    } catch {
-      return new StopNotPlacedError(message, placement)
-    }
-  }
-
-  /**
-   * Tells {@link bindParsedScript} whether a script the runtime announced is the sealed module of a declared stop.
-   * @param stop - A declared stop.
-   * @param name - The participant whose runtime announced the script.
-   * @param event - The announced script; its URL is read only for a stop of that participant, and is empty for a script without one.
-   * @returns `true` for a stop of that participant whose sealed module has the script's URL (and, for an inline page script, the start position of the sealed block).
-   * @example
-   * ```ts
-   * this.isModuleOfStop(stop, 'server', event) // false for a script without a URL: it is no stop's module
-   * ```
-   */
-  private isModuleOfStop(
-    stop: PreparedStop,
-    name: Participant,
-    event: Protocol.Debugger.ScriptParsedEvent,
-  ): boolean {
-    if (stop.participant !== name || !event.url) return false
-    // An inline page script is announced under the page's URL: only the block that starts where the sealed one does is the stop's module.
-    const start = stop.bundle.scriptStart
-    if (
-      start !== undefined &&
-      (event.startLine !== start.line || event.startColumn !== start.column)
-    )
-      return false
-    return this.adapter
-      ? this.adapter.isScriptOfModule(stop.bundle.scriptUrl, event.url)
-      : sameScriptUrl(stop.bundle.scriptUrl, event.url)
   }
 
   /**
@@ -10686,7 +8948,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     // The same module parsed for another webpack layer is a further instance of the stop's module, placed by its own map.
     if (isModuleInAnotherLayerOfStop(stop, name, event))
       this.track(this.adoptInstance(stop, name, event))
-    if (!this.isModuleOfStop(stop, name, event)) {
+    if (!this.stopBinding.isModuleOfStop(stop, name, event)) {
       const loadedAs = this.loadedNameOf(stop, name, event.url)
       if (loadedAs)
         this.track(
@@ -10798,7 +9060,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Judges the adapter's news about a stop's owned breakpoint by the debugger's break locations once the stop's module is announced, for {@link bindParsedScript}: the adapter can report a pending breakpoint verified before the run's own channel announces the module, and news the source map alone refuses cannot be judged without the module ({@link retakeNewsByBreakLocations}). Judged now, the stop's pause is matched as it arrives instead of being held for the whole wait for its own pause.
+   * Judges the adapter's news about a stop's owned breakpoint by the debugger's break locations once the stop's module is announced, for {@link bindParsedScript}: the adapter can report a pending breakpoint verified before the run's own channel announces the module, and news the source map alone refuses cannot be judged without the module ({@link StopBinding.retakeNewsByBreakLocations}). Judged now, the stop's pause is matched as it arrives instead of being held for the whole wait for its own pause.
    * @param stop - The stop whose module was just announced.
    * @example
    * ```ts
@@ -10807,7 +9069,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private judgeNewsRefusedBeforeModule(stop: PreparedStop): void {
     const session = this.participants[stop.participant].selected
-    if (session) this.track(this.retakeNewsByBreakLocations(stop, session))
+    if (session)
+      this.track(this.stopBinding.retakeNewsByBreakLocations(stop, session))
   }
 
   /**
@@ -11037,7 +9300,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Reads another layer's instance of a declared server stop's module and, when its own source map puts it on the frozen original, accepts it as a script the stop's line may run in; called by {@link bindParsedScript} for each such script the runtime announces.
-   * Next compiles a source file once per webpack layer, so the sealed `(action-browser)` instance is not the only script that can hold a declared line (the `authorized` callback of `auth.config.ts` runs in the `(middleware)` one). The instance's generated code differs from the sealed one, so it is placed by the map in its own text, never by the sealed map. The text is read once for all stops of the module and within {@link REPOSITORY_STOP_INSTANCE_READ_MS}; an instance whose map names another original or whose text cannot be read in time is journaled as refused (cut and without private paths) and never takes a pause for the stop, and a pause held in it fails with a sentence naming it ({@link unusableInstanceFailure}). A script announced again for the same address (HMR) replaces the older instance, unless a pause is held or captured in the older one ({@link holdsPauseInScript}). A run that ended or failed while the text was read records and judges nothing. When a pause in the script arrived before the read ended, it is judged now ({@link readmitHeldPause}).
+   * Next compiles a source file once per webpack layer, so the sealed `(action-browser)` instance is not the only script that can hold a declared line (the `authorized` callback of `auth.config.ts` runs in the `(middleware)` one). The instance's generated code differs from the sealed one, so it is placed by the map in its own text, never by the sealed map. The text is read once for all stops of the module and within {@link REPOSITORY_STOP_INSTANCE_READ_MS}; an instance whose map names another original or whose text cannot be read in time is journaled as refused (cut and without private paths) and never takes a pause for the stop, and a pause held in it fails with a sentence naming it ({@link PauseBinding.unusableInstanceFailure}). A script announced again for the same address (HMR) replaces the older instance, unless a pause is held or captured in the older one ({@link holdsPauseInScript}). A run that ended or failed while the text was read records and judges nothing. When a pause in the script arrived before the read ended, it is judged now ({@link readmitHeldPause}).
    * @param stop - The declared server stop.
    * @param name - The participant whose runtime announced the script.
    * @param event - The announced script.
@@ -11849,7 +10112,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Checks the app's port at the launcher's facts: for a `vite-dev` run that declares `apiServer`, a port shared with the API is refused first and a taken port ends the API group and says the API was started and stopped.
-   * Called by the `assertPortFree` hook of {@link prepareOwned} for every adapter; other runs keep the plain check.
+   * Called by the `assertPortFree` hook of {@link developmentServerStart} for every adapter; other runs keep the plain check.
    * @param declared - The app port and where it was declared.
    * @param refuse - The adapter's wording of a taken port.
    * @throws `VITE_UNSUPPORTED` (`api-port-conflict`) or `VITE_PORT_UNAVAILABLE` with `sideEffects` `partial` for an `apiServer` run; the plain refusal otherwise.
@@ -13233,7 +11496,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     if (!stop.sfcRegion) return true
     const location = event.callFrames[0]?.location
     if (!location) return true
-    const place = this.sourcePlaceOf(stop, location)
+    const place = this.stopBinding.sourcePlaceOf(stop, location)
     return Boolean(
       place && isPositionAllowedForStop(stop, place.line, place.column),
     )
@@ -13377,7 +11640,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Tells {@link onEvent} whether a participant's `stopped` came before the input the current stop waits for was sent, so the event is rejected as no stop of the declared operation.
+   * Tells {@link acceptStop} whether a participant's `stopped` came before the input the current stop waits for was sent, so the event is rejected as no stop of the declared operation.
    * Version 3 asks {@link isBeforeFirstInput} (the operation the stop follows); versions 1 and 2 ask whether the action's input was dispatched, for every stop of the run.
    * @returns `true` while the current stop's input is still unsent.
    * @example this.isBeforeStopInput() // true for a version 3 stop declared afterOperation 2 while only operation 1 was sent
@@ -13564,7 +11827,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     )
   }
 
-  /** Tells {@link isAdaptersPagePause} and {@link pauseHeldBeforeTurn} whether a held pause is the page's pause at the debug adapter's own breakpoint at a module's first position ({@link isModuleEntryPause}, asked with the page's script addresses and the files of every declared stop); the rule was observed for the page only, so a server pause is never taken for one. @example this.isPageEntryPause('browser', held.event) // true for a pause at 1:1 of (app-pages-browser)/./app/lib/my-actions.ts that hit br:2:0:0:actions */
+  /** Tells {@link isAdaptersPagePause} and {@link PauseBinding.pauseHeldBeforeTurn} whether a held pause is the page's pause at the debug adapter's own breakpoint at a module's first position ({@link isModuleEntryPause}, asked with the page's script addresses and the files of every declared stop); the rule was observed for the page only, so a server pause is never taken for one. @example this.isPageEntryPause('browser', held.event) // true for a pause at 1:1 of (app-pages-browser)/./app/lib/my-actions.ts that hit br:2:0:0:actions */
   private isPageEntryPause(
     name: Participant,
     event: Protocol.Debugger.PausedEvent,
@@ -14040,7 +12303,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     // The input's first stop is the run's, so its causal window opens with the input.
     this.openCausalWindowOfStop(this.stopIndex)
     this.progressDeadline(ACTIVE_TIMEOUT_MS, () =>
-      this.unreachedFirstStopReason(),
+      this.stopBinding.unreachedFirstStopReason(),
     )
     this.evidence.record('input.accepted', { id: this.operation.id, key })
     this.track(this.dispatchInput())
@@ -14209,7 +12472,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         stop: place,
         pausedStops: this.stopsPausedSoFar()
           .filter((other) => afterOperationOf(other) === entry.operationIndex)
-          .map((other) => this.declaredAt(other)),
+          .map((other) => this.stopBinding.declaredAt(other)),
         notReachedStops: [place],
         ...notReachedHandlerFacts(entry, isApi, resumedHits, sent),
         ...(entry.kind === 'node-api' && this.apiProcessAtExpiry
@@ -14244,10 +12507,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       afterOperationOf(stop) === index &&
       this.operationsDispatched >= index
     ) {
-      const paused = this.unannouncedStopPlace(stop)
+      const paused = this.stopBinding.unannouncedStopPlace(stop)
       if (paused)
-        return `${opening}: declared stop ${this.declaredAt(stop)} is paused at ${paused}, but the debugger did not announce that stop within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s of the accepted action`
-      return this.notHitFirstStopReason(stop, opening)
+        return `${opening}: declared stop ${this.stopBinding.declaredAt(stop)} is paused at ${paused}, but the debugger did not announce that stop within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s of the accepted action`
+      return this.stopBinding.notHitFirstStopReason(stop, opening)
     }
     // An armed route-handler stop of this operation whose request never reached its line.
     const pendingRoute = this.pendingRouteHandlerStop(index)
@@ -14283,7 +12546,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     await this.verifySources()
     await this.armStopsOfOperation(index)
     for (const stop of this.armedServerStops()) {
-      await this.registeredStop(stop)
+      await this.stopBinding.registeredStop(stop)
       this.alive()
     }
     // A Pages page that already left its entry path is refused first, as before the one click of version 1 and 2.
@@ -14739,7 +13002,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   ): Promise<void> {
     for (const member of this.stopSetFrom(startIndex)) {
       if (this.armedStops.has(member)) continue
-      await this.armStop(member, beforeOperation)
+      await this.stopBinding.armStop(member, beforeOperation)
       this.armedStops.add(member)
       this.alive()
     }
@@ -15174,7 +13437,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private async dispatchInput(): Promise<void> {
     await this.verifySources()
     for (const stop of this.armedServerStops()) {
-      await this.registeredStop(stop)
+      await this.stopBinding.registeredStop(stop)
       this.alive()
     }
     // A Pages page that already left its entry path on the client is refused first: the other page rarely holds the click target, whose read would end the run uncoded.
@@ -15291,9 +13554,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Judges news about an armed server stop's breakpoint that arrived while {@link dispatchInput} read the page and that the source map alone refused, before the synchronous receipt check would end the run with that refusal: the debugger's break locations need a round trip, which {@link registeredStop} makes.
+   * Judges news about an armed server stop's breakpoint that arrived while {@link dispatchInput} read the page and that the source map alone refused, before the synchronous receipt check would end the run with that refusal: the debugger's break locations need a round trip, which {@link StopBinding.registeredStop} makes.
    * @returns `true` when at least one armed server stop had a refused place and its receipt stands again, so the caller reads the page once more; `false` when no stop had one.
-   * @throws The registration failure of {@link registeredStop} when the break locations keep the refusal, or the registration was refused for another reason.
+   * @throws The registration failure of {@link StopBinding.registeredStop} when the break locations keep the refusal, or the registration was refused for another reason.
    * @example
    * ```ts
    * if (await this.judgeNewsRefusedBeforeInput()) point = await this.clickPointBeforeInput()
@@ -15305,7 +13568,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       (stop) => session && stop.breakpoint!.refusedPlace(session),
     )
     for (const stop of refused) {
-      await this.registeredStop(stop)
+      await this.stopBinding.registeredStop(stop)
       this.alive()
     }
     return refused.length > 0
@@ -15348,7 +13611,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Reads every armed server stop's registration once more, synchronously, as the last check of {@link dispatchInput} before the input is marked dispatched: the DOM reads before it yielded to native events that can revoke a registration.
-   * @throws The registration failure ({@link registrationFailure}) when the adapter refused or revoked a registration, and a plain error when a stop has no current receipt.
+   * @throws The registration failure ({@link StopBinding.registrationFailure}) when the adapter refused or revoked a registration, and a plain error when a stop has no current receipt.
    * @example
    * ```ts
    * this.assertServerRegistrationsHeld() // throws 'Server breakpoint registration changed before input' while a newer request is unanswered
@@ -15362,7 +13625,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
           this.participants.server.selected!,
         )
       } catch (error) {
-        throw this.registrationFailure(stop, error)
+        throw this.stopBinding.registrationFailure(stop, error)
       }
       if (!receipt)
         throw new Error('Server breakpoint registration changed before input')
@@ -15450,13 +13713,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         stop.participant === name &&
         stop.breakpoint?.refusedPlace(session) !== refusedBefore
       )
-        this.track(this.retakeNewsByBreakLocations(stop, session))
+        this.track(this.stopBinding.retakeNewsByBreakLocations(stop, session))
     }
   }
 
   /**
    * Resumes a pause of the page at a provisional breakpoint of the preparation window, which the editor also sends to the page's session: it is nobody's stop, while the window is open and after it retired the breakpoint (C95-N1).
-   * Called by {@link onEvent} for a `stopped` event before any stop admission.
+   * Called by {@link onStopped} before any stop admission.
    * @param session - The session that stopped.
    * @param name - The participant of that session.
    * @param body - The `stopped` event's body.
@@ -15479,7 +13742,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Gives what the run noted when it first received an event, noting it on that first receipt: its place in the order of receipts, the wall time, the main frame's committed document the run knew then and, before any commit since the entry was requested, the real entry load; an adapter event in {@link onEvent}, or an inspector `Debugger.paused`.
-   * Why it exists: a pause's `pageRequests` fact lists no request sent after the run first observed the pause (Cycle 0166), and a `stopped` event can wait before it is accepted while the page keeps running: a server stop is classified first ({@link settleServerStop}), a stop can wait behind a continuation or a route-handler judgement ({@link replayQueuedStops}) or for the page's registration answer ({@link releaseHeldBrowserStop}). Each of them hands the same event object back to {@link onEvent}, so the receipt noted first stays the pause's own. The same pause can also reach the run first as the inspector's `Debugger.paused`, held as the same object until {@link inspect} binds it to the stop, which then takes the earlier of the two receipts ({@link pauseReceiptOf}). Called by {@link onEvent} on every entry and where it accepts a stop, by the inspector's `Debugger.paused` listener of {@link observeParticipant}, and by {@link pauseReceiptOf}.
+   * Why it exists: a pause's `pageRequests` fact lists no request sent after the run first observed the pause (Cycle 0166), and a `stopped` event can wait before it is accepted while the page keeps running: a server stop is classified first ({@link settleServerStop}), a stop can wait behind a continuation or a route-handler judgement ({@link replayQueuedStops}) or for the page's registration answer ({@link releaseHeldBrowserStop}). Each of them hands the same event object back to {@link onEvent}, so the receipt noted first stays the pause's own. The same pause can also reach the run first as the inspector's `Debugger.paused`, held as the same object until {@link inspect} binds it to the stop, which then takes the earlier of the two receipts ({@link pauseReceiptOf}). Called by {@link onEvent} on every entry, by the inspector's `Debugger.paused` listener of {@link observeParticipant}, and by {@link pauseReceiptOf}.
    * @param event - The adapter's event, as {@link onEvent} received it, or the inspector's paused event.
    * @returns The receipt noted on the event's first receipt, the same on every re-entry of the event.
    * @example this.firstReceiptOf(event).wallMs // the same 1_765_000_000_000 on the first receipt and on every re-entry of the event
@@ -15523,10 +13786,29 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     if (this.consumesApiServerEvent(session, event)) return
     const name = this.participantName(session)
     if (this.cleaning || !name) return
-    const participant = this.participants[name]
     this.noteAdapterNews(session, event, name)
+    if (event.event === 'stopped') this.onStopped(session, event, name)
+    else if (
+      event.event === 'continued' &&
+      (this.operation || this.entryLoad || this.preparationWindow)
+    )
+      this.onContinued(session, event, name)
+  }
+
+  /**
+   * Finds what a participant's `stopped` event is: a hit that is nobody's declared pause, the re-announcement of the retained pause, a stop that must wait its turn, or the stop the run awaits.
+   * Called by {@link onEvent}; each step takes the event or leaves it to the next one.
+   * @param session - The session that stopped.
+   * @param event - The `stopped` event.
+   * @param name - The participant of that session.
+   * @example this.onStopped(session, event, 'browser')
+   */
+  private onStopped(
+    session: vscode.DebugSession,
+    event: DebugProtocol.Event,
+    name: Participant,
+  ): void {
     if (
-      event.event === 'stopped' &&
       name === 'server' &&
       this.classifiesServerStops() &&
       !this.settledStops.has(event)
@@ -15535,219 +13817,330 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.track(this.settleServerStop(session, event))
       return
     }
-    if (event.event === 'stopped') {
-      const body: DebugProtocol.StoppedEvent['body'] = event.body
-      if (this.resumesBrowserPreparationHit(session, name, body)) return
-      // A page pause can name a server stop's breakpoint before the browser's adapter has answered its registration there: it is judged once that answer arrives (F2).
-      if (this.holdsBrowserStopForRegistration(session, name, event)) return
-      // The editor sends a server stop's breakpoint to the browser session too, and the page's stub of a "use server" module maps the same line: that browser pause belongs to the server stop's breakpoint, not to a stop of the page, so it is resumed.
-      const libraryCopyOf =
-        name === 'browser'
-          ? this.browserLibraryCopyOf(session, body)
-          : undefined
-      const serverStop =
-        libraryCopyOf?.stop ??
-        (name === 'browser'
-          ? this.serverStopOfBrowserPause(session, body)
-          : undefined)
-      if (libraryCopyOf)
-        this.journalResumedHit({
-          action: 'resume',
-          event: 'breakpoint.library-copy',
-          scriptUrl: libraryCopyOf.scriptUrl,
-        })
-      this.recordStopVerdict(session, participant, serverStop !== undefined)
-      if (serverStop) {
-        this.journalReactCopyResume(session, body)
-        this.track(
-          this.resumeServerBreakpointInBrowser(session, body, serverStop),
-        )
-        return
-      }
-      if (name === 'browser' && this.transientBrowserPause) {
-        this.journalUnownedBrowserStop(session, body)
-        this.fail('Unowned browser DAP stop invalidated the declared operation')
-        return
-      }
-      const deferred = participant.deferredRefresh
-      // The re-announcement of a refresh that came while the accepted stop's own pause was still awaited: inspect is judging that stop, so nothing is verified here.
-      if (deferred) {
-        participant.deferredRefresh = undefined
-        if (
-          deferred.sessionId !== session.id ||
-          deferred.threadId !== body.threadId ||
-          !participant.gate.matches(deferred) ||
-          this.continuation
-        ) {
-          this.fail('Unexpected stop invalidated native stack refresh')
-          return
-        }
+    const body: DebugProtocol.StoppedEvent['body'] = event.body
+    if (this.resumesBrowserPreparationHit(session, name, body)) return
+    // A page pause can name a server stop's breakpoint before the browser's adapter has answered its registration there: it is judged once that answer arrives (F2).
+    if (this.holdsBrowserStopForRegistration(session, name, event)) return
+    if (this.resumesServerStopHitInPage(session, name, body)) return
+    if (name === 'browser' && this.transientBrowserPause) {
+      this.journalUnownedBrowserStop(session, body)
+      this.fail('Unowned browser DAP stop invalidated the declared operation')
+      return
+    }
+    if (this.takesStackRefreshStop(session, name, body)) return
+    if (this.queueStopBehindRouteHandler(name, event)) return
+    if (this.continuation)
+      this.keepStopOfContinuation(session, event, name, this.continuation)
+    else this.acceptStop(session, event, name)
+  }
+
+  /**
+   * Records whether a `stopped` is the run's own and resumes a page pause that hit a server stop's breakpoint.
+   * The editor sends a server stop's breakpoint to the browser session too, and the page's stub of a "use server" module maps the same line: that browser pause belongs to the server stop's breakpoint, not to a stop of the page, so it is resumed.
+   * Called by {@link onStopped} for every stop that was not classified before.
+   * @param session - The session that stopped.
+   * @param name - The participant of that session.
+   * @param body - The `stopped` event's body.
+   * @returns `true` when the pause was such a hit and its resume is under way.
+   * @example if (this.resumesServerStopHitInPage(session, 'browser', body)) return
+   */
+  private resumesServerStopHitInPage(
+    session: vscode.DebugSession,
+    name: Participant,
+    body: DebugProtocol.StoppedEvent['body'],
+  ): boolean {
+    const serverStop =
+      name === 'browser' ? this.serverStopHitInPage(session, body) : undefined
+    this.recordStopVerdict(
+      session,
+      this.participants[name],
+      serverStop !== undefined,
+    )
+    if (!serverStop) return false
+    this.journalReactCopyResume(session, body)
+    this.track(this.resumeServerBreakpointInBrowser(session, body, serverStop))
+    return true
+  }
+
+  /** Finds the server stop whose breakpoint a page pause hit, in the page's copy of a library file ({@link browserLibraryCopyOf}, which is journaled) or by the breakpoint's id ({@link serverStopOfBrowserPause}); asked by {@link resumesServerStopHitInPage}. @example this.serverStopHitInPage(session, body)?.source.path // => 'app/actions.ts' */
+  private serverStopHitInPage(
+    session: vscode.DebugSession,
+    body: DebugProtocol.StoppedEvent['body'],
+  ): ServerStopPlace | undefined {
+    const libraryCopy = this.browserLibraryCopyOf(session, body)
+    if (!libraryCopy) return this.serverStopOfBrowserPause(session, body)
+    this.journalResumedHit({
+      action: 'resume',
+      event: 'breakpoint.library-copy',
+      scriptUrl: libraryCopy.scriptUrl,
+    })
+    return libraryCopy.stop
+  }
+
+  /**
+   * Says whether an adapter event names the pause a participant still holds, with no continuation under way: a js-debug stack refresh announces `continued` and `stopped` for it without a runtime resume.
+   * Asked by {@link takesStackRefreshStop} and {@link notesStackRefresh}.
+   * @param session - The session that sent the event.
+   * @param name - The participant of that session.
+   * @param pause - The pause the event must name.
+   * @param threadId - The thread the event names.
+   * @example this.isRetainedPause(session, 'server', pause, 1) // => false once the run continued
+   */
+  private isRetainedPause(
+    session: vscode.DebugSession,
+    name: Participant,
+    pause: PauseIdentity,
+    threadId: number | undefined,
+  ): boolean {
+    return (
+      !this.continuation &&
+      this.participants[name].gate.matches(pause) &&
+      pause.sessionId === session.id &&
+      pause.threadId === threadId
+    )
+  }
+
+  /**
+   * Takes the `stopped` that ends a stack refresh ({@link notesStackRefresh}): it must re-announce exactly the retained session and thread without a runtime resume, else the run fails.
+   * Called by {@link onStopped}.
+   * @param session - The session that stopped.
+   * @param name - The participant of that session.
+   * @param body - The `stopped` event's body.
+   * @returns `true` while a refresh was pending, whatever became of it; `false` for a stop that belongs to none.
+   * @example if (this.takesStackRefreshStop(session, 'server', body)) return
+   */
+  private takesStackRefreshStop(
+    session: vscode.DebugSession,
+    name: Participant,
+    body: DebugProtocol.StoppedEvent['body'],
+  ): boolean {
+    const participant = this.participants[name],
+      { deferredRefresh: deferred, refresh } = participant
+    // The re-announcement of a refresh that came while the accepted stop's own pause was still awaited: inspect is judging that stop, so nothing is verified here.
+    if (deferred) {
+      participant.deferredRefresh = undefined
+      if (this.isRetainedPause(session, name, deferred, body.threadId))
         this.evidence.record('dap.pause-refresh-deferred-stop', {
           participant: name,
           ...deferred,
         })
-        return
-      }
-      const refresh = participant.refresh
-      // A presentation refresh must re-announce exactly the retained session/thread without a runtime resume.
-      if (refresh) {
-        if (
-          refresh.stage !== 'awaiting-stop' ||
-          refresh.pause.sessionId !== session.id ||
-          refresh.pause.threadId !== body.threadId ||
-          !participant.gate.matches(refresh.pause) ||
-          participant.stopped !== refresh.stopped ||
-          this.continuation
-        ) {
-          this.fail('Unexpected stop invalidated native stack refresh')
-          return
-        }
-        refresh.stage = 'validating'
-        this.track(this.verifyStackRefresh(name, session, refresh))
-        return
-      }
-      if (this.queueStopBehindRouteHandler(name, event)) return
-      if (this.continuation) {
-        const next = this.stops[this.stopIndex + 1]
-        if (
-          !next ||
-          next.participant !== name ||
-          (name === this.continuation.participant && !this.continuation.dap) ||
-          this.pendingDapStop ||
-          !Number.isInteger(body.threadId)
-        ) {
-          this.rejectStop(session, name, body)
-          return
-        }
-        this.pendingDapStop = { participant: name, event }
-        return
-      }
-      if (
-        this.stops[this.stopIndex]?.participant !== name ||
-        !Number.isInteger(body.threadId) ||
-        this.isBeforeStopInput() ||
-        this.acceptedStop
-      ) {
-        this.evidence.record('dap.rejected-stop', {
-          participant: name,
-          reason: body.reason,
-          threadIdValid: Number.isInteger(body.threadId),
-          inputDispatched: this.operation?.inputDispatched ?? false,
-          acceptedStop: this.acceptedStop,
-        })
-        this.rejectStop(session, name, body)
-        return
-      }
-      this.acceptedStop = true
-      // The accepted stop ends its causal window: the session's next stop needs an input, a continuation or a resume of the run's own.
-      codebookStopLedger.closeWindow([session.id])
-      const pause = participant.gate.stop(session.id, body.threadId!)
-      participant.hitBreakpointIds = body.hitBreakpointIds
-      // The run's status stays what it was until inspect has committed the observation: a read in between must not answer a pause it can neither read nor continue.
-      this.holdPauseDeadline()
-      this.evidence.record('dap.stopped', {
-        participant: name,
-        ...pause,
-        reason: body.reason,
-      })
-      // The pause's own time: the page requests its fact lists were sent no later than this (Cycle 0166).
-      this.track(this.inspect(pause, event))
-    } else if (
-      event.event === 'continued' &&
-      (this.operation || this.entryLoad || this.preparationWindow)
-    ) {
-      const continuation = this.continuation,
-        isIdle = this.isIdleContinued(name)
-      // An idle one belongs to a pause the adapter resumed by itself; a hook that pauses in a loop sends one per turn, so they share that journal cap.
-      if (
-        isIdle &&
-        this.idleContinuedCount++ >= REPOSITORY_ADAPTER_PAUSE_JOURNAL_LIMIT
-      ) {
-        this.unjournaledAdapterEvents++
-        return
-      }
-      this.evidence.record('dap.continued-observed', {
-        participant: name,
-        sequence: event.seq,
-        threadId: event.body?.threadId,
-        generation: participant.gate.generation,
-        stopIndex: this.stopIndex,
-      })
-      // The adapter emits one for every resume, also of a pause it made and resumed by itself while this participant has no owned pause.
-      if (isIdle) {
-        this.evidence.record('dap.idle-continued-ignored', {
-          participant: name,
-          sequence: event.seq,
-        })
-        return
-      }
-      const pause = participant.gate.current,
-        stopped = participant.stopped
-      // A refresh while the accepted stop's own pause is still awaited, or after a held pause was adopted for it: inspect judges that stop and names its binding, so the refresh gets no check of its own.
-      if (
-        !continuation &&
-        !participant.refresh &&
-        !participant.deferredRefresh &&
-        pause &&
-        participant.gate.matches(pause) &&
-        pause.sessionId === session.id &&
-        pause.threadId === event.body?.threadId &&
-        this.awaitsOwnPause(name)
-      ) {
-        participant.deferredRefresh = { ...pause }
-        this.evidence.record('dap.pause-refresh-deferred', {
-          participant: name,
-          ...pause,
-        })
-        return
-      }
-      // js-debug refreshStackTrace emits continued/stopped without resuming the CDP runtime; it is not continuation authority.
-      if (
-        !continuation &&
-        !participant.refresh &&
-        pause &&
-        participant.gate.matches(pause) &&
-        pause.sessionId === session.id &&
-        pause.threadId === event.body?.threadId &&
-        stopped &&
-        (stopped.generation === undefined ||
-          stopped.generation === pause.generation)
-      ) {
-        participant.refresh = {
-          pause: { ...pause },
-          stopped,
-          stage: 'awaiting-stop',
-        }
-        this.progressDeadline(
-          ACTIVE_TIMEOUT_MS,
-          'Native stack refresh did not confirm the retained pause',
-        )
-        this.evidence.record('dap.pause-refresh-pending', {
-          participant: name,
-          ...pause,
-        })
-        return
-      }
-      if (
-        this.pendingDapStop?.participant === name ||
-        !continuation ||
-        continuation.participant !== name ||
-        continuation.dap ||
-        continuation.pause.threadId !== event.body?.threadId ||
-        continuation.pause.generation !== participant.gate.generation
-      ) {
-        this.fail('Unowned continuation invalidated live pause')
-        return
-      }
-      continuation.dap = true
-      participant.gate.invalidate()
-      if (name === 'browser') this.browser.resumeViewport()
-      this.beginAfter(continuation)
+      else this.fail('Unexpected stop invalidated native stack refresh')
+      return true
     }
+    if (!refresh) return false
+    if (
+      refresh.stage !== 'awaiting-stop' ||
+      !this.isRetainedPause(session, name, refresh.pause, body.threadId) ||
+      participant.stopped !== refresh.stopped
+    ) {
+      this.fail('Unexpected stop invalidated native stack refresh')
+      return true
+    }
+    refresh.stage = 'validating'
+    this.track(this.verifyStackRefresh(name, session, refresh))
+    return true
   }
 
   /**
-   * Words the failure of a stop that paused out of turn, for {@link onEvent}: the sentence every run has, and for a `next-dev-webpack` browser stop that paused before its operation's input the recovery that names the entry-load option.
+   * Keeps the next declared stop's `stopped`, which can arrive before the continuation that led to it is confirmed, until {@link beginAfter} takes it; any other stop ends the run. Called by {@link onStopped} while a continuation is under way.
+   * @param session - The session that stopped.
+   * @param event - The `stopped` event.
+   * @param name - The participant of that session.
+   * @param continuation - The continuation under way.
+   * @example this.keepStopOfContinuation(session, event, 'server', continuation)
+   */
+  private keepStopOfContinuation(
+    session: vscode.DebugSession,
+    event: DebugProtocol.Event,
+    name: Participant,
+    continuation: Continuation,
+  ): void {
+    const body: DebugProtocol.StoppedEvent['body'] = event.body,
+      next = this.stops[this.stopIndex + 1]
+    if (
+      !next ||
+      next.participant !== name ||
+      (name === continuation.participant && !continuation.dap) ||
+      this.pendingDapStop ||
+      !Number.isInteger(body.threadId)
+    ) {
+      this.rejectStop(session, name, body)
+      return
+    }
+    this.pendingDapStop = { participant: name, event }
+  }
+
+  /**
+   * Accepts the `stopped` of the declared stop the run awaits and starts its inspection; a stop out of turn ends the run. Called by {@link onStopped} last.
+   * @param session - The session that stopped.
+   * @param event - The `stopped` event.
+   * @param name - The participant of that session.
+   * @example this.acceptStop(session, event, 'browser')
+   */
+  private acceptStop(
+    session: vscode.DebugSession,
+    event: DebugProtocol.Event,
+    name: Participant,
+  ): void {
+    const participant = this.participants[name],
+      body: DebugProtocol.StoppedEvent['body'] = event.body
+    if (
+      this.stops[this.stopIndex]?.participant !== name ||
+      !Number.isInteger(body.threadId) ||
+      this.isBeforeStopInput() ||
+      this.acceptedStop
+    ) {
+      this.evidence.record('dap.rejected-stop', {
+        participant: name,
+        reason: body.reason,
+        threadIdValid: Number.isInteger(body.threadId),
+        inputDispatched: this.operation?.inputDispatched ?? false,
+        acceptedStop: this.acceptedStop,
+      })
+      this.rejectStop(session, name, body)
+      return
+    }
+    this.acceptedStop = true
+    // The accepted stop ends its causal window: the session's next stop needs an input, a continuation or a resume of the run's own.
+    codebookStopLedger.closeWindow([session.id])
+    const pause = participant.gate.stop(session.id, body.threadId!)
+    participant.hitBreakpointIds = body.hitBreakpointIds
+    // The run's status stays what it was until inspect has committed the observation: a read in between must not answer a pause it can neither read nor continue.
+    this.holdPauseDeadline()
+    this.evidence.record('dap.stopped', {
+      participant: name,
+      ...pause,
+      reason: body.reason,
+    })
+    // The pause's own time: the page requests its fact lists were sent no later than this (Cycle 0166).
+    this.track(this.inspect(pause, event))
+  }
+
+  /**
+   * Finds what a participant's `continued` event is: the end of a pause the adapter made for itself, the first half of a stack refresh, or the receipt of the run's own continuation. Any other one means that somebody else resumed the live pause, and ends the run.
+   * Called by {@link onEvent} from the preparation window on.
+   * @param session - The session that continued.
+   * @param event - The `continued` event.
+   * @param name - The participant of that session.
+   * @example this.onContinued(session, event, 'server')
+   */
+  private onContinued(
+    session: vscode.DebugSession,
+    event: DebugProtocol.Event,
+    name: Participant,
+  ): void {
+    if (this.recordsIdleContinued(event, name)) return
+    const threadId: number | undefined = event.body?.threadId
+    if (this.notesStackRefresh(session, name, threadId)) return
+    const { continuation } = this,
+      { gate } = this.participants[name]
+    if (
+      this.pendingDapStop?.participant === name ||
+      !continuation ||
+      continuation.participant !== name ||
+      continuation.dap ||
+      continuation.pause.threadId !== threadId ||
+      continuation.pause.generation !== gate.generation
+    ) {
+      this.fail('Unowned continuation invalidated live pause')
+      return
+    }
+    continuation.dap = true
+    gate.invalidate()
+    if (name === 'browser') this.browser.resumeViewport()
+    this.beginAfter(continuation)
+  }
+
+  /**
+   * Journals a `continued` event, and says whether it was an idle one. The adapter emits one for every resume, also of a pause it made and resumed by itself while this participant has no owned pause; a hook that pauses in a loop sends one per turn, so the idle ones share that journal cap.
+   * Called by {@link onContinued}.
+   * @param event - The `continued` event.
+   * @param name - The participant whose session sent it.
+   * @returns `true` for an idle one ({@link isIdleContinued}), which needs nothing further.
+   * @example if (this.recordsIdleContinued(event, 'server')) return
+   */
+  private recordsIdleContinued(
+    event: DebugProtocol.Event,
+    name: Participant,
+  ): boolean {
+    const isIdle = this.isIdleContinued(name)
+    if (
+      isIdle &&
+      this.idleContinuedCount++ >= REPOSITORY_ADAPTER_PAUSE_JOURNAL_LIMIT
+    ) {
+      this.unjournaledAdapterEvents++
+      return true
+    }
+    this.evidence.record('dap.continued-observed', {
+      participant: name,
+      sequence: event.seq,
+      threadId: event.body?.threadId,
+      generation: this.participants[name].gate.generation,
+      stopIndex: this.stopIndex,
+    })
+    if (isIdle)
+      this.evidence.record('dap.idle-continued-ignored', {
+        participant: name,
+        sequence: event.seq,
+      })
+    return isIdle
+  }
+
+  /**
+   * Notes that a `continued` opens a stack refresh of the retained pause: js-debug's refreshStackTrace emits continued/stopped without resuming the CDP runtime, so it is not continuation authority, and the `stopped` that follows must confirm the pause ({@link takesStackRefreshStop}).
+   * Called by {@link onContinued}.
+   * @param session - The session that continued.
+   * @param name - The participant of that session.
+   * @param threadId - The thread the event names.
+   * @returns `true` when the event belongs to such a refresh.
+   * @example if (this.notesStackRefresh(session, 'server', 1)) return
+   */
+  private notesStackRefresh(
+    session: vscode.DebugSession,
+    name: Participant,
+    threadId: number | undefined,
+  ): boolean {
+    const participant = this.participants[name],
+      pause = participant.gate.current
+    if (
+      participant.refresh ||
+      !pause ||
+      !this.isRetainedPause(session, name, pause, threadId)
+    )
+      return false
+    // A refresh while the accepted stop's own pause is still awaited, or after a held pause was adopted for it: inspect judges that stop and names its binding, so the refresh gets no check of its own.
+    if (!participant.deferredRefresh && this.awaitsOwnPause(name)) {
+      participant.deferredRefresh = { ...pause }
+      this.evidence.record('dap.pause-refresh-deferred', {
+        participant: name,
+        ...pause,
+      })
+      return true
+    }
+    const { stopped } = participant
+    if (
+      !stopped ||
+      (stopped.generation ?? pause.generation) !== pause.generation
+    )
+      return false
+    participant.refresh = {
+      pause: { ...pause },
+      stopped,
+      stage: 'awaiting-stop',
+    }
+    this.progressDeadline(
+      ACTIVE_TIMEOUT_MS,
+      'Native stack refresh did not confirm the retained pause',
+    )
+    this.evidence.record('dap.pause-refresh-pending', {
+      participant: name,
+      ...pause,
+    })
+    return true
+  }
+
+  /**
+   * Words the failure of a stop that paused out of turn, for {@link rejectStop}: the sentence every run has, and for a `next-dev-webpack` browser stop that paused before its operation's input the recovery that names the entry-load option.
    * The run still fails (fail-safe): resuming a pause before its operation would change what the run observes. A line that runs while the page loads is declared with `afterOperation: 0`.
    * @param name - The participant that paused.
    * @returns The failure text.
@@ -15764,7 +14157,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Ends the run for a stop that paused out of turn, for {@link onEvent}: a page pause first journals what paused ({@link journalUnownedBrowserStop}), so the failure names the paused script, its place and the breakpoint ids even when the page's stop was judged by its turn alone (Cycle 0136, E-F2).
+   * Ends the run for a stop that paused out of turn, for {@link keepStopOfContinuation} and {@link acceptStop}: a page pause first journals what paused ({@link journalUnownedBrowserStop}), so the failure names the paused script, its place and the breakpoint ids even when the page's stop was judged by its turn alone (Cycle 0136, E-F2).
    * @param session - The session that sent the `stopped` event.
    * @param name - The participant that paused.
    * @param body - The event's body; a page pause's breakpoint ids are journaled.
@@ -15814,7 +14207,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Holds a page pause that names a breakpoint the run cannot place yet while the browser's adapter has still to answer the registration of a declared server stop's breakpoint; {@link releaseHeldBrowserStop} judges it once that answer arrives or {@link BROWSER_STOP_REGISTRATION_ANSWER_MS} passes.
-   * Why it exists: the editor sends each server stop's breakpoint to the browser session as well, and a page that gets source maps for server code pauses at it in React's copy of the module (`about://React/Server/…`) as soon as the adapter has set it, while the adapter's reply that names its id there can come later. Judged at once, that pause names an id no stop owns yet and ends the run as an unowned browser stop (Cycle 0135 run 22ed260d and Cycle 0136 E-F2: the last of four server stops' breakpoints, registered while the entry load ran). Called by {@link onEvent} for a `stopped` event, before every rule that places a page pause by its ids.
+   * Why it exists: the editor sends each server stop's breakpoint to the browser session as well, and a page that gets source maps for server code pauses at it in React's copy of the module (`about://React/Server/…`) as soon as the adapter has set it, while the adapter's reply that names its id there can come later. Judged at once, that pause names an id no stop owns yet and ends the run as an unowned browser stop (Cycle 0135 run 22ed260d and Cycle 0136 E-F2: the last of four server stops' breakpoints, registered while the entry load ran). Called by {@link onStopped}, before every rule that places a page pause by its ids.
    * @param session - The session that sent the `stopped` event.
    * @param name - The participant that paused.
    * @param event - The `stopped` event; once released it is marked settled, so it is judged and never held again.
@@ -15899,7 +14292,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /**
    * Waits until every page `stopped` held for the page's answer to a declared stop's registration is judged ({@link heldBrowserStops}), before the run retires that stop's breakpoint.
    * Why it exists: retiring forgets the breakpoint's registrations and every id its answers gave (D19), and a retired registration awaits no answer, so a page pause that paused at this stop's breakpoint before the page answered, and is still held when the stop commits or is requested again, would be judged at once without its id and end the run as an unowned page stop (Cycle 0136 review, local CodeRabbit CLI on PR 343's final range). The hold has its own bound ({@link BROWSER_STOP_REGISTRATION_ANSWER_MS}), so this wait is bounded too.
-   * Called by {@link inspect}, {@link requestAgainUnderBreakLocations} and {@link rearmOnRequestedLine} just before they retire a declared stop's breakpoint.
+   * Called by {@link inspect} and {@link StopBinding.retireForNewRequest} just before they retire a declared stop's breakpoint.
    * @param stop - The declared stop whose breakpoint is about to be retired.
    * @example await this.judgeHeldBrowserStopsOf(stop) // returns once a page pause held for this stop's page answer was resumed as its copy, judged unowned or dropped
    */
@@ -15931,7 +14324,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Finds the declared server stop whose owned breakpoint a browser `stopped` event names, for {@link onEvent} before it judges that event as a stop of the page.
+   * Finds the declared server stop whose owned breakpoint a browser `stopped` event names, for {@link serverStopHitInPage} before the event is judged as a stop of the page.
    * The editor sends every breakpoint to every debug session, so a server stop's breakpoint is set in the browser session as well. The page holds a stub of a `"use server"` module (the client's reference to each exported action), and when the stub's source map maps the stop's line, the debugger pauses the page there when the stub is evaluated and reports a `stopped` whose breakpoint ids name that breakpoint. A pause that names no id, or also a breakpoint that is not a server stop's, is left to the run's own rules.
    * @param session - The browser session that sent the event.
    * @param body - The event's body: its thread and the adapter's ids of the breakpoints it hit.
@@ -15956,7 +14349,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Journals `breakpoint.react-copy` when the browser pause the run resumes for a server stop is in one of React's server copies (`about://React/Server/…`), so a journal tells that copy apart from the page's stub of a `"use server"` module; up to {@link SERVER_RENDER_RESUMED_HIT_JOURNAL_LIMIT} entries, shared with the server's copy hits, then only counted.
-   * Called by {@link onEvent} just before {@link resumeServerBreakpointInBrowser}; the place is the page's open pause as the runtime reported it, so nothing is journaled while the runtime has not reported that pause yet.
+   * Called by {@link resumesServerStopHitInPage} just before {@link resumeServerBreakpointInBrowser}; the place is the page's open pause as the runtime reported it, so nothing is journaled while the runtime has not reported that pause yet.
    * @param session - The browser session that sent the `stopped` event.
    * @param body - The event's body; its hit breakpoint ids are journaled.
    * @example this.journalReactCopyResume(session, { reason: 'breakpoint', threadId: 1, hitBreakpointIds: [12] }) // journals the copy's URL and place
@@ -15983,7 +14376,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Journals `browser.unowned-stop` for a browser `stopped` no rule owns, so the failure that follows names what paused: the emitting session, whether the run owns it, the paused script's address, the place, the adapter's hit breakpoint ids and the declared server stops whose registration in that session still awaited the adapter's answer; then `browser.unowned-stop-registrations`, every owned breakpoint's registration in every session (state and id) and the retired provisional ids, so the journal says whose id the pause named.
-   * Called by {@link onEvent} right before it ends the run with the unowned browser DAP stop failure, and by {@link rejectStop} for a page pause that paused out of turn.
+   * Called by {@link onStopped} right before it ends the run with the unowned browser DAP stop failure, and by {@link rejectStop} for a page pause that paused out of turn.
    * @param session - The browser session that sent the `stopped` event.
    * @param body - The event's body; its hit breakpoint ids are journaled.
    * @example this.journalUnownedBrowserStop(session, { reason: 'breakpoint', threadId: 1, hitBreakpointIds: [7] }) // journals url, line, column, ids and awaitedStops
@@ -16037,7 +14430,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Finds the server library stop whose breakpoint a browser pause hit, when that pause is the page's copy of a library file that holds stops of both participants (D19).
-   * Why it exists: such a file is mapped in the browser launch, so a server stop's breakpoint (an editor breakpoint bound in every session) binds the page's copy too. A browser pause in that file is the stop only at the place of a browser stop of the file (judged from the pause the page already reported, whether held, transient, admitted as the browser's stop or queued; the declared lines only while no pause is known); a pause that hit only server stops' breakpoints (live ones, or ones the run retired) is nobody's stop and is resumed. Called by {@link onEvent} for a browser `stopped`.
+   * Why it exists: such a file is mapped in the browser launch, so a server stop's breakpoint (an editor breakpoint bound in every session) binds the page's copy too. A browser pause in that file is the stop only at the place of a browser stop of the file (judged from the pause the page already reported, whether held, transient, admitted as the browser's stop or queued; the declared lines only while no pause is known); a pause that hit only server stops' breakpoints (live ones, or ones the run retired) is nobody's stop and is resumed. Called by {@link serverStopHitInPage}.
    * @param session - The browser session that sent the event.
    * @param body - The event's body.
    * @returns The server stop to resume for and the pause's script address (empty when the page's runtime has not announced the pause yet); `undefined` when the pause is anything else, including a pause that also hit a breakpoint that is no server stop's.
@@ -16190,7 +14583,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Resumes a browser pause at a server stop's breakpoint ({@link serverStopOfBrowserPause}), for {@link onEvent}: the run sends the `continue` itself and reserves it, so {@link onRequest} does not take it for a manual resume, and journals `dap.server-breakpoint-browser-resume-requested` when it sends the request and `dap.server-breakpoint-browser-stop-resumed` once the adapter answered it: a request the adapter refuses or never answers leaves no entry that says resumed. The runtime pause it ends is retired by {@link onCdpResumed} like a pause the debugger made for itself.
+   * Resumes a browser pause at a server stop's breakpoint ({@link serverStopOfBrowserPause}), for {@link resumesServerStopHitInPage}: the run sends the `continue` itself and reserves it, so {@link onRequest} does not take it for a manual resume, and journals `dap.server-breakpoint-browser-resume-requested` when it sends the request and `dap.server-breakpoint-browser-stop-resumed` once the adapter answered it: a request the adapter refuses or never answers leaves no entry that says resumed. The runtime pause it ends is retired by {@link onCdpResumed} like a pause the debugger made for itself.
    * @param session - The browser session that is paused.
    * @param body - The `stopped` event's body; its thread is resumed.
    * @param stop - The server stop whose breakpoint the page paused at.
@@ -16215,7 +14608,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       participant: 'browser',
       threadId: body.threadId,
       hitBreakpointIds: body.hitBreakpointIds,
-      declared: this.declaredAt(stop),
+      declared: this.stopBinding.declaredAt(stop),
       inputDispatched: this.operation?.inputDispatched ?? false,
     }
     // The journal says what happened: the request now, the resume only once the adapter answered it.
@@ -16275,7 +14668,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Describes the page pause the run itself is resuming for a failure text, for {@link pageResumeFailure} and {@link withPagePauseUnderResume}.
    * The pause is the one {@link ownPagePauseUnderResume} took out of the bounds of a pause nobody owns: the timed page pause of a run without browser stops, or the held one marked as resumed by the run. Neither exists while only the debugger's `stopped` was read, and for a pause from before the action.
    * @param stop - The declared server stop whose breakpoint the page paused at.
-   * @returns The declared stop as the failures name it ({@link declaredAt}) and the place of the page's pause ({@link placeOf}), `undefined` while that pause was not read.
+   * @returns The declared stop as the failures name it ({@link StopBinding.declaredAt}) and the place of the page's pause ({@link placeOf}), `undefined` while that pause was not read.
    * @example
    * ```ts
    * this.pagePauseOf(stop) // { declared: 'app/lib/actions.ts:27', place: 'webpack-internal:///(app-pages-browser)/./app/lib/actions.ts 11:116' }
@@ -16284,7 +14677,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private pagePauseOf(stop: ServerStopPlace): PagePauseUnderResume {
     const taken = this.pagePauseTakenUnderResume()
     return {
-      declared: this.declaredAt(stop),
+      declared: this.stopBinding.declaredAt(stop),
       place: taken && this.placeOf('browser', taken.event),
     }
   }
@@ -16299,7 +14692,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Tells the deadline texts whether the page stands paused under a resume of the run's own, and what became of that resume; {@link withPagePauseUnderResume}, {@link notHitFirstStopReason} and {@link unreachedNextStopReason} ask it when their deadline expires.
+   * Tells the deadline texts whether the page stands paused under a resume of the run's own, and what became of that resume; {@link withPagePauseUnderResume}, {@link StopBinding.notHitFirstStopReason} and {@link StopBinding.unreachedNextStopReason} ask it when their deadline expires.
    * @returns
    * - The declared server stop of the oldest request without an answer, as `unanswered`
    * - Otherwise, while a page pause the run took as its own is still open: its declared server stop, as `answered` (the debugger answered every request, and the page reported no resume of that pause)
@@ -16317,7 +14710,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     return answeredFor && { stop: answeredFor, outcome: 'answered' }
   }
 
-  /** Tells {@link onEvent} and {@link adapterPauseLimitMs} whether this participant's accepted stop has no pause of its own yet: {@link inspect} is still waiting for it, or took a pause held elsewhere in the stop's module and is about to judge its binding. @example this.awaitsOwnPause('server') // true during the wait of pauseOfAcceptedStop */
+  /** Tells {@link notesStackRefresh} and {@link adapterPauseLimitMs} whether this participant's accepted stop has no pause of its own yet: {@link inspect} is still waiting for it, or took a pause held elsewhere in the stop's module and is about to judge its binding. @example this.awaitsOwnPause('server') // true during the wait of pauseOfAcceptedStop */
   private awaitsOwnPause(name: Participant): boolean {
     const stopped = this.participants[name].stopped
     return this.isAcceptedStopOf(name) && (!stopped || stopped.adopted === true)
@@ -16339,7 +14732,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Tells {@link onEvent} whether a `continued` belongs to nothing this run owns.
+   * Tells {@link recordsIdleContinued} whether a `continued` belongs to nothing this run owns.
    * The adapter announces every resume, also of a pause it made for itself, and that event may be read before the pause or after its resume. A continuation that already has its `continued`, such as the last one of a run, therefore does not make a later one a failure.
    * @param name - The participant whose session announced `continued`.
    * @returns `true` when the participant has no accepted pause, no queued announced stop and no continuation of its own still waiting for its `continued`.
@@ -16357,7 +14750,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Confirms the same native source after js-debug refreshes its paused stack, called by {@link onEvent}.
+   * Confirms the same native source after js-debug refreshes its paused stack, called by {@link takesStackRefreshStop}.
    * Keeps the original captured generation; {@link continue} refuses control until this verification finishes.
    * @param name - Participant whose retained CDP pause must remain unchanged.
    * @param session - Exact owned native session that re-announced the pause.
@@ -16557,680 +14950,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Finds the runtime pause that belongs to an accepted debugger stop, called by {@link inspect}.
-   * The pause may be read after its `stopped`, so the wait is bounded; it takes only a pause at the stop's place (its bound line, or before that is known its declared line or a line its rule accepts), which {@link admitPause} stored. A pause held on a browser stop's bound line at another column is taken at once when the binding, read again, names that column ({@link pauseAtMovedColumn}); every other held pause is judged only when the wait has ended.
-   * @param stop - The declared stop whose `stopped` was accepted.
-   * @returns The stop's pause, not yet bound to a generation.
-   * @throws The wait's timeout when no pause arrives at the stop's place and no pause held while the stop was expected stayed elsewhere in its module.
-   * @example
-   * ```ts
-   * const stopped = await this.pauseOfAcceptedStop(stop)
-   * ```
-   */
-  private async pauseOfAcceptedStop(
-    stop: PreparedStop,
-  ): Promise<NonNullable<DebugParticipant['stopped']>> {
-    const participant = this.participants[stop.participant]
-    // The held pause whose column was already compared with the binding read again; one read per held pause is enough.
-    let comparedPause: Protocol.Debugger.PausedEvent | undefined
-    try {
-      return await waitUntil(
-        async () => {
-          // A pause held since before the stop's turn that outlasted the adapter's bound is not about to be resumed; the wait ends with its text.
-          this.assertNoOverdueEarlyPause(stop)
-          const candidate = this.unboundPauseInModule(participant, stop)
-          if (candidate) return candidate
-          const held = this.pauseHeldForStop(stop)
-          if (!held || held.event === comparedPause) return undefined
-          comparedPause = held.event
-          return this.pauseAtMovedColumn(stop, held)
-        },
-        SOURCE_BOUND_PAUSE_WAIT_DESCRIPTION,
-        CAPTURE_TIMEOUT_MS,
-        this.abort.signal,
-      )
-    } catch (error) {
-      // The stop's pause may have been taken just as the wait ended, when a judgement by break locations accepted its place ({@link admitPauseHeldFor}); otherwise an announced pause that stayed elsewhere in the stop's module since its turn began is judged by the binding and frame checks, which say what is wrong.
-      const held =
-        this.unboundPauseInModule(participant, stop) ??
-        this.adoptPauseHeldInModule(stop)
-      if (held) return held
-      throw this.unreachedPauseFailure(stop, error)
-    }
-  }
-
-  /**
-   * Ends the wait of {@link pauseOfAcceptedStop} when a pause held since before the stop's turn outlasted the adapter's bound; each look of that wait asks it first.
-   * @param stop - The declared stop whose `stopped` was accepted.
-   * @throws The text of {@link earlyPauseFailure} when such a pause is held for longer than {@link REPOSITORY_ANNOUNCED_PAUSE_RESUME_LIMIT_MS}.
-   * @example
-   * ```ts
-   * this.assertNoOverdueEarlyPause(stop) // returns while no pause from before the stop's turn is held
-   * ```
-   */
-  private assertNoOverdueEarlyPause(stop: PreparedStop): void {
-    const early = this.pauseHeldBeforeTurn(stop)
-    if (
-      early &&
-      performance.now() - early.heldAtMs >
-        REPOSITORY_ANNOUNCED_PAUSE_RESUME_LIMIT_MS
-    )
-      throw this.earlyPauseFailure(stop, early)
-  }
-
-  /**
-   * Reads the pause {@link admitPause} stored for a participant when it is the one an accepted stop waits for, for each look of {@link pauseOfAcceptedStop}.
-   * @param participant - The stop's participant.
-   * @param stop - The declared stop whose `stopped` was accepted.
-   * @returns The stored pause while it is bound to no generation yet and its top frame is in the stop's script; `undefined` otherwise.
-   * @example
-   * ```ts
-   * this.unboundPauseInModule(this.participants.server, stop) // undefined until the runtime pause of the stop arrived
-   * ```
-   */
-  private unboundPauseInModule(
-    participant: DebugParticipant,
-    stop: PreparedStop,
-  ): DebugParticipant['stopped'] {
-    const candidate = participant.stopped
-    if (!candidate || candidate.generation !== undefined) return undefined
-    return hasTopFrameInScriptOf(candidate.event, stop) ? candidate : undefined
-  }
-
-  /**
-   * Chooses what {@link pauseOfAcceptedStop} fails with when its wait ended and no held pause could be adopted.
-   * @param stop - The declared stop whose `stopped` was accepted.
-   * @param error - What ended the wait.
-   * @returns The text of {@link earlyPauseFailure} when the run was not aborted and a pause from before the stop's turn is held; otherwise `error` itself.
-   * @example
-   * ```ts
-   * throw this.unreachedPauseFailure(stop, error)
-   * ```
-   */
-  private unreachedPauseFailure(stop: PreparedStop, error: unknown): unknown {
-    // A pause that came before the stop's turn is never adopted; the failure says that the line ran early instead of naming the wait.
-    const early = this.abort.signal.aborted
-      ? undefined
-      : this.pauseHeldBeforeTurn(stop)
-    if (early) return this.earlyPauseFailure(stop, early)
-    // A pause held in another layer's copy of the module that was never usable says so instead of naming the wait.
-    return (
-      (this.abort.signal.aborted
-        ? undefined
-        : this.unusableInstanceFailure(stop)) ?? error
-    )
-  }
-
-  /**
-   * Words the failure of an accepted stop whose pause is held in a script of its module for another webpack layer that Codebook could not use, for {@link unreachedPauseFailure}: the copy's text was not read in time or was refused, so the pause cannot be placed and the wait would end as a bare timeout.
-   * @param stop - The declared stop whose `stopped` was accepted.
-   * @returns The failure naming the script and the reason; `undefined` when no pause held for this stop lies in such a script.
-   * @example
-   * ```ts
-   * this.unusableInstanceFailure(stop)?.message // 'Declared stop app/auth.ts:18 paused at … in script 1904 …, another webpack layer's copy of its module that Codebook could not use: Timed out waiting for the text of script 1904.'
-   * ```
-   */
-  private unusableInstanceFailure(stop: PreparedStop): Error | undefined {
-    const held = this.participants[stop.participant].unannouncedPause,
-      scriptId = held?.event.callFrames[0]?.location.scriptId,
-      unusable =
-        scriptId === undefined
-          ? undefined
-          : stop.unusableInstances.get(scriptId)
-    if (!held || held.expectedStop !== stop || !unusable) return undefined
-    return new Error(
-      `Declared stop ${this.declaredAt(stop)} paused at ${this.placeOf(stop.participant, held.event)} in script ${scriptId} (${unusable.url}), another webpack layer's copy of its module that Codebook could not use: ${unusable.reason}. That pause is no observation of this stop; start a new run`,
-    )
-  }
-
-  /**
-   * Takes a pause held for an accepted browser stop on its bound line at another column as that stop's pause without waiting for the bound of {@link pauseOfAcceptedStop}, when the debugger moved the stop's binding to that column after it was armed.
-   * The binding is read again once: only when it names the held pause's column is the pause the announced one. A binding the editor answers without a column (a stop requested at column 1, after the adapter's news) takes the column the adapter itself reported, never the held pause's own, which would prove nothing ({@link completedPlace}). A pause the debugger makes for itself at another statement of that line leaves the binding where it was and keeps waiting for its resume, and a held pause on any other line is judged when the wait has ended ({@link adoptPauseHeldInModule}).
-   * @param stop - The declared stop whose `stopped` was accepted.
-   * @param held - The pause held for that stop in its module ({@link pauseHeldForStop}).
-   * @returns
-   * - The adopted pause, when the re-read binding is on the stop's bound line at the held pause's column and the pause is still held
-   * - `undefined` for a server stop, a pause on another line, a binding that did not move to the pause's column or could not be read, and a pause that was resumed while the binding was read
-   * @example
-   * ```ts
-   * await this.pauseAtMovedColumn(stop, held) // the stop armed at 22:5 whose breakpoint and pause are now at 22:12 is taken at once
-   * ```
-   */
-  private async pauseAtMovedColumn(
-    stop: PreparedStop,
-    held: NonNullable<DebugParticipant['unannouncedPause']>,
-  ): Promise<DebugParticipant['stopped']> {
-    const participant = this.participants[stop.participant],
-      location = this.heldLocationOnBoundLine(stop, held)
-    if (!location) return undefined
-    // A binding that cannot be read now decides nothing: the pause stays held and the end of the wait judges it. The read has the wait's own bound, so an adapter that does not answer cannot hold the wait past it.
-    const binding = this.completedPlace(
-      stop,
-      verifiedLineSchema.safeParse(
-        await awaitResponse(
-          participant.selected!.getDebugProtocolBreakpoint(
-            stop.breakpoint!.breakpoint,
-          ),
-          'held browser binding',
-          this.abort.signal,
-          CAPTURE_TIMEOUT_MS,
-        ).catch(() => undefined),
-      ).data,
-    )
-    // The pause may have been resumed while the binding was read.
-    if (
-      participant.unannouncedPause !== held ||
-      !isBoundAtHeldColumn(stop, binding, location)
-    )
-      return undefined
-    return this.adoptPauseHeldInModule(stop)
-  }
-
-  /**
-   * Gives the place of a held pause only when the binding of its stop can have moved to it, as the first check of {@link pauseAtMovedColumn} before the binding is read again.
-   * @param stop - The declared stop whose `stopped` was accepted.
-   * @param held - The pause held for that stop in its module.
-   * @returns The generated location of the pause's top frame for a bound browser stop paused on its bound line; `undefined` for a server stop, a stop without a binding, and a pause without a frame or on another line.
-   * @example
-   * ```ts
-   * this.heldLocationOnBoundLine(stop, held) // { scriptId: '12', lineNumber: 21, columnNumber: 11 }
-   * ```
-   */
-  private heldLocationOnBoundLine(
-    stop: PreparedStop,
-    held: NonNullable<DebugParticipant['unannouncedPause']>,
-  ): Protocol.Debugger.Location | undefined {
-    // Only a browser stop has a binding from arming that can move along its line; a pause on another line waits for the bound.
-    if (stop.participant !== 'browser' || !stop.bound) return undefined
-    return this.locationOfPauseAtStop(stop, held)
-  }
-
-  /**
-   * Gives the place of a held pause when it is on its stop's line, for {@link heldLocationOnBoundLine} once the stop is known to be a bound browser stop.
-   * @param stop - The declared stop whose `stopped` was accepted.
-   * @param held - The pause held for that stop in its module.
-   * @returns The generated location of the pause's top frame, or `undefined` for a pause without a frame or on another line.
-   * @example
-   * ```ts
-   * this.locationOfPauseAtStop(stop, held) // undefined for a pause one line below the bound line
-   * ```
-   */
-  private locationOfPauseAtStop(
-    stop: PreparedStop,
-    held: NonNullable<DebugParticipant['unannouncedPause']>,
-  ): Protocol.Debugger.Location | undefined {
-    const location = held.event.callFrames[0]?.location
-    return location &&
-      isPauseAtStop(
-        held.event,
-        this.pauseTarget(stop, moduleOf(stop, location.scriptId)),
-      )
-      ? location
-      : undefined
-  }
-
-  /**
-   * Finds a pause in an accepted stop's module that was held before that stop's turn, for {@link pauseOfAcceptedStop}: its line ran before the input was sent or before the preceding continuation was requested.
-   * The debug adapter's own pause at the first position of that module ({@link isPageEntryPause}) is not such a pause: no line of the stop ran, the adapter resumes it once it has read the module's source map, and its resume is measured by the adapter's own bound ({@link adapterPauseLimitMs}).
-   * @param stop - The declared stop whose `stopped` was accepted.
-   * @returns The held pause, or `undefined` when none is held, it is the adapter's own pause at the module's first position, or it was held during the stop's turn or in another script.
-   * @example
-   * ```ts
-   * this.pauseHeldBeforeTurn(stop) // the pause of a re-render that ran while the stop was being armed
-   * ```
-   */
-  private pauseHeldBeforeTurn(
-    stop: PreparedStop,
-  ): DebugParticipant['unannouncedPause'] {
-    const held = this.participants[stop.participant].unannouncedPause
-    // The adapter's own pause at the module's first position is no early run of the stop's line.
-    if (!held || this.isPageEntryPause(stop.participant, held.event))
-      return undefined
-    return this.isHeldBeforeTurnOf(stop, held) ? held : undefined
-  }
-
-  /** Tells {@link pauseHeldBeforeTurn} whether a held pause lies in a stop's module and was held while that stop was not the expected one. @example this.isHeldBeforeTurnOf(stop, held) // true for the pause of a re-render that ran while the stop was being armed */
-  private isHeldBeforeTurnOf(
-    stop: PreparedStop,
-    held: NonNullable<DebugParticipant['unannouncedPause']>,
-  ): boolean {
-    return held.expectedStop !== stop && isPauseInModuleOf(held.event, stop)
-  }
-
-  /** Words the failure of an accepted stop whose only pause came before its turn, so the agent learns that the line ran early instead of reading a timeout. @example this.earlyPauseFailure(stop, held).message // 'Declared stop app/ui/form.tsx:22 paused at app/ui/form.tsx:22 before its turn: …' */
-  private earlyPauseFailure(
-    stop: PreparedStop,
-    held: NonNullable<DebugParticipant['unannouncedPause']>,
-  ): Error {
-    // A later stop is armed inside the continuation, before its resume is requested, so its line can run in that window as well as earlier.
-    const [turn, remedy] =
-      this.stopIndex === 0
-        ? ['the input was sent', 'the input']
-        : [
-            'the preceding continuation was requested (while this stop was being armed, or earlier)',
-            'the preceding stop continues',
-          ]
-    return new Error(
-      `Declared stop ${this.declaredAt(stop)} paused at ${this.placeOf(stop.participant, held.event)} before its turn: its line ran before ${turn}, so that pause is no observation of this stop; declare a line that runs only after ${remedy}`,
-    )
-  }
-
-  /**
-   * Adopts a pause that stayed elsewhere in an accepted stop's module as that stop's pause, called by {@link pauseOfAcceptedStop} after its wait ended and by {@link pauseAtMovedColumn} as soon as the binding read again names the held pause's column.
-   * The adapter resumes its own pauses within milliseconds, so a pause that outlasted the wait in the stop's own module, held while that stop was the expected one, is the announced one: a binding on another line, or another breakpoint in that file. A pause in any other script, or one held before the stop's turn, is left alone (see {@link pauseHeldForStop}).
-   * @param stop - The declared stop whose `stopped` was accepted.
-   * @returns The adopted pause, or `undefined` when the run was cancelled or no such pause is held.
-   * @example
-   * ```ts
-   * const held = this.adoptPauseHeldInModule(stop) // then inspect reports "bound at 24:5, refused: …"
-   * ```
-   */
-  private adoptPauseHeldInModule(
-    stop: PreparedStop,
-  ): DebugParticipant['stopped'] {
-    const participant = this.participants[stop.participant],
-      held = this.pauseHeldForStop(stop)
-    if (this.abort.signal.aborted || !held) return undefined
-    participant.unannouncedPause = undefined
-    participant.stopped = { event: held.event, adopted: true }
-    // The evidence must show that this stop's pause was taken from a held one, not admitted on its line.
-    this.evidence.record('cdp.held-pause-adopted', {
-      participant: stop.participant,
-      ...describeCdpPause(held.event, participant.scriptUrls),
-      place: this.placeOf(stop.participant, held.event),
-      declared: this.declaredAt(stop),
-    })
-    return participant.stopped
-  }
-
-  /**
-   * Finds the held pause that {@link adoptPauseHeldInModule} may take as an accepted stop's pause: one that arrived in the stop's module while that stop was the expected one.
-   * A pause held before the stop's turn (the other participant running the line while the next stop is armed, before its continuation is requested) can be on the declared line itself; adopting it would report an observation made before the continuation as one made after it.
-   * @param stop - The declared stop whose `stopped` was accepted.
-   * @returns
-   * - The held pause, when it was held for this stop in its module and the sealed map does not place it in another original
-   * - `undefined` otherwise, including a pause held before the stop's turn and one in another original of the same script
-   * @example
-   * ```ts
-   * this.pauseHeldForStop(stop) // undefined for a pause held between the previous snapshot and its continuation
-   * ```
-   */
-  private pauseHeldForStop(
-    stop: PreparedStop,
-  ): DebugParticipant['unannouncedPause'] {
-    const held = this.participants[stop.participant].unannouncedPause
-    return held?.expectedStop === stop &&
-      this.isPauseInOriginalOf(held.event, stop)
-      ? held
-      : undefined
-  }
-
-  /**
-   * Tells {@link pauseHeldForStop} whether a held pause lies in a stop's module and in its original file.
-   * @param event - The held pause.
-   * @param stop - The declared stop the pause was held for.
-   * @returns `true` when the pause's top frame is in the stop's script and the sealed map does not place it in another original; `false` for a pause without a frame.
-   * @example
-   * ```ts
-   * this.isPauseInOriginalOf(held.event, stop) // false for a pause in another original of the same bundle
-   * ```
-   */
-  private isPauseInOriginalOf(
-    event: Protocol.Debugger.PausedEvent,
-    stop: PreparedStop,
-  ): boolean {
-    const location = event.callFrames[0]?.location
-    // A bundle can hold several originals in one script; a pause the sealed map places in another original cannot be this stop's binding.
-    if (!isPauseInModuleOf(event, stop) || !location) return false
-    return !moduleOf(stop, location.scriptId).verifier.isInAnotherOriginal(
-      location,
-    )
-  }
-
-  /**
-   * Reads where the editor has a server stop's owned breakpoint at the stop's pause, for {@link inspect}: a registration that was pending while the stop was armed names its place only now. The answer is journaled as `breakpoint.pause-binding`, with `columnFrom` when the editor answered no column and it was taken from the adapter's report or the paused frame ({@link completedPlace}).
-   * @param stop - The paused server stop.
-   * @param pause - The identity of its pause, for the journal.
-   * @param breakpointId - The adapter's id of the acknowledged registration, which the binding must carry.
-   * @param pausedAt - The generated place of the paused top frame.
-   * @param current - Throws when the pause is no longer the inspected one; asked once the editor answered, before the answer is journaled or judged.
-   * @returns The binding's line and column, and where the column came from.
-   * @throws "Pending server breakpoint did not bind to the captured source" when the answer is unverified, under another id, in another file, or names no column and neither the adapter nor the paused frame names one on its line; and when the editor answers nothing and the adapter's own acknowledgement cannot stand in ({@link adapterAcknowledgedBinding}).
-   * @example
-   * ```ts
-   * await this.serverBindingAtPause(stop, pause, 0, pausedAt, current) // { line: 32, column: 11, columnFrom: 'adapter' } for an answer { id: 0, verified: true, line: 32 }
-   * ```
-   */
-  private async serverBindingAtPause(
-    stop: PreparedStop,
-    pause: PauseIdentity,
-    breakpointId: number,
-    pausedAt: Protocol.Debugger.Location | undefined,
-    current: () => void,
-  ): Promise<CompletedBindingPlace> {
-    const editorAnswer = await awaitResponse(
-      this.participants[stop.participant].selected!.getDebugProtocolBreakpoint(
-        stop.breakpoint!.breakpoint,
-      ),
-      'paused server binding',
-      this.abort.signal,
-    )
-    current()
-    // VS Code 1.145 can answer nothing for a while right after a stop (C94-L1); the adapter's own verified acknowledgement of the same breakpoint then decides.
-    const fromAdapter =
-      editorAnswer === undefined
-        ? this.adapterAcknowledgedBinding(stop, breakpointId)
-        : undefined
-    const answered = editorAnswer ?? fromAdapter
-    const place = this.ownedBindingPlace(stop, answered, breakpointId, pausedAt)
-    this.journalPauseBinding(stop, pause, breakpointId, editorAnswer, place, {
-      fromAdapter,
-    })
-    if (!place)
-      throw new Error(
-        'Pending server breakpoint did not bind to the captured source',
-      )
-    return place
-  }
-
-  /**
-   * Reads the place of a server stop's binding from what the editor answered at its pause when that answer is the acknowledged breakpoint in the cited file, for {@link serverBindingAtPause}.
-   * @param stop - The paused server stop.
-   * @param answered - What the editor answered for the stop's owned breakpoint.
-   * @param breakpointId - The adapter's id of the acknowledged registration.
-   * @param pausedAt - The generated place of the paused top frame.
-   * @returns The binding's whole place ({@link completedPlace}); `undefined` for an absent or unverified answer, another id, another file, and a binding whose column nothing names.
-   * @example
-   * ```ts
-   * this.ownedBindingPlace(stop, { id: 7, verified: true, line: 32, column: 11 }, 0, pausedAt) // undefined: another breakpoint's id
-   * ```
-   */
-  private ownedBindingPlace(
-    stop: PreparedStop,
-    answered: unknown,
-    breakpointId: number,
-    pausedAt: Protocol.Debugger.Location | undefined,
-  ): CompletedBindingPlace | undefined {
-    const parsed = pausedServerBindingSchema.safeParse(answered)
-    if (
-      !parsed.success ||
-      !isAcknowledgedInSource(stop, parsed.data, breakpointId)
-    )
-      return undefined
-    return this.completedPlace(stop, parsed.data, pausedAt)
-  }
-
-  /**
-   * Gives the adapter's own verified acknowledgement of a server stop's owned breakpoint in the shape the editor answers it, for {@link serverBindingAtPause} when the editor answered nothing at the pause.
-   * Why it exists: VS Code 1.145.2 answers `getDebugProtocolBreakpoint` with nothing for a few hundred milliseconds or more right after the first stop that follows a re-registration under a burst of the adapter's `breakpoint` news (Cycle 0095, C94-L1), while the run's own channel already holds the adapter's reply and news for that breakpoint ({@link OwnedRepositoryBreakpoint.adapterVerifiedPlace}).
-   * @param stop - The paused server stop.
-   * @param breakpointId - The adapter's id of the acknowledged registration.
-   * @returns The binding `{ id, verified: true, line, column }`; `undefined` when the owned breakpoint is no longer in the editor (the learner removed it), the adapter has no verified place for it (pending, refused, or unverified by later news), or a re-registration was acknowledged under another id while the editor was asked.
-   * @example
-   * this.adapterAcknowledgedBinding(stop, 2) // => { id: 2, verified: true, line: 296, column: 22 }
-   */
-  private adapterAcknowledgedBinding(
-    stop: PreparedStop,
-    breakpointId: number,
-  ): z.infer<typeof pausedServerBindingSchema> | undefined {
-    const owned = stop.breakpoint!
-    // A breakpoint the learner removed from the editor has no binding to stand in for, whatever the adapter last reported.
-    if (
-      !vscode.debug.breakpoints.some(
-        (breakpoint) => breakpoint.id === owned.breakpoint.id,
-      )
-    )
-      return undefined
-    // The tracker gives a place only while the standing registration is still acknowledged under this id, and takes news only for that id in the owned file, so the place belongs to this id and file.
-    const verified = owned.adapterVerifiedPlace(
-      this.participants[stop.participant].selected!,
-      breakpointId,
-    )
-    return verified && { id: breakpointId, verified: true, ...verified }
-  }
-
-  /**
-   * Journals what the editor answered for a server stop's owned breakpoint at its pause as `breakpoint.pause-binding`, for {@link serverBindingAtPause}, before that answer is judged.
-   * @param stop - The paused server stop.
-   * @param pause - The identity of its pause.
-   * @param breakpointId - The adapter's id of the acknowledged registration.
-   * @param answered - What the editor answered.
-   * @param place - The binding's whole place when the answer was taken; its `columnFrom` is journaled when the column did not come from the answer itself.
-   * @param standIn - `fromAdapter`: the adapter's acknowledgement that stood in for an editor that answered nothing ({@link adapterAcknowledgedBinding}); journaled as `takenFrom: 'adapter'` with that binding, so the entry still says the editor answered nothing.
-   * @example
-   * ```ts
-   * this.journalPauseBinding(stop, pause, 0, { id: 0, verified: true, line: 32 }, { line: 32, column: 11, columnFrom: 'adapter' }, {})
-   * ```
-   */
-  private journalPauseBinding(
-    stop: PreparedStop,
-    pause: PauseIdentity,
-    breakpointId: number,
-    answered: unknown,
-    place: CompletedBindingPlace | undefined,
-    standIn: { fromAdapter?: z.infer<typeof pausedServerBindingSchema> },
-  ): void {
-    const receipt = bindingReceiptSchema.safeParse(answered)
-    this.evidence.record('breakpoint.pause-binding', {
-      participant: stop.participant,
-      sessionId: pause.sessionId,
-      expected: {
-        id: breakpointId,
-        line: stop.source.line,
-        column: stop.source.column,
-        path: stop.bundle.sourcePath,
-      },
-      ...declaredAndArmedPlace(
-        sourceTermsOf(stop).declared,
-        sourceTermsOf(stop).armed,
-      ),
-      returned: this.describeAnswer(answered, receipt.success),
-      observed: receipt.success ? receipt.data : undefined,
-      // The editor answered nothing and the adapter's own acknowledgement stood in: the entry names it apart from the editor's answer.
-      ...(standIn.fromAdapter
-        ? { takenFrom: 'adapter', adapter: standIn.fromAdapter }
-        : {}),
-      // The editor answered no column: the entry says where the run took it from.
-      ...(place && place.columnFrom !== 'binding'
-        ? { completedColumn: place.column, columnFrom: place.columnFrom }
-        : {}),
-    })
-  }
-
-  /** Names what the editor answered for a binding in the journal entry of {@link journalPauseBinding}. @example this.describeAnswer(undefined, false) // 'absent' */
-  private describeAnswer(
-    answered: unknown,
-    isReadable: boolean,
-  ): 'absent' | 'parsed' | 'malformed' {
-    if (answered === undefined) return 'absent'
-    return isReadable ? 'parsed' : 'malformed'
-  }
-
-  /**
-   * Binds a paused browser stop at its pause when it was adopted away from the binding verified at arming or was armed before its module and has none yet, for {@link inspect}.
-   * The debugger may have moved a verified binding since arming, so it is read again and named; a stop armed before its module ({@link armBrowserEntryStop}) takes the place the editor names or, when the editor names none, the place of the paused frame. For a stop not bound yet, a place whose column was only borrowed from the paused frame ({@link CompletedBindingPlace}) counts only when {@link ownedPausedPlaceOf} confirms the owned breakpoint caused the pause; a column the editor or the adapter named is taken as it is.
-   * @param stop - The paused browser stop.
-   * @param stopped - The accepted pause, whose `adopted` flag says whether it was adopted away from the verified binding.
-   * @param pausedAt - The generated place of the paused top frame.
-   * @param current - Throws when the pause is no longer the inspected one; asked after every wait.
-   * @throws What {@link bindAtPause} throws for a refused place.
-   * @example await this.bindBrowserStopAtPause(stop, stopped, pausedAt, current)
-   */
-  private async bindBrowserStopAtPause(
-    stop: PreparedStop,
-    stopped: { adopted?: boolean },
-    pausedAt: Protocol.Debugger.Location | undefined,
-    current: () => void,
-  ): Promise<void> {
-    if (!stopped.adopted && stop.bound) return
-    const read = await this.movedBrowserBinding(stop, pausedAt)
-    // A stop not bound yet whose editor binding borrowed its column from the paused frame has nothing of its own at that column: a learner's breakpoint at another column of the line would pass for it, so only a confirmed owned pause lends it.
-    const isBorrowedFromPause =
-      !stop.bound && read?.columnFrom === 'paused-frame'
-    const moved = isBorrowedFromPause
-      ? this.ownedPausedPlaceOf(stop, pausedAt)
-      : (read ??
-        (stop.bound ? undefined : this.ownedPausedPlaceOf(stop, pausedAt)))
-    current()
-    if (moved) await this.bindAtPause(stop, moved, pausedAt, current)
-  }
-
-  /**
-   * Gives the place of the paused frame as the binding of a browser stop that is not bound yet, only when the run's own breakpoint is confirmed as the one that paused, for {@link bindBrowserStopAtPause}.
-   * Why it exists: a learner's own breakpoint at another column of the declared line pauses on that line too, and the paused frame alone must not become the declared stop's binding. The confirmation is the `stopped` event naming the owned breakpoint's acknowledged id, or the adapter's verified place of that breakpoint being the paused place.
-   * @param stop - The paused browser stop, not bound yet.
-   * @param pausedAt - The generated place of the paused top frame.
-   * @returns The paused place when the owned breakpoint is confirmed; `undefined` when nothing confirms it (the pause then fails the frame check like any pause that is not at the stop's bound place).
-   * @example this.ownedPausedPlaceOf(stop, pausedAt) // undefined for a pause at another column than the owned breakpoint's verified one that names no owned id
-   */
-  private ownedPausedPlaceOf(
-    stop: PreparedStop,
-    pausedAt: Protocol.Debugger.Location | undefined,
-  ): { line: number; column: number } | undefined {
-    const participant = this.participants.browser
-    const session = participant.selected
-    const paused = this.pausedPlaceOf(stop, pausedAt)
-    if (!paused || !session || !stop.breakpoint) return undefined
-    const ownedId = stop.breakpoint.acknowledgedId(session)
-    const verified = stop.breakpoint.verifiedPlace(session)
-    const isNamed =
-      ownedId !== undefined && participant.hitBreakpointIds?.includes(ownedId)
-    const isVerifiedHere =
-      verified?.line === paused.line && verified.column === paused.column
-    return isNamed || isVerifiedHere ? paused : undefined
-  }
-
-  /**
-   * Gives the place a stop is at when the editor named no binding for it at its pause: the sealed map's place of the paused top frame, for a browser stop armed before its module was parsed ({@link armBrowserEntryStop}).
-   * @param stop - The paused browser stop, not bound yet.
-   * @param pausedAt - The generated place of the paused top frame.
-   * @returns The one-based source line and column; `undefined` for a pause the map places nowhere, which {@link assertFrameAtBoundPosition} then refuses.
-   * @example this.pausedPlaceOf(stop, { lineNumber: 31, columnNumber: 12 }) // { line: 14, column: 5 }
-   */
-  private pausedPlaceOf(
-    stop: PreparedStop,
-    pausedAt: Protocol.Debugger.Location | undefined,
-  ): { line: number; column: number } | undefined {
-    return pausedAt && this.sourcePlaceOf(stop, pausedAt)
-  }
-
-  /**
-   * Reads a browser stop's binding again at a pause that was adopted away from the binding verified at arming, for {@link inspect}: the debugger may have moved that binding since.
-   * @param stop - The paused browser stop, bound at arming.
-   * @param pausedAt - The generated place of the paused top frame.
-   * @returns The binding's whole place ({@link completedPlace}) when it is another place than the stop is bound at; `undefined` when the binding stands where it was, is unverified, or names no column and nothing names one on its line.
-   * @example
-   * ```ts
-   * await this.movedBrowserBinding(stop, pausedAt) // { line: 23, column: 5, columnFrom: 'adapter' } for a stop bound at 22:3 that the debugger moved
-   * ```
-   */
-  private async movedBrowserBinding(
-    stop: PreparedStop,
-    pausedAt: Protocol.Debugger.Location | undefined,
-  ): Promise<CompletedBindingPlace | undefined> {
-    const answered = await awaitResponse(
-      this.participants[stop.participant].selected!.getDebugProtocolBreakpoint(
-        stop.breakpoint!.breakpoint,
-      ),
-      'paused browser binding',
-      this.abort.signal,
-    )
-    const place = this.completedPlace(
-      stop,
-      verifiedLineSchema.safeParse(answered).data,
-      pausedAt,
-    )
-    return place && !isBoundAt(stop, place) ? place : undefined
-  }
-
-  /**
-   * Binds a paused stop at a binding first known, or found moved, at its pause, for the two branches of {@link inspect}: the stop's rule judges the place, also by the debugger's own break locations up to where the program stands ({@link acceptsByBreakLocations}).
-   * @param stop - The paused stop.
-   * @param place - Where the debugger has the stop's breakpoint now.
-   * @param pausedAt - The generated place of the paused top frame.
-   * @param current - Throws when the pause is no longer the inspected one; asked after every wait.
-   * @throws The binding failure that names the declared stop, the place and the rule's reason ({@link refusedBindingText}) for a refused place, and the failure of {@link bindBoundPlace} for a place an earlier stop already bound.
-   * @example
-   * ```ts
-   * await this.bindAtPause(stop, { line: 32, column: 11 }, pausedAt, current)
-   * ```
-   */
-  private async bindAtPause(
-    stop: PreparedStop,
-    place: { line: number; column: number },
-    pausedAt: Protocol.Debugger.Location | undefined,
-    current: () => void,
-  ): Promise<void> {
-    // The owned breakpoint is verified in the cited file but on a line the stop's rule refuses, also by the debugger's own break locations: name where it landed and why so the declaration can be corrected.
-    const accepted = await this.acceptsByBreakLocations(stop, place, pausedAt)
-    current()
-    if (!accepted)
-      throw this.bindingFailure(stop, this.refusedBindingText(stop, place))
-    this.bindBoundPlace(stop, place)
-    await this.journalSlidePastPausableLine(stop, place)
-    current()
-  }
-
-  /**
-   * Takes the paused frame's place as a server stop's bound place when the debugger paused the stop's own breakpoint elsewhere than the place it reported for that breakpoint, for {@link inspect} before {@link assertFrameAtBoundPosition} judges the frame.
-   * Why it exists: for one generated location the debugger's place of a breakpoint and the paused frame can differ. VS Code can answer a call's breakpoint at its `(` while the frame maps to the callee, another column of the bound line. V8 moves a breakpoint forward in the generated code's order, which nested JSX does not keep, so the frame can also stand on an earlier line, between the declared line and the line the debugger reported. The pause is still the stop's own when the `stopped` event names its acknowledged breakpoint ({@link ownedHitOf}); without the attribution the stop keeps the reported place and the frame check refuses the pause.
-   * @param stop - The paused stop, already bound.
-   * @param frame - The debugger's top stack frame, if it reported one.
-   * @throws The binding failure of {@link bindBoundPlace} when an earlier stop declared on another line of the file is bound at the frame's place.
-   * @example
-   * this.attributeFramePlace(stop, frame) // stop.bound 25:46 becomes 25:28 for a frame at 25:28 when hitBreakpointIds names the stop's breakpoint
-   * this.attributeFramePlace(stop, frame) // stop.bound 22:24 becomes 18:5 for a stop declared at 17:3 and a frame at 18:5 when hitBreakpointIds names the stop's breakpoint
-   */
-  private attributeFramePlace(
-    stop: PreparedStop,
-    frame: DebugProtocol.StackFrame | undefined,
-  ): void {
-    const bound = stop.bound
-    // Only a server stop in its own file qualifies; a library stop already compares by line.
-    if (stop.participant !== 'server' || stop.library || !bound) return
-    const attribution = frameAttributionOf(stop, frame, bound)
-    const owned = attribution && this.ownedHitOf(stop)
-    // A frame no case attributes, a missing attribution, or ids that name another breakpoint keep the refusal.
-    if (!attribution || !owned) return
-    this.evidence.record(attribution.entry, {
-      participant: stop.participant,
-      path: stop.bundle.sourcePath,
-      frame: attribution.place,
-      bound,
-      ...owned,
-    })
-    // The frame's place is recorded like any binding: an earlier stop declared on another line of the file must not hold it already.
-    this.bindBoundPlace(stop, attribution.place)
-  }
-
-  /**
-   * Reads the stop's own breakpoint among the ids the `stopped` event of its pause named, for {@link attributeFramePlace}: only a pause at the stop's own breakpoint may give the stop the frame's place.
-   * @param stop - The paused stop.
-   * @returns
-   * - The ids the event named and the stop's acknowledged id, when the ids include it
-   * - `undefined` when the stop's breakpoint has no acknowledged id in the selected session, or the event named another breakpoint or none
-   * @example
-   * this.ownedHitOf(stop) // { hitBreakpointIds: [12], ownedBreakpointId: 12 }
-   */
-  private ownedHitOf(
-    stop: PreparedStop,
-  ): { hitBreakpointIds: number[]; ownedBreakpointId: number } | undefined {
-    const participant = this.participants[stop.participant]
-    const ownedId =
-      participant.selected &&
-      stop.breakpoint?.acknowledgedId(participant.selected)
-    const hitBreakpointIds = participant.hitBreakpointIds
-    // Missing attribution, or ids that name another breakpoint, keep the refusal.
-    if (ownedId === undefined || !hitBreakpointIds?.includes(ownedId))
-      return undefined
-    return {
-      hitBreakpointIds: [...hitBreakpointIds],
-      ownedBreakpointId: ownedId,
-    }
-  }
-
-  /**
-   * Seals actual configured values and renderer pixels only while the exact source-bound pause remains current, called by {@link onEvent} for an accepted debugger stop.
+   * Seals actual configured values and renderer pixels only while the exact source-bound pause remains current, called by {@link acceptStop} for an accepted debugger stop.
    * When the observation is committed it publishes, in one synchronous step, the snapshot, the status `paused-<participant>` and the ready snapshot that offers the continuation; until then the run's status is the one before the stop, so a read of the run never finds a paused state without its observation.
    * @param pause - The identity the pause gate gave the accepted stop.
    * @param stoppedEvent - The adapter's `stopped` event of the pause. Its first receipt ({@link firstReceiptOf}) and the first receipt of the inspector's pause the stop is bound to give the pause's own receipt, the earlier of the two in the order the run received them ({@link pauseReceiptOf}), whose wall time cuts off the pause's `pageRequests` fact; a server stop's paint read is bound to the main frame's document noted then ({@link documentAtPauseOf}).
@@ -17253,7 +14973,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       phase = stop.participant === 'server' ? 'paused-server' : 'paused-browser'
     // A new stop cannot inherit the preceding stop's captured image.
     this.captures[phase] = { status: 'pending' }
-    const stopped = await this.pauseOfAcceptedStop(stop)
+    const stopped = await this.pauseBinding.pauseOfAcceptedStop(stop)
     const current = (): void => {
       this.alive()
       if (!participant.gate.matches(pause) || participant.stopped !== stopped)
@@ -17273,17 +14993,23 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     // Where the program stands in the generated module: the place of a binding first known now, and the column of one the editor answers without.
     const pausedAt = stopped.event.callFrames[0]?.location
     if (stop.participant === 'server') {
-      const registered = await this.registeredStop(stop, pausedAt)
+      const registered = await this.stopBinding.registeredStop(stop, pausedAt)
       current()
-      const binding = await this.serverBindingAtPause(
+      const binding = await this.pauseBinding.serverBindingAtPause(
         stop,
         pause,
         registered.breakpointId,
         pausedAt,
         current,
       )
-      await this.bindAtPause(stop, binding, pausedAt, current)
-    } else await this.bindBrowserStopAtPause(stop, stopped, pausedAt, current)
+      await this.pauseBinding.bindAtPause(stop, binding, pausedAt, current)
+    } else
+      await this.pauseBinding.bindBrowserStopAtPause(
+        stop,
+        stopped,
+        pausedAt,
+        current,
+      )
     const stack: DebugProtocol.StackTraceResponse['body'] = await awaitResponse(
       participant.selected!.customRequest('stackTrace', {
         threadId: pause.threadId,
@@ -17299,7 +15025,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       position = stop.source
     // The paused frame must be the position the debugger bound, which may differ from the requested column and, by the stop's rule, from the declared line.
     // A server stop the debugger paused elsewhere than it reported (another column of the bound line, or an earlier line from the declared line on), naming the stop's own breakpoint, is recorded at the frame's place first.
-    this.attributeFramePlace(stop, frame)
+    this.pauseBinding.attributeFramePlace(stop, frame)
     // A library stop pauses in a built file whose eval map is line-granular, so only file and line are compared; the generated-position checks below stay exact.
     assertFrameAtBoundPosition(
       frame,
@@ -17388,18 +15114,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       workspaceRoot: this.options.workspace,
       maskKnownText: this.maskRunText,
       moduleEvaluation: isModuleEvaluation,
-      // A request object can spend the whole variable budget before the handler's other locals (`res`, …): keep every local first.
-      ...(stop.apiRoute || stop.routeHandler
-        ? {
-            limits: {
-              timeoutMs: REPLAY_DEBUG_CAPTURE_TIMEOUT_MS,
-              maxFrames: REPLAY_DEBUG_MAX_FRAMES,
-              maxVariables: REPLAY_DEBUG_MAX_VARIABLES,
-              maxDepth: REPLAY_DEBUG_MAX_DEPTH,
-              topLevelFirst: true,
-            },
-          }
-        : {}),
+      ...snapshotLimitsOf(stop),
     })
     current()
     // The pause's own receipt is the earlier of its two channels: the inspector's pause can come before the adapter's `stopped`.
@@ -17441,19 +15156,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       current()
       inspectionFailure =
         error instanceof Error ? error : new Error(String(error))
-      if (this.captures[phase]?.status === 'pending')
-        this.captures[phase] = {
-          status: 'failed',
-          error: inspectionFailure.message,
-        }
+      this.failPendingImage(phase, inspectionFailure)
     }
-    // The classified hit counts only once its pause is committed: a recoverable inspect failure above leaves a later genuine hit of the stop a first hit.
-    if (verdict?.action === 'pause') {
-      this.pausedRenderStops.add(stop)
-      this.unconfirmedHit = verdict.attribution === 'unconfirmed'
-      if (this.isPagesServerStop(stop))
-        this.notePagesPause(`${pause.sessionId}:${pause.generation}`, verdict)
-    }
+    this.noteClassifiedPause(stop, pause, verdict)
     const receipt = this.evidence.record('snapshot.committed', {
       snapshotId: `${pause.sessionId}:${pause.generation}`,
     })
@@ -17470,11 +15175,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       ),
       ...pageRequests,
       ...typed,
-      // The stop paused before the browser drew anything of the requested page, so its image is absent and owed by no one (format 27).
-      ...(this.captures[phase]?.status === 'absent' &&
-      this.captures[phase]?.error === SERVER_STOP_PAGE_NOT_DRAWN_TEXT
-        ? { pageDrawn: false as const }
-        : {}),
+      ...this.undrawnPageFact(phase),
       pause: { ...pause },
       capturedAt: receipt.wallTime,
       elapsedMs: receipt.elapsedMs,
@@ -17549,7 +15250,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     // Told in the same step as the observation, so no read sees the one without the other.
     this.unmetDeclarations.push(
       ...unreadRequiredInspections(snapshot, stop.inspections).map(
-        ({ reason }) => `At ${this.declaredAt(stop)}: ${reason}`,
+        ({ reason }) => `At ${this.stopBinding.declaredAt(stop)}: ${reason}`,
       ),
     )
     if (inspectionFailure) {
@@ -17557,6 +15258,45 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       throw inspectionFailure
     }
     await this.publishCommittedStop(stop, phase, pause)
+  }
+
+  /**
+   * Counts a classified render hit as its stop's first pause, once that pause is committed: a recoverable failure of the inspection before leaves a later genuine hit of the stop a first hit. Called by {@link inspect}; a stop that is not classified by hits has no verdict.
+   * @param stop - The paused stop.
+   * @param pause - Its pause.
+   * @param verdict - What {@link classifyHit} answered.
+   * @example this.noteClassifiedPause(stop, pause, { action: 'pause', attribution: 'confirmed' })
+   */
+  private noteClassifiedPause(
+    stop: PreparedStop,
+    pause: PauseIdentity,
+    verdict: ServerHitVerdict | undefined,
+  ): void {
+    if (verdict?.action !== 'pause') return
+    this.pausedRenderStops.add(stop)
+    this.unconfirmedHit = verdict.attribution === 'unconfirmed'
+    if (this.isPagesServerStop(stop))
+      this.notePagesPause(`${pause.sessionId}:${pause.generation}`, verdict)
+  }
+
+  /** Gives a stop's image the reason it was never taken, when the inspection failed before the image had an answer of its own. Called by {@link inspect}. @example this.failPendingImage('paused-server', new Error('Pause changed during inspection')) */
+  private failPendingImage(
+    phase: 'paused-server' | 'paused-browser',
+    failure: Error,
+  ): void {
+    if (this.captures[phase]?.status === 'pending')
+      this.captures[phase] = { status: 'failed', error: failure.message }
+  }
+
+  /** Says in a stop's snapshot that the stop paused before the browser drew anything of the requested page, so its image is absent and owed by no one (format 27); empty for every other stop. Called by {@link inspect}. @example this.undrawnPageFact('paused-server') // => { pageDrawn: false } */
+  private undrawnPageFact(phase: 'paused-server' | 'paused-browser'): {
+    pageDrawn?: false
+  } {
+    const capture = this.captures[phase]
+    return capture?.status === 'absent' &&
+      capture.error === SERVER_STOP_PAGE_NOT_DRAWN_TEXT
+      ? { pageDrawn: false }
+      : {}
   }
 
   /**
@@ -17755,7 +15495,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Waits, for {@link recordAndContinue}, until a pending js-debug stack refresh of the recorded stop's own pause is verified (`participant.refresh`, which {@link continue} refuses control during) or, for a refresh deferred while the stop's own pause was awaited, until its re-announced `stopped` is consumed (`participant.deferredRefresh`, cleared by {@link onEvent}); resuming earlier would let that late `stopped` fail the run as an unexpected stop.
+   * Waits, for {@link recordAndContinue}, until a pending js-debug stack refresh of the recorded stop's own pause is verified (`participant.refresh`, which {@link continue} refuses control during) or, for a refresh deferred while the stop's own pause was awaited, until its re-announced `stopped` is consumed (`participant.deferredRefresh`, cleared by {@link takesStackRefreshStop}); resuming earlier would let that late `stopped` fail the run as an unexpected stop.
    * Both routes keep the pause's generation ({@link verifyStackRefresh}, the deferred consumption), so the same pause identity then continues the same stop. The wait ends the run with a named reason, and nothing is resumed, when the gate no longer holds that pause or the stop is no longer the run's current stop; the `refresh` route is bounded by its own progress deadline (`ACTIVE_TIMEOUT_MS`), a deferred refresh that is pending when the wait starts gets the same bound armed here ("Native stack refresh did not re-announce the recorded stop"), which gives the pause hold back once the wait ends, and a failed verification fails the run.
    * @param stop - The recorded stop being finished.
    * @param pause - The identity of the pause the observation was captured at.
@@ -17948,7 +15688,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     } catch {
       return false
     }
-    const place = this.declaredAt(stop),
+    const place = this.stopBinding.declaredAt(stop),
       reason = stopNotPlacedReason(error)
     this.stopsNotReached.push({
       declaredIndex: stop.declaredIndex,
@@ -18079,9 +15819,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.snapshotReady = false
       this.continuation = undefined
       this.status = 'acting'
-      // A later stop is armed only inside the preceding continuation, so its line pauses as that stop only after it; a pause on that line before its turn is held as unannounced and never adopted ({@link pauseHeldForStop}). Say which stop and why.
+      // A later stop is armed only inside the preceding continuation, so its line pauses as that stop only after it; a pause on that line before its turn is held as unannounced and never adopted ({@link PauseBinding.pauseHeldForStop}). Say which stop and why.
       const nextStop = this.stops[this.stopIndex]!
-      this.entryLoad?.pausedStops.push(this.declaredAt(continuedStop!))
+      this.entryLoad?.pausedStops.push(
+        this.stopBinding.declaredAt(continuedStop!),
+      )
       // The wait for a browser stop of the entry load counts from the page's completion or this continue, whichever comes later: it starts here, and a page that completes later restarts it ({@link waitForEntryBrowserStop}).
       if (this.entryLoad && isEntryBrowserStop(nextStop))
         this.armEntryBrowserWait(this.entryLoad, nextStop)
@@ -19485,7 +17227,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       codebookStopLedger.closeWindow([session.id])
   }
   /**
-   * Records in {@link CodebookStopLedger} whether a stop the adapter reported is the run's own ({@link isStopCausedByCodebook}); called by {@link onEvent} for every `stopped` event of a participant, also for a queued one it reads again once its continuation completes.
+   * Records in {@link CodebookStopLedger} whether a stop the adapter reported is the run's own ({@link isStopCausedByCodebook}); called by {@link resumesServerStopHitInPage} for every `stopped` event of a participant, also for a queued one it reads again once its continuation completes.
    * @param session - The session that stopped.
    * @param participant - Its participant, whose pending refresh marks an adapter refresh of a pause the run holds.
    * @param isRunResumedPageStop - Whether the stop is a page pause at a server stop's breakpoint that the run resumes itself.
@@ -19788,7 +17530,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     })
   }
   /**
-   * Starts the pause hold, the deadline of a pause that is kept for the learner, called when a declared stop is accepted ({@link onEvent}), when a stack refresh confirmed the retained pause ({@link verifyStackRefresh}) and by {@link renewPauseHold}.
+   * Starts the pause hold, the deadline of a pause that is kept for the learner, called when a declared stop is accepted ({@link acceptStop}), when a stack refresh confirmed the retained pause ({@link verifyStackRefresh}) and by {@link renewPauseHold}.
    * It is the only place that marks the running deadline as the hold, so what a deadline is for decides whether a replay may renew it, never its length.
    * @example
    * ```ts
@@ -19971,7 +17713,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       .map((stop, position) => ({
         declaredIndex: stop.declaredIndex,
         participant: stop.participant,
-        place: this.declaredAt(stop),
+        place: this.stopBinding.declaredAt(stop),
         breakpoint: this.armedStops.has(stop) ? stop.breakpoint : undefined,
         ...this.withServerFacts(() =>
           this.notReachedReason(stop, index, position),
@@ -20051,7 +17793,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     index: number,
     position: number,
   ): string {
-    const place = this.declaredAt(stop)
+    const place = this.stopBinding.declaredAt(stop)
     if (position > 0 && !this.armedStops.has(stop))
       return `Declared stop ${place} was not watched: Codebook sets its breakpoint only once the stop declared before it was reached.`
     // The text of a server render names what it may have run in, and a Pages stop's the hits the run resumed.
@@ -20065,10 +17807,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         ? 'after the stop before it was continued'
         : `after operation ${index} was accepted`,
       opening = `Declared stop ${place} was not reached in the ${seconds} s ${since}.${otherPageCopyNote(stop, this.participants.browser.scriptUrls)}`,
-      moved = this.movedPlace(stop)
+      moved = this.stopBinding.movedPlace(stop)
     if (moved)
       return `${opening} Its breakpoint stood at ${moved.line}:${moved.column}.`
-    const registration = this.unboundServerRegistration(stop)
+    const registration = this.stopBinding.unboundServerRegistration(stop)
     // Without a verified breakpoint the missing pause says nothing about the line.
     return !registration || registration.status === 'bound'
       ? opening
@@ -20076,7 +17818,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
   /**
    * Gives up the stops their operation did not reach and goes on with the operation: retires their breakpoints, asks each participant once more for a pause made before that, then lists the stops as not reached and lets {@link settleOperation} check the operation's `after`.
-   * A browser stop that is hit during the release was reached after all: nothing is listed and its pause is handled as usual. A server stop's pause needs the registration the release removes, so such a hit ends the run, which says why ({@link registrationFailure}). When other stops of the same set were given up with it, the run fails as the deadline said, because their breakpoints are gone.
+   * A browser stop that is hit during the release was reached after all: nothing is listed and its pause is handled as usual. A server stop's pause needs the registration the release removes, so such a hit ends the run, which says why ({@link StopBinding.registrationFailure}). When other stops of the same set were given up with it, the run fails as the deadline said, because their breakpoints are gone.
    * @param unreached - The stops, from {@link stopsToGiveUp}.
    * @param failureText - Records the failure's fields and gives its text, used when the release cannot be confirmed.
    * @example await this.releaseUnreachedStops(this.stopsToGiveUp(), () => 'Operation 3 reached no verified pause: …')

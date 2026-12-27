@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, posix, relative, sep } from 'node:path';
-import { explainerPathsOf, renderWikiExplainers } from './explainer-patterns.mjs';
+import { explainerEarlierOf, explainerPathsOf, renderWikiExplainers } from './explainer-patterns.mjs';
 import { browserText, contentIdsOf, escapeHtml, hasUnreadBrowserReference, renderWikiDiagrams, scriptingClauseOf, unbalancedClauseOf, unreadMarkupOf, wikiAsciiLowerCase, withAttributeValues, withInlineCode, withoutAddressEdgeControls, withoutCodeMarks } from './render-wiki-diagrams.mjs';
 
 const READER_VERSION = 2;
@@ -3065,7 +3065,7 @@ function requireExactQuote(source, reference, endLine, lines) {
 }
 /** The shown location of a citation: the file and its line, or its line range for a quote of several lines. Called by the citation resolver of {@link renderWikiPages}. @example citedLocationOf({ path: 'a.ts' }, { line: 2 }, 4) // => 'a.ts:2–4' */
 const citedLocationOf = (source, reference, endLine) => `${source.path}:${reference.line}${endLine === reference.line ? '' : `–${endLine}`}`;
-/** Where the extension keeps the reading of a source for figures (`src/wikiFigureSource.ts`), with the search that hides possible secrets before a Wiki question reads a source: the same compiled file, beside this skill in a checkout that was built and in every installed VSIX. So a figure hides exactly what an answer hides, and no second copy of the search can fall behind. The setup of every editor refuses an installation without it. */
+/** Where the extension keeps the reading of a source for figures (`src/wikiFigureSource.ts`), with the search that hides possible secrets before a Wiki question reads a source: the same compiled file, beside this skill in a checkout that was built and in every installed VSIX. So a figure hides all that an answer hides, and no second copy of the search can fall behind. The setup of every editor refuses an installation without it. */
 const FIGURE_SOURCE_FILE = '../../dist/wikiFigureSource.js';
 /**
  * Loads the extension's reading of a source for figures.
@@ -3082,24 +3082,49 @@ export async function loadFigureReader() {
   throw new Error('Codebook could not load its search for secrets, so it draws no figure from source. Install the verified Codebook VSIX again, or build the extension in a checkout of Codebook.');
 }
 /**
- * Reads the files a page's figures cite and answers how to read them: each file's lines as they are, and as they may be shown.
+ * Reads the files a page's figures cite and answers how to read them: each file's lines as they are, and as they may be shown, and the earlier versions a figure compares with, searched for secrets as today's files are, because one that was taken out of the code still stands there.
  * The search for secrets reads the whole file before any line is cut out, because a secret's name can stand on another line than its value.
  * Called by {@link renderWikiPages} for each page.
  * @param page - A page of the manifest.
  * @param sources.linesOf - Reads the lines of an indexed source once, refusing a changed one.
  * @param sources.addressOf - The editor address of a line.
+ * @param sources.earlierTextOf - Reads a file of an earlier commit ({@link renderWikiPages}).
  * @returns What `renderWikiExplainers` reads with.
  * @example (await createExplainerReader(page, sources)).sourceOf('src/a.ts').shown // => ['const apiKey = [masked]']
  */
-async function createExplainerReader(page, { indexedSources, linesOf, addressOf }) {
-  const indexed = [...indexedSources.keys()], paths = explainerPathsOf(page, indexed), sources = new Map();
-  const readFigureSource = paths.length ? await loadFigureReader() : undefined;
-  for (const path of paths) {
-    const lines = await linesOf(indexedSources.get(path));
-    // A file that ends with a line end has no line after it.
-    sources.set(path, readFigureSource(lines.at(-1) === '' ? lines.slice(0, -1) : lines, path));
+async function createExplainerReader(page, { indexedSources, linesOf, addressOf, earlierTextOf }) {
+  const indexed = [...indexedSources.keys()], asked = explainerEarlierOf(page), sources = new Map(), waiting = explainerPathsOf(page, indexed);
+  const readFigureSource = waiting.length || asked.length ? await loadFigureReader() : undefined;
+  // A figure that follows a name through files asks for the next one when it has read the last; the list ends, because each file is read once.
+  while (waiting.length) {
+    for (const path of waiting.splice(0)) sources.set(path, readFigureSource(withoutLastEnd(await linesOf(indexedSources.get(path))), path));
+    waiting.push(...explainerPathsOf(page, indexed, path => sources.get(path)).filter(path => !sources.has(path)));
   }
-  return { paths: indexed, sourceOf: path => sources.get(path), hrefOf: (path, line) => addressOf(indexedSources.get(path), line) };
+  const earlier = new Map(), nameOf = (commit, path) => `${path} at ${commit}`;
+  for (const { commit, path } of asked) {
+    const { text, ...found } = await earlierTextOf(commit, path);
+    earlier.set(nameOf(commit, path), text === undefined ? found : { ...found, source: readFigureSource(withoutLastEnd(sourceLinesOf(text)), path) });
+  }
+  return {
+    paths: indexed, sourceOf: path => sources.get(path), hrefOf: (path, line) => addressOf(indexedSources.get(path), line),
+    earlierOf: (commit, path) => earlier.get(nameOf(commit, path)), earlierSources: [...earlier].flatMap(([name, { source }]) => source ? [[name, source]] : []),
+  };
+}
+/** The lines of a text, each line end of Windows read as one of the others. Called for an indexed source and for an earlier version of one, so that the two compare. @example sourceLinesOf('a\r\nb') // => ['a', 'b'] */
+const sourceLinesOf = text => text.replace(/\r\n/g, '\n').split('\n');
+/** The lines of a file as a figure counts them: a file that ends with a line end has no line after it. Called by {@link createExplainerReader}. @example withoutLastEnd(['a', '']) // => ['a'] */
+const withoutLastEnd = lines => lines.at(-1) === '' ? lines.slice(0, -1) : lines;
+/** Whether no file stands at a path of the project today. On a disk that takes `Door.ts` for `door.ts`, a file under the other spelling is another one. Called by {@link renderWikiPages} for the earlier path of a figure. @param root - The repository root, already resolved. @example await isGoneFrom('/repo', 'src/old.ts') // => true */
+async function isGoneFrom(root, path) {
+  const [found, asked] = [await resolvedPathOf(root, path), path].map(place => place?.normalize('NFC'));
+  return found === undefined || (found !== asked && found.toLowerCase() === asked.toLowerCase());
+}
+/** Says why no earlier version of a path may be shown, before Git is asked for it: it is no path below the project, or the Wiki leaves it out. Called by {@link renderWikiPages}. @returns The sentence, or undefined. @example closedEarlierPath('.env', []) // => '“.env” is left out of this Wiki …' */
+function closedEarlierPath(path, excludedPaths) {
+  if (!safePath(path)) return 'the earlier path must be one below the project, written with “/”.';
+  // A folder may have had other capital letters then, so an excluded one is recognized without them.
+  const isExcluded = isExcludedPath(path, excludedPaths) || Array.isArray(excludedPaths) && isExcludedPath(path.toLowerCase(), excludedPaths.map(entry => String(entry).toLowerCase()));
+  return isCredentialPath(path) || isExcluded ? `“${path}” is left out of this Wiki (excludedPaths, or a file that can hold credentials), so no version of it is shown.` : undefined;
 }
 /**
  * The shell's fields that let a page run its scripts: the hashes its policy names and, for a page with figures, the style and the script of each family of its figures. Each script works without the others. A page without figures gets empty fields, so it is printed as if there were none.
@@ -3152,8 +3177,8 @@ const headingListOf = (pages, { hrefOf, deepestLevel, hasSentences }) => pages.m
 }).join('');
 /** The first of {@link HEADING_LISTS} that stays below {@link HEADING_LIST_LIMIT_BYTES}, measured in a page of the Wiki's own folder; the last one where none does. Called by {@link renderWikiPages}. @example fittingHeadingListOf([]) // => { deepestLevel: 3, hasSentences: true } */
 const fittingHeadingListOf = pages => HEADING_LISTS.find(kind => Buffer.byteLength(headingListOf(pages, { hrefOf: escapeHtml, ...kind })) <= HEADING_LIST_LIMIT_BYTES) ?? HEADING_LISTS.at(-1);
-/** Renders shared offline pages for {@link publishWiki}; the agent still authors every article, diagram and figure record. @throws When the reader data are invalid ({@link validatePages}), the manifest names no ISO 8601 `generated.at` ({@link requireGeneratedTime}) or no time later than the published Wiki's ({@link requireLaterThanPublished}), the source index holds a file that can hold credentials or a page links to one ({@link requireNoCredentialSources}, {@link requireNoCredentialLinks}), a citation does not match its source, or a rendered page is larger than the reader opens ({@link PAGE_FILE_LIMIT_BYTES}). @example await renderWikiPages(manifest, { projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki' }) */
-export async function renderWikiPages(manifest, { projectRoot, outputDirectory }) {
+/** Renders shared offline pages for {@link publishWiki}; the agent still authors every article, diagram and figure record. @throws When the reader data are invalid ({@link validatePages}), the manifest names no ISO 8601 `generated.at` ({@link requireGeneratedTime}) or no time later than the published Wiki's ({@link requireLaterThanPublished}), the source index holds a file that can hold credentials or a page links to one ({@link requireNoCredentialSources}, {@link requireNoCredentialLinks}), a citation does not match its source, or a rendered page is larger than the reader opens ({@link PAGE_FILE_LIMIT_BYTES}). @param options.readEarlier - Reads a file of an earlier commit for a figure that compares two versions: `(commit, path) => { commit, date, isAside, isUnplaced, text }`, or `{ problem, isAboutCommit, isMissing }` with the sentence that says why not; without it no figure shows one. @example await renderWikiPages(manifest, { projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki' }) */
+export async function renderWikiPages(manifest, { projectRoot, outputDirectory, readEarlier = () => ({ problem: 'the project’s Git history cannot be read here.', isAboutCommit: true }) }) {
   validatePages(manifest);
   requireGeneratedTime(manifest);
   const published = await publishedManifestIn(outputDirectory);
@@ -3184,9 +3209,15 @@ export async function renderWikiPages(manifest, { projectRoot, outputDirectory }
       if (withinRoot === '..' || withinRoot.startsWith(`..${sep}`) || isAbsolute(withinRoot)) throw new Error('A Wiki source reference resolves outside its repository.');
       const bytes = await readFile(file);
       if (createHash('sha256').update(bytes).digest('hex') !== source.sha256) throw new Error(`Wiki source changed: ${source.path}. Refresh its content and citations.`);
-      sourceLines.set(source.path, bytes.toString('utf8').replace(/\r\n/g, '\n').split('\n'));
+      sourceLines.set(source.path, sourceLinesOf(bytes.toString('utf8')));
     }
     return sourceLines.get(source.path);
+  };
+  /** Reads an earlier version of a file for a figure, unless this Wiki leaves the path out, and says whether the file is gone today. @example await earlierTextOf('3f2a91c', 'src/a.ts') // => { commit: '3f2a91c0…', date: '2026-11-02', text: '…', isGone: false } */
+  const earlierTextOf = async (commit, path) => {
+    const problem = closedEarlierPath(path, manifest.excludedPaths);
+    if (problem !== undefined) return { problem };
+    return { ...await readEarlier(commit, path), isGone: !indexedSources.has(path) && await isGoneFrom(await realpath(projectRoot), path) };
   };
   /** Resolves page and graph citations through the same current-source boundary. @example await sourceLink({ path: 'src/a.ts', line: 1 }) */
   const sourceLink = async (reference, exactQuote = false) => {
@@ -3202,7 +3233,7 @@ export async function renderWikiPages(manifest, { projectRoot, outputDirectory }
   for (const page of manifest.pages) {
     const sourceLinks = [];
     for (const reference of page.sources) sourceLinks.push(`<li>${await sourceLink(reference)}</li>`);
-    const { contentHtml, families, ...figures } = explainersOf({ ...page, contentHtml: withInlineCode(withStaticEditorAddresses(withRenamedContentIds(page, renamesByPage))) }, await createExplainerReader(page, { indexedSources, linesOf, addressOf: sourceAddress }));
+    const { contentHtml, families, ...figures } = explainersOf({ ...page, contentHtml: withInlineCode(withStaticEditorAddresses(withRenamedContentIds(page, renamesByPage))) }, await createExplainerReader(page, { indexedSources, linesOf, addressOf: sourceAddress, earlierTextOf }));
     figuresByPage.set(page.path, figures);
     const article = await renderWikiDiagrams({ ...page, contentHtml }, sourceLink);
     // The rail opens the page's first cited source through that citation's own address; every page has one, and the links above have checked it.

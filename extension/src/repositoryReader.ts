@@ -35,30 +35,20 @@ import {
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { waitUntil } from './runtimeSupport/utils/waitUntil'
 import { repositoryHtml } from './ui/repositoryHtml'
-import { adoptLateNameOfAcquiredGroup } from './utils/adoptLateNameOfAcquiredGroup'
-import { adoptOwnQuietCopyShow } from './utils/adoptOwnQuietCopyShow'
-import { adoptWikiGroupReturn } from './utils/adoptWikiGroupReturn'
 import { citationLearningState } from './utils/citationLearningState'
 import { editorTabInputKinds } from './utils/editorTabInputKinds'
 import { holdsEditorTab } from './utils/holdsEditorTab'
 import { isCodebookPaneViewType } from './utils/isCodebookPaneViewType'
-import { isLearnersSelectionIn } from './utils/isLearnersSelectionIn'
 import { isStaleGroupNameOfCitation } from './utils/isStaleGroupNameOfCitation'
+import {
+  NativeFocusReceipt,
+  type RepositoryFocusTarget,
+} from './utils/nativeFocusReceipt'
 import { normalizeNativeSourceText } from './utils/normalizeNativeSourceText'
 import { showPlainNotice } from './utils/showPlainNotice'
 import { textEditorColumn } from './utils/textEditorColumn'
 
-/** Separates the requested text and tab receipts so native notification order cannot admit another learner target. */
-export interface RepositoryFocusTarget {
-  matchesEditor(): boolean
-  matchesGroup(): boolean
-  /** Lets citation display acquire its initial caret before the requested selection without changing layout targets. @example target.matchesEditorIdentity?.() */
-  matchesEditorIdentity?: () => boolean
-  /** Confirms the requested citation tab before its group activates; used only by {@link RepositoryReader.openSource}'s native focus receipt. @example target.matchesPreparedTab?.() */
-  matchesPreparedTab?: () => boolean
-  /** Says that {@link matchesGroup} holds only through the group the editor still names from before the target took the keyboard, as Cursor names its chat part's group until its tab model is rebuilt (Cycle 0046 row 660); the receipt then follows the editor's later name of the target's own group once. @example target.namesStaleGroup?.() // => true right after the measurement focused the first group beside Cursor's chat part */
-  namesStaleGroup?: () => boolean
-}
+export type { RepositoryFocusTarget }
 
 /** Hands preparation focus from {@link RepositoryReader.open} to queued native layout work without a synthetic editor. */
 export interface RepositoryLayoutFocus {
@@ -72,7 +62,7 @@ export interface RepositoryLayoutFocus {
 }
 
 /**
- * Gives back the keyboard a Wiki arrangement's measurement borrowed; {@link StudyWorkspace.arrangeRepository} answers it before any effect, and {@link RepositoryReader.open} asks it once an agent's Wiki is shown (codebook_open_book, row 620).
+ * Gives back the keyboard a Wiki arrangement's measurement borrowed; {@link ArticleLayout.arrangeRepository} answers it before any effect, and {@link RepositoryReader.open} asks it once an agent's Wiki is shown (codebook_open_book, row 620).
  * @returns
  * - `true` when the keyboard is where the learner had it: nothing borrowed it, the measurement gave it back itself, or a chat tab got it back.
  * - `false` when it stays in the main editor where the measurement left it.
@@ -104,6 +94,33 @@ function tellAgentWikiKeyboardOnce(sentence: string): void {
   void showPlainNotice(vscode.window, 'information', sentence)
 }
 
+/** One Wiki of the library's list, as {@link RepositoryBookStore.list} answers it. */
+type CatalogEntry = RepositoryViewMessage['catalog'][number]
+
+/**
+ * Names the first article of a listed Wiki, for {@link firstSelection} and for the entry's command in the editor's Repository Wiki view.
+ * @param entry - The listed Wiki, if there is one.
+ * @returns The article's selection, or `undefined` for a Wiki that names no revision or no article.
+ * @example firstArticleOf({ bookId: 'book-1', status: 'unavailable' }) // => undefined
+ */
+function firstArticleOf(
+  entry: CatalogEntry | undefined,
+): RepositorySelection | undefined {
+  if (!entry?.revision || !entry.firstNodeId) return undefined
+  return {
+    bookId: entry.bookId,
+    revision: entry.revision,
+    nodeId: entry.firstNodeId,
+    anchorIndex: 0,
+  }
+}
+
+/** Words what the editor's Repository Wiki view shows beside a listed Wiki's title. @example catalogEntryNote({ bookId: 'book-1', status: 'unavailable' }) // => 'Unavailable' */
+function catalogEntryNote(entry: CatalogEntry): string | undefined {
+  if (entry.status === 'unavailable') return 'Unavailable'
+  return entry.revision ? `Revision ${entry.revision}` : undefined
+}
+
 /**
  * Names the first article of the first Wiki the library can open; {@link RepositoryReader.open} shows it when neither the caller, the saved progress nor the reader names one.
  * @param catalog - The library's Wikis in their listed order.
@@ -113,14 +130,176 @@ function tellAgentWikiKeyboardOnce(sentence: string): void {
 function firstSelection(
   catalog: RepositoryViewMessage['catalog'],
 ): RepositorySelection | undefined {
-  const first = catalog.find((entry) => entry.status === 'available')
-  if (!first?.revision || !first.firstNodeId) return undefined
-  return {
-    bookId: first.bookId,
-    revision: first.revision,
-    nodeId: first.firstNodeId,
-    anchorIndex: 0,
+  return firstArticleOf(catalog.find((entry) => entry.status === 'available'))
+}
+
+/** An article to open: its selection, and the book that holds it. */
+interface RepositoryArticle {
+  selection: RepositorySelection
+  book: Awaited<ReturnType<RepositoryBookStore['read']>>
+}
+
+/** A receipt of the native focus: it fails for good once the learner chose another place, until it is released. */
+interface RetainedFocus {
+  assertRetained(): void
+  dispose(): void
+}
+
+/**
+ * One run of {@link RepositoryReader.open}: how the article is entered, and what the run holds of the native focus until it hands the keyboard on.
+ * @example
+ * const opening = new RepositoryOpening(4, false, false, true, undefined, undefined, focus)
+ * opening.assertRetained() // passes: nothing was acquired yet
+ */
+class RepositoryOpening {
+  /** The receipt of a cold layout's own focus, until the citation or the Wiki takes over. */
+  coldFocus?: RetainedFocus
+  /** The receipt of the citation shown with the keyboard. */
+  sourceFocus?: RetainedFocus
+  /** The cited source the entry is anchored to: the one that has the keyboard, or a background entry's copy without it. */
+  anchoredSource?: { uri: vscode.Uri; assertFocused(): void }
+  /** The arrangement's return of a keyboard it borrowed. */
+  keyboardReturn?: RepositoryKeyboardReturn
+
+  /**
+   * @param generation - The reader's generation of this run; a newer one supersedes it.
+   * @param restoresLayout - The entry is a Return, which restores the article's own native arrangement.
+   * @param background - The entry keeps the learner's input: an agent's read of the open Wiki, or an external Return.
+   * @param coldAgentEntry - The entry is an agent's into a window without the Wiki.
+   * @param initiatingEditor - The text editor that was active when the run began.
+   * @param agentEntryKeyboardEditor - Where the keyboard was when an agent's cold entry began.
+   * @param initialFocus - The receipt of the focus as it was when the run began.
+   */
+  constructor(
+    readonly generation: number,
+    private readonly restoresLayout: boolean,
+    readonly background: boolean,
+    readonly coldAgentEntry: boolean,
+    readonly initiatingEditor: vscode.TextEditor | undefined,
+    readonly agentEntryKeyboardEditor: AgentEntryKeyboardEditor | undefined,
+    readonly initialFocus: RetainedFocus,
+  ) {}
+
+  /** Fails once the learner left the focus of the cold layout or of the anchored source. @throws The receipt's error. @example opening.assertRetained() */
+  assertRetained(): void {
+    this.coldFocus?.assertRetained()
+    this.anchoredSource?.assertFocused()
   }
+
+  /** Gives the article whose arrangement the entry restores; `undefined` for an entry that is no Return. @example opening.returnOf(selection) */
+  returnOf(
+    selection: RepositorySelection | undefined,
+  ): RepositorySelection | undefined {
+    return this.restoresLayout ? selection : undefined
+  }
+
+  /** Says whether the Wiki is shown without the keyboard: the cited source has it, or an agent's cold entry leaves it where the learner had it (codebook_open_book). @example opening.keepsKeyboard() // => true for an agent's cold entry */
+  keepsKeyboard(): boolean {
+    return Boolean(this.anchoredSource) || this.coldAgentEntry
+  }
+
+  /** Releases the receipt of the first focus once the layout stands; a background entry keeps it, because it never takes the keyboard. @example opening.releaseInitialFocus() */
+  releaseInitialFocus(): void {
+    if (!this.background) this.initialFocus.dispose()
+  }
+
+  /** Says whether the entry itself must give the citation the keyboard: the layout began cold and anchored no source. An agent's entry gives the cited source no keyboard (row 620). @example opening.awaitsCitationFocus() // => false once the layout acquired the citation */
+  awaitsCitationFocus(): boolean {
+    return (
+      this.coldFocus !== undefined &&
+      !this.anchoredSource &&
+      !this.coldAgentEntry
+    )
+  }
+
+  /**
+   * Replaces the receipt of the cold layout by one of the focus it has now.
+   * @param retain - Takes the new receipt, once the former one held and was released.
+   * @param assertCurrent - Fails once a newer run superseded this one.
+   * @returns The receipt the layout keeps; releasing it also forgets it here.
+   * @example opening.replaceColdFocus(() => retainNativeFocus(target), assertCurrent)
+   */
+  replaceColdFocus(
+    retain: () => RetainedFocus,
+    assertCurrent: () => void,
+  ): RetainedFocus {
+    this.releaseColdFocus()
+    const retained = retain(),
+      receipt = {
+        assertRetained: (): void => {
+          assertCurrent()
+          retained.assertRetained()
+        },
+        dispose: (): void => {
+          retained.dispose()
+          if (this.coldFocus === receipt) this.coldFocus = undefined
+        },
+      }
+    this.coldFocus = receipt
+    return receipt
+  }
+
+  /** Releases the receipt of the cold layout after it held to the end. @throws When the learner left the focus meanwhile. @example opening.releaseColdFocus() */
+  releaseColdFocus(): void {
+    this.coldFocus?.assertRetained()
+    this.coldFocus?.dispose()
+  }
+
+  /** Releases the receipts of the cold layout and of the citation, whether they held or not. @example opening.releaseAcquiredFocus() */
+  releaseAcquiredFocus(): void {
+    this.coldFocus?.dispose()
+    this.sourceFocus?.dispose()
+  }
+}
+
+/**
+ * Lets a caller's signal cancel a navigation, for {@link RepositoryReader.open}.
+ * @param navigation - The navigation's own controller.
+ * @param signal - The caller's signal, if it gave one.
+ * @returns Ends the link, once the navigation is over.
+ * @example const endCancellation = cancelWith(navigation, signal)
+ */
+function cancelWith(
+  navigation: AbortController,
+  signal: AbortSignal | undefined,
+): () => void {
+  const cancel = (): void => navigation.abort(signal?.reason)
+  signal?.addEventListener('abort', cancel, { once: true })
+  return () => signal?.removeEventListener('abort', cancel)
+}
+
+/** Reads the learner's progress for {@link RepositoryReader.open}; a storage that cannot be read gives its reason instead, and the article still opens. @example (await readLearnerProgress(store.library)).error // => undefined */
+function readLearnerProgress(library: LearningLibrary) {
+  return library.readProgress().then(
+    (progress) => ({ progress, error: undefined }),
+    (error) => ({
+      progress: undefined,
+      error: `Learning storage unavailable: ${String(error)}`,
+    }),
+  )
+}
+
+/**
+ * Words the failure of a press on an article's evidence link, which the learner is also told in a notice; asked by {@link RepositoryReader} when a message of the Wiki's document failed.
+ * @param message - The document's message.
+ * @param revision - The article's revision when the message arrived.
+ * @returns The sentence with the next step, or `undefined` for a message that asked for no evidence of this article.
+ * @example evidenceFailureText({ type: 'evidence', revision: 4, recording: true, … }, 4) // => 'Recording could not be opened. Refresh the article or ask your agent for a new recording.'
+ */
+function evidenceFailureText(
+  message: unknown,
+  revision: number,
+): string | undefined {
+  const request = repositoryMessageSchema.safeParse(message)
+  if (
+    !request.success ||
+    request.data.type !== 'evidence' ||
+    request.data.revision !== revision
+  )
+    return undefined
+  return request.data.recording
+    ? 'Recording could not be opened. Refresh the article or ask your agent for a new recording.'
+    : 'Observation could not be opened. Refresh the article or ask your agent for a new study.'
 }
 
 /** The text editor the editor reported as active, or the Study pane that reported the keyboard, when an agent's cold Wiki entry began ({@link RepositoryReader.noteAgentEntryKeyboardEditor}): the place the keyboard was in, or may have been in, before the Wiki was shown (Cycle 0046 rows 694 and 705). */
@@ -147,9 +326,9 @@ interface RepositoryControls {
     signal: AbortSignal,
     origin: RepositorySelection,
   ): Promise<void>
-  /** Says whether the learner is known to type in the active text editor now, by a fresh sign of the learner's own hand there ({@link StudyWorkspace.knowsLearnerTypesInActiveEditor}); asked when an agent's cold Wiki entry begins (row 694). Without it nothing is known. @example this.controls.knowsLearnerTypesInActiveEditor?.() // => true one second after the learner typed in auth.ts; false a minute after the learner's last key there */
+  /** Says whether the learner is known to type in the active text editor now, by a fresh sign of the learner's own hand there ({@link PreparationKeyboard.knowsLearnerTypesInActiveEditor}); asked when an agent's cold Wiki entry begins (row 694). Without it nothing is known. @example this.controls.knowsLearnerTypesInActiveEditor?.() // => true one second after the learner typed in auth.ts; false a minute after the learner's last key there */
   knowsLearnerTypesInActiveEditor?(): boolean
-  /** Names the column of the Study pane while its document reports that it has the keyboard ({@link StudyWorkspace.studyPaneKeyboardColumn}); asked first whenever an agent's cold Wiki entry begins, before the active text editor, which the editor goes on reporting while the learner works in the pane (rows 705 and 729). Without it no pane is known. @example this.controls.studyPaneKeyboardColumn?.() // => 2 after the learner clicked into the Study pane in the second group; undefined while auth.ts is the active editor */
+  /** Names the column of the Study pane while its document reports that it has the keyboard ({@link PreparationKeyboard.studyPaneKeyboardColumn}); asked first whenever an agent's cold Wiki entry begins, before the active text editor, which the editor goes on reporting while the learner works in the pane (rows 705 and 729). Without it no pane is known. @example this.controls.studyPaneKeyboardColumn?.() // => 2 after the learner clicked into the Study pane in the second group; undefined while auth.ts is the active editor */
   studyPaneKeyboardColumn?(): vscode.ViewColumn | undefined
 }
 
@@ -226,27 +405,12 @@ export class RepositoryReader {
               ],
         getTreeItem: (entry) => ({
           label: entry.title ?? entry.bookId,
-          description:
-            entry.status === 'unavailable'
-              ? 'Unavailable'
-              : entry.revision
-                ? `Revision ${entry.revision}`
-                : undefined,
+          description: catalogEntryNote(entry),
           tooltip: entry.reason,
           command: {
             command: 'codebook.openRepositoryWiki',
             title: 'Open Repository Wiki',
-            arguments:
-              entry.revision && entry.firstNodeId
-                ? [
-                    {
-                      bookId: entry.bookId,
-                      revision: entry.revision,
-                      nodeId: entry.firstNodeId,
-                      anchorIndex: 0,
-                    },
-                  ]
-                : [],
+            arguments: [firstArticleOf(entry)].filter(Boolean),
           },
         }),
       }),
@@ -315,18 +479,96 @@ export class RepositoryReader {
   async open(
     input?: RepositorySelection,
     signal?: AbortSignal,
-    {
-      restoreReadingLayout = false,
-      preserveNativeInput = false,
-      forAgent = false,
-    }: RepositoryOpenOptions = {},
+    options: RepositoryOpenOptions = {},
   ): Promise<void> {
     signal?.throwIfAborted()
     this.navigation.abort()
     this.navigation = new AbortController()
     const navigation = this.navigation,
-      cancel = (): void => navigation.abort(signal?.reason)
-    signal?.addEventListener('abort', cancel, { once: true })
+      endCancellation = cancelWith(navigation, signal)
+    const opening = this.beginOpening(options),
+      { generation, initialFocus, background, coldAgentEntry } = opening
+    try {
+      const store = await this.storage()
+      this.assertCurrent(generation)
+      const [catalog, learner] = await Promise.all([
+        store.list(),
+        readLearnerProgress(store.library),
+      ])
+      this.assertCurrent(generation)
+      initialFocus.assertRetained()
+      const selection = this.takeCatalog(catalog, learner, input)
+      const book =
+        selection && (await store.read(selection.bookId, selection.revision))
+      this.assertCurrent(generation)
+      initialFocus.assertRetained()
+      // Invalid article/citation/section input must fail before any native effect or temporary focus anchor.
+      this.assertRequestedArticle(selection, book)
+      const article = selection && book ? { selection, book } : undefined
+      // Disable the old article and its queued focus restoration before native layout acquisition.
+      this.publish()
+      // Quiet agent reads keep the owned Wiki's arrangement and the learner's existing native input.
+      if (background && article) {
+        this.deferReturn(opening.returnOf(article.selection))
+        opening.anchoredSource = await this.prepareBackgroundSource(
+          article.selection,
+          article.book,
+          generation,
+          initialFocus,
+          opening.initiatingEditor,
+        )
+      } else
+        opening.keyboardReturn = await this.controls.arrange(
+          navigation.signal,
+          opening.returnOf(input),
+          this.layoutFocusOf(opening, article),
+        )
+      this.assertCurrent(generation)
+      opening.assertRetained()
+      opening.releaseInitialFocus()
+      // Only the cold-layout receipt changes entry order; retained Study and actual Return keep their existing handoff.
+      if (article && opening.awaitsCitationFocus())
+        await this.acquireCitationFocus(opening, article)
+      // An empty catalog has no later I/O or citation, and an agent's entry takes no keyboard for one: release immediately before the Wiki is shown.
+      if (!article || coldAgentEntry) opening.releaseColdFocus()
+      this.ensurePanel(opening.keepsKeyboard())
+      this.publish()
+      if (article) {
+        await this.load(
+          article.selection,
+          article.book,
+          generation,
+          opening.anchoredSource,
+        )
+        await this.payReadyBackgroundPreview(background, initialFocus)
+      } else this.showNoArticle()
+      this.assertCurrent(generation)
+      opening.assertRetained()
+      // Hand the settled source/layout input directly to the renderer phase's own native focus receipt.
+      opening.releaseAcquiredFocus()
+      if (background) await this.completeDeferredReturn(signal, initialFocus)
+      else await this.showOpenedWiki(opening, navigation.signal)
+      this.retireCitationsReplacedBy(generation)
+    } catch (error) {
+      this.failOpening(generation, error)
+      throw error
+    } finally {
+      this.endOpening(opening)
+      endCancellation()
+    }
+  }
+
+  /**
+   * Begins one run of {@link open}: takes the reader's next generation, notes where the learner works, ends what an earlier opening deferred, and retains the native focus as it stands.
+   * @param options - How the article is entered.
+   * @returns The opening, whose receipts {@link open} releases at its end.
+   * @example const opening = this.beginOpening({ forAgent: true })
+   */
+  private beginOpening({
+    restoreReadingLayout = false,
+    preserveNativeInput = false,
+    forAgent = false,
+  }: RepositoryOpenOptions): RepositoryOpening {
     const generation = ++this.generation
     this.openingGeneration = generation
     const background = preserveNativeInput && Boolean(this.panel),
@@ -339,224 +581,221 @@ export class RepositoryReader {
     this.sourcePreviewRequest++
     this.loading = true
     this.error = undefined
-    const initialFocus = this.retainNativeFocus()
-    let sourceFocus:
-      ReturnType<RepositoryReader['retainNativeFocus']> | undefined
-    let coldFocus:
-      | ReturnType<NonNullable<RepositoryLayoutFocus['retainCurrentFocus']>>
-      | undefined
-    let anchoredSource: { uri: vscode.Uri; assertFocused(): void } | undefined
-    let keyboardReturn: RepositoryKeyboardReturn | undefined
-    try {
-      const store = await this.storage()
-      this.assertCurrent(generation)
-      const [catalog, learner] = await Promise.all([
-        store.list(),
-        store.library.readProgress().then(
-          (progress) => ({ progress, error: undefined }),
-          (error) => ({
-            progress: undefined,
-            error: `Learning storage unavailable: ${String(error)}`,
-          }),
-        ),
-      ])
-      this.assertCurrent(generation)
-      initialFocus.assertRetained()
-      const { progress } = learner
-      this.catalog = catalog
-      this.progress = progress
-      this.error = learner.error
-      this.changes.fire()
-      const requested =
-        input ?? this.rememberedSelection(progress) ?? firstSelection(catalog)
-      const selection = requested && repositorySelectionSchema.parse(requested)
-      const book =
-        selection && (await store.read(selection.bookId, selection.revision))
-      this.assertCurrent(generation)
-      initialFocus.assertRetained()
-      // Invalid article/citation/section input must fail before any native effect or temporary focus anchor.
-      this.assertRequestedArticle(selection, book)
-      // Disable the old article and its queued focus restoration before native layout acquisition.
-      this.publish()
-      const acquireSourceFocus =
-        selection && book
-          ? async () => {
-              this.assertCurrent(generation)
-              coldFocus?.assertRetained()
-              const preparingFocus = this.retainNativeFocus()
-              let opened: Awaited<ReturnType<RepositoryReader['openSource']>>
-              try {
-                opened = await this.openSource(
-                  selection,
-                  book,
-                  generation,
-                  false,
-                  () => {
-                    preparingFocus.assertRetained()
-                    coldFocus?.assertRetained()
-                    // The pre-display citation listener owns the intended focus change; never adopt response-time learner input.
-                    coldFocus?.dispose()
-                  },
-                )
-              } finally {
-                preparingFocus.dispose()
-              }
-              sourceFocus?.dispose()
-              sourceFocus = opened.focus
-              this.assertCurrent(generation)
-              const editor = vscode.window.activeTextEditor,
-                group = vscode.window.tabGroups.activeTabGroup,
-                nativeInput = vscode.window.tabGroups.all.find(
-                  (candidate) => candidate.viewColumn === vscode.ViewColumn.One,
-                )?.activeTab?.input
-              // The citation's group is the first one, or the group Cursor still names from before the citation took the keyboard there (row 660).
-              if (
-                editor !== opened.editor ||
-                editor.viewColumn !== vscode.ViewColumn.One ||
-                (group.viewColumn !== vscode.ViewColumn.One &&
-                  !isStaleGroupNameOfCitation(
-                    {
-                      namedBefore: opened.namedColumnBefore,
-                      namedNow: group.viewColumn,
-                      citation: vscode.ViewColumn.One,
-                    },
-                    true,
-                  )) ||
-                !(nativeInput instanceof vscode.TabInputText) ||
-                nativeInput.uri.toString() !== opened.uri.toString()
-              )
-                throw new Error(
-                  'The selected citation did not acquire identifiable primary editor focus.',
-                )
-              const assertFocused = (): void => {
-                this.assertCurrent(generation)
-                sourceFocus!.assertRetained()
-              }
-              anchoredSource = { uri: opened.uri, assertFocused }
-              return assertFocused
-            }
-          : undefined
-      // Quiet agent reads keep the owned Wiki's arrangement and the learner's existing native input.
-      if (background && selection && book) {
-        // An external Return cannot arrange source panes over the input it must preserve.
-        this.deferredReturn = restoreReadingLayout ? selection : undefined
-        // The Return waits for the learner's own selection of the Wiki from here on, also during this open's own loading (R6, AD2).
-        this.watchDeferredReturn()
-        anchoredSource = await this.prepareBackgroundSource(
-          selection,
-          book,
-          generation,
-          initialFocus,
-          initiatingEditor,
+    return new RepositoryOpening(
+      generation,
+      restoreReadingLayout,
+      background,
+      coldAgentEntry,
+      initiatingEditor,
+      agentEntryKeyboardEditor,
+      this.retainNativeFocus(),
+    )
+  }
+
+  /**
+   * Takes in the library's Wikis and the learner's progress, and names the article to open; called by {@link open} once both were read.
+   * @param catalog - The library's Wikis.
+   * @param learner - The learner's progress, or why it could not be read.
+   * @param input - The article the caller asked for.
+   * @returns That article, else the learner's saved one, the one shown last or the library's first; `undefined` for an empty library.
+   * @throws When the selection has no valid form.
+   * @example this.takeCatalog(catalog, { progress: undefined, error: undefined }, undefined)?.nodeId // => 'overview'
+   */
+  private takeCatalog(
+    catalog: RepositoryViewMessage['catalog'],
+    learner: Awaited<ReturnType<typeof readLearnerProgress>>,
+    input: RepositorySelection | undefined,
+  ): RepositorySelection | undefined {
+    this.catalog = catalog
+    this.progress = learner.progress
+    this.error = learner.error
+    this.changes.fire()
+    const requested =
+      input ??
+      this.rememberedSelection(learner.progress) ??
+      firstSelection(catalog)
+    return requested && repositorySelectionSchema.parse(requested)
+  }
+
+  /**
+   * Gives the native layout work of a cold or returning entry what it may do with the focus; handed to {@link RepositoryControls.arrange} by {@link open}.
+   * @param opening - The opening, which keeps the receipt of the cold layout.
+   * @param article - The article, whose citation the layout may acquire; without one there is nothing to acquire.
+   * @returns The layout's view of the opening's focus.
+   * @example this.layoutFocusOf(opening, undefined).acquireSourceFocus // => undefined
+   */
+  private layoutFocusOf(
+    opening: RepositoryOpening,
+    article: RepositoryArticle | undefined,
+  ): RepositoryLayoutFocus {
+    return {
+      // Check after native initialization/queueing, before scope work can capture newer learner focus as its own.
+      begin: (): void => {
+        this.assertCurrent(opening.generation)
+        opening.initialFocus.assertRetained()
+        opening.initialFocus.dispose()
+      },
+      acquireSourceFocus: article
+        ? () => this.acquireCitationFocus(opening, article)
+        : undefined,
+      retainCurrentFocus: (acquire) => {
+        this.assertCurrent(opening.generation)
+        return opening.replaceColdFocus(
+          () => this.retainNativeFocus(acquire),
+          () => this.assertCurrent(opening.generation),
         )
-      } else {
-        keyboardReturn = await this.controls.arrange(
-          navigation.signal,
-          restoreReadingLayout ? input : undefined,
-          {
-            // Check after native initialization/queueing, before scope work can capture newer learner focus as its own.
-            begin: () => {
-              this.assertCurrent(generation)
-              initialFocus.assertRetained()
-              initialFocus.dispose()
-            },
-            acquireSourceFocus,
-            retainCurrentFocus: (acquire) => {
-              this.assertCurrent(generation)
-              coldFocus?.assertRetained()
-              coldFocus?.dispose()
-              const retained = this.retainNativeFocus(acquire),
-                receipt = {
-                  assertRetained: (): void => {
-                    this.assertCurrent(generation)
-                    retained.assertRetained()
-                  },
-                  dispose: (): void => {
-                    retained.dispose()
-                    if (coldFocus === receipt) coldFocus = undefined
-                  },
-                }
-              coldFocus = receipt
-              return receipt
-            },
-          },
-        )
-      }
-      this.assertCurrent(generation)
-      coldFocus?.assertRetained()
-      anchoredSource?.assertFocused()
-      if (!background) initialFocus.dispose()
-      // Only the cold-layout receipt changes entry order; retained Study and actual Return keep their existing handoff. An agent's entry gives the cited source no keyboard (row 620).
-      if (coldFocus && acquireSourceFocus && !anchoredSource && !coldAgentEntry)
-        await acquireSourceFocus()
-      // An empty catalog has no later I/O or citation, and an agent's entry takes no keyboard for one: release immediately before the Wiki is shown.
-      if (!selection || !book || coldAgentEntry) {
-        coldFocus?.assertRetained()
-        coldFocus?.dispose()
-      }
-      // An agent's cold entry shows the Wiki without taking the keyboard from the learner (codebook_open_book).
-      this.ensurePanel(Boolean(anchoredSource) || coldAgentEntry)
-      this.publish()
-      if (selection && book) {
-        await this.load(selection, book, generation, anchoredSource)
-        await this.payReadyBackgroundPreview(background, initialFocus)
-      } else {
-        this.book = undefined
-        this.selection = undefined
-        this.loading = false
-        this.publish()
-      }
-      this.assertCurrent(generation)
-      coldFocus?.assertRetained()
-      anchoredSource?.assertFocused()
-      // Hand the settled source/layout input directly to the renderer phase's own native focus receipt.
-      coldFocus?.dispose()
-      sourceFocus?.dispose()
-      if (!background) {
-        // Native reveal can recreate a hidden document; keep input ownership until that exact article acknowledges rendering.
-        await this.revealReadyPanel(
-          generation,
-          navigation.signal,
-          undefined,
-          !coldAgentEntry,
-        )
-        if (coldAgentEntry)
-          await this.settleAgentEntryKeyboard(
-            keyboardReturn,
-            this.panel,
-            agentEntryKeyboardEditor,
-          )
-      } else {
-        await this.completeDeferredReturn(signal, initialFocus)
-      }
-      // The citation shown for this article replaces an earlier citation's copy; a citation that waits for the Wiki's selection replaces it once shown (row 652).
-      if (
-        generation === this.generation &&
-        !this.sourceDeferred &&
-        this.sourceUri
-      )
-        this.retireStaleCitedSources(this.sourceUri)
-    } catch (error) {
-      if (generation === this.generation && !this.disposed) {
-        this.error = String(error)
-        this.loading = false
-        // A refused agent's read leaves no copy of its own behind (row 696).
-        this.retireCopyOfRefusedOpen(generation)
-        // A refused Return leaves nothing that a later selection of the Wiki would complete (AD1).
-        this.expireDeferredReturn()
-        this.publish()
-      }
-      throw error
-    } finally {
-      // A superseded caller cannot clear a newer opening's focus guard.
-      if (this.openingGeneration === generation)
-        this.openingGeneration = undefined
-      this.endQuietCopyShow(generation)
-      initialFocus.dispose()
-      coldFocus?.dispose()
-      sourceFocus?.dispose()
-      signal?.removeEventListener('abort', cancel)
+      },
     }
+  }
+
+  /**
+   * Shows the article's citation with the keyboard and anchors the opening to it; called by the native layout work, and by {@link open} when that work left it to the entry.
+   * @param opening - The opening, which keeps the citation's focus receipt.
+   * @param article - The article whose citation is shown.
+   * @returns Fails once the citation lost the focus or the opening was superseded.
+   * @throws When the citation did not get the keyboard in the first group, or newer learner focus was found.
+   * @example const assertFocused = await this.acquireCitationFocus(opening, article)
+   */
+  private async acquireCitationFocus(
+    opening: RepositoryOpening,
+    { selection, book }: RepositoryArticle,
+  ): Promise<() => void> {
+    const { generation } = opening
+    this.assertCurrent(generation)
+    opening.coldFocus?.assertRetained()
+    const preparingFocus = this.retainNativeFocus()
+    let opened: Awaited<ReturnType<RepositoryReader['openSource']>>
+    try {
+      opened = await this.openSource(selection, book, generation, false, () => {
+        preparingFocus.assertRetained()
+        // The pre-display citation listener owns the intended focus change; never adopt response-time learner input.
+        opening.releaseColdFocus()
+      })
+    } finally {
+      preparingFocus.dispose()
+    }
+    opening.sourceFocus?.dispose()
+    opening.sourceFocus = opened.focus
+    this.assertCurrent(generation)
+    if (!this.isCitationFocused(opened))
+      throw new Error(
+        'The selected citation did not acquire identifiable primary editor focus.',
+      )
+    const assertFocused = (): void => {
+      this.assertCurrent(generation)
+      opening.sourceFocus!.assertRetained()
+    }
+    opening.anchoredSource = { uri: opened.uri, assertFocused }
+    return assertFocused
+  }
+
+  /**
+   * Says whether a shown citation has the keyboard in the first group, with its own tab in front there; asked by {@link acquireCitationFocus} right after the citation was shown.
+   * @param opened - What {@link openSource} answered.
+   * @returns `true` also while Cursor still names the group from before the citation took the keyboard there (row 660).
+   * @example this.isCitationFocused(opened) // => false once the learner chose another editor
+   */
+  private isCitationFocused(
+    opened: Awaited<ReturnType<RepositoryReader['openSource']>>,
+  ): boolean {
+    const editor = vscode.window.activeTextEditor,
+      group = vscode.window.tabGroups.activeTabGroup,
+      nativeInput = vscode.window.tabGroups.all.find(
+        (candidate) => candidate.viewColumn === vscode.ViewColumn.One,
+      )?.activeTab?.input
+    const isFirstGroupNamed =
+      group.viewColumn === vscode.ViewColumn.One ||
+      isStaleGroupNameOfCitation(
+        {
+          namedBefore: opened.namedColumnBefore,
+          namedNow: group.viewColumn,
+          citation: vscode.ViewColumn.One,
+        },
+        true,
+      )
+    return (
+      editor === opened.editor &&
+      editor.viewColumn === vscode.ViewColumn.One &&
+      isFirstGroupNamed &&
+      nativeInput instanceof vscode.TabInputText &&
+      nativeInput.uri.toString() === opened.uri.toString()
+    )
+  }
+
+  /**
+   * Keeps a command's Return for the learner's own selection of the Wiki, for the background entry of {@link open}: an external Return cannot arrange source panes over the input it must preserve.
+   * The Return waits from here on, also during the open's own loading (R6, AD2).
+   * @param selection - The article the Return restores; `undefined` for an agent's read, which defers none.
+   * @example this.deferReturn(selection)
+   */
+  private deferReturn(selection: RepositorySelection | undefined): void {
+    this.deferredReturn = selection
+    this.watchDeferredReturn()
+  }
+
+  /** Shows the Wiki without an article, for {@link open} of an empty library. @example this.showNoArticle() */
+  private showNoArticle(): void {
+    this.book = undefined
+    this.selection = undefined
+    this.loading = false
+    this.publish()
+  }
+
+  /**
+   * Shows the opened article's Wiki and hands it the keyboard; an agent's cold entry gets no keyboard, and what its layout borrowed goes back. Called by {@link open} for every entry but a background one.
+   * Native reveal can recreate a hidden document; input ownership is kept until that exact article acknowledges rendering.
+   * @param opening - The opening whose article was loaded.
+   * @param signal - Cancels the wait for the renderer.
+   * @example await this.showOpenedWiki(opening, navigation.signal)
+   */
+  private async showOpenedWiki(
+    opening: RepositoryOpening,
+    signal: AbortSignal,
+  ): Promise<void> {
+    await this.revealReadyPanel(
+      opening.generation,
+      signal,
+      undefined,
+      !opening.coldAgentEntry,
+    )
+    if (opening.coldAgentEntry)
+      await this.settleAgentEntryKeyboard(
+        opening.keyboardReturn,
+        this.panel,
+        opening.agentEntryKeyboardEditor,
+      )
+  }
+
+  /** Closes the copies of earlier citations once an opening showed its own; a citation that waits for the Wiki's selection replaces them once shown (row 652). Called last by {@link open}. @example this.retireCitationsReplacedBy(generation) */
+  private retireCitationsReplacedBy(generation: number): void {
+    if (
+      generation === this.generation &&
+      !this.sourceDeferred &&
+      this.sourceUri
+    )
+      this.retireStaleCitedSources(this.sourceUri)
+  }
+
+  /** Ends one run of {@link open}, however it went: releases every receipt it holds. @example this.endOpening(opening) */
+  private endOpening(opening: RepositoryOpening): void {
+    // A superseded caller cannot clear a newer opening's focus guard.
+    if (this.openingGeneration === opening.generation)
+      this.openingGeneration = undefined
+    this.endQuietCopyShow(opening.generation)
+    opening.initialFocus.dispose()
+    opening.releaseAcquiredFocus()
+  }
+
+  /** Shows why an opening failed, unless a newer one owns the reader; called by {@link open}. @example this.failOpening(generation, new Error('The selected article, citation, or section is unavailable in this revision.')) */
+  private failOpening(generation: number, error: unknown): void {
+    if (generation !== this.generation || this.disposed) return
+    this.error = String(error)
+    this.loading = false
+    // A refused agent's read leaves no copy of its own behind (row 696).
+    this.retireCopyOfRefusedOpen(generation)
+    // A refused Return leaves nothing that a later selection of the Wiki would complete (AD1).
+    this.expireDeferredReturn()
+    this.publish()
   }
 
   /**
@@ -747,7 +986,7 @@ export class RepositoryReader {
   }
 
   /**
-   * Notes where the keyboard is when an agent's cold Wiki entry begins, for {@link settleCoveredEditorKeyboard}; called first by {@link open}, before any effect (Cycle 0046 row 694).
+   * Notes where the keyboard is when an agent's cold Wiki entry begins, for {@link settleCoveredEditorKeyboard}; called first by {@link beginOpening}, before any effect (Cycle 0046 row 694).
    * The Study pane, while it is the editor's active pane and its document reports the keyboard ({@link RepositoryControls.studyPaneKeyboardColumn}), is noted first: its report is the learner's sign (row 705), and the editor goes on reporting the last text editor while the learner works in the pane they reached by its tab (rows 659 and 671; row 729). Otherwise the text editor the editor reports as active is noted, with whether the learner is known to type in it ({@link RepositoryControls.knowsLearnerTypesInActiveEditor}); a side of a diff editor, which both editors report with no view column, is noted in its diff's group ({@link textEditorColumn}, row 709).
    * @param coldAgentEntry - Whether the entry is an agent's into a window without the Wiki.
    * @returns The pane's or the editor's column and the learner's sign; `undefined` for any other entry, and with neither a Study pane that reports the keyboard nor an active text editor.
@@ -1554,7 +1793,7 @@ export class RepositoryReader {
   }
 
   /**
-   * Closes the copy a refused agent's read showed, when its show opened that tab, so the refused open leaves no copy behind (Cycle 0046 row 696); called by {@link open} when an open of its own generation fails. The rules of {@link closeCitedSourceTabs} hold: a pinned copy, a copy the learner reads in ({@link isReadInByLearner}) and a group's only tab stay. A copy that was open before the show stays too, and so does the reader's record of the copy, which forgets its URI once its last tab closed ({@link forgetClosedCitedSources}).
+   * Closes the copy a refused agent's read showed, when its show opened that tab, so the refused open leaves no copy behind (Cycle 0046 row 696); called by {@link failOpening} when an open of its own generation fails. The rules of {@link closeCitedSourceTabs} hold: a pinned copy, a copy the learner reads in ({@link isReadInByLearner}) and a group's only tab stay. A copy that was open before the show stays too, and so does the reader's record of the copy, which forgets its URI once its last tab closed ({@link forgetClosedCitedSources}).
    * @param generation - The refused open's generation.
    * @example this.retireCopyOfRefusedOpen(generation) // the order.ts copy the refused read showed leaves the first group
    */
@@ -1569,7 +1808,7 @@ export class RepositoryReader {
   }
 
   /**
-   * Ends the note of an open's quiet copy show once that open settled ({@link quietCopyShow}); called by {@link open}'s end, which leaves a newer open's note as it is.
+   * Ends the note of an open's quiet copy show once that open settled ({@link quietCopyShow}); called by {@link endOpening}'s end, which leaves a newer open's note as it is.
    * @param generation - The settled open's generation.
    * @example this.endQuietCopyShow(generation)
    */
@@ -1712,7 +1951,7 @@ export class RepositoryReader {
   }
 
   /**
-   * Keeps a command's deferred Return ({@link deferredReturn}) for the learner's own selection of the Wiki only; called by {@link open} as soon as its background entry (Return to Wiki from the Command Palette) defers the Return, with the learner's input elsewhere, so the watch covers the open's own loading too: a Study close while the Return loads makes the editor select the Wiki, and the open's completion step must not take that for the learner's selection (Cycle 0046 AD2).
+   * Keeps a command's deferred Return ({@link deferredReturn}) for the learner's own selection of the Wiki only; called by {@link deferReturn} as soon as its background entry (Return to Wiki from the Command Palette) defers the Return, with the learner's input elsewhere, so the watch covers the open's own loading too: a Study close while the Return loads makes the editor select the Wiki, and the open's completion step must not take that for the learner's selection (Cycle 0046 AD2).
    * The Return and its cited source's preview ({@link sourceDeferred}) expire at the first change of the native focus that does not land on the Wiki (another named group or front tab, or another active text editor; a click on the Wiki is judged by its end, whatever order its reports come in, AD28), and at any tab the editor closes: the editor activates a neighbour of a closed tab or group by itself (a Study close that removes its panes' groups, a neighbouring group's close), and a Wiki it activates so is no selection of the learner's. Without this, such an activation, minutes later, restored the article's layout and could give the cited source the keyboard (Cycle 0046 R6). A selection of the Wiki that changes no other place keeps the Return for {@link revealDeferredSource}.
    * @example this.watchDeferredReturn() // after the palette's Return to Wiki while the learner types in auth.ts
    */
@@ -1788,7 +2027,7 @@ export class RepositoryReader {
   }
 
   /**
-   * Drops a command's deferred Return and the watch that keeps it ({@link watchDeferredReturn}); called by {@link open} when it begins, by {@link evidence}, by {@link close} and when the watch expires the Return.
+   * Drops a command's deferred Return and the watch that keeps it ({@link watchDeferredReturn}); called by {@link beginOpening} when it begins, by {@link evidence}, by {@link close} and when the watch expires the Return.
    * @example this.forgetDeferredReturn()
    */
   private forgetDeferredReturn(): void {
@@ -1882,146 +2121,49 @@ export class RepositoryReader {
     acquire?: RepositoryFocusTarget,
     acceptGroupSelection?: () => boolean,
   ) {
-    const snapshot = () => {
-      const editor = vscode.window.activeTextEditor,
-        group = vscode.window.tabGroups.activeTabGroup
-      return {
-        editor: JSON.stringify([
-          editor?.document.uri.toString(),
-          editor?.document.version,
-          editor?.viewColumn,
-          editor?.selections,
-        ]),
-        group: JSON.stringify([
-          group.viewColumn,
-          group.activeTab?.label,
-          group.activeTab?.input,
-        ]),
-      }
-    }
-    // The editor's own selection of this Wiki's group leaves the text editor active; a learner's choice takes its keyboard.
-    const wikiSelectedBesideTextEditor = (): boolean =>
-      Boolean(vscode.window.activeTextEditor) && this.hasNativeWikiFocus()
-    const pending = snapshot()
-    let selectedEditorRetained: (() => boolean) | undefined
-    let initial = acquire ? undefined : pending,
-      changed = false,
-      // The target was acquired under the editor's stale name of another group (row 660).
-      staleNameAccepted = false,
-      groupSelectionAccepted = false,
-      editorAcquired = false,
-      groupAcquired = false
-    let intermediateEditor = acquire?.matchesEditorIdentity?.()
-        ? pending.editor
-        : undefined,
-      missingEditorObserved = false
-    const observe = (
-      event?: 'active-editor' | vscode.TextEditorSelectionChangeEvent,
-    ): void => {
-      // Freeze text-tab ownership on the first observation, before a quiet reveal can hide its editor.
-      selectedEditorRetained ??= acceptGroupSelection
-        ? this.retainSelectedTextEditor()
-        : () => false
-      const current = snapshot(),
-        activeEditor = vscode.window.activeTextEditor,
-        selectionEvent = typeof event === 'object' ? event : undefined
-      // Explicit learner selection never proves ownership, even when it happens to match the requested range.
-      if (isLearnersSelectionIn(selectionEvent, activeEditor)) changed = true
-      if (initial === undefined && acquire) {
-        const editorMatches = acquire.matchesEditor(),
-          groupMatches = acquire.matchesGroup()
-        let intermediateMatches = false
-        // Native citation activation may briefly remove the editor, then expose its first caret before applying the range.
-        if (
-          !editorMatches &&
-          !editorAcquired &&
-          acquire.matchesEditorIdentity
-        ) {
-          if (
-            !activeEditor &&
-            (groupMatches ||
-              (current.group === pending.group &&
-                acquire.matchesPreparedTab?.())) &&
-            intermediateEditor === undefined
-          ) {
-            // The owned tab can be ready before the old group releases focus and reports the target group.
-            missingEditorObserved = true
-            intermediateMatches = true
-          } else if (acquire.matchesEditorIdentity()) {
-            // Only the activation event can establish the initial caret; later selection events cannot replace it.
-            if (intermediateEditor === undefined && event === 'active-editor')
-              intermediateEditor = current.editor
-            intermediateMatches = intermediateEditor === current.editor
+    const receipt = new NativeFocusReceipt(
+      {
+        place: () => {
+          const editor = vscode.window.activeTextEditor,
+            group = vscode.window.tabGroups.activeTabGroup
+          return {
+            editor: JSON.stringify([
+              editor?.document.uri.toString(),
+              editor?.document.version,
+              editor?.viewColumn,
+              editor?.selections,
+            ]),
+            group: JSON.stringify([
+              group.viewColumn,
+              group.activeTab?.label,
+              group.activeTab?.input,
+            ]),
           }
-        }
-        // Each component advances once; observed third states, selection detours and retreats permanently retire navigation.
-        changed ||=
-          (!editorMatches &&
-            !intermediateMatches &&
-            (editorAcquired ||
-              missingEditorObserved ||
-              intermediateEditor !== undefined ||
-              current.editor !== pending.editor)) ||
-          (!groupMatches && (groupAcquired || current.group !== pending.group))
-        editorAcquired ||= editorMatches
-        groupAcquired ||= groupMatches
-        if (editorMatches && groupMatches) {
-          initial = current
-          staleNameAccepted = Boolean(acquire.namesStaleGroup?.())
-        }
-        return
-      }
-      // A quiet reveal selects its tab before the native editor-loss event; earlier departures remain sticky.
-      if (
-        initial &&
-        current.group !== initial.group &&
-        !groupSelectionAccepted &&
-        acceptGroupSelection?.()
-      ) {
-        initial = { ...initial, group: current.group }
-        groupSelectionAccepted = true
-      }
-      // Only the unchanged selected text tab behind this same-group Wiki can explain its own editor disappearance.
-      if (
-        initial &&
-        groupSelectionAccepted &&
-        !activeEditor &&
-        selectedEditorRetained()
-      )
-        initial = { ...initial, editor: current.editor }
-      // A late return to this Wiki's group beside the untouched text editor is no newer input (row 444); earlier departures stay sticky.
-      initial = adoptWikiGroupReturn(
-        initial,
-        current,
-        wikiSelectedBesideTextEditor(),
-      )
-      // The reader's own quiet copy show for an agent's read changes only the named group: the copy's or, in Cursor, its chat part's (row 696).
-      initial = adoptOwnQuietCopyShow(
-        initial,
-        current,
-        this.isOwnQuietCopyShowPlace(),
-      )
-      // The editor naming the acquired target's own group late, once, after the receipt took its stale name of another group (Cursor names its chat part's group until its tab model is rebuilt), is no newer input either (row 660).
-      ;({ retained: initial, staleNameAccepted } = adoptLateNameOfAcquiredGroup(
-        initial,
-        current,
-        acquire,
-        staleNameAccepted,
-      ))
-      changed ||=
-        current.editor !== initial?.editor || current.group !== initial?.group
-    }
+        },
+        activeTextEditor: () => vscode.window.activeTextEditor,
+        retainSelectedTextEditor: () => this.retainSelectedTextEditor(),
+        isWikiSelectedBesideTextEditor: () =>
+          Boolean(vscode.window.activeTextEditor) && this.hasNativeWikiFocus(),
+        isOwnQuietCopyShowPlace: () => this.isOwnQuietCopyShowPlace(),
+      },
+      acquire,
+      acceptGroupSelection,
+    )
     const listeners = [
-      vscode.window.onDidChangeActiveTextEditor(() => observe('active-editor')),
-      vscode.window.onDidChangeTextEditorSelection(observe),
-      vscode.window.tabGroups.onDidChangeTabs(() => observe()),
-      vscode.window.tabGroups.onDidChangeTabGroups(() => observe()),
+      vscode.window.onDidChangeActiveTextEditor(() =>
+        receipt.observe('active-editor'),
+      ),
+      vscode.window.onDidChangeTextEditorSelection((event) =>
+        receipt.observe(event),
+      ),
+      vscode.window.tabGroups.onDidChangeTabs(() => receipt.observe()),
+      vscode.window.tabGroups.onDidChangeTabGroups(() => receipt.observe()),
     ]
-    observe()
+    receipt.observe()
     return {
       assertRetained(): void {
-        observe()
-        if (initial === undefined || changed)
+        receipt.observe()
+        if (!receipt.isRetained())
           throw new Error(
             'Native focus changed during repository navigation; the newer learner focus was preserved.',
           )
@@ -2178,19 +2320,10 @@ export class RepositoryReader {
           generation !== this.generation
         )
           return
-        const request = repositoryMessageSchema.safeParse(value)
-        const evidence =
-          request.success &&
-          request.data.type === 'evidence' &&
-          request.data.revision === revision
-            ? request.data
-            : undefined
-        this.error = evidence
-          ? evidence.recording
-            ? 'Recording could not be opened. Refresh the article or ask your agent for a new recording.'
-            : 'Observation could not be opened. Refresh the article or ask your agent for a new study.'
-          : String(error)
-        if (evidence) void showPlainNotice(vscode.window, 'error', this.error)
+        const evidenceFailure = evidenceFailureText(value, revision)
+        this.error = evidenceFailure ?? String(error)
+        if (evidenceFailure !== undefined)
+          void showPlainNotice(vscode.window, 'error', evidenceFailure)
         this.publish()
       })
     })

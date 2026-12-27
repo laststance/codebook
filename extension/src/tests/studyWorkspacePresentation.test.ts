@@ -1906,6 +1906,38 @@ test('a presentation selection keeps the learner’s unedited file preview by pi
   }
 })
 
+// Value: protects=the learner's file preview behind another tab when the editor refuses its own Keep Editor for it: the presentation pins the file by showing it once as a kept tab, without the keyboard; fails_when=the refused command ends the selection, or a pane replaces the preview; why_new=Cycle 0201: no test reached the presentation's own pin since the reader asks the editor to keep previews first; seam=workspace harness whose Keep Editor command rejects
+test('a presentation selection pins a file preview whose Keep Editor command the editor refused', async () => {
+  // Arrange: a file opened by one click stands behind the captured source, and the editor keeps no tab on request.
+  const harness = await workspaceHarness(false)
+  harness.useNativeLayout({ orientation: 0, groups: [{}] })
+  try {
+    await harness.reader.open()
+    const path = join(harness.directory, 'login-form.tsx')
+    await writeFile(path, 'export const form = 1\n')
+    const preview = harness.addTextPreview(path, 2)
+    harness.rejectsKeepEditor()
+    const state = harness.reader.presentationState()
+    // Act
+    const selected = await harness.reader.changePresentation({
+      presentationId: state.presentationId,
+      expectedRevision: state.presentationControlRevision,
+      mode: 'living-book',
+      action: 'select',
+    })
+    // Assert
+    assert.equal(selected.mode, 'living-book')
+    assert.equal(selected.layoutConfirmed, true)
+    assert.equal(preview.isPreview, false)
+    assert.equal(
+      harness.groups.filter((group) => group.tabs.includes(preview)).length,
+      1,
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
 // Value: protects=a preview tab the editor API cannot pin (the Welcome page) staying untouched, and the learner or agent being told which tab it is and what to do; fails_when=the refusal reaches the agent as the generic "The presentation was not confirmed" or without the tab's name, or the selection moves panes over that tab; why_new=Cycle 0044 0036-N02 (the refusal named neither the tab nor a remedy; since the merge with 0041-N10-5 it is the shared foreign-preview text); seam=workspace harness with the fake editor
 test('a presentation selection refused for a preview tab that cannot be pinned names that tab and the step that keeps it', async () => {
   // Arrange: the editor's Welcome page is an unpinned preview tab beside the Application pane.

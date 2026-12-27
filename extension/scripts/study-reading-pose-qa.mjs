@@ -624,6 +624,771 @@ async function check(page, options, collected) {
       stepReading.activeId === 'learning-step-understood',
   })
 
+  // protects=the learner who reads the summary while the replay plays: the selected step's text is short, then long, then gone, and neither its heading nor the titles below it move, nor does the keyboard leave a title; also while the next moment loads and when it says less than the one before; fails_when=the titles follow the height of the step's text, a moment without a step or one that loads folds its place away, a text longer than the place pushes away what stands below while the learner reads there, or the page gets shorter than the view and the browser pulls it down under the pointer (found by review: 125 to 215 px at every press and every stop of Play); seam=the host's messages during Play are published by hand; no_claim=how smoothly a host's own frames follow.
+  const playedSteps = [
+    ['submit', 'Submit the form', 'The form sends its fields.'],
+    [
+      'validate',
+      'Validate the input',
+      'The schema turns the amount into a number and checks the status. '.repeat(
+        3,
+      ),
+    ],
+    ['cents', 'Convert to cents', 'amountInCents is 12000.'],
+    [
+      'insert',
+      'Insert the invoice',
+      'The row is written with its amount, its status and its date. '.repeat(
+        30,
+      ),
+    ],
+  ].map(([id, label, explanation]) => ({
+    id,
+    from: 'form',
+    to: 'action',
+    label,
+    explanation,
+    evidence: 'observed',
+  }))
+  const playedContent = {
+    question: 'What happens when I create an invoice?',
+    title: 'Creating an invoice',
+    summary: 'The action checks the input, converts it and writes one row.',
+    participants: [
+      { id: 'form', label: 'Invoice form' },
+      { id: 'action', label: 'createInvoice' },
+    ],
+    steps: playedSteps,
+  }
+  /** The recording at one step while it plays, or at a moment no step was recorded at. */
+  const playedRecordingAt = (stepId, isLoading = false) => ({
+    ...replay,
+    playbackPanelVisible: true,
+    loading: isLoading,
+    model: {
+      ...replay.model,
+      observation:
+        stepId && !isLoading
+          ? {
+              ...replay.model.observation,
+              snapshotUri: `codebook://${stepId}`,
+              // What the chat said at the stop: much at the first two, one line at the others.
+              interpretations: [
+                {
+                  text: 'The action holds the amount in cents and writes one row next. '.repeat(
+                    { submit: 9, validate: 5 }[stepId] ?? 1,
+                  ),
+                },
+              ],
+            }
+          : undefined,
+    },
+    recording: {
+      ...replay.recording,
+      studyId: 'played',
+      mode: 'playing',
+      ...(isLoading ? { readiness: 'loading', cleared: true } : {}),
+      presentedMs:
+        1000 * (1 + playedSteps.findIndex(({ id }) => id === stepId)),
+      learningSummary: {
+        ...replay.recording.learningSummary,
+        content: {
+          ...playedContent,
+          steps: playedSteps.map((step) => ({
+            ...step,
+            reference: {
+              snapshotUri: `codebook://${step.id}`,
+              sourceHash: options.message.model.source.hash,
+            },
+          })),
+        },
+        positions: playedSteps.map(({ id }, index) => ({
+          stepId: id,
+          elapsedMs: 1000 * (1 + index),
+        })),
+      },
+    },
+  })
+  /** The same steps in a test replay while it plays; a moment without a step is an output there. */
+  const playedHistoryAt = (stepId, isLoading = false) => {
+    const index = playedSteps.findIndex(({ id }) => id === stepId)
+    return {
+      ...applying,
+      replayFamily: 'test',
+      playbackPanelVisible: true,
+      nodeHistoryEventCount: 5,
+      nodeHistoryScrollToken: 1,
+      nodeHistory: {
+        header: { studyId: 'played' },
+        status: 'complete',
+        entries: [],
+      },
+      nodeHistoryLearningSummary: {
+        content: playedContent,
+        positions: playedSteps.map(({ id }, sequence) => ({
+          stepId: id,
+          elapsedMs: 1000 * (1 + sequence),
+          sequence: 2 + sequence,
+        })),
+      },
+      // Values wait to be loaded at every stop, which offers Show Variables below the titles.
+      nodeHistoryPosition: {
+        sequence: 2 + index,
+        eventIndex: 1 + index,
+        ...(isLoading
+          ? { pending: true }
+          : stepId && {
+              sourceAvailable: true,
+              debuggerAvailable: true,
+              nativeValuesUninspected: true,
+            }),
+      },
+      nodeHistoryPlayback: { mode: 'playing', loading: false },
+      nodeHistorySection: {
+        status: 'Test passed · exit code 0 · capture complete',
+        pointer: 'Output up to this moment is in the Application pane.',
+        applicationClosed: false,
+        sameMomentStepIds: [],
+        stepActions: Object.fromEntries(
+          playedSteps.map(({ id }, stop) => [id, `Inspect stop ${stop + 1}`]),
+        ),
+        events: 'Events (5)',
+        verdict: 'Test passed · exit code 0',
+        previousStop: true,
+        nextStop: true,
+        ...(isLoading
+          ? { position: `Stop ${index + 1} of 4 · loading…` }
+          : stepId
+            ? {
+                selectedStepId: stepId,
+                position: `Stop ${index + 1} of 4`,
+                explanation: playedSteps[index].explanation,
+              }
+            : {
+                position: 'Output · 0.40 s',
+                notRecorded: 'Source and debugger not recorded at this moment.',
+              }),
+      },
+    }
+  }
+  await page.setViewportSize({ width: 320, height: 760 })
+  for (const [family, messageAt, heading, list] of [
+    [
+      'browser',
+      playedRecordingAt,
+      'learning-step-heading',
+      'learning-steps-details',
+    ],
+    [
+      'test',
+      playedHistoryAt,
+      'node-history-step-heading',
+      'node-learning-steps-details',
+    ],
+  ])
+    for (const { reads, scrollTo, topPx, focused, steps } of [
+      {
+        reads: 'the selected step with the titles under it',
+        scrollTo: heading,
+        topPx: 100,
+        steps: ['validate', 'cents', undefined, 'submit'],
+      },
+      {
+        reads: 'the titles',
+        scrollTo: list,
+        topPx: 60,
+        steps: ['validate', undefined, 'insert', 'cents'],
+      },
+      {
+        reads: 'the titles with the keyboard on one of them',
+        scrollTo: list,
+        topPx: 300,
+        focused: `#${list} .step-title`,
+        steps: ['validate', undefined, 'insert', 'cents'],
+      },
+    ]) {
+      // Arrange
+      await render(messageAt('submit'))
+      await page.evaluate(
+        ({ scrollTo, topPx }) => {
+          const { top } = document
+            .getElementById(scrollTo)
+            .getBoundingClientRect()
+          window.scrollBy({ top: top - topPx, behavior: 'instant' })
+        },
+        { scrollTo, topPx },
+      )
+      // Focused as the keyboard does it, without the browser's own scroll to the control.
+      if (focused)
+        await page
+          .locator(focused)
+          .nth(1)
+          .evaluate((control) => control.focus({ preventScroll: true }))
+      const readingNow = () =>
+        page.evaluate(
+          async ({ heading, list }) => {
+            // Two frames, so that what the page or the browser still moves by itself is counted.
+            await new Promise((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(resolve)),
+            )
+            const topOf = (id) =>
+              Math.round(
+                document.getElementById(id).getBoundingClientRect().top,
+              )
+            return {
+              heading: document.getElementById(heading).checkVisibility()
+                ? topOf(heading)
+                : 'none',
+              list: topOf(list),
+              keyboard: document.activeElement.textContent.slice(0, 9),
+            }
+          },
+          { heading, list },
+        )
+      const before = await readingNow()
+      // Act
+      const played = []
+      for (const step of steps)
+        // The host says that the next moment loads before it shows it.
+        for (const isLoading of [true, false]) {
+          await publish(messageAt(step, isLoading))
+          played.push({ step, isLoading, ...(await readingNow()) })
+        }
+      // Assert: the heading is held where the learner reads it; below, the titles are.
+      const isStepRead = scrollTo === heading
+      cases.push({
+        name: `while a ${family} replay plays, what the learner reads stands still as the selected step's text changes its height: ${reads}`,
+        actual: { before, played },
+        passed: played.every(
+          (now) =>
+            now.list === before.list &&
+            (!isStepRead ||
+              now.heading === before.heading ||
+              now.heading === 'none') &&
+            // A title is disabled while a recorded page loads its moment and has the keyboard again after it.
+            (now.isLoading ||
+              (now.keyboard === before.keyboard &&
+                (!focused || now.keyboard === '2. Valida'))),
+        ),
+      })
+    }
+  /** Reads where a title of the played steps, the keyboard and the text a learner asked for stand. */
+  const titleReading = (list, index) =>
+    page.evaluate(
+      async ({ list, index }) => {
+        await new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        )
+        const isInView = (element) => {
+          const { top, bottom } = element.getBoundingClientRect()
+          return element.checkVisibility() && top >= 0 && bottom <= innerHeight
+        }
+        const title = document.querySelectorAll(`#${list} .step-title`)[index]
+        return {
+          top: Math.round(title.getBoundingClientRect().top),
+          keyboard: document.activeElement === title,
+          textsInView: Array.from(document.querySelectorAll('.step-text'))
+            .filter(isInView)
+            .map((text) => text.textContent),
+        }
+      },
+      { list, index },
+    )
+  // protects=the learner of a long explanation who presses a title far down the list: the text of that step comes to where they look, and the title stays under the pointer; fails_when=the text changes only in the selected step's place above the pane, so the press seems to do nothing (found by review with 14 steps and more), the title moves away under the pointer while the moment loads, or the text of the title pressed before stays; seam=the host's answers to a press are published by hand.
+  const manySteps = Array.from({ length: 24 }, (_, index) => ({
+    ...playedSteps[index % 3],
+    id: `step-${index}`,
+    label: `Part ${index + 1} of the way`,
+    explanation: `What part ${index + 1} does.`,
+  }))
+  for (const [family, messageOf, list] of [
+    [
+      'browser',
+      (index, isLoading) => {
+        const message = playedRecordingAt('submit', isLoading)
+        const { learningSummary } = message.recording
+        return {
+          ...message,
+          model: {
+            ...message.model,
+            observation: message.model.observation && {
+              ...message.model.observation,
+              snapshotUri: `codebook://step-${index}`,
+            },
+          },
+          recording: {
+            ...message.recording,
+            mode: 'paused',
+            presentedMs: 1000 * (1 + index),
+            range: { startMs: 0, endMs: 30_000, endKnown: true },
+            learningSummary: {
+              ...learningSummary,
+              content: {
+                ...learningSummary.content,
+                steps: manySteps.map((step) => ({
+                  ...step,
+                  reference: {
+                    snapshotUri: `codebook://${step.id}`,
+                    sourceHash: options.message.model.source.hash,
+                  },
+                })),
+              },
+              positions: manySteps.map(({ id }, place) => ({
+                stepId: id,
+                elapsedMs: 1000 * (1 + place),
+              })),
+            },
+          },
+        }
+      },
+      'learning-steps',
+    ],
+    [
+      'test',
+      (index, isLoading) => {
+        const message = playedHistoryAt('submit', isLoading)
+        return {
+          ...message,
+          nodeHistoryLearningSummary: {
+            content: { ...playedContent, steps: manySteps },
+            positions: manySteps.map(({ id }, place) => ({
+              stepId: id,
+              elapsedMs: 1000 * (1 + place),
+              sequence: 2 + place,
+            })),
+          },
+          nodeHistoryPosition: {
+            ...message.nodeHistoryPosition,
+            sequence: 2 + index,
+            eventIndex: 1 + index,
+          },
+          nodeHistorySection: {
+            ...message.nodeHistorySection,
+            stepActions: Object.fromEntries(
+              manySteps.map(({ id }, stop) => [id, `Inspect stop ${stop + 1}`]),
+            ),
+            ...(isLoading
+              ? {}
+              : {
+                  selectedStepId: `step-${index}`,
+                  explanation: manySteps[index].explanation,
+                }),
+          },
+        }
+      },
+      'node-learning-steps',
+    ],
+  ]) {
+    // Arrange
+    await render(messageOf(0, false))
+    const titles = page.locator(`#${list} .step-title`)
+    await titles
+      .nth(20)
+      .evaluate((title) =>
+        title.scrollIntoView({ block: 'center', behavior: 'instant' }),
+      )
+    const presses = []
+    for (const index of [20, 21]) {
+      const before = await titleReading(list, index)
+      // Act: a press with the pointer, then what the host answers.
+      await titles.nth(index).click()
+      await publish(messageOf(index, true))
+      const whileLoading = await titleReading(list, index)
+      await publish(messageOf(index, false))
+      presses.push({
+        before,
+        whileLoading,
+        after: await titleReading(list, index),
+      })
+    }
+    // Assert
+    cases.push({
+      name: `in a ${family} replay with many steps a title pressed far down the list stays under the pointer and its step's text comes into view, the text of that title alone`,
+      actual: presses,
+      passed: presses.every(
+        ({ before, whileLoading, after }, press) =>
+          whileLoading.top === before.top &&
+          after.top === before.top &&
+          after.keyboard &&
+          JSON.stringify(after.textsInView) ===
+            JSON.stringify([`What part ${press === 0 ? 21 : 22} does.`]),
+      ),
+    })
+  }
+  // protects=the learner who has scrolled a little when something goes wrong: the error, the layout that needs an action and a run that waits show where the title is, as at the top of the page; fails_when=the page scrolls by itself to hold the reading place and pushes the message out of the pane (found by review from 1 px on).
+  for (const [family, messageAt] of [
+    ['browser', playedRecordingAt],
+    ['test', playedHistoryAt],
+  ]) {
+    // Arrange
+    await render(messageAt('validate'))
+    await page.evaluate(() => window.scrollBy({ top: 25, behavior: 'instant' }))
+    // Act
+    await publish({
+      ...messageAt('validate'),
+      errors: ['History not saved: disk is read-only'],
+      liveState: 'paused',
+      liveTitle: 'scripts/count',
+      presentation: {
+        ...options.message.presentation,
+        layoutConfirmed: false,
+      },
+    })
+    const told = await page.evaluate(() => ({
+      scrollY: window.scrollY,
+      inView: ['presentation-status', 'runtime', 'errors'].filter((id) => {
+        const { top, bottom } = document
+          .getElementById(id)
+          .getBoundingClientRect()
+        return top >= 0 && bottom > top && bottom <= innerHeight
+      }),
+    }))
+    // Assert
+    cases.push({
+      name: `a ${family} replay’s summary that was scrolled by a few pixels shows an error, an unconfirmed layout and a waiting run where they come`,
+      actual: told,
+      passed:
+        told.scrollY === 25 &&
+        told.inView.join() === 'presentation-status,runtime,errors',
+    })
+  }
+  /** Gives a played message whose steps each have their own check. */
+  const withChecks = (message) => ({
+    ...message,
+    stepUnderstanding: {
+      studyId: 'played',
+      status: 'ready',
+      steps: playedSteps.map(({ id }) => ({
+        stepId: id,
+        stepHash: 'a'.repeat(64),
+        understood: false,
+        reviewNeeded: false,
+        saving: false,
+      })),
+      understoodCount: 0,
+      selectableCount: 4,
+    },
+  })
+  // protects=the learner with the keyboard on the selected step's check when the replay goes on to a moment without a step: the keyboard stays where they read; fails_when=it goes to the page's title above the pane, from where the next Tab scrolls the page to its top (found by review).
+  for (const [family, messageAt, check, list] of [
+    [
+      'browser',
+      playedRecordingAt,
+      'learning-step-understood',
+      'learning-steps-summary',
+    ],
+    [
+      'test',
+      playedHistoryAt,
+      'node-step-understood',
+      'node-learning-steps-summary',
+    ],
+  ]) {
+    // Arrange
+    await render(withChecks(messageAt('validate')))
+    await page.locator(`#${check}`).evaluate((control) => {
+      window.scrollBy({
+        top: control.getBoundingClientRect().top - 300,
+        behavior: 'instant',
+      })
+      control.focus({ preventScroll: true })
+    })
+    const scrolledTo = await page.evaluate(() => window.scrollY)
+    // Act
+    await publish(withChecks(messageAt(undefined)))
+    const place = await page.evaluate(() => {
+      const { top, bottom } = document.activeElement.getBoundingClientRect()
+      return {
+        id: document.activeElement.id,
+        isInView: top >= 0 && bottom <= innerHeight,
+      }
+    })
+    await page.keyboard.press('Tab')
+    const afterTab = await page.evaluate(() => window.scrollY)
+    // Assert
+    cases.push({
+      name: `when a ${family} replay leaves the step whose check has the keyboard, the keyboard goes to the list of all steps beside it and the next Tab does not scroll the page`,
+      actual: { scrolledTo, place, afterTab },
+      passed:
+        scrolledTo > 0 &&
+        place.id === list &&
+        place.isInView &&
+        afterTab === scrolledTo,
+    })
+  }
+  /** Gives a played message whose last step has 60 sentences instead of 30, several screens of text. */
+  const withLongStep = (message) => {
+    const text =
+      'The row is written with its amount, its status and its date. '.repeat(60)
+    const lengthen = (summary) =>
+      summary && {
+        ...summary,
+        content: {
+          ...summary.content,
+          steps: summary.content.steps.map((step) =>
+            step.id === 'insert' ? { ...step, explanation: text } : step,
+          ),
+        },
+      }
+    const section = message.nodeHistorySection
+    return {
+      ...message,
+      // The bottom panel is closed, so the transport stands in this pane.
+      playbackPanelVisible: false,
+      ...(message.nodeHistoryLearningSummary && {
+        nodeHistoryLearningSummary: lengthen(
+          message.nodeHistoryLearningSummary,
+        ),
+        nodeHistorySection:
+          section.selectedStepId === 'insert'
+            ? { ...section, explanation: text }
+            : section,
+      }),
+      ...(message.recording && {
+        recording: {
+          ...message.recording,
+          learningSummary: lengthen(message.recording.learningSummary),
+        },
+      }),
+    }
+  }
+  /** Reads what the learner has before them above the transport, and the highest stretch of the page without a word. */
+  const screenReading = (ids) =>
+    page.evaluate(async (ids) => {
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      )
+      const transport = document.getElementById('recording-transport')
+      const endPx = transport.getBoundingClientRect().top
+      const words = document.createTreeWalker(
+        document.getElementById('study-content'),
+        NodeFilter.SHOW_TEXT,
+      )
+      const lines = []
+      while (words.nextNode()) {
+        const { parentElement } = words.currentNode
+        if (
+          !words.currentNode.data.trim() ||
+          transport.contains(parentElement) ||
+          !parentElement.checkVisibility({ visibilityProperty: true })
+        )
+          continue
+        const range = document.createRange()
+        range.selectNodeContents(words.currentNode)
+        for (const { top, bottom, width } of range.getClientRects())
+          // Text for a screen reader alone is one pixel wide.
+          if (width > 1) lines.push({ top, bottom })
+      }
+      lines.sort((a, b) => a.top - b.top)
+      let endOfText = lines[0].bottom,
+        highestGapPx = 0
+      for (const { top, bottom } of lines) {
+        highestGapPx = Math.max(highestGapPx, top - endOfText)
+        endOfText = Math.max(endOfText, bottom)
+      }
+      const topOf = (id) => {
+        const part = document.getElementById(id)
+        return part.checkVisibility()
+          ? Math.round(part.getBoundingClientRect().top)
+          : 'none'
+      }
+      return {
+        tops: Object.fromEntries(ids.map((id) => [id, topOf(id)])),
+        linesInView: lines.filter(
+          ({ top, bottom }) => bottom > 0 && top < endPx,
+        ).length,
+        highestGapPx: Math.round(highestGapPx),
+        endPx: Math.round(endPx),
+      }
+    }, ids)
+  for (const [family, messageAt, heading, text, list] of [
+    [
+      'browser',
+      playedRecordingAt,
+      'learning-step-heading',
+      'learning-step-explanation',
+      'learning-steps-summary',
+    ],
+    [
+      'test',
+      playedHistoryAt,
+      'node-history-step-heading',
+      'node-history-explanation',
+      'node-learning-steps-summary',
+    ],
+  ])
+    for (const { reads, isAtEnd } of [
+      { reads: 'the end of a step longer than the pane', isAtEnd: true },
+      { reads: 'the middle of a step longer than the pane', isAtEnd: false },
+    ]) {
+      // protects=the learner who reads far down in a long step while the replay goes on to short ones: they never look at an empty pane; at its end the titles below stay where they are, and in its middle, where nothing else was in view, the next step is read from its heading; fails_when=the page keeps the old scroll position although all its content ended above it (found by review: More stood 1,019 px above the pane); seam=the host's messages during Play are published by hand.
+      // Arrange
+      await render(withLongStep(messageAt('insert')))
+      await page.evaluate(
+        ({ text, isAtEnd }) => {
+          const { top, bottom } = document
+            .getElementById(text)
+            .getBoundingClientRect()
+          window.scrollBy({
+            top: isAtEnd ? bottom - 360 : (top + bottom) / 2 - 360,
+            behavior: 'instant',
+          })
+        },
+        { text, isAtEnd },
+      )
+      const before = await screenReading([heading, list])
+      // Act
+      const played = []
+      for (const [step, isLoading] of [
+        ['cents', true],
+        ['cents', false],
+        [undefined, false],
+        ['submit', true],
+        ['submit', false],
+      ]) {
+        await publish(withLongStep(messageAt(step, isLoading)))
+        played.push({
+          step,
+          isLoading,
+          ...(await screenReading([heading, list])),
+        })
+      }
+      // Assert
+      const isHeadingInView = ({ tops, endPx }) =>
+        tops[heading] === 'none' ||
+        (tops[heading] >= 0 && tops[heading] < endPx / 2)
+      cases.push({
+        name: `while a ${family} replay plays, a learner who reads ${reads} never looks at an empty pane: ${isAtEnd ? 'the titles below it stand still' : 'the next step is read from its heading'}`,
+        actual: { before, played },
+        passed: played.every(
+          (now) =>
+            now.linesInView >= 3 &&
+            (isAtEnd
+              ? before.tops[list] < before.endPx &&
+                now.tops[list] === before.tops[list]
+              : before.tops[list] > before.endPx &&
+                before.tops[heading] < 0 &&
+                isHeadingInView(now)),
+        ),
+      })
+    }
+  // protects=the learner who scrolls through the summary of a page's replay after a moment with a long interpretation and a long step: what follows is not screens away; fails_when=a place keeps the height of its longest text for the rest of the replay (found by review: 2,561 px kept for 177 px), so whole screens hold nothing; seam=the host's messages are published by hand.
+  const recordingThatSaysMuch = withLongStep(playedRecordingAt('insert'))
+  // Arrange
+  await render({
+    ...recordingThatSaysMuch,
+    model: {
+      ...recordingThatSaysMuch.model,
+      observation: {
+        ...recordingThatSaysMuch.model.observation,
+        interpretations: [
+          { text: 'The action writes one row next. '.repeat(200) },
+        ],
+      },
+    },
+  })
+  const saidMuch = await screenReading([])
+  // Act
+  await publish(withLongStep(playedRecordingAt('cents', true)))
+  await publish(withLongStep(playedRecordingAt('cents')))
+  const saidLittle = await screenReading([])
+  // Assert
+  cases.push({
+    name: 'after a moment with several screens of text a browser replay’s summary has no screen without content, wherever the learner scrolls',
+    actual: { saidMuch, saidLittle },
+    passed:
+      saidLittle.highestGapPx < 380 &&
+      saidLittle.highestGapPx < saidLittle.endPx,
+  })
+  // protects=the learner with the keyboard on a control of the selected step just above the transport when the replay goes on to a moment without a step, or to a step whose values are loaded and need no Show Variables: they see where the keyboard went; fails_when=it goes to the list of all steps although the transport covers it (found by review at 320 × 760 px), or to the step's heading above the pane; seam=the host's message is published by hand.
+  for (const [family, messageAt, control, placed, abovePx, step, next] of [
+    // The list's line begins 20 px above the transport, which covers the rest of it.
+    [
+      'browser',
+      playedRecordingAt,
+      'learning-step-understood',
+      'learning-steps-summary',
+      20,
+      undefined,
+      'learning-step-none',
+    ],
+    [
+      'test',
+      playedHistoryAt,
+      'node-step-understood',
+      'node-learning-steps-summary',
+      20,
+      undefined,
+      'node-history-position',
+    ],
+    // The button stands whole above the transport, and the heading of its step above the pane.
+    [
+      'test',
+      playedHistoryAt,
+      'node-history-show-variables',
+      'node-history-show-variables',
+      60,
+      'cents',
+      'node-learning-steps-summary',
+    ],
+  ]) {
+    const inThisPane = (stepId) => ({
+      ...withChecks(messageAt(stepId)),
+      playbackPanelVisible: false,
+    })
+    // Arrange
+    await render(inThisPane('validate'))
+    await page.evaluate(
+      ({ control, placed, abovePx }) => {
+        const topOf = (id) =>
+          document.getElementById(id).getBoundingClientRect().top
+        window.scrollBy({
+          top: topOf(placed) - topOf('recording-transport') + abovePx,
+          behavior: 'instant',
+        })
+        document.getElementById(control).focus({ preventScroll: true })
+      },
+      { control, placed, abovePx },
+    )
+    const placeOfKeyboard = () =>
+      page.evaluate(() => {
+        const { top, bottom } = document.activeElement.getBoundingClientRect()
+        return {
+          id: document.activeElement.id,
+          isSeen:
+            top >= 0 &&
+            bottom <=
+              document
+                .getElementById('recording-transport')
+                .getBoundingClientRect().top,
+        }
+      })
+    const before = await placeOfKeyboard()
+    // Act
+    const shown = inThisPane(step)
+    await publish({
+      ...shown,
+      ...(step && {
+        nodeHistoryPosition: {
+          ...shown.nodeHistoryPosition,
+          nativeValuesUninspected: false,
+        },
+      }),
+    })
+    const after = await placeOfKeyboard()
+    // Assert
+    cases.push({
+      name: `when a ${family} replay leaves the step with ${control} under the keyboard, just above the transport, the keyboard goes to a line the learner sees`,
+      actual: { before, after },
+      passed:
+        before.id === control &&
+        before.isSeen &&
+        after.id === next &&
+        after.isSeen,
+    })
+  }
+  await page.setViewportSize({ width: 390, height: 640 })
+
   // Cycle 0070: the replay's operation row. A host answer to a seek is simulated by publishing the Study message that follows it.
   /** Derives a Study message's revision from the first message's by its distance in the flow, so no case carries a bare revision number of its own. @example revisionAt(1) // the second message's revision */
   const revisionAt = (step) => options.message.revision + step
@@ -1148,11 +1913,13 @@ async function check(page, options, collected) {
   const links = await page.evaluate(() =>
     [
       ...document.querySelectorAll(
-        '#learning-sequence button[data-operation-mark]',
+        '#learning-steps button[data-operation-mark]',
       ),
     ].map((link) => link.textContent),
   )
-  await page.locator('#learning-sequence button[data-operation-mark]').click()
+  // The step has no recorded moment of its own: its title opens its text and the link.
+  await page.locator('#learning-steps summary.step-title').first().click()
+  await page.locator('#learning-steps button[data-operation-mark]').click()
   const linkSeek = (await sentPlayback()).at(-1)
   cases.push({
     name: 'a summary step links to the mark of its operation, a step naming an operation the replay lacks stays unlinked',

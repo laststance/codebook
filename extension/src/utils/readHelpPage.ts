@@ -16,7 +16,7 @@ import { answerBytesOf, foldToFit } from './foldToFit'
 import { memberAt } from './memberAt'
 
 /** What follows a help's address when the whole help is read, for a program; a chat reads the start page and the sections. */
-export const WHOLE_HELP_SUFFIX = '/all'
+const WHOLE_HELP_SUFFIX = '/all'
 
 /** Says which values of a start page's example are replaced; {@link HelpStartPage.exampleChanges} says what else changes for another runner. */
 const EXAMPLE_USE =

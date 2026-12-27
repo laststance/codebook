@@ -32,7 +32,6 @@ export const SWIFT_TEST_REPLAY_TEXT = {
   nextEvent: 'Next event',
   play: 'Play',
   pause: 'Pause',
-  stepDetails: 'Step details',
   playingStatus: 'Swift test replay playing',
   pausedStatus: 'Swift test replay paused',
   showMore: 'Show more',

@@ -91,7 +91,7 @@ export function lineStartsOf(text: string): number[] {
   return [0, ...Array.from(text.matchAll(/\n/g), ({ index }) => index + 1)]
 }
 
-/** Adds the words between the tags of markup to the comments and texts of a source, in order. Called by {@link maskedSourceOf}. */
+/** Adds the words between the tags of markup to the comments and texts of a source, in order. Called by {@link maskedSourceOf} and {@link writtenRegionsOf}. */
 function withWordsBetweenTags(
   text: string,
   regions: readonly TextRegion[],
@@ -104,6 +104,21 @@ function withWordsBetweenTags(
   return [...regions, ...words].sort(
     (first, second) => first.start - second.start,
   )
+}
+
+/**
+ * Lists the parts of a source that are written and no code: comments, texts and, where a file can hold markup, the words between its tags.
+ * Called by {@link maskedSourceOf}, and by {@link createFigureGate}, which passes over a name of the code that is spelled like a hidden word.
+ * @param text - The whole source.
+ * @param path - Its path, whose extension names the language.
+ * @returns The parts in order.
+ * @example writtenRegionsOf("<p>Hi</p>", 'a.tsx') // => [{ start: 3, end: 5, kind: 'comment' }]
+ */
+export function writtenRegionsOf(text: string, path: string): TextRegion[] {
+  const regions = textRegionsOf(text, path)
+  return MARKUP_EXTENSION.test(extname(path).toLowerCase())
+    ? withWordsBetweenTags(text, regions)
+    : regions
 }
 
 /** Tells whether a token is a word that names something, and no operator or word of a type. Called by {@link isUnclear}. @example isNameAt(text, tokens, 0) // => true for `read` in `read()` */

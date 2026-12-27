@@ -989,6 +989,83 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     return header
   }
 
+  /**
+   * Reads a history's seal and checks that it is the seal of this journal; called by {@link read}.
+   * @param studyId - The history's study id.
+   * @param journal - The bytes of its journal.
+   * @returns The seal; `undefined` for a history that has none.
+   * @throws When the seal does not parse, or names another history or other bytes.
+   * @example await this.readSeal(studyId, journal) // => undefined while the history records
+   */
+  private async readSeal(
+    studyId: string,
+    journal: Buffer,
+  ): Promise<Types['Seal'] | undefined> {
+    const sealBytes = await this.readPrivateFile(
+      join(this.path(studyId), HISTORY_SEAL_FILE),
+      this.descriptor.sealLimitBytes,
+    ).catch((error) => {
+      if (error.code === 'ENOENT') return undefined
+      throw error
+    })
+    if (!sealBytes) return undefined
+    const seal = this.descriptor.parseSeal(
+      JSON.parse(sealBytes.toString('utf8')),
+    )
+    if (
+      seal.studyId !== studyId ||
+      seal.journalHash !== sha256(journal) ||
+      seal.journalBytes !== journal.byteLength
+    )
+      throw new Error('Sealed Node history journal is corrupt.')
+    return seal
+  }
+
+  /**
+   * Verifies a journal line by line: all of it for a sealed history, else the prefix before the first line that cannot follow; called by {@link read}.
+   * @param journal - The bytes of the journal.
+   * @param header - The history's header.
+   * @param seal - Its seal, if any.
+   * @returns The verified entries, and why the prefix ended early.
+   * @throws For a sealed history: what the first wrong line, or the seal's own check, throws.
+   * @example this.verifiedEntriesOf(Buffer.from(''), header, undefined) // => { entries: [], interruption: undefined }
+   */
+  private verifiedEntriesOf(
+    journal: Buffer,
+    header: Types['Header'],
+    seal: Types['Seal'] | undefined,
+  ): { entries: Types['Entry'][]; interruption: string | undefined } {
+    const lines = journal.toString('utf8').split('\n'),
+      incomplete = lines.pop()
+    const { scanRules, words } = this.descriptor
+    const entries: Types['Entry'][] = []
+    const progress = scanRules.start()
+    let interruption: string | undefined
+    for (const line of lines) {
+      try {
+        const entry = scanRules.parseEntry(JSON.parse(line))
+        scanRules.accept(progress, entry, header)
+        entries.push(entry)
+      } catch (error) {
+        if (seal) throw error
+        // The failure can quote the line, which holds test output: its words lose private paths, and the whole reason keeps the index's bound (F243).
+        interruption = cutHistoryReason(
+          `${words.interruptedPrefix} ${this.describeCause(error)}`,
+        )
+        break
+      }
+    }
+    if (seal)
+      this.descriptor.verifySeal({
+        seal,
+        header,
+        entries,
+        progress,
+        hasIncompleteLine: Boolean(incomplete),
+      })
+    return { entries, interruption }
+  }
+
   /** Verifies a sealed journal or returns only its valid crash-recovery prefix. Every reader of a history passes here (the replay, the native debugger, the event list, the figures and the chat's resources), so the inspections of its stops are masked here by their places ({@link maskStopInspections}), once the journal is verified; the file stays as it was recorded. @example await store.read(studyId) */
   async read(studyId: string): Promise<HistoryIndexOf<Types>> {
     const directory = this.path(studyId)
@@ -1002,50 +1079,12 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
       join(directory, HISTORY_JOURNAL_FILE),
       this.descriptor.journalLimitBytes,
     )
-    const sealBytes = await this.readPrivateFile(
-      join(directory, HISTORY_SEAL_FILE),
-      this.descriptor.sealLimitBytes,
-    ).catch((error) => {
-      if (error.code === 'ENOENT') return undefined
-      throw error
-    })
-    const seal =
-      sealBytes &&
-      this.descriptor.parseSeal(JSON.parse(sealBytes.toString('utf8')))
-    if (
-      seal &&
-      (seal.studyId !== studyId ||
-        seal.journalHash !== sha256(journal) ||
-        seal.journalBytes !== journal.byteLength)
+    const seal = await this.readSeal(studyId, journal)
+    const { entries, interruption } = this.verifiedEntriesOf(
+      journal,
+      header,
+      seal,
     )
-      throw new Error('Sealed Node history journal is corrupt.')
-    const lines = journal.toString('utf8').split('\n'),
-      incomplete = lines.pop()
-    const entries: Types['Entry'][] = []
-    const progress = this.descriptor.scanRules.start()
-    let reason: string | undefined
-    for (const line of lines) {
-      try {
-        const entry = this.descriptor.scanRules.parseEntry(JSON.parse(line))
-        this.descriptor.scanRules.accept(progress, entry, header)
-        entries.push(entry)
-      } catch (error) {
-        if (seal) throw error
-        // The failure can quote the line, which holds test output: its words lose private paths, and the whole reason keeps the index's bound (F243).
-        reason = cutHistoryReason(
-          `${this.descriptor.words.interruptedPrefix} ${this.describeCause(error)}`,
-        )
-        break
-      }
-    }
-    if (seal)
-      this.descriptor.verifySeal({
-        seal,
-        header,
-        entries,
-        progress,
-        hasIncompleteLine: Boolean(incomplete),
-      })
     const isRecording =
       !seal &&
       (this.active.has(studyId) || (await this.writtenElsewhere(studyId)))
@@ -1062,7 +1101,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
       seal,
       status,
       reason:
-        reason ??
+        interruption ??
         seal?.reason ??
         (!seal && !isRecording ? this.descriptor.words.noSeal : undefined),
     })
@@ -1310,15 +1349,13 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   }
 
   /**
-   * Reads a history's learning material for the agent's `learning-material` resource, the revision the next save sends as `expectedRevision`; called by {@link readResource} for a test history.
+   * Reads a history's learning material for the agent's `learning-material` resource, the revision the next save sends as `expectedRevision`; called by {@link readNodeHistoryResource} for a test history.
    * Unlike {@link readLearningMaterial}, the replay's read, a step that cites a stop the seal attributed to no test after the step was saved (at a pause of a Bun test run whose report then refused the cited test, F3), or that a later stop's journaled withdrawal reached before the seal (an unread test window, or a second test Bun entered), does not refuse the read: the step is named, and the agent saves the material again at this revision without it.
    * @param studyId - The history's study id.
    * @returns `undefined` before the first save; otherwise the saved material, with `withdrawnCitations` ({@link listWithdrawnStopCitations}) only when a step cites such a stop: the material then counts as no learning, as its summary says.
    * @throws The `INVALID_REFERENCE` refusal of a step that cites what the journal never held as cited, as {@link readLearningMaterial} throws it; when the material or the journal does not read or verify.
    * @example await store.readLearningMaterialWithWithdrawals(studyId) // => { revision: 1, content: { … }, withdrawnCitations: [{ stepId: 'step-one', sequence: 2, reason: 'Saved learning step step-one: …' }] }
    */
-  // Called by the resources on the service's test store, typed as the subclass NodeTestHistoryStore, which static analysis cannot trace to this class.
-  // fallow-ignore-next-line unused-class-member
   async readLearningMaterialWithWithdrawals(
     studyId: string,
   ): Promise<

@@ -7,7 +7,6 @@ import { runInNewContext } from 'node:vm'
 import type { DebugSession, DebugSessionOptions } from 'vscode'
 
 import type { ConfiguredBrowserRun } from '../../configuredBrowserRun'
-import type * as ConfiguredBrowserRunModule from '../../configuredBrowserRun'
 import { configuredDefinitionSchema } from '../../configuredStudySchemas'
 import {
   CROSS_RUNTIME_CONFIG_VERSION,
@@ -79,6 +78,7 @@ import { debuggerPausedEvent } from './debuggerPausedEvent'
 import { defer } from './defer'
 import { fakePageContext, type FakePageElement } from './fakePageContext'
 import type { libraryFixture } from './libraryBuildHarness'
+import { loadBrowserRun } from './loadBrowserRun'
 import {
   loadConstantsWith,
   type RuntimeConstantOverrides,
@@ -2799,8 +2799,7 @@ export async function configuredRuntimeHarness(
   const breakpointModule = await loadModule<
     typeof OwnedRepositoryBreakpointModule
   >(resolve(__dirname, '../../ownedRepositoryBreakpoint.js'), { vscode })
-  const runtimeModule = await loadModule<typeof ConfiguredBrowserRunModule>(
-    resolve(__dirname, '../../configuredBrowserRun.js'),
+  const runtimeModule = await loadBrowserRun(
     withExpoStandIns(options, {
       vscode,
       ...(options.runtimeConstants

@@ -110,11 +110,74 @@ test('the script of every family is one the reader lets run, and no script or st
     )
     assert.doesNotMatch(
       text,
-      /innerHTML|outerHTML|insertAdjacent|document\.write|\beval\b|\bFunction\(|\bimport\b|\bfetch\b|XMLHttpRequest|localStorage|sessionStorage|setTimeout|requestAnimationFrame|\bscroll|<\/script|<!--/,
+      /innerHTML|outerHTML|insertAdjacent|document\.write|\beval\b|\bFunction\(|\bimport\b|\bfetch\b|XMLHttpRequest|localStorage|sessionStorage|setTimeout|requestAnimationFrame|\bscroll(?!ytelling)|<\/script|<!--/,
       module,
     )
     assert.doesNotMatch(styles, /transition|animation|url\(|@import|</, module)
   }
+})
+
+/** The rules of a style, each selector for itself: a list and an `:is(…)` are written out, and what `:not(…)` leaves out is dropped, because it chooses nothing. */
+const selectorsOf = (styles: string): string[] =>
+  [...styles.matchAll(/([^{}]+)\{/g)]
+    .map(([, head]) => head!.trim().replace(/:not\([^()]*\)/g, ''))
+    .filter((head) => !head.startsWith('@'))
+    .flatMap(writtenOut)
+/** Writes a list of selectors out, one for each choice of `:is(…)`. @example writtenOut(':is(.a,.b) i') // => ['.a i', '.b i'] */
+const writtenOut = (list: string): string[] => {
+  const parts = list.split(/,(?![^()]*\))/)
+  return parts.flatMap((part) => {
+    const [whole, choices] = /:is\(([^()]*)\)/.exec(part) ?? []
+    return whole === undefined
+      ? [part.trim()]
+      : choices!
+          .split(',')
+          .flatMap((choice) => writtenOut(part.replace(whole, choice.trim())))
+  })
+}
+/** What every figure stands in or gets, so it tells no family from another one. */
+const COMMON_MARKS = ['wiki-article', 'codebook-explainer', 'data-live']
+/** What a selector asks for that can belong to one family: its classes, its data attributes, and other attributes with their value, each as a pattern of the text that draws it. */
+const marksOf = (selector: string): RegExp[] =>
+  [...selector.matchAll(/\.([\w-]+)|\[([\w-]+)(?:=([\w-]+))?/g)]
+    .filter(
+      ([, name, attribute]) => !COMMON_MARKS.includes((name ?? attribute)!),
+    )
+    .map(([, name, attribute, value]) =>
+      name !== undefined || attribute!.startsWith('data-')
+        ? new RegExp(`(?<![\\w-])${name ?? attribute}(?![\\w-])`)
+        : new RegExp(`${attribute}['"]?\\s*[:,]\\s*['"]${value}['"]`),
+    )
+
+// Value: protects=the reader of a page with figures of several families, which must look as each does alone; fails_when=a rule of one family names only classes that another family draws too, so its colour or weight reaches the other one's figure; why_new=review of Cycle 0211: a pressed answer of a Quiz turned blue and bold beside a Component Tree; seam=the text of the modules; surviving=the colours themselves
+test('a rule of one family asks for something that no figure of another family carries', async () => {
+  // Arrange: the text of each module without its own style.
+  const families = await loadExplainerFamilies()
+  const texts = new Map<string, string>()
+  for (const { module } of families)
+    texts.set(
+      module,
+      (
+        await readFile(
+          join(EXTENSION_ROOT, 'skills', 'codebook', module),
+          'utf8',
+        )
+      ).replace(/^const \w+_STYLES = `[\s\S]*?^`\.trim\(\);$/m, ''),
+    )
+  const isCarriedElsewhere = (module: string, mark: RegExp): boolean =>
+    [...texts].some(([other, text]) => other !== module && mark.test(text))
+
+  // Act: the first family holds what all figures share.
+  const reaching = families.slice(1).flatMap(({ module, styles }) =>
+    selectorsOf(styles)
+      .filter((selector) =>
+        marksOf(selector).every((mark) => isCarriedElsewhere(module, mark)),
+      )
+      .map((selector) => `${module}: ${selector}`),
+  )
+
+  // Assert
+  assert.deepEqual(reaching, [])
 })
 
 // Value: protects=the chat that chooses a figure at the plan of a Wiki and writes its first one after the example; fails_when=a kind has no row in the table of questions, no section with fields and an example in its family's reference, or an example that Codebook refuses; why_new=Cycle 0211 (Cycle 0208 checked its own family); seam=an invented file for each path, with the cited pieces on their lines
@@ -142,6 +205,7 @@ test('every kind of figure has its question in the table, its section in the ref
             sources:
               EXPLAINER_SAMPLES[module]?.exampleSources ??
               sourcesCitedBy(example),
+            earlier: EXPLAINER_SAMPLES[module]?.earlier,
           })
         : 'no example'
       if (!isAsked) missing.push(`${kind}: no row in a table of questions`)
@@ -202,6 +266,7 @@ test('an object that imitates a drawn element is refused in every field of every
           contentHtml: slotsOf([record]),
           version,
           sources: EXPLAINER_SAMPLES[module]!.sources,
+          earlier: EXPLAINER_SAMPLES[module]!.earlier,
         })
         if (!outcome.includes('must be corrected:'))
           taken.push(`${String(record.kind)} ${path}`)
@@ -229,6 +294,7 @@ test('every figure is printed without a visible control, a style or an event att
       const html = await outcomeOf([record], {
         version,
         sources: EXPLAINER_SAMPLES[module]!.sources,
+        earlier: EXPLAINER_SAMPLES[module]!.earlier,
       })
       const visible = html.replace(
         /<(\w+)(?: class="[^"]*")? data-control hidden>.*?<\/\1>/gs,

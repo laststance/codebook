@@ -51,7 +51,6 @@ export const NODE_SERVER_REPLAY_TEXT = {
   nextEvent: 'Next event',
   play: 'Play',
   pause: 'Pause',
-  stepDetails: 'Step details',
   playingStatus: 'Server replay playing',
   pausedStatus: 'Server replay paused',
   showMore: 'Show more',

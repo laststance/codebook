@@ -111,9 +111,9 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.equal(receipt.isolatedNodeNativeTestBootstrap, true)
   assert.equal(receipt.isolatedNodeNativeTestReporter, true)
   assert.equal(receipt.isolatedWikiFigure, true)
-  assert.equal(checked.extension.version, '0.2.198')
+  assert.equal(checked.extension.version, '0.2.199')
   assert.equal(checked.extension.apiVersion, '1.71')
-  assert.equal(checked.entries, 59)
+  assert.equal(checked.entries, 69)
   // The bundled extension resolves the Bun bootstrap beside dist/extension.js; a path with '..' (computed for dist/utils) would leave dist once bundled.
   assert.match(
     original.get('extension/dist/extension.js').toString('utf8'),
@@ -154,7 +154,7 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
     /\(__dirname, "baselineTierOff\.js"\)/,
   )
   assert.ok(original.has('extension/dist/baselineTierOff.js'))
-  assert.equal(receipt.dependencies.length, 18)
+  assert.equal(receipt.dependencies.length, 19)
   assert.deepEqual(
     original.get('extension/skills/codebook/SKILL.md'),
     await readFile(join(repository, 'extension/skills/codebook/SKILL.md')),
@@ -442,7 +442,8 @@ test('a VSIX whose search for secrets hides nothing fails the isolated load, nam
   entries.set(
     'extension/dist/wikiFigureSource.js',
     Buffer.from(
-      'exports.readFigureSource = (lines) => ({ raw: lines, shown: lines, repeatsHidden: () => false, flow: () => ({}) });\n',
+      // A page's sources go through one gate; this one lets everything pass.
+      'exports.readFigureSource = (lines) => ({ raw: lines, shown: lines, repeatsHidden: () => false, flow: () => ({}), guarded: () => ({}), gateWith: () => ({ repeatIn: () => undefined }), behind() { return this } });\n',
     ),
   )
 
@@ -744,7 +745,7 @@ test('the packaged tool inventory records actual pnpm and resolved compiler vers
   // Assert
   assert.deepEqual(inventory.tools, {
     node: process.versions.node,
-    pnpm: '12.30.1',
+    pnpm: '12.31.0',
     esbuild: '0.28.2',
     bundleTarget: 'node20.19',
     vsce: '4.0.0',

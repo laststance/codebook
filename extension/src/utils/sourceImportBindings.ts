@@ -161,10 +161,11 @@ function namedBindings(braces: string): Array<[string, string]> {
   return (braces.match(SPECIFIER) ?? []).flatMap(
     (specifier): Array<[string, string]> => {
       const parts = NAMED_SPECIFIER.exec(specifier.trim())
-      const exported = parts?.[1] ?? parts?.[2] ?? parts?.[3]
-      return parts && exported !== undefined
-        ? [[parts[4] ?? exported, exported]]
-        : []
+      if (!parts) return []
+      // The export stands bare, in single quotes or in double quotes.
+      const [, bare, singleQuoted, doubleQuoted = '', alias] = parts
+      const exported = bare ?? singleQuoted ?? doubleQuoted
+      return [[alias ?? exported, exported]]
     },
   )
 }

@@ -2,10 +2,13 @@ import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
 
-import type * as ConfiguredBrowserRunModule from '../configuredBrowserRun'
+import type { ConfiguredBrowserRun } from '../configuredBrowserRun'
+import type * as StopBindingModule from '../configuredBrowserRun/stopBinding'
+import { createStopBindingHost } from '../configuredBrowserRun/stopBindingHost'
 import type * as OwnedRepositoryBreakpointModule from '../ownedRepositoryBreakpoint'
 import { buildIdentityScriptMap } from '../utils/buildIdentityScriptMap'
 
+import { loadBrowserRun } from './utils/loadBrowserRun'
 import { loadModule } from './utils/loadModule'
 
 /** The URL a browser announces every inline script of a page under: the page's own. */
@@ -29,13 +32,15 @@ async function bindInlineScripts(
   const breakpointModule = await loadModule<
     typeof OwnedRepositoryBreakpointModule
   >(resolve(__dirname, '../ownedRepositoryBreakpoint.js'), { vscode })
-  const { ConfiguredBrowserRun } = await loadModule<
-    typeof ConfiguredBrowserRunModule
-  >(resolve(__dirname, '../configuredBrowserRun.js'), {
+  const browserRun = await loadBrowserRun({
     vscode,
     './ownedRepositoryBreakpoint': breakpointModule,
     './runtimeSupport/hostBrowser': { HostBrowser: class {} },
   })
+  const { StopBinding } = await loadModule<typeof StopBindingModule>(
+    resolve(__dirname, '../configuredBrowserRun/stopBinding.js'),
+    { vscode, '../ownedRepositoryBreakpoint': breakpointModule },
+  )
   const failures: string[] = []
   const stops = [
     { line: 5, column: 8 },
@@ -46,15 +51,18 @@ async function bindInlineScripts(
     bundle: { scriptUrl: 'http://127.0.0.1:4310/', scriptStart: start },
     script: undefined as { scriptId?: string } | undefined,
   }))
-  const run = Object.create(ConfiguredBrowserRun.prototype) as Record<
-    string,
-    unknown
-  >
+  const run = Object.create(
+    browserRun.ConfiguredBrowserRun.prototype,
+  ) as Record<string, unknown>
   Object.assign(run, {
     stops,
     // The run went on without no stop so far.
     stopsNotReached: [],
     adapter: { isScriptOfModule: () => true },
+    // Built without its constructor, the run gets the part that knows a stop's module by hand.
+    stopBinding: new StopBinding(
+      createStopBindingHost(run as unknown as ConfiguredBrowserRun),
+    ),
     fail: (text: string) => failures.push(text),
     track: () => undefined,
     journalStopModule: () => undefined,

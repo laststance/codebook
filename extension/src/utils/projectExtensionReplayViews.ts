@@ -22,7 +22,11 @@ import {
   type NodeLearningSummaryProjection,
 } from './projectNodeLearningSummary'
 import type { NodeTestApplicationView } from './projectNodeTestApplication'
-import { momentSteps, type NodeTestSectionView } from './projectNodeTestSection'
+import {
+  momentSteps,
+  statusPlace,
+  type NodeTestSectionView,
+} from './projectNodeTestSection'
 
 /** The Application view of the moment last shown and the key it was projected for, kept so the view is projected once per shown moment. */
 type ExtensionApplicationMemo = {
@@ -291,6 +295,17 @@ function sectionStatus(
   return `${result} · capture ${model.status} · ${stopCount} ${stopCount === 1 ? 'stop' : 'stops'}`
 }
 
+/** Says whether an Extension replay was captured whole and observed what the click did; read by {@link projectExtensionSection}. A click that changed nothing is an answer; a result that is missing or could not be read is none. @example hasAnswer(model) // => false for the outcome 'missing' */
+function hasAnswer({
+  status,
+  result,
+}: ExtensionReplayPresentation['model']): boolean {
+  return (
+    status === 'complete' &&
+    (result?.outcome === 'changed' || result?.outcome === 'unchanged')
+  )
+}
+
 /**
  * Words the section's locator: the event, the stop it lies in when it is not the stop's own opening, and the loading suffix while the selection is only going there.
  * @param moment - The moment at the selected event.
@@ -440,6 +455,7 @@ function projectExtensionSection(
             .length
         : undefined,
     ),
+    ...statusPlace(hasAnswer(model)),
     ...(hasCaptureReasons
       ? {
           captureReason: `Capture ${model.status}: ${replay.captureReasons.join('; ')}`,

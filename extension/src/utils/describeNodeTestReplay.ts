@@ -35,7 +35,6 @@ export const NODE_TEST_REPLAY_TEXT = {
   nextEvent: 'Next event',
   play: 'Play',
   pause: 'Pause',
-  stepDetails: 'Step details',
   /** The shared transport's status line while a test replay plays and while it is paused (Cycle 0051, DS-C). */
   playingStatus: 'Test replay playing',
   pausedStatus: 'Test replay paused',

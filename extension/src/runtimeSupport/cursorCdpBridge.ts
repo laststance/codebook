@@ -44,6 +44,150 @@ const BROWSER_METHODS = new Set([
   'Browser.getVersion',
 ])
 
+/** Answers a debugger's request that would leave the owned target; sent by {@link CursorCdpBridge} for a refused request and for an answer about another target. @example outsideTargetAnswer({ id: 4 }) // => { id: 4, sessionId: undefined, error: { code: -32601, … } } */
+function outsideTargetAnswer(message: CdpMessage): CdpMessage {
+  return {
+    id: message.id,
+    sessionId: message.sessionId,
+    error: { code: -32601, message: 'Outside owned application target' },
+  }
+}
+
+/** Shows the editor's webview target to js-debug as the page target it can debug; used by {@link OwnedTargetScope} for every target it passes on. @example asPageTarget({ targetId: 'a', type: 'webview', url: 'http://127.0.0.1:4100/' }).type // => 'page' */
+function asPageTarget(target: TargetInfo): TargetInfo {
+  return { ...target, type: target.type === 'webview' ? 'page' : target.type }
+}
+
+/**
+ * Knows which CDP sessions one debugger connection opened, and by them what it may ask and read: one is made by {@link CursorCdpBridge} for each connection.
+ * @example
+ * const scope = new OwnedTargetScope('owned-target')
+ * scope.admits({ id: 1, method: 'Target.getTargets' }) // => true
+ * scope.admits({ id: 2, method: 'Browser.close' }) // => false
+ */
+class OwnedTargetScope {
+  /** The method of each unanswered request, by session and id: an answer names neither. */
+  private readonly requestMethods = new Map<string, string>()
+  private readonly browserSessions = new Set<string>()
+  private readonly pageSessions = new Set<string>()
+
+  constructor(private readonly targetId: string) {}
+
+  /** Says whether a debugger's request stays inside the owned target: browser-wide mutation and unrelated runtime sessions never reach the real editor browser. @example scope.admits({ id: 3, sessionId: 'page', method: 'Debugger.enable' }) // => true once that page session was attached */
+  admits(message: CdpMessage): boolean {
+    return (
+      !this.namesForeignTarget(message) &&
+      !this.namesForeignSession(message) &&
+      !this.mutatesBrowser(message) &&
+      (this.isInPage(message) || this.isBrowserQuery(message))
+    )
+  }
+
+  /** Remembers an admitted request until its answer comes ({@link noteAnswer}). @example scope.noteRequest({ id: 5, method: 'Target.attachToTarget' }) */
+  noteRequest(message: CdpMessage): void {
+    if (message.id !== undefined && message.method)
+      this.requestMethods.set(this.requestKey(message), message.method)
+  }
+
+  /**
+   * Gives what the debugger reads of one message of the browser, after noting the sessions it opens.
+   * @param message - An answer or an event of the browser.
+   * @returns
+   * - The message, its targets reduced to the owned one and shown as a page
+   * - A refusal in place of an answer about another target
+   * - `undefined` for an event about another target
+   * @example scope.scoped({ method: 'Target.targetCreated', params: { targetInfo: foreign } }) // => undefined
+   */
+  scoped(message: CdpMessage): CdpMessage | undefined {
+    this.noteAnswer(message)
+    const answered = message.result?.targetInfo
+    if (answered && answered.targetId !== this.targetId)
+      return outsideTargetAnswer(message)
+    const announced = message.params?.targetInfo
+    if (announced && announced.targetId !== this.targetId) return undefined
+    this.noteAttachedPage(message)
+    if (this.namesForeignTarget(message)) return undefined
+    return this.withOwnedTargets(message)
+  }
+
+  /** Names a request within its session. @example this.requestKey({ id: 7 }) // => 'root:7' */
+  private requestKey(message: CdpMessage): string {
+    return `${message.sessionId ?? 'root'}:${message.id}`
+  }
+
+  /** Says whether a message belongs to a page session this connection opened. @example this.isInPage({ sessionId: 'page' }) // => true once that session was attached */
+  private isInPage(message: CdpMessage): boolean {
+    return (
+      message.sessionId !== undefined &&
+      this.pageSessions.has(message.sessionId)
+    )
+  }
+
+  /** Says whether a request is one of the browser-level queries js-debug needs, on the root or on a browser session. @example this.isBrowserQuery({ method: 'Browser.getVersion' }) // => true */
+  private isBrowserQuery(message: CdpMessage): boolean {
+    const isInBrowser =
+      !message.sessionId || this.browserSessions.has(message.sessionId)
+    return isInBrowser && BROWSER_METHODS.has(message.method ?? '')
+  }
+
+  /** Says whether a message names a target other than the owned one. @example this.namesForeignTarget({ params: { targetId: 'unrelated' } }) // => true */
+  private namesForeignTarget(message: CdpMessage): boolean {
+    const named = message.params?.targetId
+    return Boolean(named) && named !== this.targetId
+  }
+
+  /** Says whether a message names a session this connection did not open. @example this.namesForeignSession({ params: { sessionId: 'unknown' } }) // => true */
+  private namesForeignSession(message: CdpMessage): boolean {
+    const named = message.params?.sessionId
+    if (!named) return false
+    return !this.pageSessions.has(named) && !this.browserSessions.has(named)
+  }
+
+  /** Says whether a request changes the browser or its targets; a page session may only attach to its own children. @example this.mutatesBrowser({ method: 'Target.closeTarget' }) // => true */
+  private mutatesBrowser(message: CdpMessage): boolean {
+    const method = message.method ?? ''
+    if (method.startsWith('Browser.')) return method !== 'Browser.getVersion'
+    if (!method.startsWith('Target.') || BROWSER_METHODS.has(method))
+      return false
+    return !(this.isInPage(message) && method === 'Target.setAutoAttach')
+  }
+
+  /** Keeps the session an answered attach request opened, by the kind of its request; called by {@link scoped} first. @example this.noteAnswer({ id: 5, result: { sessionId: 'page' } }) */
+  private noteAnswer(message: CdpMessage): void {
+    if (message.id === undefined) return
+    const requestKey = this.requestKey(message),
+      method = this.requestMethods.get(requestKey),
+      opened = message.result?.sessionId
+    this.requestMethods.delete(requestKey)
+    if (!opened) return
+    if (method === 'Target.attachToBrowserTarget')
+      this.browserSessions.add(opened)
+    if (method === 'Target.attachToTarget') this.pageSessions.add(opened)
+  }
+
+  /** Keeps the session of the owned target's own attachment event; called by {@link scoped} once the event is known to be about the owned target. @example this.noteAttachedPage({ method: 'Target.attachedToTarget', params: { sessionId: 'page', targetInfo: owned } }) */
+  private noteAttachedPage(message: CdpMessage): void {
+    if (
+      message.method === 'Target.attachedToTarget' &&
+      message.params?.targetInfo &&
+      message.params.sessionId
+    )
+      this.pageSessions.add(message.params.sessionId)
+  }
+
+  /** Leaves only the owned target in a message, shown as a page. @example this.withOwnedTargets({ result: { targetInfos: [owned, foreign] } }).result?.targetInfos?.length // => 1 */
+  private withOwnedTargets(message: CdpMessage): CdpMessage {
+    const { result, params } = message
+    if (result?.targetInfos)
+      result.targetInfos = result.targetInfos
+        .filter((target) => target.targetId === this.targetId)
+        .map(asPageTarget)
+    if (result?.targetInfo) result.targetInfo = asPageTarget(result.targetInfo)
+    if (params?.targetInfo) params.targetInfo = asPageTarget(params.targetInfo)
+    return message
+  }
+}
+
 /** Restricts an experimental js-debug connection to one native target and normalizes only its webview metadata. @example const bridge = new CursorCdpBridge(upstream, targetId, log); await bridge.listen() */
 export class CursorCdpBridge {
   private readonly server = createServer((request, response) => {
@@ -119,11 +263,7 @@ export class CursorCdpBridge {
     })
     this.upstreams.add(upstream)
     const pending: CdpMessage[] = []
-    const requestMethods = new Map<string, string>()
-    const browserSessions = new Set<string>()
-    const pageSessions = new Set<string>()
-    const key = (message: CdpMessage) =>
-      `${message.sessionId ?? 'root'}:${message.id}`
+    const scope = new OwnedTargetScope(this.targetId)
     const sendClient = (message: CdpMessage): void => {
       if (client.readyState === WebSocket.OPEN)
         client.send(JSON.stringify(message))
@@ -134,44 +274,16 @@ export class CursorCdpBridge {
       client.terminate()
     }
     const relay = (message: CdpMessage): void => {
-      const inPage = message.sessionId && pageSessions.has(message.sessionId)
-      const inBrowser =
-        !message.sessionId || browserSessions.has(message.sessionId)
-      const foreignTarget =
-        message.params?.targetId && message.params.targetId !== this.targetId
-      const foreignSession =
-        message.params?.sessionId &&
-        !pageSessions.has(message.params.sessionId) &&
-        !browserSessions.has(message.params.sessionId)
-      const browserMutation =
-        message.method?.startsWith('Browser.') &&
-        message.method !== 'Browser.getVersion'
-      const targetMutation =
-        message.method?.startsWith('Target.') &&
-        !BROWSER_METHODS.has(message.method) &&
-        !(inPage && message.method === 'Target.setAutoAttach')
-      // Browser-wide mutation and unrelated runtime sessions never reach the real editor browser.
-      if (
-        foreignTarget ||
-        foreignSession ||
-        browserMutation ||
-        targetMutation ||
-        (!inPage && (!inBrowser || !BROWSER_METHODS.has(message.method ?? '')))
-      ) {
+      if (!scope.admits(message)) {
         this.log('bridge.rejected', {
           method: message.method,
           sessionId: message.sessionId,
           targetId: message.params?.targetId,
         })
-        sendClient({
-          id: message.id,
-          sessionId: message.sessionId,
-          error: { code: -32601, message: 'Outside owned application target' },
-        })
+        sendClient(outsideTargetAnswer(message))
         return
       }
-      if (message.id !== undefined && message.method)
-        requestMethods.set(key(message), message.method)
+      scope.noteRequest(message)
       upstream.send(JSON.stringify(message))
     }
     client.on('message', (bytes) => {
@@ -190,53 +302,8 @@ export class CursorCdpBridge {
     })
     upstream.on('message', (bytes) => {
       try {
-        const message: CdpMessage = JSON.parse(bytes.toString())
-        const method = requestMethods.get(key(message))
-        if (message.id !== undefined) requestMethods.delete(key(message))
-        if (
-          method === 'Target.attachToBrowserTarget' &&
-          message.result?.sessionId
-        )
-          browserSessions.add(message.result.sessionId)
-        if (method === 'Target.attachToTarget' && message.result?.sessionId)
-          pageSessions.add(message.result.sessionId)
-        const normalize = (target: TargetInfo) => ({
-          ...target,
-          type: target.type === 'webview' ? 'page' : target.type,
-        })
-        if (message.result?.targetInfos)
-          message.result.targetInfos = message.result.targetInfos
-            .filter((target) => target.targetId === this.targetId)
-            .map(normalize)
-        if (message.result?.targetInfo) {
-          if (message.result.targetInfo.targetId !== this.targetId) {
-            sendClient({
-              id: message.id,
-              sessionId: message.sessionId,
-              error: {
-                code: -32601,
-                message: 'Outside owned application target',
-              },
-            })
-            return
-          }
-          message.result.targetInfo = normalize(message.result.targetInfo)
-        }
-        if (message.params?.targetInfo) {
-          if (message.params.targetInfo.targetId !== this.targetId) return
-          message.params.targetInfo = normalize(message.params.targetInfo)
-          if (
-            message.method === 'Target.attachedToTarget' &&
-            message.params.sessionId
-          )
-            pageSessions.add(message.params.sessionId)
-        }
-        if (
-          message.params?.targetId &&
-          message.params.targetId !== this.targetId
-        )
-          return
-        sendClient(message)
+        const message = scope.scoped(JSON.parse(bytes.toString()))
+        if (message) sendClient(message)
       } catch {
         close()
       }

@@ -12,7 +12,9 @@ export type TokenizedSource = {
 /** A function of a source: the line it begins on, counted from 1, and its name where it has one. */
 export type SourceFunction = { firstLine: number; name: string | undefined }
 /** A function with the token that gives its name where it is declared; `undefined` where its own head holds none. */
-type DeclaredFunction = SourceFunction & { nameToken: number | undefined }
+export type DeclaredFunction = SourceFunction & {
+  nameToken: number | undefined
+}
 /** What the braces of a source open, each by its token. A brace of neither list holds an object, a type or a class: no statement stands in it by itself. */
 type SourceBraces = {
   /** The bodies of functions. */
@@ -26,8 +28,8 @@ type SourceBraces = {
 type BraceMeaning = DeclaredFunction | 'block' | 'members' | 'unread'
 
 const wordsOf = (text: string): ReadonlySet<string> => new Set(text.split(' '))
-/** The words a function is declared with. */
-const FUNCTION_WORDS = wordsOf('function fn func fun def')
+/** The words a function is declared with. Read here and by {@link sourceLevelsOf}. */
+export const FUNCTION_WORDS = wordsOf('function fn func fun def')
 /** The words whose braces hold a part of a function. */
 const CONTROL_WORDS = wordsOf(
   'if elif else for while do switch try catch finally with match loop unless until guard when select',

@@ -8,7 +8,7 @@ import { escapeHtml } from './render-wiki-diagrams.mjs';
 /** Bounds of a record's texts, in characters. */
 export const TEXT_LIMITS = { title: 80, point: 200, part: 24, step: 40, otherPath: 60, condition: 60, result: 120, note: 200, inferred: 120, path: 1_000, piece: 200 };
 /** The fewest characters of a line a citation repeats, so that it can be found. */
-const PIECE_MIN = 3;
+export const PIECE_MIN = 3;
 /** The most lines Numbered Callouts show, the most lines one tour step lights, the lines shown around those, and the characters shown of one line. */
 export const CODE_LIMITS = { callouts: 40, step: 8, around: 2, line: 240 };
 export const IDENTIFIER = /^[A-Za-z][\w-]{0,47}$/;
@@ -105,8 +105,8 @@ export function formOf({ fields, items, named, variants }) {
 
 // ---- Checks: every citation stands on its line ----
 
-/** A text with its runs of white space as one space, as citations are compared. Called by {@link linesHolding} and {@link citationProblemOf}. @example squeezed('  if  (a)') // => 'if (a)' */
-const squeezed = text => text.replace(/\s+/g, ' ').trim();
+/** A text with its runs of white space as one space, as citations are compared. Called by {@link linesHolding}, {@link citationProblemOf}, {@link checkCitation} and a kind that compares a piece itself. @example squeezed('  if  (a)') // => 'if (a)' */
+export const squeezed = text => text.replace(/\s+/g, ' ').trim();
 /** The start of a text for a refusal. @example excerptOf('a'.repeat(300)).length // => 120 */
 export const excerptOf = text => text.length > 120 ? `${text.slice(0, 119)}…` : text;
 /** The numbers of the lines that hold a piece, as the file has them and as Codebook shows them: a piece that touches a hidden part stands only on the first. Called by {@link citationProblemOf}. @example linesHolding({ raw: ["key = 'x1'"], shown: ['key = [masked]'] }, "'x1'") // => { inFile: [1], shown: [] } */
@@ -115,7 +115,7 @@ function linesHolding({ raw, shown }, piece) {
   return { inFile, shown: inFile.filter(number => squeezed(shown[number - 1]).includes(piece)) };
 }
 /** The text that stands for a hidden part of a line. */
-const MASK = '[masked]';
+export const MASK = '[masked]';
 /** Whether a line shows nothing a citation could copy, because it is hidden as a possible secret. Called by {@link hiddenPieceProblemOf}. @example isHiddenWhole({ shown: ['  [masked]'] }, 1) // => true */
 const isHiddenWhole = ({ shown }, number) => (shown[number - 1] ?? '').includes(MASK) && squeezed(shown[number - 1].replaceAll(MASK, '')).length < PIECE_MIN;
 /**
@@ -235,6 +235,25 @@ export function printed(node) {
   const start = `<${node.tag}${Object.entries(node.attributes).map(printedAttribute).join('')}>`;
   return VOID_TAGS.has(node.tag) ? start : `${start}${node.children.map(printed).join('')}</${node.tag}>`;
 }
+/** The words of a drawn element, as a reader sees them one behind the other. Called by {@link behindGate}. @example wordsIn(element('p', {}, 'a', element('wbr', {}), 'b')) // => 'ab' */
+const wordsIn = node => drawnElements.has(node) ? node.children.map(wordsIn).join('') : String(node);
+/** The attributes of a drawn element without the values that repeat something hidden. A link is no such value: the caller makes it from the path and the line of an indexed file, which the page lists as its source anyway. Called by {@link behindGate}. @example shownAttributes({ title: 'x1' }, () => true) // => { title: '[masked]' } */
+const shownAttributes = (attributes, isHidden) => Object.fromEntries(Object.entries(attributes).map(([name, value]) => [name, name !== 'href' && ['string', 'number'].includes(typeof value) && isHidden(String(value)) ? MASK : value]));
+/**
+ * Hides in a drawn figure what repeats a hidden value: the last look before anything is printed, whichever kind drew it and wherever its words come from. An element with words of its own is read as a whole, so a value that a line break or a mark cuts in two is found.
+ * Called by `explainer-patterns.mjs` for every figure.
+ * @param isHidden - Whether a text repeats something hidden.
+ * @returns The figure, each such text and each such attribute as the mask.
+ * @example behindGate(element('p', {}, 'low-', element('wbr', {}), 'entropy'), text => text === 'low-entropy') // draws <p>[masked]</p>
+ */
+export function behindGate(node, isHidden) {
+  if (!drawnElements.has(node)) return node;
+  const holdsWords = node.children.some(child => typeof child !== 'object');
+  const children = holdsWords && isHidden(wordsIn(node)) ? [MASK] : node.children.map(child => behindGate(child, isHidden));
+  const shown = Object.freeze({ tag: node.tag, attributes: shownAttributes(node.attributes, isHidden), children });
+  drawnElements.add(shown);
+  return shown;
+}
 /** The number of elements of a drawn figure, for the bound of a page. Called by `explainer-patterns.mjs`. @example elementCountOf(element('p', {}, element('b', {}, 'a'))) // => 2 */
 export const elementCountOf = node => drawnElements.has(node) ? 1 + node.children.reduce((sum, child) => sum + elementCountOf(child), 0) : 0;
 /** The longest name that stays on one line in a table or a list. */
@@ -259,15 +278,15 @@ function placeOf(text, piece) {
   return found ? { start: found.index, end: found.index + found[0].length } : { start: 0, end: 0 };
 }
 /**
- * Cuts a very long line so that the piece a figure cites of it stays in view.
+ * Cuts a very long line so that the piece a figure cites of it, or the place where it changed, stays in view.
  * Called by {@link shownLinesOf}.
- * @param piece - The cited piece; undefined for a line nothing cites, of which the start is shown.
+ * @param piece - The cited piece, or the number of characters before the place; undefined for a line of which the start is shown.
  * @example cutLine('a'.repeat(300), undefined).length // => 240
  */
 function cutLine(text, piece) {
   const most = CODE_LIMITS.line, width = most - 2;
   if (text.length <= most) return text;
-  const { start, end } = placeOf(text, piece);
+  const { start, end } = typeof piece === 'number' ? { start: piece, end: piece + 1 } : placeOf(text, piece);
   if (!start || end < most) return `${text.slice(0, most - 1)}…`;
   // The piece stands in the middle, or as far right as the line's end lets it.
   const from = Math.min(start, Math.max(1, Math.round((start + end - width) / 2)), text.length - width);
@@ -277,7 +296,7 @@ function cutLine(text, piece) {
  * Reads lines of a file as a figure shows them: possible secrets hidden, the indentation they share taken off, a very long line cut around the piece the figure cites.
  * Called by {@link codeOf} and by the source column of {@link drawDecisionTable}.
  * @param shown - The file's lines, already with possible secrets hidden.
- * @param cited - What the figure cites of these lines, each with `line` and `has`.
+ * @param cited - What has to stay in view of these lines, each with `line` and the cited piece as `has`, or with `at`, the number of characters before the place.
  * @returns Each line with its number.
  * @example shownLinesOf(['a', '  b', '    c'], 2, 3, []) // => [{ number: 2, text: 'b' }, { number: 3, text: '  c' }]
  */
@@ -286,7 +305,8 @@ export function shownLinesOf(shown, first, last, cited) {
   const shared = Math.min(...lines.filter(line => line.trim()).map(indentOf), CODE_LIMITS.line);
   return lines.map((line, index) => {
     const number = first + index;
-    return { number, text: cutLine(line.slice(shared).trimEnd(), cited.find(item => item.line === number)?.has) };
+    const { has, at } = cited.find(item => item.line === number) ?? {};
+    return { number, text: cutLine(line.slice(shared).trimEnd(), at === undefined ? has : Math.max(0, at - shared)) };
   });
 }
 /** Draws lines of code. `lineOf` gives a line its class, attributes and mark. Called by {@link drawNumberedCallouts} and {@link drawCodeStepTour}. @example codeOf(lines, () => ({ class: 'xp-line' })) */
@@ -294,6 +314,15 @@ export const codeOf = (lines, lineOf) => element('pre', { class: 'xp-code' }, el
   const { mark, ...attributes } = lineOf(number);
   return element('span', { 'data-line': number, ...attributes }, mark, `${text}\n`);
 })));
+/** Draws the lines something cites, lit, with a few lines around them. Called by the drawing of a tour's step and of what a sketch shows. @param cited - `path`, `line`, `has` and, for several lines, `endLine`. @example codeAround(read, { path: 'auth.ts', line: 12, has: 'return true' }) */
+export function codeAround(read, cited) {
+  const { shown } = read.sourceOf(cited.path), { line, endLine = line } = cited;
+  let first = Math.max(1, line - CODE_LIMITS.around), last = Math.min(shown.length, endLine + CODE_LIMITS.around);
+  // An empty line at the edge shows nothing.
+  while (first < line && !shown[first - 1].trim()) first += 1;
+  while (last > endLine && !shown[last - 1].trim()) last -= 1;
+  return codeOf(shownLinesOf(shown, first, last, [cited]), number => ({ class: number >= line && number <= endLine ? 'xp-line xp-lit' : 'xp-line' }));
+}
 /** What a figure shows while its controls do not run: in a reader that does not know this script. */
 export const STILL_FIGURE = 'To operate this figure, open this Wiki with the newest Codebook.';
 /** The end of an operable figure: the sentence for a page without its script, and the place where the script says what is shown now. Called by the drawing of each kind whose script speaks there. @example drawnEnd() */

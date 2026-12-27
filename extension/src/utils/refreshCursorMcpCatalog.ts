@@ -77,6 +77,43 @@ type PendingRemoval = {
   owner: CatalogReceipt
   retiredPath: string
 }
+/** Where one Cursor MCP catalog stands: Cursor's settings folder with the config, and Codebook's private folder with the config's records. */
+type CatalogPaths = {
+  /** Cursor's settings folder, `~/.cursor`. */
+  cursorDirectory: string
+  /** The config in it, `mcp.json`. */
+  targetPath: string
+  /** The catalog's private storage folder, whose lock each write holds ({@link withCatalogLock}). */
+  storageDirectory: string
+  receiptPath: string
+  /** The record of a creation that may be unfinished ({@link recoverCreation}). */
+  pendingCreationPath: string
+  /** The record of a removal that may be unfinished ({@link recoverRemoval}). */
+  pendingRemovalPath: string
+}
+
+/**
+ * Names the paths of a catalog, for {@link refreshCursorMcpCatalog}, {@link captureOwnedCursorMcpCatalogGeneration} and {@link removeOwnedCursorMcpCatalog}.
+ * @param storageRoot - The extension's private storage folder.
+ * @param cursorDirectory - Cursor's settings folder.
+ * @returns The paths; nothing is read.
+ * @example catalogPathsOf('/private', '/home/user/.cursor').receiptPath // => '/private/cursor-mcp-catalog/receipt.json'
+ */
+function catalogPathsOf(
+  storageRoot: string,
+  cursorDirectory: string,
+): CatalogPaths {
+  const storageDirectory = join(storageRoot, 'cursor-mcp-catalog')
+  return {
+    cursorDirectory,
+    targetPath: join(cursorDirectory, 'mcp.json'),
+    storageDirectory,
+    receiptPath: join(storageDirectory, 'receipt.json'),
+    pendingCreationPath: join(storageDirectory, 'pending-creation.json'),
+    pendingRemovalPath: join(storageDirectory, 'pending-removal.json'),
+  }
+}
+
 /**
  * What became of the Cursor MCP config at a removal ({@link removeOwnedCursorMcpCatalog}).
  * - `removed`: the empty config Codebook created was retired
@@ -276,6 +313,61 @@ async function privateJson(
   }
 }
 
+/**
+ * Says whether a parsed record identifies the empty config Codebook created at this path, for {@link parseReceipt}.
+ * @param value - The parsed record.
+ * @param targetPath - The config's path.
+ * @returns `true` when every field a receipt always holds is there and well formed.
+ * @example identifiesOwnedConfig({ schemaVersion: 1, targetPath: '/other/mcp.json' }, '/home/user/.cursor/mcp.json') // => false
+ */
+function identifiesOwnedConfig(
+  value: unknown,
+  targetPath: string,
+): value is Omit<CatalogReceipt, 'retiredPath' | 'refreshId'> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'schemaVersion' in value &&
+    value.schemaVersion === 1 &&
+    'targetPath' in value &&
+    value.targetPath === targetPath &&
+    'sha256' in value &&
+    value.sha256 === EMPTY_MCP_CONFIG_SHA256 &&
+    'device' in value &&
+    isRecordedFileId(value.device) &&
+    'inode' in value &&
+    isRecordedFileId(value.inode) &&
+    'installed' in value &&
+    typeof value.installed === 'boolean'
+  )
+}
+
+/**
+ * Reads the fields a receipt holds only once its config was refreshed or retired, for {@link parseReceipt}.
+ * @param record - The parsed record.
+ * @returns The fields that are there, or `undefined` when one is malformed.
+ * @example
+ * laterReceiptFields({ schemaVersion: 1 }) // => {}
+ * laterReceiptFields({ refreshId: 7 }) // => undefined
+ */
+function laterReceiptFields(
+  record: object,
+): Pick<CatalogReceipt, 'retiredPath' | 'refreshId'> | undefined {
+  const retiredPath = 'retiredPath' in record ? record.retiredPath : undefined
+  const refreshId = 'refreshId' in record ? record.refreshId : undefined
+  if (retiredPath !== undefined && typeof retiredPath !== 'string')
+    return undefined
+  if (
+    refreshId !== undefined &&
+    (typeof refreshId !== 'string' || !/^[a-f0-9-]{36}$/.test(refreshId))
+  )
+    return undefined
+  return {
+    ...(retiredPath !== undefined ? { retiredPath } : {}),
+    ...(refreshId !== undefined ? { refreshId } : {}),
+  }
+}
+
 /** Validates the exact config identity before {@link removeOwnedCursorMcpCatalog} can retire it. @param recordPath - The file the value was read from (the receipt, or the creation or removal record that holds it as its owner), which the refusal names ({@link invalidCatalogRecord}). @param commandToRunAgain - The command the learner ran, which the refusal names as the one to run again. @example parseReceipt(record, '/home/user/.cursor/mcp.json', '/private/cursor-mcp-catalog/receipt.json', 'Codebook: Set Up AI Chat') */
 function parseReceipt(
   value: unknown,
@@ -283,33 +375,9 @@ function parseReceipt(
   recordPath: string,
   commandToRunAgain: string,
 ): CatalogReceipt {
-  const retiredPath =
-    typeof value === 'object' && value !== null && 'retiredPath' in value
-      ? value.retiredPath
-      : undefined
-  const refreshId =
-    typeof value === 'object' && value !== null && 'refreshId' in value
-      ? value.refreshId
-      : undefined
-  if (
-    typeof value !== 'object' ||
-    value === null ||
-    !('schemaVersion' in value) ||
-    value.schemaVersion !== 1 ||
-    !('targetPath' in value) ||
-    value.targetPath !== targetPath ||
-    !('sha256' in value) ||
-    value.sha256 !== EMPTY_MCP_CONFIG_SHA256 ||
-    !('device' in value) ||
-    !isRecordedFileId(value.device) ||
-    !('inode' in value) ||
-    !isRecordedFileId(value.inode) ||
-    !('installed' in value) ||
-    typeof value.installed !== 'boolean' ||
-    (retiredPath !== undefined && typeof retiredPath !== 'string') ||
-    (refreshId !== undefined &&
-      (typeof refreshId !== 'string' || !/^[a-f0-9-]{36}$/.test(refreshId)))
-  )
+  const isIdentified = identifiesOwnedConfig(value, targetPath),
+    laterFields = isIdentified ? laterReceiptFields(value) : undefined
+  if (!isIdentified || !laterFields)
     throw invalidCatalogRecord(
       'Cursor MCP catalog ownership record',
       recordPath,
@@ -322,8 +390,7 @@ function parseReceipt(
     device: value.device,
     inode: value.inode,
     installed: value.installed,
-    ...(retiredPath !== undefined ? { retiredPath } : {}),
-    ...(refreshId !== undefined ? { refreshId } : {}),
+    ...laterFields,
   }
 }
 
@@ -493,7 +560,7 @@ function refusalOfConfigOpen(error: unknown, targetPath: string): unknown {
 }
 
 /**
- * Opens the Cursor MCP config for a refresh without following a link, and turns a refusal into the sentence that fits it; called by {@link refreshCursorMcpCatalog} for each of its three opens of the config.
+ * Opens the Cursor MCP config for a refresh without following a link, and turns a refusal into the sentence that fits it; called by {@link openOrCreateConfig} and {@link openPublishedConfig} for each of the refresh's three opens of the config.
  * @param targetPath - The config's path.
  * @returns The open file; with `O_NOFOLLOW` it can still be a pipe, a device or a folder, which the refresh refuses by its status with {@link configNotRegularSentence}.
  * @throws The file system's error for a path that holds nothing (`ENOENT`: the refresh creates the config then); an error with the sentence of a link, of a pipe, a device or a folder, of a config another file replaced while it was opened, or of a config this user could not open at that moment ({@link refusalOfConfigOpen}), with the failure as its cause; every other failure of the open as it is.
@@ -509,7 +576,7 @@ async function openConfigForRefresh(targetPath: string): Promise<FileHandle> {
 }
 
 /**
- * Opens the config right after Codebook published it, or after another writer's file took its path, for {@link refreshCursorMcpCatalog}; a config that is gone by then changed while it was refreshed.
+ * Opens the config right after Codebook published it, or after another writer's file took its path, for {@link createOwnedConfig}; a config that is gone by then changed while it was refreshed.
  * @param targetPath - The config's path.
  * @returns The open file ({@link openConfigForRefresh}).
  * @throws With {@link configChangedSentence} when the path holds nothing any more, and with the sentence {@link openConfigForRefresh} gives for a link, a path that is no regular file or a replaced file.
@@ -524,7 +591,7 @@ async function openPublishedConfig(targetPath: string): Promise<FileHandle> {
 }
 
 /**
- * Turns a failure to link Codebook's new config into place into a sentence, for {@link refreshCursorMcpCatalog} when the link fails for another reason than a file that is already there: no config changed then, the file system refused the new name (a folder that allows no new files, a file system without hard links, a staged file that is gone).
+ * Turns a failure to link Codebook's new config into place into a sentence, for {@link createOwnedConfig} when the link fails for another reason than a file that is already there: no config changed then, the file system refused the new name (a folder that allows no new files, a file system without hard links, a staged file that is gone).
  * @param error - What `link` threw.
  * @param targetPath - The config's path.
  * @returns An error that names the path and the file system's code, with the failure as its cause; a failure without a code itself.
@@ -709,7 +776,7 @@ async function advanceOwnedRefreshId(
 }
 
 /**
- * Removes the staged name of Codebook's config, where a name that is already gone counts as removed; called by {@link refreshCursorMcpCatalog} once the config is in place (the staged name is its second name then) and by {@link recoverCreation} for a staged file that was never put in place.
+ * Removes the staged name of Codebook's config, where a name that is already gone counts as removed; called by {@link createOwnedConfig} once the config is in place (the staged name is its second name then) and by {@link recoverCreation} for a staged file that was never put in place.
  * Why: a window of another Cursor profile, with a storage folder and a lock of its own, sweeps the staged names older than {@link CURSOR_MCP_STAGED_CONFIG_GRACE_MS} ({@link removeLeftStagedConfigs}); a window that slept past that minute before its removal finds the name gone, which is what the removal was for (Cycle 0047 row 238).
  * @param stagedPath - The staged name, `<Cursor's settings folder>/.codebook-<uuid>.mcp.json`.
  * @throws What the removal threw for a name that is still there (a file held open on Windows, a folder this user may not change).
@@ -722,12 +789,14 @@ async function removeStagedName(stagedPath: string): Promise<void> {
   })
 }
 
-/** Completes ownership after an atomic config publication, or discards only its verified unpublished staging file. @param commandToRunAgain - The command the learner ran, which a refusal of the creation record names as the one to run again. @example await recoverCreation(pending, receipt, target, cursorDirectory, 'Codebook: Set Up AI Chat') */
+/** Completes ownership after an atomic config publication, or discards only its verified unpublished staging file. @param commandToRunAgain - The command the learner ran, which a refusal of the creation record names as the one to run again. @example await recoverCreation(paths, 'Codebook: Set Up AI Chat') */
 async function recoverCreation(
-  pendingPath: string,
-  receiptPath: string,
-  targetPath: string,
-  cursorDirectory: string,
+  {
+    pendingCreationPath: pendingPath,
+    receiptPath,
+    targetPath,
+    cursorDirectory,
+  }: CatalogPaths,
   commandToRunAgain: string,
 ): Promise<void> {
   const record = await privateJson(pendingPath, commandToRunAgain)
@@ -849,13 +918,15 @@ async function leaveChangedConfigInPlace(
  * - undefined: nothing to finish (no record), or the record is dropped: the config Codebook created is still at its path, or the config changed under the removal and stays in place as the learner's ({@link leaveChangedConfigInPlace})
  * @param commandToRunAgain - The command the learner ran, which a refusal names as the one to run again.
  * @throws For an invalid record, and when the config's path and the retired name hold two different files of which neither is the config Codebook created.
- * @example await recoverRemoval(pending, receipt, target, storage, 'Codebook: Remove Managed Cursor Skill')
+ * @example await recoverRemoval(paths, 'Codebook: Remove Managed Cursor Skill')
  */
 async function recoverRemoval(
-  pendingPath: string,
-  receiptPath: string,
-  targetPath: string,
-  storageDirectory: string,
+  {
+    pendingRemovalPath: pendingPath,
+    receiptPath,
+    targetPath,
+    storageDirectory,
+  }: CatalogPaths,
   commandToRunAgain: string,
 ): Promise<CursorCatalogCleanup | undefined> {
   const record = await privateJson(pendingPath, commandToRunAgain)
@@ -985,20 +1056,21 @@ async function recordStagedConfig(
   return owner
 }
 
+/** Codebook's new config under its staged name, and the receipt it gets once it is published. */
+type StagedConfig = { stagedPath: string; owner: CatalogReceipt }
+
 /**
- * Creates Codebook's new config under a staged name of its own in Cursor's settings folder and records it for recovery ({@link recordStagedConfig}), for {@link refreshCursorMcpCatalog} when no config stands at the config's path, and again when the staged file was swept before it was linked ({@link isStagedConfigSwept}).
- * @param cursorDirectory - Cursor's settings folder.
- * @param targetPath - The config's path, which the receipt names.
- * @param pendingCreationPath - The creation record ({@link recoverCreation}), which then names this staged file.
+ * Creates Codebook's new config under a staged name of its own in Cursor's settings folder and records it for recovery ({@link recordStagedConfig}), for {@link linkStagedConfig} when no config stands at the config's path, and again when the staged file was swept before it was linked ({@link isStagedConfigSwept}).
+ * @param paths - The catalog's paths: the staged file goes into Cursor's settings folder, the receipt names the config's path, and the creation record ({@link recoverCreation}) then names the staged file.
  * @returns The staged file's path and the receipt the published config gets.
  * @throws What creating the file threw (a file of that name is never opened: the name is new), and what {@link recordStagedConfig} threw, after the staged file was removed: no record names it then.
- * @example const { stagedPath, owner } = await stageConfig('/home/user/.cursor', '/home/user/.cursor/mcp.json', '/private/cursor-mcp-catalog/pending-creation.json')
+ * @example const { stagedPath, owner } = await stageConfig(paths)
  */
-async function stageConfig(
-  cursorDirectory: string,
-  targetPath: string,
-  pendingCreationPath: string,
-): Promise<{ stagedPath: string; owner: CatalogReceipt }> {
+async function stageConfig({
+  cursorDirectory,
+  targetPath,
+  pendingCreationPath,
+}: CatalogPaths): Promise<StagedConfig> {
   const stagedPath = newStagedConfigPath(cursorDirectory)
   const stagedHandle = await open(
     stagedPath,
@@ -1026,7 +1098,7 @@ async function stageConfig(
 }
 
 /**
- * Says whether the link of a staged config failed because the staged file is gone from Cursor's settings folder while the folder stays: the sweep of another Cursor profile's window took it for one a killed window left ({@link removeLeftStagedConfigs}), as it does for every such file older than {@link CURSOR_MCP_STAGED_CONFIG_GRACE_MS}, when this window slept that long between staging and linking; called by {@link refreshCursorMcpCatalog} when its link fails.
+ * Says whether the link of a staged config failed because the staged file is gone from Cursor's settings folder while the folder stays: the sweep of another Cursor profile's window took it for one a killed window left ({@link removeLeftStagedConfigs}), as it does for every such file older than {@link CURSOR_MCP_STAGED_CONFIG_GRACE_MS}, when this window slept that long between staging and linking; called by {@link linkStagedConfig} when its link fails.
  * @param linkFailure - What the link threw.
  * @param stagedPath - The staged file's path.
  * @returns `true` for an `ENOENT` of the link while nothing stands at the staged path and the settings folder is still a folder; `false` for every other failure, also when the folder itself is gone (the link's refusal names that).
@@ -1099,95 +1171,96 @@ async function removeLeftStagedConfigs(cursorDirectory: string): Promise<void> {
       await unlink(join(cursorDirectory, name)).catch(() => undefined)
 }
 
+/**
+ * Stages Codebook's config and links it into place at the config's path, for {@link createOwnedConfig}.
+ * A window of another Cursor profile (its own storage folder and lock) can sweep the staged file while this window sleeps past the sweep's minute between staging and linking (a closed lid, a debugger pause): the config is staged again then, once (Cycle 0047 row 198).
+ * @param paths - The catalog's paths.
+ * @returns The staged config, and what its last link threw; no failure once the config stands at its path.
+ * @throws What {@link stageConfig} threw.
+ * @example (await linkStagedConfig(paths)).linkFailure // => undefined once the config is in place
+ */
+async function linkStagedConfig(
+  paths: CatalogPaths,
+): Promise<{ staged: StagedConfig; linkFailure: unknown }> {
+  const stageAndLink = async () => {
+    const staged = await stageConfig(paths)
+    const linkFailure = await link(staged.stagedPath, paths.targetPath).then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    return { staged, linkFailure }
+  }
+  const first = await stageAndLink()
+  const isSwept =
+    first.linkFailure !== undefined &&
+    (await isStagedConfigSwept(first.linkFailure, first.staged.stagedPath))
+  return isSwept ? stageAndLink() : first
+}
+
+/**
+ * Creates Codebook's empty config where Cursor has none, and records it as Codebook's own; called by {@link openOrCreateConfig}.
+ * @param paths - The catalog's paths.
+ * @returns The published config, open; the config of another writer when one was published first.
+ * @throws When the link is refused ({@link refusalOfConfigLink}), and when the config changed between its publication and the check of it: the config and its recovery record stay.
+ * @example const handle = await createOwnedConfig(paths)
+ */
+async function createOwnedConfig(paths: CatalogPaths): Promise<FileHandle> {
+  const { targetPath } = paths
+  const { staged, linkFailure } = await linkStagedConfig(paths)
+  if (linkFailure !== undefined) {
+    // Only a file that is already there is another writer's publication; every other refusal gets its sentence.
+    if (systemErrorCode(linkFailure) !== 'EEXIST')
+      throw refusalOfConfigLink(linkFailure, targetPath)
+    await recoverCreation(paths, SET_UP_AI_CHAT_COMMAND)
+    return openPublishedConfig(targetPath)
+  }
+  if (!(await ownedFile(targetPath, staged.owner, SET_UP_AI_CHAT_COMMAND)))
+    throw new Error(
+      `Cursor MCP config changed during publication: ${targetPath}. Codebook preserved it and its recovery record. Run ${SET_UP_AI_CHAT_COMMAND} again.`,
+    )
+  await atomicPrivateWrite(
+    paths.receiptPath,
+    staged.owner,
+    CURSOR_MCP_CATALOG_RECEIPT_LIMIT_BYTES,
+  )
+  await removeStagedName(staged.stagedPath)
+  await unlink(paths.pendingCreationPath)
+  return openPublishedConfig(targetPath)
+}
+
+/**
+ * Opens the config Cursor has, or creates Codebook's where it has none, for {@link refreshCursorMcpCatalog}.
+ * @param paths - The catalog's paths.
+ * @returns The config, open.
+ * @throws The refusal of a config that cannot be opened ({@link openConfigForRefresh}), and what {@link createOwnedConfig} threw.
+ * @example const handle = await openOrCreateConfig(paths)
+ */
+async function openOrCreateConfig(paths: CatalogPaths): Promise<FileHandle> {
+  try {
+    return await openConfigForRefresh(paths.targetPath)
+  } catch (error) {
+    // Only a path that holds nothing is filled; every refusal already carries its sentence.
+    if (!isMissing(error)) throw error
+  }
+  return createOwnedConfig(paths)
+}
+
 /** Wakes Cursor's MCP catalog and returns the generation of an unchanged Codebook-owned empty file. @example await refreshCursorMcpCatalog('/private', '/home/user/.cursor') */
 export async function refreshCursorMcpCatalog(
   storageRoot: string,
   cursorDirectory = join(homedir(), '.cursor'),
 ): Promise<string | undefined> {
-  const storageDirectory = join(storageRoot, 'cursor-mcp-catalog')
-  return withCatalogLock(storageDirectory, async () => {
+  const paths = catalogPathsOf(storageRoot, cursorDirectory)
+  const { targetPath, receiptPath } = paths
+  return withCatalogLock(paths.storageDirectory, async () => {
     await regularDirectory(cursorDirectory, SET_UP_AI_CHAT_COMMAND)
-    const targetPath = join(cursorDirectory, 'mcp.json'),
-      receiptPath = join(storageDirectory, 'receipt.json')
-    const pendingCreationPath = join(storageDirectory, 'pending-creation.json')
-    await recoverCreation(
-      pendingCreationPath,
-      receiptPath,
-      targetPath,
-      cursorDirectory,
-      SET_UP_AI_CHAT_COMMAND,
-    )
+    await recoverCreation(paths, SET_UP_AI_CHAT_COMMAND)
     await removeLeftStagedConfigs(cursorDirectory)
-    await recoverRemoval(
-      join(storageDirectory, 'pending-removal.json'),
-      receiptPath,
-      targetPath,
-      storageDirectory,
-      SET_UP_AI_CHAT_COMMAND,
-    )
+    await recoverRemoval(paths, SET_UP_AI_CHAT_COMMAND)
     const previous = await privateJson(receiptPath, SET_UP_AI_CHAT_COMMAND)
     if (previous !== undefined)
       parseReceipt(previous, targetPath, receiptPath, SET_UP_AI_CHAT_COMMAND)
-    let handle
-    try {
-      handle = await openConfigForRefresh(targetPath)
-    } catch (error) {
-      // Only a path that holds nothing is filled; every refusal already carries its sentence.
-      if (!isMissing(error)) throw error
-      let staged = await stageConfig(
-        cursorDirectory,
-        targetPath,
-        pendingCreationPath,
-      )
-      let createError = await link(staged.stagedPath, targetPath).then(
-        () => undefined,
-        (error: unknown) => error,
-      )
-      // A window of another Cursor profile (its own storage folder and lock) swept the staged file while this window slept past the sweep's minute between staging and linking (a closed lid, a debugger pause): the config is staged again, once (Cycle 0047 row 198).
-      if (
-        createError !== undefined &&
-        (await isStagedConfigSwept(createError, staged.stagedPath))
-      ) {
-        staged = await stageConfig(
-          cursorDirectory,
-          targetPath,
-          pendingCreationPath,
-        )
-        createError = await link(staged.stagedPath, targetPath).then(
-          () => undefined,
-          (error: unknown) => error,
-        )
-      }
-      if (createError !== undefined) {
-        // Only a file that is already there is another writer's publication; every other refusal gets its sentence.
-        if (systemErrorCode(createError) !== 'EEXIST')
-          throw refusalOfConfigLink(createError, targetPath)
-        await recoverCreation(
-          pendingCreationPath,
-          receiptPath,
-          targetPath,
-          cursorDirectory,
-          SET_UP_AI_CHAT_COMMAND,
-        )
-        handle = await openPublishedConfig(targetPath)
-      }
-      if (!handle) {
-        if (
-          !(await ownedFile(targetPath, staged.owner, SET_UP_AI_CHAT_COMMAND))
-        )
-          throw new Error(
-            `Cursor MCP config changed during publication: ${targetPath}. Codebook preserved it and its recovery record. Run ${SET_UP_AI_CHAT_COMMAND} again.`,
-          )
-        await atomicPrivateWrite(
-          receiptPath,
-          staged.owner,
-          CURSOR_MCP_CATALOG_RECEIPT_LIMIT_BYTES,
-        )
-        await removeStagedName(staged.stagedPath)
-        await unlink(pendingCreationPath)
-        handle = await openPublishedConfig(targetPath)
-      }
-    }
+    const handle = await openOrCreateConfig(paths)
     try {
       const status = await handle.stat()
       if (!status.isFile())
@@ -1222,10 +1295,9 @@ export async function captureOwnedCursorMcpCatalogGeneration(
   cursorDirectory = join(homedir(), '.cursor'),
   commandToRunAgain: string = SET_UP_AI_CHAT_COMMAND,
 ): Promise<CursorCatalogCapture> {
-  const storageDirectory = join(storageRoot, 'cursor-mcp-catalog')
-  return withCatalogLock(storageDirectory, async () => {
-    const targetPath = join(cursorDirectory, 'mcp.json'),
-      receiptPath = join(storageDirectory, 'receipt.json')
+  const paths = catalogPathsOf(storageRoot, cursorDirectory)
+  const { targetPath, receiptPath } = paths
+  return withCatalogLock(paths.storageDirectory, async () => {
     // Without Cursor's settings folder no config stands in it: nothing is recovered or reserved, and that is no refusal.
     if (!(await lstat(cursorDirectory).catch(passIfMissing)))
       return {
@@ -1236,20 +1308,8 @@ export async function captureOwnedCursorMcpCatalogGeneration(
         ),
       }
     await regularDirectory(cursorDirectory, commandToRunAgain)
-    await recoverCreation(
-      join(storageDirectory, 'pending-creation.json'),
-      receiptPath,
-      targetPath,
-      cursorDirectory,
-      commandToRunAgain,
-    )
-    await recoverRemoval(
-      join(storageDirectory, 'pending-removal.json'),
-      receiptPath,
-      targetPath,
-      storageDirectory,
-      commandToRunAgain,
-    )
+    await recoverCreation(paths, commandToRunAgain)
+    await recoverRemoval(paths, commandToRunAgain)
     const ownedGeneration = await advanceOwnedRefreshId(
       receiptPath,
       targetPath,
@@ -1268,6 +1328,60 @@ export async function captureOwnedCursorMcpCatalogGeneration(
   })
 }
 
+/**
+ * Moves Codebook's unchanged config into its private storage and records the retirement, for {@link removeOwnedCursorMcpCatalog} once the config is known to be the receipt's.
+ * @param paths - The catalog's paths.
+ * @param owner - The config's receipt.
+ * @param commandToRunAgain - The command the learner ran, which a refusal names as the one to run again.
+ * @returns `removed`, or `preserved` for a config that stays: it changed under the move, or Codebook's storage is on another volume.
+ * @throws When the changed config cannot be left at its path ({@link leaveChangedConfigInPlace}).
+ * @example await retireOwnedConfig(paths, owner, 'Codebook: Remove Managed Cursor Skill') // => 'removed'
+ */
+async function retireOwnedConfig(
+  {
+    cursorDirectory,
+    storageDirectory,
+    targetPath,
+    receiptPath,
+    pendingRemovalPath: pendingPath,
+  }: CatalogPaths,
+  owner: CatalogReceipt,
+  commandToRunAgain: string,
+): Promise<'removed' | 'preserved'> {
+  // Retain the actual file privately; a concurrent edit or replacement must never be unlinked after a stale check.
+  if (
+    (await lstat(cursorDirectory, { bigint: true })).dev !==
+    (await lstat(storageDirectory, { bigint: true })).dev
+  )
+    return 'preserved'
+  const retiredPath = join(storageDirectory, `retired-${randomUUID()}.mcp.json`)
+  const pending: PendingRemoval = { schemaVersion: 1, owner, retiredPath }
+  await atomicPrivateWrite(
+    pendingPath,
+    pending,
+    CURSOR_MCP_CATALOG_RECEIPT_LIMIT_BYTES,
+  )
+  await rename(targetPath, retiredPath)
+  if (!(await ownedFile(retiredPath, owner, commandToRunAgain))) {
+    // The config changed between the check and the move: it goes back to its place and stays the learner's.
+    await leaveChangedConfigInPlace(
+      targetPath,
+      retiredPath,
+      pendingPath,
+      commandToRunAgain,
+    )
+    await unlink(pendingPath)
+    return 'preserved'
+  }
+  await atomicPrivateWrite(
+    receiptPath,
+    { ...owner, installed: false, retiredPath },
+    CURSOR_MCP_CATALOG_RECEIPT_LIMIT_BYTES,
+  )
+  await unlink(pendingPath)
+  return 'removed'
+}
+
 /** Retires only Codebook's unchanged empty Cursor catalog, optionally limited to one refresh generation. @param commandToRunAgain - The command the learner ran, which a refusal of one of the catalog's records names as the one to run again: the removal command hands in its own title, so that its warning leaves one next step. @example await removeOwnedCursorMcpCatalog('/private', '/home/user/.cursor') */
 export async function removeOwnedCursorMcpCatalog(
   storageRoot: string,
@@ -1275,27 +1389,13 @@ export async function removeOwnedCursorMcpCatalog(
   expectedRefreshId?: string,
   commandToRunAgain: string = SET_UP_AI_CHAT_COMMAND,
 ): Promise<CursorCatalogCleanup> {
-  const storageDirectory = join(storageRoot, 'cursor-mcp-catalog')
-  return withCatalogLock(storageDirectory, async () => {
+  const paths = catalogPathsOf(storageRoot, cursorDirectory)
+  const { targetPath, receiptPath } = paths
+  return withCatalogLock(paths.storageDirectory, async () => {
     await regularDirectory(cursorDirectory, commandToRunAgain)
-    const targetPath = join(cursorDirectory, 'mcp.json'),
-      receiptPath = join(storageDirectory, 'receipt.json')
-    const pendingPath = join(storageDirectory, 'pending-removal.json')
-    await recoverCreation(
-      join(storageDirectory, 'pending-creation.json'),
-      receiptPath,
-      targetPath,
-      cursorDirectory,
-      commandToRunAgain,
-    )
+    await recoverCreation(paths, commandToRunAgain)
     await removeLeftStagedConfigs(cursorDirectory)
-    const recovered = await recoverRemoval(
-      pendingPath,
-      receiptPath,
-      targetPath,
-      storageDirectory,
-      commandToRunAgain,
-    )
+    const recovered = await recoverRemoval(paths, commandToRunAgain)
     if (recovered) return recovered
     const rawReceipt = await privateJson(receiptPath, commandToRunAgain)
     if (rawReceipt === undefined) return 'not-owned'
@@ -1315,40 +1415,6 @@ export async function removeOwnedCursorMcpCatalog(
       !(await ownedFile(targetPath, owner, commandToRunAgain))
     )
       return whyNothingIsRetired(owner, targetPath)
-    // Retain the actual file privately; a concurrent edit or replacement must never be unlinked after a stale check.
-    if (
-      (await lstat(cursorDirectory, { bigint: true })).dev !==
-      (await lstat(storageDirectory, { bigint: true })).dev
-    )
-      return 'preserved'
-    const retiredPath = join(
-      storageDirectory,
-      `retired-${randomUUID()}.mcp.json`,
-    )
-    const pending: PendingRemoval = { schemaVersion: 1, owner, retiredPath }
-    await atomicPrivateWrite(
-      pendingPath,
-      pending,
-      CURSOR_MCP_CATALOG_RECEIPT_LIMIT_BYTES,
-    )
-    await rename(targetPath, retiredPath)
-    if (!(await ownedFile(retiredPath, owner, commandToRunAgain))) {
-      // The config changed between the check and the move: it goes back to its place and stays the learner's.
-      await leaveChangedConfigInPlace(
-        targetPath,
-        retiredPath,
-        pendingPath,
-        commandToRunAgain,
-      )
-      await unlink(pendingPath)
-      return 'preserved'
-    }
-    await atomicPrivateWrite(
-      receiptPath,
-      { ...owner, installed: false, retiredPath },
-      CURSOR_MCP_CATALOG_RECEIPT_LIMIT_BYTES,
-    )
-    await unlink(pendingPath)
-    return 'removed'
+    return retireOwnedConfig(paths, owner, commandToRunAgain)
   })
 }

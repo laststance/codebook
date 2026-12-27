@@ -522,28 +522,34 @@ function createScopedVariablesReader(options: {
   variablesReference: number,
   count?: number,
 ) => Promise<DebugProtocol.Variable[]> {
+  /** Tags the read of a scope with the frame it belongs to; a value's own reference needs no tag. */
+  const argumentsOf = (
+    variablesReference: number,
+    readId: number | undefined,
+    count: number | undefined,
+  ): object => {
+    if (readId !== undefined)
+      return {
+        variablesReference,
+        [CODEBOOK_SCOPE_FRAME_ARGUMENT]: {
+          generation: options.generation,
+          frameId: options.frameId,
+          readId,
+        },
+      }
+    return {
+      variablesReference,
+      ...(count === undefined ? {} : { start: 0, count }),
+    }
+  }
   return async (variablesReference, count) => {
     const readId = options.scopeReferences.has(variablesReference)
       ? options.allocateReadId()
       : undefined
-    const args =
-      readId === undefined
-        ? {
-            variablesReference,
-            ...(count === undefined ? {} : { start: 0, count }),
-          }
-        : {
-            variablesReference,
-            [CODEBOOK_SCOPE_FRAME_ARGUMENT]: {
-              generation: options.generation,
-              frameId: options.frameId,
-              readId,
-            },
-          }
     try {
       const response = (await options.read(
         'variables',
-        args,
+        argumentsOf(variablesReference, readId, count),
         'Rust debugger variables',
       )) as DebugProtocol.VariablesResponse['body']
       const variables = Array.isArray(response?.variables)

@@ -145,3 +145,58 @@ test('while an Extension replay goes to its second pause, the figure counts from
     },
   ])
 })
+
+// protects=the learner of an Extension replay whose result was missing or whose capture is not whole: they read that before the explanation; a click that changed nothing is an answer and waits below the steps; fails_when=one of these states stands where the others do.
+test('an Extension replay tells a missing result and an incomplete capture before its explanation, and any observed result below the steps', async (context) => {
+  // Arrange
+  const { replay, firstOpen } = await presentedTwoStops(context)
+  const statusLeads = (
+    status: 'complete' | 'partial',
+    outcome?: 'changed' | 'unchanged' | 'missing',
+  ): boolean => {
+    const { views } = projectExtensionReplayViews({
+      replay: {
+        ...replay,
+        model: {
+          ...replay.model,
+          status,
+          result: outcome && {
+            type: 'result',
+            sequence: 99,
+            elapsedMs: 900,
+            outcome,
+          },
+        },
+      },
+      selected: replay.history.entries.find(
+        (entry) => entry.sequence === firstOpen,
+      ),
+      leavingPosition: undefined,
+      opening: false,
+      shownFrame: undefined,
+      memo: undefined,
+      nextGeneration: () => 1,
+      applicationClosed: false,
+      timeline: undefined,
+    })
+    return views.nodeHistorySection?.isStatusFirst ?? false
+  }
+
+  // Act
+  const leads = {
+    changed: statusLeads('complete', 'changed'),
+    unchanged: statusLeads('complete', 'unchanged'),
+    missing: statusLeads('complete', 'missing'),
+    withoutResult: statusLeads('complete'),
+    partial: statusLeads('partial', 'changed'),
+  }
+
+  // Assert
+  assert.deepEqual(leads, {
+    changed: false,
+    unchanged: false,
+    missing: true,
+    withoutResult: true,
+    partial: true,
+  })
+})

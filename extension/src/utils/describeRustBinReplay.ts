@@ -34,7 +34,6 @@ export const RUST_BIN_REPLAY_TEXT = {
   nextEvent: 'Next event',
   play: 'Play',
   pause: 'Pause',
-  stepDetails: 'Step details',
   playingStatus: 'Rust binary replay playing',
   pausedStatus: 'Rust binary replay paused',
   showMore: 'Show more',

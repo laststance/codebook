@@ -2,12 +2,13 @@
  * Codebook's Explainer Patterns: figures a learner operates, written by a chat as plain records and drawn by Codebook alone.
  *
  * This module is the frame: it reads a page's records, checks each with its kind, puts the figures into their slots and says what a page needs for them. The kinds stand in the modules of their families (`explainer-families.mjs`), so a new kind changes nothing here.
+ * Nothing a source of the page hides leaves it: the kinds read the sources behind one gate ({@link readBehindGate}), and what they draw and what a refusal says passes the same gate once more on its way out.
  * Nothing of a record ever runs or becomes markup: the drawing accepts only listed elements and attributes (`explainer-kit.mjs`), every text is printed as text, and each script changes what is printed or builds it from closed lists.
  *
  * Called by `render-wiki.mjs` for each page of a Wiki that has an `explainers` field.
  */
 import { EXPLAINER_FAMILIES, EXPLAINER_KINDS } from './explainer-families.mjs';
-import { checkFields, createReport, element, elementCountOf, excerptOf, IDENTIFIER, isRecord, printed, TEXT_LIMITS, textOf } from './explainer-kit.mjs';
+import { behindGate, checkFields, createReport, element, elementCountOf, excerptOf, IDENTIFIER, isRecord, MASK, printed, TEXT_LIMITS, textOf } from './explainer-kit.mjs';
 import { contentIdsOf, figureSlotsOf, isFigureIdTaken, slotAncestorsOf, withFilledSlots } from './render-wiki-diagrams.mjs';
 
 /** The version of the `explainers` field this module knows: that of its newest family. A family that is added later raises it, so an older Codebook tells a record it cannot know from a mistake ({@link isFromNewerCodebook}). */
@@ -62,22 +63,72 @@ const fileNamedBy = (word, isIndexed) => [word, word.replace(/[:#]L?\d[\dL:,–-
 /** The indexed files a value names, in any field and anywhere in its texts: a newer version may name them otherwise than `path`. Called by {@link explainerPathsOf}. @example filesNamedIn({ from: { file: 'a.ts' } }, path => path === 'a.ts') // => ['a.ts'] */
 const filesNamedIn = (value, isIndexed) => [...new Set(textsIn(value, '', () => false).flatMap(({ text }) => [text, ...text.split(/[\s"'`()<>,;]+/)]).map(word => fileNamedBy(word, isIndexed)).filter(path => path !== undefined))];
 /**
- * Refuses every word of a value that repeats what Codebook hides in a file the page's figures name, before anything of it is drawn, kept or repeated by a sentence. The words of one figure can repeat a value of the next one's file.
- * Called by {@link renderWikiExplainers} for each record, whatever its version, and for what else the field holds. A refusal names the place and the source's line, never the value.
- * @param read - How to read a cited file: `sourceOf(path).hiddenLineOf(text)` answers the line whose hidden part a text repeats.
- * @param files - The files to check against ({@link explainerPathsOf}).
+ * Refuses every word of a value that repeats what Codebook hides in a source of the page, before anything of it is drawn, kept or repeated by a sentence. The words of one figure can repeat a value of the next one's file, or of a file a figure only reads.
+ * Called by {@link renderWikiExplainers} for each record, whatever its version, and for what else the field holds; and by {@link checkMeaning} for the words a kind puts together, and for pieces of a value that stand in the record beside each other. A refusal names the place and the source's line, never the value.
+ * @param read - The sources behind their gate ({@link readBehindGate}).
+ * @param isMeant - Which repeated values count; pieces are left to the kind, which names what it makes of them.
  * @returns The sentences.
- * @example hiddenRepeatsIn({ point: 'It is low-entropy.' }, 'records[0]', read, ['a.ts']) // => ['records[0].point repeats a text that Codebook hides on line 3 of a.ts, because it can be a secret. Say or cite something else.']
+ * @example hiddenRepeatsIn({ point: 'It is low-entropy.' }, 'records[0]', read) // => ['records[0].point repeats a text that Codebook hides on line 3 of a.ts, because it can be a secret. Say or cite something else.']
  */
-function hiddenRepeatsIn(value, place, read, files) {
-  const isIndexed = text => read.sourceOf(text) !== undefined;
-  const holderOf = text => files.find(path => read.sourceOf(path).repeatsHidden(text));
+function hiddenRepeatsIn(value, place, read, isMeant = ({ isInPieces }) => !isInPieces) {
+  const holderOf = text => { const holder = read.holderOf(text); return holder && isMeant(holder) ? holder : undefined; };
+  const isIndexed = text => read.paths.includes(text) || read.sourceOf(text) !== undefined;
   // The number of a line is no value of the source, as long as a named file has such a line.
-  const isLine = ({ text, place: at }) => LINE_PLACE.test(at) && files.some(path => Number(text) <= read.sourceOf(path).raw.length);
+  const isLine = ({ text, place: at }) => LINE_PLACE.test(at) && read.named.some(([, source]) => Number(text) <= source.raw.length);
   return textsIn(value, place, text => holderOf(text) !== undefined)
     // A file's own name is no value of it.
     .filter(entry => fileNamedBy(entry.text, isIndexed) === undefined && !isLine(entry) && holderOf(entry.text) !== undefined)
-    .map(({ text, place: at }) => `${at} repeats a text that Codebook hides on line ${read.sourceOf(holderOf(text)).hiddenLineOf(text)} of ${holderOf(text)}, because it can be a secret. Say or cite something else.`);
+    .map(({ text, place: at }) => { const { line, name } = holderOf(text); return `${at} repeats a text that Codebook hides on line ${line} of ${name}, because it can be a secret. Say or cite something else.`; });
+}
+/** Every indexed file the figures of a page read: those they name, and those their kinds follow a name to. Called by {@link readBehindGate}. @returns The paths. @example pathsReadBy({ records: [{ code: { path: 'a.ts' } }] }, read) // => ['a.ts'] */
+function pathsReadBy(explainers, read) {
+  const known = new Set();
+  let next = explainerPathsOf({ explainers }, read.paths);
+  while (next.length) {
+    for (const path of next) known.add(path);
+    next = explainerPathsOf({ explainers }, read.paths, path => known.has(path) ? read.sourceOf(path) : undefined).filter(path => !known.has(path));
+  }
+  return [...known].filter(path => read.sourceOf(path) !== undefined);
+}
+/** Whether a hidden text is a part of the path of an indexed file: every page of a Wiki lists those. Called by {@link readBehindGate}. @example isPartOfPath('src/door', ['src/door.ts']) // => true */
+const isPartOfPath = (text, paths) => paths.some(path => [path, path.replace(/\.[^/.]+$/, '')].some(name => `/${name}/`.includes(`/${text.replace(/^[./]+|\/+$/g, '')}/`)));
+/**
+ * Puts the sources of a page behind one gate (`createFigureGate` of the extension): the values every source and every earlier version hides are worked out once, for all of them, and no kind reads a source another way.
+ *
+ * Why here and not where a figure shows something: a value was hidden at each place by a comparison of its own, and stood open at the next place somebody added.
+ * Called by {@link renderWikiExplainers}.
+ * @param read - How to read an indexed file and an earlier version of one ({@link renderWikiExplainers}).
+ * @returns
+ * - `paths`, `hrefOf`, `sourceOf`, `earlierOf`: as before, each source as a page may show it; a file no figure asked for is not there
+ * - `named`: the sources the page's figures name and the earlier versions they show, by name: no word may repeat even a common word they hide
+ * - `versions`: what stands beside an earlier version in a figure: all earlier versions, and today's files of the records that compare
+ * - `holderOf(text)`: the line and the name of the source whose hidden part an author's text repeats, and whether it holds it in pieces (`isInPieces`)
+ * - `isHidden(text)`: whether a text, whoever wrote it, repeats a hidden value
+ */
+function readBehindGate(explainers, read) {
+  const earlier = read.earlierSources ?? [], own = pathsReadBy(explainers, read).map(path => [path, read.sourceOf(path)]);
+  const all = [...own, ...earlier], [first, ...others] = all.map(([, source]) => source), gate = first?.gateWith(others);
+  const shown = new Map(all.map(([, source]) => [source, source.behind(gate)])), nameOf = new Map(all.map(([name, source]) => [source.guarded(), name]));
+  const viewsOf = entries => entries.map(([name, source]) => [name, shown.get(source)]), byPath = new Map(viewsOf(own));
+  const namedBy = value => { const paths = new Set(filesNamedIn(value, path => byPath.has(path))); return own.filter(([path]) => paths.has(path)); };
+  const named = viewsOf([...namedBy(explainers), ...earlier]);
+  // A page prints the same class, number and name many times.
+  const judged = new Map(), repeatIn = text => {
+    if (!judged.has(text)) judged.set(text, gate?.repeatIn(text, written => isPartOfPath(written, read.paths)));
+    return judged.get(text);
+  };
+  return {
+    // Nothing else of what was given goes on, so no kind can read a source past the gate.
+    paths: read.paths, hrefOf: read.hrefOf, sourceOf: path => byPath.get(path), named, versions: viewsOf([...earlier, ...namedBy(recordListOf(explainers).filter(record => askedBy({ records: [record] }, 'earlierOf').length))]),
+    earlierOf: (commit, path) => { const found = read.earlierOf(commit, path); return found.source ? { ...found, source: shown.get(found.source) } : found; },
+    holderOf: text => {
+      const holder = named.find(([, source]) => source.repeatsHidden(text));
+      if (holder) return { name: holder[0], line: holder[1].hiddenLineOf(text), isInPieces: false };
+      const found = repeatIn(text);
+      return found && { name: nameOf.get(found.source), line: found.line, isInPieces: found.isInPieces };
+    },
+    isHidden: text => repeatIn(text) !== undefined,
+  };
 }
 
 /** The id of a printed figure. Its start is no id of the reader and of no diagram, so the two cannot meet; the length keeps one figure's ids from starting like another's. Called by {@link drawFigure} and {@link checkSlots}. @example figureIdOf('open') // => 'codebook-explainer-4-open' */
@@ -106,34 +157,37 @@ const kindNameOf = kind => typeof kind === 'string' && /^[a-z][a-z0-9-]{0,47}$/.
 /** Whether a record that did not pass may come from a newer Codebook: its field has a newer version and it holds a kind or a field this version does not have. At this version's own number the same is a mistake, and the chat is told. Called by {@link readRecord}. @example isFromNewerCodebook(2, report) // => true */
 const isFromNewerCodebook = (version, report) => version > EXPLAINER_VERSION && report.hasUnknown();
 /**
- * Draws the place of a record this version cannot draw, so the page stays whole and says what is missing; the record stays in the manifest as it is.
+ * Draws the place of a record this version cannot draw, so the page stays whole and says what is missing; the record stays in the manifest as it is. Of a kind whose reader answers first it shows no `point`, which is the answer.
  * Called by {@link readRecord}.
  * @example drawNotice({ id: 'x', kind: 'trace-table', title: 'Values' }) // draws "Trace Table: this figure needs a newer Codebook."
  */
 function drawNotice({ id, kind, title, point }) {
+  // The answer of a kind that asks first never stands without its question.
+  const isAnswer = EXPLAINER_KINDS.get(kind)?.isAnsweredFirst;
   const isText = (value, most) => { const report = createReport(); textOf(most)(value, '', report); return !report.problems.length; };
-  const words = { id, title: isText(title, TEXT_LIMITS.title) ? title : 'Figure', point: isText(point, TEXT_LIMITS.point) ? point : undefined };
+  const words = { id, title: isText(title, TEXT_LIMITS.title) ? title : 'Figure', point: !isAnswer && isText(point, TEXT_LIMITS.point) ? point : undefined };
   return drawFigure(words, 'unknown', [element('p', {}, `${kindNameOf(kind)}: this figure needs a newer Codebook.`)]);
 }
 /**
  * Checks what the fields of a record say together: once each has its form, or beside other mistakes for a kind that names all at once. The words such a kind puts together itself are compared with what Codebook hides, too.
  * Called by {@link readRecord} for a record of a known kind.
- * @param page - The version of the page's field, how to read a cited file, and the files the page's figures name.
- * @example checkMeaning(record, EXPLAINER_KINDS.get('live-figure'), { version: 1, read, files: [] }, report) // notes "kind: “live-figure” needs "version": 2 in explainers."
+ * @param page - The version of the page's field, and the sources behind their gate.
+ * @example checkMeaning(record, EXPLAINER_KINDS.get('live-figure'), { version: 1, read }, report) // notes "kind: “live-figure” needs "version": 2 in explainers."
  */
-function checkMeaning(record, kind, { version, read, files }, report) {
+function checkMeaning(record, kind, { version, read }, report) {
   const isReadable = kind.namesAllAtOnce || !report.problems.length, { since } = kind.family;
   if (version < since) report.add('kind', `“${record.kind}” needs "version": ${since} in explainers.`);
   if (isReadable) kind.check(record, read, report);
-  if (kind.wordsOf && !report.problems.length) report.problems.push(...hiddenRepeatsIn(kind.wordsOf(record, read), 'what the figure shows', read, files));
+  if (kind.wordsOf && !report.problems.length) report.problems.push(...hiddenRepeatsIn(kind.wordsOf(record, read), 'what the figure shows', read));
+  if (!report.problems.length) report.problems.push(...hiddenRepeatsIn(record, '', read, () => true).map(sentence => sentence.replace(/^\./, '')));
 }
 /**
  * Checks one record and draws it.
  * Called by {@link renderWikiExplainers} for each record of a page.
  * @param record - The record as the chat wrote it.
- * @param page - The version its field carries (`version`), how to read a cited file and address a line (`read`), and the files the page's figures name (`files`).
+ * @param page - The version its field carries (`version`), and the sources behind their gate (`read`).
  * @returns `figure` for a record that is drawn, with `isNotice` for one of which only a notice is, or `problems` that name each place to correct.
- * @example readRecord({ kind: 'quiz' }, { version: 1, read, files: [] }).problems[0] // => 'kind: “quiz” is no kind this Codebook draws; it draws decision-table, code-step-tour, …'
+ * @example readRecord({ kind: 'quiz' }, { version: 1, read }).problems[0] // => 'kind: “quiz” is no kind this Codebook draws; it draws decision-table, code-step-tour, …'
  */
 function readRecord(record, page) {
   const report = createReport(), kind = EXPLAINER_KINDS.get(record.kind);
@@ -142,7 +196,9 @@ function readRecord(record, page) {
   if (isFromNewerCodebook(page.version, report)) return { figure: drawNotice(record), isNotice: true, problems: [] };
   if (kind) checkMeaning(record, kind, page, report);
   if (report.problems.length) return { problems: report.problems };
-  return { figure: drawFigure(record, record.kind, kind.draw(record, page.read)), problems: [] };
+  // Where the reader answers first, the answer does not stand above the question.
+  const caption = kind.isAnsweredFirst ? { ...record, point: undefined } : record;
+  return { figure: drawFigure(caption, record.kind, kind.draw(record, page.read)), problems: [] };
 }
 /** What is wrong with the place of one record: its slot, its id beside the other records', and its figure's id beside the article's. Called by {@link slotProblemsOf}. @example placeProblemsOf('open', { slotIds: [], ids: ['open'], contentIds: [] }) // => ['has no place in contentHtml; …'] */
 function placeProblemsOf(id, { slotIds, ids, contentIds }) {
@@ -185,10 +241,17 @@ function recordsOf(explainers) {
   if (!records.every(record => isRecord(record) && typeof record.id === 'string' && IDENTIFIER.test(record.id))) throw new Error('every record needs an id that starts with a letter and holds only letters, digits, “-” or “_”, at most 48.');
   return { version, records, rest };
 }
-/** Refuses a page's figures with every place to correct, or the first {@link NAMED_PROBLEMS}. Called by {@link renderWikiExplainers}. @throws When there is one. @example requireNone(['“open” title: is missing.']) // throws "1 place in the figures (explainers) must be corrected:\n- “open” title: is missing." */
-function requireNone(problems) {
+/** A sentence of a refusal without what repeats a hidden value: its quotes are hidden first, and where that is not enough only its place is left. Called by {@link requireNone}. @example shownSentence('rows: is “low-entropy”.', text => text.includes('low-entropy')) // => 'rows: is “[masked]”.' */
+function shownSentence(sentence, isHidden) {
+  const shown = isHidden(sentence) ? sentence.replace(/“[^”]*”/g, quote => isHidden(quote) ? `“${MASK}”` : quote) : sentence;
+  if (!isHidden(shown)) return shown;
+  const [place] = shown.split(':');
+  return `${isHidden(place) ? 'a place' : place}: is wrong, and Codebook cannot say why without a text that it hides, because it can be a secret. Say or cite something else.`;
+}
+/** Refuses a page's figures with every place to correct, or the first {@link NAMED_PROBLEMS}; no sentence repeats a hidden value. Called by {@link renderWikiExplainers}. @throws When there is one. @example requireNone(['“open” title: is missing.'], () => false) // throws "1 place in the figures (explainers) must be corrected:\n- “open” title: is missing." */
+function requireNone(problems, isHidden) {
   if (!problems.length) return;
-  const named = problems.slice(0, NAMED_PROBLEMS).map(sentence => `- ${sentence}`).join('\n');
+  const named = problems.slice(0, NAMED_PROBLEMS).map(sentence => `- ${shownSentence(sentence, isHidden)}`).join('\n');
   const more = problems.length > NAMED_PROBLEMS ? `\n- and ${problems.length - NAMED_PROBLEMS} more` : '';
   throw new Error(`${problems.length} ${problems.length === 1 ? 'place' : 'places'} in the figures (explainers) must be corrected:\n${named}${more}`);
 }
@@ -213,11 +276,11 @@ function countedOf(record) {
 /**
  * Draws the Explainer Patterns of a page into their slots.
  *
- * Every word is first checked against what Codebook hides of the files the page's figures name ({@link hiddenRepeatsIn}), whatever its version, before anything is drawn, kept or said about it. Then every record is checked and every cited line read, and one refusal names every place to correct. A record this version cannot know ({@link isFromNewerCodebook}) keeps its place with a notice and counts for nothing.
+ * The sources are first put behind one gate ({@link readBehindGate}). Every word is then checked against what they hide ({@link hiddenRepeatsIn}), whatever its version, before anything is drawn, kept or said about it. Then every record is checked and every cited line read, and one refusal names every place to correct. A record this version cannot know ({@link isFromNewerCodebook}) keeps its place with a notice and counts for nothing.
  * Called by `render-wiki.mjs` for each page, before its diagrams are drawn.
  *
  * @param page - The page's `contentHtml` with its slots, and its `explainers` field, if any.
- * @param read - How to read a cited file: `sourceOf(path)` answers a file as `readFigureSource` of the extension reads it (`raw`, `shown`, `repeatsHidden`, `hiddenLineOf`, `flow`), or undefined for a file outside the index; `hrefOf(path, line)` answers the address of a line; `paths` lists every indexed file.
+ * @param sources - How to read a cited file: `sourceOf(path)` answers a file as `readFigureSource` of the extension reads it, or undefined for a file outside the index; `hrefOf(path, line)` answers the address of a line; `paths` lists every indexed file; `earlierOf(commit, path)` and `earlierSources` answer what {@link explainerEarlierOf} asked for.
  * @returns
  * - `contentHtml`: the content with its figures
  * - `families`: the families whose style and script the page needs, in the order of the list; none for a page without a figure
@@ -226,36 +289,47 @@ function countedOf(record) {
  * @example
  * renderWikiExplainers({ contentHtml: '<p>Text</p>' }, read) // => { contentHtml: '<p>Text</p>', families: [], citedPaths: [], sentences: [] }
  */
-export function renderWikiExplainers({ contentHtml, explainers }, read) {
-  const { version, records, rest } = recordsOf(explainers);
-  const named = filesNamedIn(explainers, path => read.sourceOf(path) !== undefined);
-  requireNone([...records.flatMap((record, index) => hiddenRepeatsIn(record, `records[${index}]`, read, named)), ...hiddenRepeatsIn(rest, 'explainers', read, named)]);
+export function renderWikiExplainers({ contentHtml, explainers }, sources) {
+  const { version, records, rest } = recordsOf(explainers), read = readBehindGate(explainers, sources);
+  requireNone([...records.flatMap((record, index) => hiddenRepeatsIn(record, `records[${index}]`, read)), ...hiddenRepeatsIn(rest, 'explainers', read)], read.isHidden);
   const problems = slotProblemsOf(contentHtml, records.map(({ id }) => id)), figures = new Map(), counted = [];
   let elements = 0, newerCharacters = Object.keys(rest).length ? JSON.stringify(rest).length : 0;
   for (const record of records) {
-    const { figure, isNotice, problems: found } = readRecord(record, { version, read, files: named });
+    const { figure, isNotice, problems: found } = readRecord(record, { version, read });
     problems.push(...found.map(sentence => `“${record.id}” ${sentence}`));
     if (!figure) continue;
     elements += elementCountOf(figure);
-    figures.set(record.id, printed(figure));
+    figures.set(record.id, printed(behindGate(figure, read.isHidden)));
     if (isNotice) newerCharacters += JSON.stringify(record).length;
     else counted.push(countedOf(record));
   }
-  requireNone([...problems, ...pageProblemsOf(elements, newerCharacters)]);
+  requireNone([...problems, ...pageProblemsOf(elements, newerCharacters)], read.isHidden);
   return {
     contentHtml: withFilledSlots(contentHtml, EXPLAINER_SLOT, figures), families: records.length ? EXPLAINER_FAMILIES.filter(family => family.isInEveryPage || counted.some(record => record.family === family)) : [],
     citedPaths: counted.flatMap(({ citedPaths }) => citedPaths), sentences: counted.flatMap(({ sentences }) => sentences),
   };
 }
-/** The files the kinds of some records read beyond those the records name, such as all below a folder ({@link EXPLAINER_KINDS}, `filesOf`). A record whose fields have not their form is passed over; its refusal comes later. Called by {@link explainerPathsOf}. @example furtherPathsOf([{ kind: 'decision-table' }], ['src/a.ts']) // => [] */
-const furtherPathsOf = (records, paths) => records.filter(isRecord).flatMap(record => {
+/** The records of a page's field, whatever else it holds. Called by {@link explainerPathsOf} and {@link askedBy}. @example recordListOf({ records: 7 }) // => [] */
+const recordListOf = explainers => Array.isArray(explainers?.records) ? explainers.records : [];
+/** What the kinds of a page's records ask for through one of their functions ({@link EXPLAINER_KINDS}): `filesOf` or `earlierOf`. A record whose fields have not their form is passed over; its refusal comes later. Called by {@link explainerPathsOf} and {@link explainerEarlierOf}. @example askedBy({ records: [{ kind: 'decision-table' }] }, 'filesOf', ['src/a.ts']) // => [] */
+const askedBy = (explainers, name, ...given) => recordListOf(explainers).filter(isRecord).flatMap(record => {
   const kind = EXPLAINER_KINDS.get(record.kind), report = createReport();
-  if (!kind?.filesOf) return [];
+  if (!kind?.[name]) return [];
   checkFields(record, kind.fields, '', report);
-  return report.problems.length ? [] : kind.filesOf(record, paths);
+  return report.problems.length ? [] : kind[name](record, ...given);
 });
-/** The indexed files the figures of a page read: those they name, in any field and any version, so each is read before a word of them is checked, and those their kinds read by themselves. It tells nothing about a citation: only a drawn figure cites ({@link renderWikiExplainers}). Called by `render-wiki.mjs`. @example explainerPathsOf({ explainers: { version: 1, records: [{ code: { path: 'a.ts' } }] } }, ['a.ts', 'b.ts']) // => ['a.ts'] */
-export function explainerPathsOf({ explainers }, paths) {
-  const indexed = new Set(paths), records = Array.isArray(explainers?.records) ? explainers.records : [];
-  return [...new Set([...filesNamedIn(explainers, path => indexed.has(path)), ...furtherPathsOf(records, paths)])];
+/**
+ * The indexed files the figures of a page read: those they name, in any field and any version, so each is read before a word of them is checked, and those their kinds read by themselves. It tells nothing about a citation: only a drawn figure cites ({@link renderWikiExplainers}).
+ * Called by `render-wiki.mjs`, again after each reading, until it answers no new file: a figure can follow a name from one file to the next.
+ * @param page - The page with its `explainers` field.
+ * @param paths - Every indexed file.
+ * @param sourceOf - Answers a file that is read already; none is at first.
+ * @returns The paths, each once.
+ * @example explainerPathsOf({ explainers: { version: 1, records: [{ code: { path: 'a.ts' } }] } }, ['a.ts', 'b.ts']) // => ['a.ts']
+ */
+export function explainerPathsOf({ explainers }, paths, sourceOf = () => undefined) {
+  const indexed = new Set(paths);
+  return [...new Set([...filesNamedIn(explainers, path => indexed.has(path)), ...askedBy(explainers, 'filesOf', paths, sourceOf)])];
 }
+/** The earlier versions of files a page's figures show. Called by `render-wiki.mjs`, which reads them from Git before the figures are checked. @returns Each with `commit` and `path`; one may stand twice. @example explainerEarlierOf({ explainers }) // => [{ commit: '3f2a91c', path: 'src/a.ts' }] for a toggle */
+export const explainerEarlierOf = ({ explainers }) => askedBy(explainers, 'earlierOf');

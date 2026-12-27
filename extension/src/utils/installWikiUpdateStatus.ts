@@ -205,12 +205,12 @@ export function installWikiUpdateStatus(
       }, settings.missingPageTextDelayMs)
     })
   }
-  // The reader sends a request for a page the Wiki does not have to the overview and names that page in the address.
-  const addressQuery = new URLSearchParams(location.search)
-  const missingPage = addressQuery.get('missing')
-  if (missingPage !== null) {
+  /** Announces the missing page the address names, if it names one; called once per page load. The reader sends a request for a page the Wiki does not have to the overview and names that page in the address. @returns Nothing; the address no longer names the page then, so a reload or a copied address does not announce it again. @example takeMissingPageOfAddress() // "?missing=pages/removed.html" is announced and leaves the address */
+  const takeMissingPageOfAddress = (): void => {
+    const addressQuery = new URLSearchParams(location.search)
+    const missingPage = addressQuery.get('missing')
+    if (missingPage === null) return
     announceMissingPage(missingPage)
-    // Shown once: a reload or a copied address no longer names the missing page.
     addressQuery.delete('missing')
     const remainingQuery = addressQuery.toString()
     history.replaceState(
@@ -221,16 +221,25 @@ export function installWikiUpdateStatus(
         location.hash,
     )
   }
+  takeMissingPageOfAddress()
 
   const freshnessLabel = document.querySelector<HTMLElement>(
     '[data-codebook-freshness]',
   )
   const updateLink = document.querySelector<HTMLElement>('.wiki-update')
-  const updateLinkLabel = updateLink?.textContent ?? ''
+  /** The label the page was published with, read before a run rewords the link; empty on a page without the link. */
+  const publishedLinkLabel = (link: HTMLElement | null): string =>
+    link?.textContent ?? ''
+  const updateLinkLabel = publishedLinkLabel(updateLink)
+  /** Takes an element the published page has, or makes it for a site published before the shell carried it. @param selector - The element in the current shell. @param tagName - What to make otherwise; it is not in the page yet. @example publishedOrNew('[data-codebook-update-group]', 'div').parentNode // => null on a site published before the group existed */
+  const publishedOrNew = (
+    selector: string,
+    tagName: 'p' | 'div',
+  ): HTMLElement =>
+    document.querySelector<HTMLElement>(selector) ??
+    document.createElement(tagName)
   // A site published from the current shell carries an offline placeholder; it becomes the status region.
-  const statusRegion =
-    document.querySelector<HTMLElement>('[data-codebook-update-status]') ??
-    document.createElement('p')
+  const statusRegion = publishedOrNew('[data-codebook-update-status]', 'p')
   statusRegion.replaceChildren()
   /** Chooses the id of the status region: its own, or that id with a number when another element of the page carries it. A page published before the publisher kept the ids of a page's content apart from the reader's may carry it on a heading of its article, and the update link names the region by id as its description. Called once per page load. @returns `codebook-update-status`, or `codebook-update-status-2` and so on. @example freeStatusRegionId() // => 'codebook-update-status' */
   const freeStatusRegionId = (): string => {
@@ -244,22 +253,24 @@ export function installWikiUpdateStatus(
   // The region is in the accessibility tree from load, so its first sentence is announced, and whole.
   statusRegion.setAttribute('role', 'status')
   statusRegion.setAttribute('aria-atomic', 'true')
-  // The label, the button and the status form one group in that order; a site published before the group existed is regrouped here.
-  const group =
-    document.querySelector<HTMLElement>('[data-codebook-update-group]') ??
-    document.createElement('div')
-  if (!group.parentNode) {
-    const anchor = updateLink ?? freshnessLabel
-    group.setAttribute(
-      'data-codebook-update-group',
-      anchor?.parentNode ? '' : 'bare',
-    )
-    // A page with neither the button nor the label gets the bare status at its end.
-    if (anchor?.parentNode) anchor.parentNode.insertBefore(group, anchor)
+  // The label, the button and the status form one group in that order.
+  const group = publishedOrNew('[data-codebook-update-group]', 'div')
+  /** Puts a new group in front of the element it gathers; a page with neither the button nor the label gets the bare status at its end. Called by {@link regroupOlderSite}. @param anchor - The button or the label of the page, if it has one. @example insertGroupAt(updateLink) */
+  const insertGroupAt = (anchor: HTMLElement | null): void => {
+    const place = anchor?.parentNode
+    group.setAttribute('data-codebook-update-group', place ? '' : 'bare')
+    if (place) place.insertBefore(group, anchor)
     else document.body.append(group)
-    if (freshnessLabel) group.append(freshnessLabel)
-    if (updateLink) group.append(updateLink)
   }
+  /** Gathers the label and the button of a site published before the group existed; called once per page load. @example regroupOlderSite() // a page whose shell carries the group stays as it is */
+  const regroupOlderSite = (): void => {
+    if (group.parentNode) return
+    insertGroupAt(updateLink ?? freshnessLabel)
+    group.append(
+      ...[freshnessLabel, updateLink].filter((element) => element !== null),
+    )
+  }
+  regroupOlderSite()
   if (!statusRegion.parentNode) group.append(statusRegion)
   // The folder and anything the sentence shortened sit beside the region, so an announcement stays one sentence.
   const outputLine = document.createElement('p')
@@ -601,51 +612,58 @@ export function installWikiUpdateStatus(
     } else detailBox.replaceChildren(summary, ...entries)
     detailBox.removeAttribute('open')
   }
-  /** Writes the sentence into the region and puts what belongs beside it after it: disclosure, reload button, output line. */
+  /** Marks the group while a reload is offered, which swaps the looks of its two buttons; called by {@link writeStatus} for every sentence. @param isOffered - Whether the sentence offers the reload. @example markReloadOffered(false) // the update button is the filled one again */
+  const markReloadOffered = (isOffered: boolean): void => {
+    if (isOffered) group.setAttribute('data-codebook-reload-offered', '')
+    else group.removeAttribute('data-codebook-reload-offered')
+  }
+  /** Names the control below the region for the announced sentence, because the controls after the region are not announced with it; called by {@link sentenceParts}. @returns The clause, or an empty string when nothing stands below that needs one. @example followClauseOf(shown) // => ' Reload is offered below.' */
+  const followClauseOf = (shown: Shown): string => {
+    if (shown.offerReload) return ' Reload is offered below.'
+    if (shown.detail.length === 0) return ''
+    return shown.state === 'conflict'
+      ? ' The full list is below.'
+      : ' The full message is below.'
+  }
+  /** Builds what the region holds for a sentence: its lead, its rest and the clause that is only announced; called by {@link writeStatus}. Every element is made anew and goes in with the sentence, so the region changes once per sentence. @example statusRegion.replaceChildren(...sentenceParts(shown)) */
+  const sentenceParts = (shown: Shown): (HTMLElement | string)[] => {
+    const lead = document.createElement('strong')
+    lead.textContent = shown.lead
+    const followClause = followClauseOf(shown)
+    if (!followClause) return [lead, shown.rest]
+    const followNote = document.createElement('span')
+    followNote.setAttribute('data-codebook-update-note', '')
+    followNote.textContent = followClause
+    return [lead, shown.rest, followNote]
+  }
+  /** Fills and lists what stands beside the region for a sentence, in this order: disclosure, reload button, output line; called by {@link writeStatus}. @example statusRegion.after(...elementsBeside(shown)) */
+  const elementsBeside = (shown: Shown): HTMLElement[] => {
+    const elements: HTMLElement[] = []
+    if (shown.detail.length > 0) {
+      fillDetail(shown)
+      elements.push(detailBox)
+    }
+    if (shown.offerReload) elements.push(reloadButton)
+    if (shown.output) {
+      outputLine.textContent = shown.output
+      elements.push(outputLine)
+    }
+    return elements
+  }
+  /** Writes the sentence into the region and puts what belongs beside it after it; called by {@link show} when the sentence changed. @param shown - The sentence, or undefined when the line says nothing. @example writeStatus(undefined) // the region is empty and nothing stands beside it */
   const writeStatus = (shown: Shown | undefined): void => {
     detailBox.remove()
     reloadButton.remove()
     outputLine.remove()
-    // The mark swaps the two buttons' looks for as long as the reload is offered.
-    if (shown?.offerReload)
-      group.setAttribute('data-codebook-reload-offered', '')
-    else group.removeAttribute('data-codebook-reload-offered')
+    markReloadOffered(Boolean(shown?.offerReload))
     if (!shown) {
       statusRegion.replaceChildren()
       statusRegion.removeAttribute('data-state')
       return
     }
-    const lead = document.createElement('strong')
-    lead.textContent = shown.lead
-    // The controls after the region are not announced with it, so the announced sentence ends with a clause that names them.
-    let followClause = ''
-    if (shown.offerReload) followClause = ' Reload is offered below.'
-    else if (shown.detail.length > 0)
-      followClause =
-        shown.state === 'conflict'
-          ? ' The full list is below.'
-          : ' The full message is below.'
-    // The clause's element is made anew and goes in with the sentence, so the region changes once per sentence.
-    const followNote = document.createElement('span')
-    followNote.setAttribute('data-codebook-update-note', '')
-    followNote.textContent = followClause
-    statusRegion.replaceChildren(
-      lead,
-      shown.rest,
-      ...(followClause ? [followNote] : []),
-    )
+    statusRegion.replaceChildren(...sentenceParts(shown))
     statusRegion.setAttribute('data-state', shown.state)
-    const besideTheRegion: HTMLElement[] = []
-    if (shown.detail.length > 0) {
-      fillDetail(shown)
-      besideTheRegion.push(detailBox)
-    }
-    if (shown.offerReload) besideTheRegion.push(reloadButton)
-    if (shown.output) {
-      outputLine.textContent = shown.output
-      besideTheRegion.push(outputLine)
-    }
-    statusRegion.after(...besideTheRegion)
+    statusRegion.after(...elementsBeside(shown))
   }
   /** Chooses the text of the update link; asked by {@link showUpdateLink} before it compares the link's text. @param isRunning - Whether a run is active. @returns "Updating…" while a run is active, otherwise the label the page was published with. @example updateLinkText(false) // => 'Update LLM Wiki' */
   const updateLinkText = (isRunning: boolean): string =>
@@ -698,57 +716,61 @@ export function installWikiUpdateStatus(
       void look(false)
     }, delayMs)
   }
-  /** Asks the reader for the update state and shows it. @param isReturn - Whether the learner just loaded or came back to the page, when freshness may have changed too. */
+  /** Tells whether the learner's return to the page asks for freshness again; asked by {@link look} before it asks the reader. @param isReturn - Whether the look is for a page load or a return to the page. @returns true for a return, unless a check was answered a moment ago. @example isCheckDueOnReturn(true) // => false two seconds after an answered check */
+  const isCheckDueOnReturn = (isReturn: boolean): boolean =>
+    isReturn &&
+    (freshnessAnsweredAtMs === undefined ||
+      Date.now() - freshnessAnsweredAtMs >= settings.freshnessMinIntervalMs)
+  /** Reads an optional text of the reader's answer. @example answeredText(42) // => undefined */
+  const answeredText = (value: unknown): string | undefined =>
+    typeof value === 'string' ? value : undefined
+  /** Reads an optional number of the reader's answer. @example answeredNumber(null) // => undefined */
+  const answeredNumber = (value: unknown): number | undefined =>
+    typeof value === 'number' && Number.isFinite(value) ? value : undefined
+  /** Takes in what `api/update-status` answered: the site and the source it names, then the run; called by {@link readUpdateState}. @param answer - What the route answered. @returns Whether freshness must be read again: a finished run changes it, and so do a publish (the chat may publish after its run was given up) and a changed source file, which the reader's stamp tells without hashing anything. The generation of the last answered check is compared, so a check that failed stays owed. @throws When the answer names no state; {@link readUpdateState} takes that like a read that failed. @example takeUpdateAnswer({ state: 'idle', sourceChangeStamp: 4 }) // => true once the stamp differs from the one of the last check */
+  const takeUpdateAnswer = (answer: unknown): boolean => {
+    if (!isUpdateStatus(answer))
+      throw new Error('The update answer has no state.')
+    const {
+      sitePublishedAt,
+      publication,
+      sourceChangeStamp,
+      statusSequence,
+      ...status
+    } = answer
+    const publishedAt = answeredText(sitePublishedAt)
+    sitePublication = answeredText(publication)
+    sitePublishedAtMs =
+      publishedAt === undefined ? undefined : Date.parse(publishedAt)
+    answeredGeneration = sitePublishedAtMs + '|' + sourceChangeStamp
+    const didRunEnd = noteAnswer(status, answeredNumber(statusSequence))
+    return didRunEnd || answeredGeneration !== freshnessGeneration
+  }
+  /** Asks the reader for the update state and takes the answer in, or the read that failed; called by {@link look}. A look that a newer one overtook meanwhile takes in nothing: the newer look's answer is the one to show. @param lookNumber - The look that asks. @returns Whether the answer makes a freshness check due; false for a failed or overtaken read. @example await readUpdateState(lookCount) */
+  const readUpdateState = async (lookNumber: number): Promise<boolean> => {
+    try {
+      const answer = await readFromReader(settings.updateStatusRoute)
+      return lookNumber === lookCount && takeUpdateAnswer(answer)
+    } catch {
+      if (lookNumber === lookCount) noteFailedRead()
+      return false
+    }
+  }
+  /** Reads freshness for a look before its result is shown, because a result is weighed against it; a run in progress and lost contact show at once. Called by {@link look} when a check is due; an overtaken look reads nothing. @param lookNumber - The look that reads. @example await weighAgainstFreshness(lookCount) */
+  const weighAgainstFreshness = async (lookNumber: number): Promise<void> => {
+    if (lookNumber !== lookCount) return
+    if (isRunLastAnswered() || isUnreachable) show()
+    await readFreshness(answeredGeneration)
+  }
+  /** Asks the reader for the update state and shows it; a look that a newer one overtook shows nothing and sets no timer. @param isReturn - Whether the learner just loaded or came back to the page, when freshness may have changed too. */
   const look = async (isReturn: boolean): Promise<void> => {
     window.clearTimeout(pollTimer)
     lookCount += 1
     const lookNumber = lookCount
-    // A return to the page asks for freshness again, unless a check was answered a moment ago.
-    let isFreshnessDue =
-      isReturn &&
-      (freshnessAnsweredAtMs === undefined ||
-        Date.now() - freshnessAnsweredAtMs >= settings.freshnessMinIntervalMs)
-    try {
-      const answer = await readFromReader(settings.updateStatusRoute)
-      // A newer look is under way; its answer is the one to show.
-      if (lookNumber !== lookCount) return
-      if (!isUpdateStatus(answer))
-        throw new Error('The update answer has no state.')
-      const {
-        sitePublishedAt,
-        publication,
-        sourceChangeStamp,
-        statusSequence,
-        ...status
-      } = answer
-      const answeredSequence =
-        typeof statusSequence === 'number' && Number.isFinite(statusSequence)
-          ? statusSequence
-          : undefined
-      sitePublication =
-        typeof publication === 'string' ? publication : undefined
-      const answeredPublishMs =
-        typeof sitePublishedAt === 'string'
-          ? Date.parse(sitePublishedAt)
-          : undefined
-      sitePublishedAtMs = answeredPublishMs
-      answeredGeneration = answeredPublishMs + '|' + sourceChangeStamp
-      // A finished run changes freshness, and so do a publish (the chat may publish after its run was given up) and a changed source file, which the reader's stamp tells without hashing anything. The generation of the last answered check is compared, so a check that failed stays owed.
-      if (
-        noteAnswer(status, answeredSequence) ||
-        answeredGeneration !== freshnessGeneration
-      )
-        isFreshnessDue = true
-    } catch {
-      if (lookNumber !== lookCount) return
-      noteFailedRead()
-    }
-    if (isFreshnessDue) {
-      // A result is weighed against freshness before it is shown; a run in progress shows at once.
-      if (lastAnswer?.state === 'running' || isUnreachable) show()
-      await readFreshness(answeredGeneration)
-      if (lookNumber !== lookCount) return
-    }
+    const isDueOnReturn = isCheckDueOnReturn(isReturn)
+    const isDueByAnswer = await readUpdateState(lookNumber)
+    if (isDueOnReturn || isDueByAnswer) await weighAgainstFreshness(lookNumber)
+    if (lookNumber !== lookCount) return
     show()
     // A reader that stopped answering is asked again, so one lost read heals itself.
     scheduleNextLook()

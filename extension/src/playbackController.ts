@@ -107,6 +107,53 @@ interface PresentationRequest {
   queuedAtMs: number
 }
 
+/** One request's turn in {@link PlaybackController.presentRequests}: what was asked for, and whether a newer control took over meanwhile. */
+interface PresentationTurn {
+  request: PresentationRequest
+  /** Cancels the turn's reads and its presentation. */
+  signal: AbortSignal
+  isCurrent(): boolean
+  /** Ends the turn after a wait during which a newer control took over. @throws An error nobody reads: the turn's failure is dropped with it. */
+  assertCurrent(): void
+}
+/** The recorded moment a request asks for, as far as it was read. */
+interface PlaybackMoment {
+  positionMs: number
+  projection: PlaybackBundle['projection']
+  /** The frame's bytes, once read or when the pane already shows them. */
+  image: Buffer | undefined
+}
+
+/** What the panes have to do to show the next moment. */
+interface PlaybackChange {
+  bundle: PlaybackBundle
+  /** Whether the panes show the moment already as it is, so nothing is presented. */
+  isShown: boolean
+  /** Whether it stands at another stop than the shown moment. */
+  stopChanged: boolean
+}
+
+/** Gives the part of a recording that can be shown: up to its sealed end, or for an interrupted one up to the last verified entry; called by {@link PlaybackController}. @example rangeOf({ index }).endKnown // => false for an interrupted recording */
+function rangeOf({ index }: PlaybackData) {
+  return {
+    startMs: index.header.startedMs,
+    endMs: index.endMs ?? index.lastVerifiedMs,
+    endKnown: index.endMs !== undefined,
+  }
+}
+
+/** Lists the times Play stops at on its way: every stop, the end of every held pause and every explanation saved while the recording ran; called by {@link PlaybackController} when a recording was read. @example boundariesOf({ index }) // => [] for a recording without a saved study */
+function boundariesOf({ context }: PlaybackData): number[] {
+  if (!context) return []
+  return [
+    ...context.study.observations.map((value) => value.elapsedMs),
+    ...(context.pausedIntervals ?? []).map((value) => value.endMs),
+    ...context.interpretationAvailability.flatMap((value) =>
+      value.elapsedMs === null ? [] : [value.elapsedMs],
+    ),
+  ].sort((left, right) => left - right)
+}
+
 /** Serializes requested→loaded→painted bundles without runtime authority; newer controls synchronously retire older asynchronous work. @example controller.command({studyId,action:'seek',expectedRevision:2,positionMs:500}) */
 export class PlaybackController {
   private controlRevision = 0
@@ -150,117 +197,159 @@ export class PlaybackController {
       throw new Error(
         `Stale playback revision; current revision is ${this.controlRevision}.`,
       )
-    if (input.action === 'open') {
-      // A committed moment whose reader closed or whose historical debugger ended needs the full reload below; a load that is still running already provides one.
-      const needsReload =
-        this.readiness === 'ready' &&
-        !(this.dependencies.presentable?.() ?? true)
-      if (
-        this.studyId === input.studyId &&
-        this.readiness !== 'idle' &&
-        this.readiness !== 'failed' &&
-        !needsReload
-      ) {
-        // A hidden or timed-out frame left the confirmed moment unpainted, and a closed source tab left it without its source; opening the same recording shows it again. The presentation then reaches the source's own check: a learner's open (sent through ReplayOpening.sendForLearner) places the tab again, an agent's or the Wiki's open is refused for the closed tab as a seek is (Cycle 0161).
-        if (
-          this.readiness === 'ready' &&
-          (this.cleared || !(this.dependencies.sourceShown?.() ?? true))
-        )
-          this.reveal()
-        return this.state()
-      }
-      this.remember()
-      // A reload of the recording that is on screen keeps its frame until the reloaded moment is presented.
-      const reloadsDisplayedRecording =
-        this.studyId === input.studyId && Boolean(this.presented)
-      this.controlRevision++
-      this.mode = 'paused'
-      this.stopTimer()
-      this.studyId = input.studyId
-      this.data = undefined
-      this.presented = undefined
-      this.requestedMs = undefined
-      this.boundaries = []
-      this.queue(
-        { studyId: input.studyId, save: true },
-        true,
-        reloadsDisplayedRecording,
-      )
-      return this.state()
-    }
-    if (input.studyId !== this.studyId)
+    if (input.action === 'open') this.open(input.studyId)
+    else if (input.studyId !== this.studyId)
       throw new Error(
         'Playback command belongs to another study; open its returned identity first.',
       )
-    if (input.action === 'pause') {
-      if (this.mode === 'paused' && !this.running && !this.request)
-        return this.state()
-      this.controlRevision++
-      this.mode = 'paused'
-      this.stopTimer()
-      // Pending B may already be decoded: retire its ACK and restore fully presented A under fresh ownership.
-      const committed = this.presented
-      // With no frame in flight the pane shows exactly A, so A's pixels stay while it is restored.
-      const showsCommittedOnly = !this.running && !this.request
-      this.invalidate(showsCommittedOnly)
-      this.request = undefined
-      this.requestedMs = committed?.projection.positionMs
-      if (committed)
-        this.queue(
-          {
-            studyId: input.studyId,
-            positionMs: committed.projection.positionMs,
-            restore: committed,
-            save: true,
-          },
-          true,
-          showsCommittedOnly,
-        )
-      else {
-        this.readiness = 'idle'
-        this.dependencies.changed()
-      }
-      return this.state()
+    else if (input.action === 'pause') this.pause(input.studyId)
+    else if (input.action === 'seek') this.seek(input.studyId, input.positionMs)
+    else this.play()
+    return this.state()
+  }
+
+  /**
+   * Opens a recording, or shows the open one again where it was left; the `open` command.
+   * @param studyId - The study whose recording opens.
+   * @example this.open(studyId) // loads the recording, paused at the position the learner left it
+   */
+  private open(studyId: string): void {
+    if (this.keepsOpen(studyId)) {
+      // A hidden or timed-out frame left the confirmed moment unpainted, and a closed source tab left it without its source; opening the same recording shows it again. The presentation then reaches the source's own check: a learner's open (sent through ReplayOpening.sendForLearner) places the tab again, an agent's or the Wiki's open is refused for the closed tab as a seek is (Cycle 0161).
+      if (this.readiness === 'ready' && (this.cleared || !this.sourceShown()))
+        this.reveal()
+      return
     }
-    const range = this.range()
-    // Checked before the reader guard: the reader is marked open only late in a load, and a control sent meanwhile must hear that the recording is not ready, not that the reader is closed.
-    if (!range || !this.data) {
-      // A load the reader's close cancelled will never deliver the recording, so waiting for readiness cannot help; only open does.
-      if (
-        this.readiness !== 'loading' &&
-        !(this.dependencies.readerOpen?.() ?? true)
+    this.remember()
+    // A reload of the recording that is on screen keeps its frame until the reloaded moment is presented.
+    const reloadsDisplayedRecording =
+      this.studyId === studyId && Boolean(this.presented)
+    this.controlRevision++
+    this.mode = 'paused'
+    this.stopTimer()
+    this.studyId = studyId
+    this.data = undefined
+    this.presented = undefined
+    this.requestedMs = undefined
+    this.boundaries = []
+    this.queue({ studyId, save: true }, true, reloadsDisplayedRecording)
+  }
+
+  /**
+   * Says whether an open of a study needs no new load; asked by {@link open}.
+   * @param studyId - The study to open.
+   * @returns `true` while its recording is still loading, and once it is ready with its reader open and its historical debugger usable; a committed moment without them needs the full reload.
+   * @example this.keepsOpen(otherStudyId) // => false
+   */
+  private keepsOpen(studyId: string): boolean {
+    if (this.studyId !== studyId) return false
+    if (this.readiness === 'ready')
+      return this.dependencies.presentable?.() ?? true
+    return this.readiness === 'loading'
+  }
+
+  /** Whether the native input of the committed moment's source is still shown ({@link PlaybackDependencies.sourceShown}). @example this.sourceShown() // => false once the learner closed its tab */
+  private sourceShown(): boolean {
+    return this.dependencies.sourceShown?.() ?? true
+  }
+
+  /** Whether the reader's panes exist ({@link PlaybackDependencies.readerOpen}). @example this.readerOpen() // => false after the reader closed */
+  private readerOpen(): boolean {
+    return this.dependencies.readerOpen?.() ?? true
+  }
+
+  /**
+   * Stops playing and shows the confirmed moment again; the `pause` command, which does nothing while nothing plays or loads.
+   * @param studyId - The open study.
+   * @example this.pause(studyId) // the mode reads 'paused' and the last painted moment stays
+   */
+  private pause(studyId: string): void {
+    // With no frame in flight the pane shows exactly the confirmed moment, so its pixels stay while it is restored.
+    const showsCommittedOnly = !this.running && !this.request
+    if (this.mode === 'paused' && showsCommittedOnly) return
+    this.controlRevision++
+    this.mode = 'paused'
+    this.stopTimer()
+    // Pending B may already be decoded: retire its ACK and restore fully presented A under fresh ownership.
+    const committed = this.presented
+    this.invalidate(showsCommittedOnly)
+    this.request = undefined
+    this.requestedMs = committed?.projection.positionMs
+    if (committed)
+      this.queue(
+        {
+          studyId,
+          positionMs: committed.projection.positionMs,
+          restore: committed,
+          save: true,
+        },
+        true,
+        showsCommittedOnly,
       )
-        throw new Error(REPLAY_READER_CLOSED)
-      throw new Error(
-        'Recording is not ready; read playback state before another control.',
-      )
+    else {
+      this.readiness = 'idle'
+      this.dependencies.changed()
     }
-    // A closed reader has no panes to present in, so a seek or play would recreate the Application panel alone; only an explicit open brings the reader back.
-    if (!(this.dependencies.readerOpen?.() ?? true))
-      throw new Error(REPLAY_READER_CLOSED)
-    if (input.action === 'seek') {
-      if (input.positionMs < range.startMs || input.positionMs > range.endMs)
-        throw new Error('Seek lies outside the returned recording range.')
-      this.controlRevision++
-      this.mode = 'paused'
-      this.stopTimer()
-      this.queue({
-        studyId: input.studyId,
-        // Recorded stops sit at fractional receipt times; a seek rounded down to whole milliseconds still presents the stop.
-        positionMs: snapSeekToRecordedStop(
-          input.positionMs,
-          (this.data.context?.study.observations ?? [])
-            .map((observation) => observation.elapsedMs)
-            .filter((stopMs) => stopMs <= range.endMs),
-        ),
-        save: true,
-      })
-      return this.state()
-    }
-    if (this.mode === 'playing') return this.state()
+  }
+
+  /**
+   * Gives the recording a seek or a play moves in; called by {@link seek} and {@link play} first.
+   * @returns The recording and its range.
+   * @throws While it is not loaded, and while the reader is closed: a closed reader has no panes to present in, so a seek or play would recreate the Application panel alone; only an explicit open brings the reader back.
+   * @example const { range } = this.movableRecording()
+   */
+  private movableRecording() {
+    const { data } = this,
+      range = this.range(),
+      readerOpen = this.readerOpen()
+    if (data && range && readerOpen) return { data, range }
+    // The reader is marked open only late in a load, and a control sent meanwhile must hear that the recording is not ready, not that the reader is closed. A load the reader's close cancelled will never deliver the recording, so waiting for readiness cannot help; only open does.
+    const isLoading = !data && this.readiness === 'loading'
+    throw new Error(
+      readerOpen || isLoading
+        ? 'Recording is not ready; read playback state before another control.'
+        : REPLAY_READER_CLOSED,
+    )
+  }
+
+  /**
+   * Shows another recorded moment, paused; the `seek` command.
+   * @param studyId - The open study.
+   * @param positionMs - The time to show, moved to a recorded stop just after it.
+   * @throws When {@link movableRecording} throws, or the time lies outside the recording.
+   * @example this.seek(studyId, 500)
+   */
+  private seek(studyId: string, positionMs: number): void {
+    const { data, range } = this.movableRecording()
+    if (positionMs < range.startMs || positionMs > range.endMs)
+      throw new Error('Seek lies outside the returned recording range.')
+    this.controlRevision++
+    this.mode = 'paused'
+    this.stopTimer()
+    this.queue({
+      studyId,
+      // Recorded stops sit at fractional receipt times; a seek rounded down to whole milliseconds still presents the stop.
+      positionMs: snapSeekToRecordedStop(
+        positionMs,
+        (data.context?.study.observations ?? [])
+          .map((observation) => observation.elapsedMs)
+          .filter((stopMs) => stopMs <= range.endMs),
+      ),
+      save: true,
+    })
+  }
+
+  /**
+   * Plays on from the moment on screen; the `play` command, which does nothing while the replay plays or stands at its end.
+   * @throws When {@link movableRecording} throws, or the moment is not on screen yet.
+   * @example this.play()
+   */
+  private play(): void {
+    const { range } = this.movableRecording()
+    if (this.mode === 'playing') return
     if (this.readiness !== 'ready' || !this.presented)
       throw new Error('Wait for matching presentation before playing.')
-    if (this.presented.projection.positionMs >= range.endMs) return this.state()
+    if (this.presented.projection.positionMs >= range.endMs) return
     this.controlRevision++
     this.mode = 'playing'
     this.anchorMs = this.presented.projection.positionMs
@@ -270,7 +359,6 @@ export class PlaybackController {
       this.timer.unref()
     }
     this.dependencies.changed()
-    return this.state()
   }
 
   /** Exposes requested and confirmed position separately; read calls cannot advance timers or mutate learner history. @example controller.state().presentedMs */
@@ -301,7 +389,7 @@ export class PlaybackController {
       contextReason: this.data?.contextReason,
       reason: this.reason,
       // Agents read this before a control: false means only open (or pause) is accepted until the reader is reopened.
-      readerOpen: this.dependencies.readerOpen?.() ?? true,
+      readerOpen: this.readerOpen(),
       frame: this.presented?.projection.frame && {
         sequence: this.presented.projection.frame.sequence,
         hash: this.presented.projection.frame.hash,
@@ -476,13 +564,7 @@ export class PlaybackController {
 
   /** Selects known endpoints without inventing a duration for an interrupted tail. @example this.range()?.endKnown */
   private range() {
-    return (
-      this.data && {
-        startMs: this.data.index.header.startedMs,
-        endMs: this.data.index.endMs ?? this.data.index.lastVerifiedMs,
-        endKnown: this.data.index.endMs !== undefined,
-      }
-    )
+    return this.data && rangeOf(this.data)
   }
 
   /** Reserves new presentation ownership before reading; changed bundles remain hidden until matching ACK. @example this.queue({studyId,positionMs:500,save:true}) */
@@ -521,172 +603,7 @@ export class PlaybackController {
   /** Serializes loads/presentation while obsolete completions are ignored; only a committed bundle changes presented time. @example this.pump() */
   private pump(): void {
     if (this.running || !this.request || this.disposed) return
-    const pending = (async () => {
-      while (this.request && !this.disposed) {
-        const request = this.request
-        this.request = undefined
-        const abort = new AbortController()
-        this.abort = abort
-        const current = () =>
-          !abort.signal.aborted &&
-          request.revision === this.presentationRevision &&
-          request.studyId === this.studyId &&
-          !this.disposed
-        try {
-          let data = this.data
-          if (!data) {
-            // Every dependency wait leaves with the request's abort, so a stalled read cannot hold later requests.
-            data = await untilAborted(
-              this.dependencies.load(
-                request.studyId,
-                abort.signal,
-                request.restartsHiddenLoad,
-              ),
-              abort.signal,
-            )
-            if (!current() || !data) continue
-            this.data = data
-            this.boundaries = [
-              ...(data.context?.study.observations.map(
-                (value) => value.elapsedMs,
-              ) ?? []),
-              ...(data.context?.pausedIntervals?.map((value) => value.endMs) ??
-                []),
-              ...(data.context?.interpretationAvailability.flatMap((value) =>
-                value.elapsedMs === null ? [] : [value.elapsedMs],
-              ) ?? []),
-            ].sort((left, right) => left - right)
-          }
-          const range = this.range()!
-          // The moment this controller last confirmed for the study outranks storage: its save may still be queued, and a failed save must not move the learner back.
-          const preferredPositionMs =
-            this.rememberedPositionMsByStudy.get(request.studyId) ??
-            data.preferredPositionMs
-          const positionMs =
-            request.positionMs ??
-            Math.min(
-              range.endMs,
-              Math.max(range.startMs, preferredPositionMs ?? range.startMs),
-            )
-          this.requestedMs = positionMs
-          const projection =
-            request.restore?.projection ??
-            projectRecording(data.index, data.context, positionMs)
-          const frameHash = projection.frame?.hash
-          // A moment with no frame leaves at once: the pane shows its gap, not the old pixels.
-          if (!frameHash && this.leaveOwed)
-            this.leaveShownMoment(undefined, Boolean(projection.debugger))
-          let image =
-            request.restore?.image ??
-            (frameHash && this.presented?.projection.frame?.hash === frameHash
-              ? this.presented.image
-              : undefined)
-          let frameMs = 0,
-            presentMs = 0
-          if (frameHash && !image) {
-            // The shown pixels stay while the bytes are read; only a read that passes its bound blanks the pane.
-            this.armLeaveBound(Boolean(projection.debugger))
-            const frameStartedMs = this.clock()
-            try {
-              image = await untilAborted(
-                this.dependencies.frame(
-                  request.studyId,
-                  frameHash,
-                  abort.signal,
-                ),
-                abort.signal,
-              )
-            } finally {
-              clearTimeout(this.leaveTimer)
-            }
-            frameMs = this.clock() - frameStartedMs
-            if (!current()) continue
-          }
-          // The frame is read: the shown moment leaves in one step, and the pane swaps to the next frame without a blank.
-          if (this.leaveOwed)
-            this.leaveShownMoment(
-              image && { image, positionMs },
-              Boolean(projection.debugger),
-            )
-          const bundle: PlaybackBundle = request.restore ?? {
-            studyId: request.studyId,
-            contextHash: data.contextHash,
-            context: data.context,
-            figures: data.figures,
-            projection,
-            image,
-          }
-          // Explicit seeks clear pixels even when their frame/context matches the last committed bundle; a moment whose source the learner closed is presented again, so the source's own check runs for it.
-          const changed =
-            this.cleared ||
-            Boolean(request.restore) ||
-            !(this.dependencies.sourceShown?.() ?? true) ||
-            this.presentationKey(bundle) !==
-              (this.presented && this.presentationKey(this.presented))
-          // Explanations shown for the stop on screen reach the Study pane through the publication below; only another stop (or none) retires the image and the native values.
-          const stopChanged =
-            !this.presented ||
-            bundle.projection.observation?.id !==
-              this.presented.projection.observation?.id
-          if (stopChanged && !this.cleared) {
-            this.cleared = true
-            // The end of a stop's pause keeps the image while the stop's values retire, and the next frame replaces it once painted; every other stop change clears it until the next moment paints.
-            this.dependencies.invalidate(
-              leavesStopForNoStop(this.presented?.projection, projection),
-              image && { image, positionMs },
-              Boolean(projection.debugger),
-            )
-            this.dependencies.changed()
-          }
-          if (changed) {
-            const presentStartedMs = this.clock()
-            await untilAborted(
-              this.dependencies.present(bundle, abort.signal),
-              abort.signal,
-            )
-            presentMs = this.clock() - presentStartedMs
-            if (!current()) continue
-          }
-          if (!current()) continue
-          this.presented = bundle
-          this.noteWhoChose(request)
-          this.readiness = 'ready'
-          this.reason = undefined
-          this.cleared = false
-          if (this.mode === 'playing') {
-            // Loading another stop's source and values is a visible wait, not elapsed film time that silently skips its explanation.
-            if (stopChanged) {
-              this.anchorMs = positionMs
-              this.anchorWallMs = this.clock()
-            }
-            if (positionMs >= range.endMs) {
-              this.mode = 'paused'
-              this.stopTimer()
-              this.remember()
-            }
-          }
-          if (request.save) this.remember()
-          this.reportPresented({
-            trigger: request.trigger,
-            positionMs,
-            stopChanged,
-            totalMs: this.clock() - request.queuedAtMs,
-            frameMs,
-            presentMs,
-          })
-          this.dependencies.changed()
-        } catch (error) {
-          if (!current()) continue
-          this.mode = 'paused'
-          this.stopTimer()
-          this.readiness = 'failed'
-          this.reason = String(error)
-          this.leaveOwed = false
-          this.dependencies.invalidate()
-          this.dependencies.changed()
-        }
-      }
-    })().finally(() => {
+    const pending = this.presentRequests().finally(() => {
       if (this.running === pending) this.running = undefined
       if (this.request) this.pump()
     })
@@ -694,8 +611,244 @@ export class PlaybackController {
   }
 
   /**
+   * Presents the queued request, and each one queued meanwhile, until none is left; {@link pump} runs it once at a time.
+   * Every wait of a turn stands here: it ends with the turn's own signal, so a stalled read cannot hold later requests, and after it the turn goes on only while no newer control took over.
+   * @example const pending = this.presentRequests()
+   */
+  private async presentRequests(): Promise<void> {
+    while (this.request && !this.disposed) {
+      const turn = this.beginTurn(this.request)
+      const { request, signal } = turn
+      try {
+        let data = this.data
+        if (!data) {
+          const loaded = await untilAborted(
+            this.dependencies.load(
+              request.studyId,
+              signal,
+              request.restartsHiddenLoad,
+            ),
+            signal,
+          )
+          turn.assertCurrent()
+          data = this.adopt(loaded)
+        }
+        const moment = this.momentOf(request, data)
+        const { frame } = moment.projection
+        let frameMs = 0,
+          presentMs = 0
+        if (frame && !moment.image) {
+          // The shown pixels stay while the bytes are read; only a read that passes its bound blanks the pane.
+          this.armLeaveBound(Boolean(moment.projection.debugger))
+          const frameStartedMs = this.clock()
+          try {
+            moment.image = await untilAborted(
+              this.dependencies.frame(request.studyId, frame.hash, signal),
+              signal,
+            )
+          } finally {
+            clearTimeout(this.leaveTimer)
+          }
+          frameMs = this.clock() - frameStartedMs
+          turn.assertCurrent()
+        }
+        const change = this.leaveFor(request, data, moment)
+        if (!change.isShown) {
+          const presentStartedMs = this.clock()
+          await untilAborted(
+            this.dependencies.present(change.bundle, signal),
+            signal,
+          )
+          presentMs = this.clock() - presentStartedMs
+        }
+        turn.assertCurrent()
+        this.commit(request, data, change, { frameMs, presentMs })
+      } catch (error) {
+        if (turn.isCurrent()) this.failPresentation(error)
+      }
+    }
+  }
+
+  /** Takes a queued request and makes its reads the ones that a newer control cancels; called by {@link presentRequests}. @example const turn = this.beginTurn(this.request) */
+  private beginTurn(request: PresentationRequest): PresentationTurn {
+    this.request = undefined
+    const abort = new AbortController()
+    this.abort = abort
+    const isCurrent = () =>
+      !abort.signal.aborted &&
+      request.revision === this.presentationRevision &&
+      request.studyId === this.studyId &&
+      !this.disposed
+    return {
+      request,
+      signal: abort.signal,
+      isCurrent,
+      assertCurrent: (): void => {
+        if (!isCurrent()) throw new Error('Playback presentation superseded')
+      },
+    }
+  }
+
+  /** Keeps the recording a load read, with the times Play stops at; called by {@link presentRequests}. @throws When the load gave nothing. @example data = this.adopt(loaded) */
+  private adopt(loaded: PlaybackData | undefined): PlaybackData {
+    if (!loaded) throw new Error('The recording was not read.')
+    this.data = loaded
+    this.boundaries = boundariesOf(loaded)
+    return loaded
+  }
+
+  /**
+   * Finds the moment a request asks for in the loaded recording; called by {@link presentRequests}, which reads the frame when it is not on screen.
+   * @param request - The request, whose position left out means where the learner left the recording.
+   * @param data - The recording.
+   * @returns The moment, with its image when the pane shows it already.
+   * @throws When the position lies outside the recording ({@link projectRecording}).
+   * @example this.momentOf({ ...request, positionMs: 500 }, data).positionMs // => 500
+   */
+  private momentOf(
+    request: PresentationRequest,
+    data: PlaybackData,
+  ): PlaybackMoment {
+    const positionMs =
+      request.positionMs ?? this.firstPositionMs(request.studyId, data)
+    this.requestedMs = positionMs
+    const projection =
+      request.restore?.projection ??
+      projectRecording(data.index, data.context, positionMs)
+    const frameHash = projection.frame?.hash
+    // A moment with no frame leaves at once: the pane shows its gap, not the old pixels.
+    if (!frameHash && this.leaveOwed)
+      this.leaveShownMoment(undefined, Boolean(projection.debugger))
+    const shown = this.presented
+    const image =
+      request.restore?.image ??
+      (frameHash && shown?.projection.frame?.hash === frameHash
+        ? shown.image
+        : undefined)
+    return { positionMs, projection, image }
+  }
+
+  /**
+   * Gives the position an opened recording starts at; called by {@link momentOf} for a request without one.
+   * @param studyId - The study.
+   * @param data - Its recording.
+   * @returns The position of the moment this controller last confirmed for the study, which outranks storage: its save may still be queued, and a failed save must not move the learner back. Else the stored one, else the start; always inside the recording.
+   * @example this.firstPositionMs(studyId, { index }) // => index.header.startedMs for a first open
+   */
+  private firstPositionMs(studyId: string, data: PlaybackData): number {
+    const { startMs, endMs } = rangeOf(data)
+    const preferredMs =
+      this.rememberedPositionMsByStudy.get(studyId) ??
+      data.preferredPositionMs ??
+      startMs
+    return Math.min(endMs, Math.max(startMs, preferredMs))
+  }
+
+  /**
+   * Retires what the shown moment has and the next one has not, once the next one's frame is read; called by {@link presentRequests}, with no wait since.
+   * @param request - The request.
+   * @param data - The recording.
+   * @param moment - The next moment, whole.
+   * @returns The change to present.
+   * @example this.leaveFor(request, data, moment).isShown // => true for a Play tick on the same frame and stop
+   */
+  private leaveFor(
+    request: PresentationRequest,
+    data: PlaybackData,
+    { positionMs, projection, image }: PlaybackMoment,
+  ): PlaybackChange {
+    const preview = image && { image, positionMs }
+    const loadsHistory = Boolean(projection.debugger)
+    // The frame is read: the shown moment leaves in one step, and the pane swaps to the next frame without a blank.
+    if (this.leaveOwed) this.leaveShownMoment(preview, loadsHistory)
+    const bundle: PlaybackBundle = request.restore ?? {
+      studyId: request.studyId,
+      contextHash: data.contextHash,
+      context: data.context,
+      figures: data.figures,
+      projection,
+      image,
+    }
+    const shown = this.presented
+    // Explicit seeks clear pixels even when their frame/context matches the last committed bundle; a moment whose source the learner closed is presented again, so the source's own check runs for it.
+    const isShown =
+      !this.cleared &&
+      !request.restore &&
+      this.sourceShown() &&
+      shown !== undefined &&
+      this.presentationKey(bundle) === this.presentationKey(shown)
+    // Explanations shown for the stop on screen reach the Study pane through the publication below; only another stop (or none) retires the image and the native values.
+    const stopChanged =
+      !shown ||
+      bundle.projection.observation?.id !== shown.projection.observation?.id
+    if (stopChanged && !this.cleared) {
+      this.cleared = true
+      // The end of a stop's pause keeps the image while the stop's values retire, and the next frame replaces it once painted; every other stop change clears it until the next moment paints.
+      this.dependencies.invalidate(
+        leavesStopForNoStop(shown?.projection, projection),
+        preview,
+        loadsHistory,
+      )
+      this.dependencies.changed()
+    }
+    return { bundle, isShown, stopChanged }
+  }
+
+  /**
+   * Makes a painted moment the one the replay stands at; called by {@link presentRequests} once the panes show it.
+   * @param request - The request it answers.
+   * @param data - The recording.
+   * @param change - The moment and what it changed ({@link leaveFor}).
+   * @param spent - How long its frame's read and its presentation took.
+   * @example this.commit(request, data, change, { frameMs: 0, presentMs: 0 })
+   */
+  private commit(
+    request: PresentationRequest,
+    data: PlaybackData,
+    { bundle, stopChanged }: PlaybackChange,
+    spent: Pick<PlaybackPresentationTiming, 'frameMs' | 'presentMs'>,
+  ): void {
+    const { positionMs } = bundle.projection
+    this.presented = bundle
+    this.noteWhoChose(request)
+    this.readiness = 'ready'
+    this.reason = undefined
+    this.cleared = false
+    // Loading another stop's source and values is a visible wait, not elapsed film time that silently skips its explanation.
+    if (this.mode === 'playing' && stopChanged) {
+      this.anchorMs = positionMs
+      this.anchorWallMs = this.clock()
+    }
+    if (this.mode === 'playing' && positionMs >= rangeOf(data).endMs) {
+      this.mode = 'paused'
+      this.stopTimer()
+      this.remember()
+    }
+    if (request.save) this.remember()
+    this.reportPresented({
+      trigger: request.trigger,
+      positionMs,
+      stopChanged,
+      totalMs: this.clock() - request.queuedAtMs,
+      ...spent,
+    })
+    this.dependencies.changed()
+  }
+
+  /** Ends playing with the failure of the current request; called by {@link presentRequests}. It stays failed until an explicit control retries it. @example this.failPresentation(new Error('Frame is unreadable.')) */
+  private failPresentation(error: unknown): void {
+    this.mode = 'paused'
+    this.stopTimer()
+    this.readiness = 'failed'
+    this.reason = String(error)
+    this.leaveOwed = false
+    this.dependencies.invalidate()
+    this.dependencies.changed()
+  }
+
+  /**
    * Hands one committed presentation's timing to {@link PlaybackDependencies.presented}, for the playback timing journal (Cycle 0137, C1-E).
-   * Called by {@link pump} right after the playhead commits, never for a superseded or failed request. A throwing journal is ignored: a diagnostic must never fail a presentation that already committed.
+   * Called by {@link commit} right after the playhead commits, never for a superseded or failed request. A throwing journal is ignored: a diagnostic must never fail a presentation that already committed.
    * @param timing - Why the presentation was asked for, where, whether the stop changed, and its durations.
    * @example this.reportPresented({ trigger: 'tick', positionMs: 100, stopChanged: true, totalMs: 540, frameMs: 12, presentMs: 520 })
    */
@@ -708,7 +861,7 @@ export class PlaybackController {
   }
 
   /**
-   * Names what the Application pane and the historical debugger show for a bundle, so {@link pump} asks them to present a Play tick only when that changes.
+   * Names what the Application pane and the historical debugger show for a bundle, so {@link leaveFor} has them present a Play tick only when that changes.
    *
    * The explanations shown for the stop (which ones, and whether one carries a saved-later note) are not part of it: they change while
    * the same image and the same native values stay on screen, and the Study pane receives them through the `changed` publication.
@@ -744,7 +897,7 @@ export class PlaybackController {
   }
 
   /**
-   * Retires the shown moment's pixels and native state after an explicit move read its frame; called by {@link pump} with the frame, or without one when the moment has none or the read passed its bound.
+   * Retires the shown moment's pixels and native state after an explicit move read its frame; called by {@link leaveFor} with the frame, or without one by {@link momentOf} and {@link armLeaveBound} when the moment has none or the read passed its bound.
    * @param next - The next moment's frame, shown at once in place of a blank pane.
    * @param loadsHistory - Whether the moment that replaces the shown one has recorded debugger history, so the native session says it is loading rather than unrecorded.
    * @example this.leaveShownMoment(image && { image, positionMs }, true)
@@ -759,7 +912,7 @@ export class PlaybackController {
     this.dependencies.changed()
   }
 
-  /** Starts the bound after which a frame read that is still pending blanks the pane; {@link pump} arms it for each read of an owed leave, for the time that remains since the leave became owed.
+  /** Starts the bound after which a frame read that is still pending blanks the pane; {@link presentRequests} arms it for each read of an owed leave, for the time that remains since the leave became owed.
    * @param loadsHistory - Whether the moment being read has recorded debugger history; handed to the blanking leave.
    * @example this.armLeaveBound(true)
    */
@@ -778,7 +931,7 @@ export class PlaybackController {
     this.leaveTimer.unref()
   }
 
-  /** Notes whether the moment just shown is one Codebook opened the recording at itself; showing the same moment again, as after a hidden pane, changes nothing. Called by {@link pump}; read by {@link remember}. @example this.noteWhoChose({ studyId, positionMs: 5_000 }) // a seek is the learner's */
+  /** Notes whether the moment just shown is one Codebook opened the recording at itself; showing the same moment again, as after a hidden pane, changes nothing. Called by {@link commit}; read by {@link remember}. @example this.noteWhoChose({ studyId, positionMs: 5_000 }) // a seek is the learner's */
   private noteWhoChose({
     studyId,
     positionMs,

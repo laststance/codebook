@@ -61,8 +61,8 @@ function repositoryClient(
   let saved = api.getState()
   const visited = new Set(saved?.visited ?? [])
   let current: RepositoryViewMessage | undefined,
-    contentKey = '',
-    focusedContentKey = '',
+    shownContent = '',
+    focusedContent = '',
     presentedRevision = -1,
     location: RepositorySelection['location'],
     restoring = false,
@@ -131,7 +131,7 @@ function repositoryClient(
   }
   /** Selects the current article's reading anchor for {@link capture} while Return focus is pending, including after navigation from another article. @returns The current article's actual keyboard control, otherwise its pending Return element, or null when neither exists. @example readingAnchorControl()?.id // => 'evidence-1-recording' before its first focus */
   const readingAnchorControl = (): HTMLElement | null =>
-    (focusedContentKey === contentKey ? keyboardControl() : undefined) ??
+    (focusedContent === shownContent ? keyboardControl() : undefined) ??
     document.getElementById(location ? location.focusId : '')
   /** Reads the box of an article control that is drawn; {@link capture} and {@link restore} anchor a reading place to nothing else. @returns `undefined` for a missing or hidden control, and for one outside the article's sections. @example drawnArticleBounds(readingAnchorControl())?.top // => 120 */
   const drawnArticleBounds = (
@@ -147,9 +147,8 @@ function repositoryClient(
     bounds.bottom <= innerHeight &&
     bounds.left >= 0 &&
     bounds.right <= innerWidth
-  /** Captures current reading geometry for {@link persist} and status reflow, including a Return target before its document first gains focus. @returns A section-relative pose and any visible control's current viewport anchor. @example const pose = capture() // => current reading position without taking focus */
-  const capture = () => {
-    if (!current?.selection) return undefined
+  /** Names the section at the top of the viewport and how far the learner has read into it; called by {@link capture}. @example readingSection() // => { sectionIndex: 2, fraction: 0.25 } */
+  const readingSection = (): { sectionIndex: number; fraction: number } => {
     const sections = Array.from(
       document.querySelectorAll<HTMLElement>('[data-section]'),
     )
@@ -157,22 +156,35 @@ function repositoryClient(
     sections.forEach((section, index) => {
       if (section.getBoundingClientRect().top <= 1) sectionIndex = index
     })
-    const section = sections[sectionIndex],
-      top = section?.getBoundingClientRect().top ?? 0
-    // A pending Return may have no current keyboard memory, or retain the reused title's earlier article memory.
-    const readingControl = readingAnchorControl(),
-      bounds = drawnArticleBounds(readingControl)
-    // A visible article control is a stable return anchor even when adjacent recovery text changes the section height.
-    const visibleFocus = readingControl?.id && bounds && isWhollyInView(bounds)
+    const section = sections[sectionIndex]
+    if (!section) return { sectionIndex, fraction: 0 }
+    const { top } = section.getBoundingClientRect()
     return {
       sectionIndex,
-      fraction: section
-        ? Math.min(1, Math.max(0, -top / Math.max(1, section.offsetHeight)))
-        : 0,
+      fraction: Math.min(
+        1,
+        Math.max(0, -top / Math.max(1, section.offsetHeight)),
+      ),
+    }
+  }
+  /** Gives a wholly visible article control's place in the viewport, a stable return anchor even when adjacent recovery text changes the section height; nothing for any other control. Called by {@link capture}. @example viewportAnchor(readingAnchorControl()) // => { focusViewportFraction: 0.4 } */
+  const viewportAnchor = (
+    control: HTMLElement | null,
+  ): { focusViewportFraction?: number } => {
+    const bounds = drawnArticleBounds(control)
+    return control?.id && bounds && isWhollyInView(bounds)
+      ? { focusViewportFraction: bounds.top / innerHeight }
+      : {}
+  }
+  /** Captures current reading geometry for {@link persist} and status reflow, including a Return target before its document first gains focus. @returns A section-relative pose and any visible control's current viewport anchor. @example const pose = capture() // => current reading position without taking focus */
+  const capture = (): RepositorySelection['location'] => {
+    if (!current?.selection) return undefined
+    // A pending Return may have no current keyboard memory, or retain the reused title's earlier article memory.
+    const readingControl = readingAnchorControl()
+    return {
+      ...readingSection(),
       focusId: readingControl?.id || location?.focusId || 'article-title',
-      ...(visibleFocus
-        ? { focusViewportFraction: bounds.top / innerHeight }
-        : {}),
+      ...viewportAnchor(readingControl),
     }
   }
   const persist = (): void => {
@@ -185,7 +197,7 @@ function repositoryClient(
     )
       return
     location = capture()
-    api.setState({ key: contentKey, location, visited: [...visited] })
+    api.setState({ key: shownContent, location, visited: [...visited] })
     send({ type: 'location', selection: { ...current.selection, location } })
   }
   /** Retires an older Return when a new host revision or an in-article navigation chooses another reading place. @example cancelPendingNavigation() */
@@ -272,19 +284,19 @@ function repositoryClient(
         location: undefined,
       })
   }
+  /** Says whether the host cannot keep the learner's decision now, so a press of the understanding check sends nothing: the article loads, a decision is being saved, or the decisions are unknown. @example if (isUnderstandingPressBlocked(input)) return */
+  const isUnderstandingPressBlocked = (input: HTMLInputElement): boolean =>
+    !current ||
+    current.saving ||
+    current.loading ||
+    !current.understanding?.known ||
+    input.getAttribute('aria-disabled') === 'true'
   element('understand').onchange = (event): void => {
     if (!(event.target instanceof HTMLInputElement)) return
     const understood = event.target.checked
     event.target.checked = current?.understanding?.understood ?? false
     // Keep pending writes focusable while rejecting repeated keyboard/pointer input until the host settles.
-    if (
-      !current ||
-      current.saving ||
-      current.loading ||
-      !current.understanding?.known ||
-      event.target.getAttribute('aria-disabled') === 'true'
-    )
-      return
+    if (isUnderstandingPressBlocked(event.target)) return
     event.target.setAttribute('aria-disabled', 'true')
     send({ type: 'understanding', understood })
   }
@@ -301,7 +313,7 @@ function repositoryClient(
   })
   document.addEventListener('focusin', () => {
     // Only actual focus on this article authorizes its keyboard memory over a pending Return anchor.
-    focusedContentKey = contentKey
+    focusedContent = shownContent
     if (!restoring) {
       clearTimeout(timer)
       timer = setTimeout(persist, debounceMs)
@@ -309,43 +321,61 @@ function repositoryClient(
   })
   window.addEventListener('resize', () => restore(false))
   window.addEventListener('pagehide', persist)
-  window.addEventListener('message', (event) => {
-    const request: RepositoryReadyRequest | undefined = event.data
-    // The reader asks again for a ready that reached it while the pane still counted as hidden (CR5-6).
-    if (request?.type === 'announce-ready') {
-      api.postMessage({ type: 'ready' })
-      return
-    }
-    const message: RepositoryViewMessage = event.data
-    if (message?.type !== 'repository') return
-    // Status labels can reflow a settled article; capture the actual pose before changing them, including recent unsaved scrolling.
-    const statusLocation =
-      !message.loading &&
-      current?.revision === message.revision &&
-      !current.loading
-        ? capture()
-        : undefined
-    current = message
-    const { book, selection, understanding } = message,
-      node = book?.revision.document.nodes.find(
-        (value) => value.id === selection?.nodeId,
-      )
-    text('errors', message.error ?? '')
-    element('retry').hidden = !message.error
-    text(
-      'state',
-      message.loading
-        ? 'Loading selected article…'
-        : selection && book
-          ? `Revision ${selection.revision} · ${new Date(book.revision.publishedAt).toLocaleString()}`
-          : 'Repository library',
+  /** The book a message shows an article of. */
+  type ShownBook = NonNullable<RepositoryViewMessage['book']>
+  /** A runtime observation the book links to an article. */
+  type EvidenceLink = ShownBook['links'][number]
+  /** The article a message shows, with what the pane draws of its book for it. */
+  type ShownArticle = {
+    book: ShownBook
+    node: ShownBook['revision']['document']['nodes'][number]
+    selection: RepositorySelection
+    links: EvidenceLink[]
+    /** Names the article's revision; a new one replaces the pane's content and a learner's place in it. */
+    place: string
+  }
+  /** Finds the article a message shows; `undefined` while no book is open or the book has not the selected article. @example shownArticle(message)?.place // => 'store/3/seed' */
+  const shownArticle = ({
+    book,
+    selection,
+  }: RepositoryViewMessage): ShownArticle | undefined => {
+    const node = book?.revision.document.nodes.find(
+      (value) => value.id === selection?.nodeId,
     )
-    element('empty').hidden =
-      Boolean(book) || message.loading || message.catalog.length > 0
-    element('reader').hidden = !node
+    if (!book || !node || !selection) return undefined
+    return {
+      book,
+      node,
+      selection,
+      links: book.links.filter((link) => link.nodeId === node.id),
+      place: `${selection.bookId}/${selection.revision}/${node.id}`,
+    }
+  }
+  /** Names the shown revision and when it was published, for the pane's status line. @example revisionLine(selection, book) // => 'Revision 3 · 12/26/2026, 4:00:00 PM' */
+  const revisionLine = (
+    selection: RepositorySelection,
+    book: ShownBook,
+  ): string =>
+    `Revision ${selection.revision} · ${new Date(book.revision.publishedAt).toLocaleString()}`
+  /** Says what the pane shows (an article, a library or nothing yet) and what went wrong; called by {@link renderRepository}. @example renderLibraryState(message) */
+  const renderLibraryState = (message: RepositoryViewMessage): void => {
+    const { book, catalog, error, loading, selection } = message
+    text('errors', error ?? '')
+    element('retry').hidden = !error
+    const shown =
+      selection && book ? revisionLine(selection, book) : 'Repository library'
+    text('state', loading ? 'Loading selected article…' : shown)
+    element('empty').hidden = Boolean(book) || loading || catalog.length > 0
+    element('reader').hidden = !shownArticle(message)
+  }
+  /** Lists the books that can be opened; called by {@link renderRepository}. @example renderBookChoice(message) */
+  const renderBookChoice = ({
+    catalog,
+    selection,
+  }: RepositoryViewMessage): void =>
     choose(
       element('books'),
-      message.catalog
+      catalog
         .filter((entry) => entry.status === 'available')
         .map((entry) => ({
           value: entry.bookId,
@@ -353,12 +383,16 @@ function repositoryClient(
         })),
       selection?.bookId ?? '',
     )
+  /** Lists the selected book's revisions and offers the latest one while the learner reads another; called by {@link renderRepository}. @example renderRevisionChoice(message) */
+  const renderRevisionChoice = ({
+    book,
+    catalog,
+    selection,
+  }: RepositoryViewMessage): void => {
+    const entry = catalog.find((value) => value.bookId === selection?.bookId)
     choose(
       element('versions'),
-      (
-        message.catalog.find((entry) => entry.bookId === selection?.bookId)
-          ?.revisions ?? []
-      ).map((revision) => ({
+      (entry?.revisions ?? []).map((revision) => ({
         value: String(revision),
         label: `Revision ${revision}`,
       })),
@@ -372,226 +406,266 @@ function repositoryClient(
         ? `You are reading a historical revision. Revision ${book.latestRevision} is available.`
         : '',
     )
-    if (!book || !node || !selection) return
-    choose(
-      element('nodes'),
-      book.revision.document.nodes.map((value) => ({
-        value: value.id,
-        label: value.title,
-      })),
-      node.id,
-    )
-    const key = `${selection.bookId}/${selection.revision}/${node.id}`,
-      changed = key !== contentKey
-    if (changed) {
-      // Explicit Study Return wins over viewport state saved while native panes moved.
-      contentKey = key
-      location =
-        selection.location ?? (saved?.key === key ? saved.location : undefined)
-      saved = undefined
-      text('article-title', node.title)
-      text('summary', book.revision.document.summary)
-      element('sections').replaceChildren(
-        ...node.sections.map((part, index) => {
-          const section = document.createElement('section')
-          section.dataset.readingRegion = ''
-          section.id = `section-${index}`
-          section.tabIndex = -1
-          const heading = document.createElement('h2')
-          heading.textContent = `${index + 1}. ${part.title}`
-          const paragraph = document.createElement('p')
-          paragraph.className = 'interpretation'
-          paragraph.textContent = part.text
-          section.append(heading, paragraph)
-          return section
-        }),
+  }
+  /** Builds one section of an article; called by {@link drawSections}. @example articleSection({ title: 'Seeding', text: '…' }, 0).id // => 'section-0' */
+  const articleSection = (
+    part: ShownArticle['node']['sections'][number],
+    index: number,
+  ): HTMLElement => {
+    const section = document.createElement('section')
+    section.dataset.readingRegion = ''
+    section.id = `section-${index}`
+    section.tabIndex = -1
+    const heading = document.createElement('h2')
+    heading.textContent = `${index + 1}. ${part.title}`
+    const paragraph = document.createElement('p')
+    paragraph.className = 'interpretation'
+    paragraph.textContent = part.text
+    section.append(heading, paragraph)
+    return section
+  }
+  /** Draws an article's sections, numbers the page's reading regions with them, and lists the sections in both Contents; called by {@link openArticle}. @example drawSections(article.node) */
+  const drawSections = (node: ShownArticle['node']): void => {
+    element('sections').replaceChildren(...node.sections.map(articleSection))
+    document
+      .querySelectorAll<HTMLElement>('[data-reading-region]')
+      .forEach((region, index) => {
+        region.dataset.section = String(index)
+      })
+    for (const id of ['contents-wide', 'contents-compact'])
+      element(id).replaceChildren(
+        ...node.sections.map((part, index) =>
+          button(`${index + 1}. ${part.title}`, `${id}-${index}`, () => {
+            element(`section-${index}`).scrollIntoView()
+            element(`section-${index}`).focus({ preventScroll: true })
+            persistReadingMove()
+          }),
+        ),
       )
-      document
-        .querySelectorAll<HTMLElement>('[data-reading-region]')
-        .forEach((region, index) => {
-          region.dataset.section = String(index)
-        })
-      for (const id of ['contents-wide', 'contents-compact'])
-        element(id).replaceChildren(
-          ...node.sections.map((part, index) =>
-            button(`${index + 1}. ${part.title}`, `${id}-${index}`, () => {
-              element(`section-${index}`).scrollIntoView()
-              element(`section-${index}`).focus({ preventScroll: true })
-              persistReadingMove()
+  }
+  /** Lists the source-derived relationships of an article, each with a button that opens the other article; called by {@link openArticle}. @example drawRelations(article) */
+  const drawRelations = ({ book, node, selection }: ShownArticle): void => {
+    const { edges, nodes } = book.revision.document
+    const relations = edges
+      .filter((edge) => edge.from === node.id || edge.to === node.id)
+      .map((edge, index) => {
+        const otherId = edge.from === node.id ? edge.to : edge.from,
+          other = nodes.find((value) => value.id === otherId)!
+        const container = document.createElement('div')
+        const paragraph = document.createElement('p')
+        paragraph.textContent = `${edge.relationship}: ${edge.explanation}`
+        container.append(
+          button(other.title, `relation-${index}`, () =>
+            select({
+              ...selection,
+              nodeId: otherId,
+              anchorIndex: 0,
+              location: undefined,
             }),
           ),
+          paragraph,
         )
-      element('relations').replaceChildren(
-        ...book.revision.document.edges
-          .filter((edge) => edge.from === node.id || edge.to === node.id)
-          .map((edge, index) => {
-            const otherId = edge.from === node.id ? edge.to : edge.from,
-              other = book.revision.document.nodes.find(
-                (value) => value.id === otherId,
-              )!
-            const container = document.createElement('div')
-            const paragraph = document.createElement('p')
-            paragraph.textContent = `${edge.relationship}: ${edge.explanation}`
-            container.append(
-              button(other.title, `relation-${index}`, () =>
-                select({
-                  ...selection,
-                  nodeId: otherId,
-                  anchorIndex: 0,
-                  location: undefined,
-                }),
-              ),
-              paragraph,
-            )
-            return container
-          }),
-      )
-      if (!element('relations').childElementCount)
-        text('relations', 'No relationships authored for this article.')
-      if (!location) {
-        window.scrollTo(0, 0)
-        // A wrapped toolbar can hide the title; reveal it only when this deferred default focus is paid.
-        placeFocus(() => {
-          const title = element('article-title'),
-            bounds = title.getBoundingClientRect()
-          // Preserve the default top position when the title is already fully visible.
-          if (bounds.top < 0 || bounds.bottom > window.innerHeight)
-            title.scrollIntoView({ block: 'nearest' })
-          return title
+        return container
+      })
+    element('relations').replaceChildren(...relations)
+    if (!relations.length)
+      text('relations', 'No relationships authored for this article.')
+  }
+  /** Starts an article the learner has no place in at its top, with the keyboard on its title; called by {@link openArticle}. @example startAtTitle() */
+  const startAtTitle = (): void => {
+    window.scrollTo(0, 0)
+    // A wrapped toolbar can hide the title; reveal it only when this deferred default focus is paid.
+    placeFocus(() => {
+      const title = element('article-title'),
+        bounds = title.getBoundingClientRect()
+      // Preserve the default top position when the title is already fully visible.
+      if (bounds.top < 0 || bounds.bottom > window.innerHeight)
+        title.scrollIntoView({ block: 'nearest' })
+      return title
+    })
+  }
+  /** Replaces the pane's content with another article or revision and takes over the learner's place in it; called by {@link renderArticle}. @example openArticle(article) */
+  const openArticle = (article: ShownArticle): void => {
+    const { book, node, place, selection } = article
+    // Explicit Study Return wins over viewport state saved while native panes moved.
+    shownContent = place
+    location =
+      selection.location ?? (saved?.key === place ? saved.location : undefined)
+    saved = undefined
+    text('article-title', node.title)
+    text('summary', book.revision.document.summary)
+    drawSections(node)
+    drawRelations(article)
+    if (!location) startAtTitle()
+  }
+  /** Draws a button for each citation of an article, once per article: status changes then update the labels in place ({@link labelCitations}), without replacing the learner's focused control. Called by {@link renderArticle}. @example drawCitations(article) */
+  const drawCitations = ({ node, place }: ShownArticle): void => {
+    if (element('anchors').dataset.key === place) return
+    element('anchors').dataset.key = place
+    element('anchors').replaceChildren(
+      ...node.anchors.map((_anchor, index) => {
+        const source = button('', `anchor-${index}`, () => {
+          if (current?.selection)
+            select({
+              ...current.selection,
+              anchorIndex: index,
+              location: capture(),
+            })
         })
-      }
-    }
-    // Citation status changes update labels in place, without replacing the learner's focused control.
-    if (element('anchors').dataset.key !== key) {
-      element('anchors').dataset.key = key
-      element('anchors').replaceChildren(
-        ...node.anchors.map((_anchor, index) => {
-          const source = button('', `anchor-${index}`, () => {
-            if (current?.selection)
-              select({
-                ...current.selection,
-                anchorIndex: index,
-                location: capture(),
-              })
-          })
-          source.className = 'source-link'
-          return source
-        }),
-      )
-    }
-    // A completed native citation selection is visited independently of the currently selected citation.
-    if (!message.loading && node.anchors[selection.anchorIndex]) {
-      const citationKey = JSON.stringify(node.anchors[selection.anchorIndex])
-      if (!visited.has(citationKey)) {
-        visited.add(citationKey)
-        // Bound presentation-only link history; learner understanding is stored independently in the host ledger.
-        while (visited.size > visitedLimit)
-          visited.delete(visited.values().next().value!)
-        api.setState({ key: contentKey, location, visited: [...visited] })
-      }
-    }
+        source.className = 'source-link'
+        return source
+      }),
+    )
+  }
+  /** Counts a citation as visited once the editor has shown it, whichever citation is selected later; called by {@link renderArticle}. @example visitCitation(message, article) */
+  const visitCitation = (
+    message: RepositoryViewMessage,
+    { node, selection }: ShownArticle,
+  ): void => {
+    const anchor = node.anchors[selection.anchorIndex],
+      citationKey = JSON.stringify(anchor)
+    if (message.loading || !anchor || visited.has(citationKey)) return
+    visited.add(citationKey)
+    // Bound presentation-only link history; learner understanding is stored independently in the host ledger.
+    while (visited.size > visitedLimit)
+      visited.delete(visited.values().next().value!)
+    api.setState({ key: shownContent, location, visited: [...visited] })
+  }
+  /** Writes each citation's place, its source's status and whether it was visited or is selected; called by {@link renderArticle}. @example labelCitations(message, article) // 'src/store.ts:4–12 · current · visited' */
+  const labelCitations = (
+    message: RepositoryViewMessage,
+    { node, selection }: ShownArticle,
+  ): void =>
     node.anchors.forEach((anchor, index) => {
       const state = message.sources.find(
           (value) => value.path === anchor.path && value.hash === anchor.hash,
         ),
+        isSelected = selection.anchorIndex === index,
         wasVisited = visited.has(JSON.stringify(anchor)),
         control = element(`anchor-${index}`)
       control.className = `source-link link${wasVisited ? ' visited' : ''}`
-      control.setAttribute(
-        'aria-current',
-        String(selection.anchorIndex === index),
-      )
+      control.setAttribute('aria-current', String(isSelected))
       text(
         `anchor-${index}`,
-        `${anchor.path}:${anchor.startLine}–${anchor.endLine} · ${state?.status ?? 'unverified'}${wasVisited ? ' · visited' : ''}${selection.anchorIndex === index ? ' · selected' : ''}`,
+        `${anchor.path}:${anchor.startLine}–${anchor.endLine} · ${state?.status ?? 'unverified'}${wasVisited ? ' · visited' : ''}${isSelected ? ' · selected' : ''}`,
       )
     })
-    // Observation identity is independent of current citation status and selected citation index.
-    const links = book.links.filter((link) => link.nodeId === node.id),
-      evidenceKey = JSON.stringify([key, links])
-    if (element('observations').dataset.key !== evidenceKey) {
-      element('observations').dataset.key = evidenceKey
-      // A new article already owns its title or explicit Return focus; only its own list update inherits a control.
-      const keyboardStandsAt = keyboardControl(),
-        focusedId =
-          !changed &&
-          keyboardStandsAt &&
-          element('observations').contains(keyboardStandsAt)
-            ? keyboardStandsAt.id
-            : undefined
-      element('observations').replaceChildren(
-        ...links.map((link) => {
-          const container = document.createElement('div'),
-            caption = document.createElement('p')
-          caption.textContent = `${link.outcome} saved study · ${link.studyId} · ${(link.elapsedMs / 1000).toFixed(2)} s${link.status === 'unavailable' ? ` · ${link.reason}` : ''}`
-          container.append(caption)
-          for (const recording of [false, true]) {
-            const control = button(
-              recording ? 'View recording' : 'View observation',
-              `evidence-${link.linkIndex}-${recording ? 'recording' : 'observation'}`,
-              () => {
-                // ARIA-disabled controls retain Return focus; reject keyboard and pointer activation here.
-                if (
-                  current?.loading ||
-                  link.status !== 'available' ||
-                  (recording && link.recording.status !== 'available')
-                )
-                  return
-                persist()
-                send({
-                  type: 'evidence',
-                  linkIndex: link.linkIndex,
-                  recording,
-                  selection: { ...current?.selection, location },
-                })
-              },
-            )
-            container.append(control)
-          }
-          // Keep recovery readable while preserving the unavailable recording's exact diagnostic on demand.
-          if (link.recording.status !== 'available') {
-            const recovery = document.createElement('p'),
-              details = document.createElement('details'),
-              summary = document.createElement('summary'),
-              reason = document.createElement('p')
-            recovery.className = 'muted'
-            recovery.textContent =
-              'Recording unavailable. Refresh the article or ask your agent to check it.'
-            summary.textContent = 'Recording details'
-            reason.textContent =
-              link.recording.reason ??
-              'No verified recording for this observation.'
-            details.append(summary, reason)
-            container.append(recovery, details)
-          }
-          return container
-        }),
-      )
-      if (!element('observations').childElementCount)
-        text(
-          'observations',
-          'No runtime observation linked. This article explains source-derived behavior.',
-        )
-      if (focusedId) placeFocus(() => document.getElementById(focusedId))
-    }
-    const changedSource = message.sources.some(
-        (source) => source.status === 'changed',
-      ),
-      unavailable = message.sources.some(
-        (source) => source.status === 'unavailable',
-      )
-    text(
-      'source-status',
-      !message.sources.length
-        ? 'Checking current citations…'
-        : changedSource
-          ? 'Review needed — cited source changed. Retained source and earlier understanding remain available.'
-          : unavailable
-            ? 'Current source unverified — retained source remains available.'
-            : 'All cited source hashes match the current files.',
+  /** The two controls of a linked observation: `false` opens its saved stop, `true` its recording. */
+  const evidenceKinds = [false, true]
+  /** Names the control that opens a linked observation or its recording, which a Return focuses again. @example evidenceId(link, true) // => 'evidence-1-recording' */
+  const evidenceId = (link: EvidenceLink, recording: boolean): string =>
+    `evidence-${link.linkIndex}-${recording ? 'recording' : 'observation'}`
+  /** Says whether a linked observation, or its recording, can be opened. @example isEvidenceAvailable(link, true) // => false for a recording that was deleted */
+  const isEvidenceAvailable = (
+    link: EvidenceLink,
+    recording: boolean,
+  ): boolean =>
+    link.status === 'available' &&
+    (!recording || link.recording.status === 'available')
+  /** Builds the control that opens a linked observation or its recording; called by {@link observationEntry}. @example evidenceControl(link, true).textContent // => 'View recording' */
+  const evidenceControl = (
+    link: EvidenceLink,
+    recording: boolean,
+  ): HTMLButtonElement =>
+    button(
+      recording ? 'View recording' : 'View observation',
+      evidenceId(link, recording),
+      () => {
+        // ARIA-disabled controls retain Return focus; reject keyboard and pointer activation here.
+        if (current?.loading || !isEvidenceAvailable(link, recording)) return
+        persist()
+        send({
+          type: 'evidence',
+          linkIndex: link.linkIndex,
+          recording,
+          selection: { ...current?.selection, location },
+        })
+      },
     )
-    text('save-state', message.saving ? 'Saving…' : '')
-    // Keep old article actions inert until the selected article/source has finished loading.
+  /** Says what to do about a recording that cannot be opened, keeping recovery readable while preserving its exact diagnostic on demand; called by {@link observationEntry}. @example recordingRecovery('Recording files are missing.') */
+  const recordingRecovery = (reason: string | undefined): HTMLElement[] => {
+    const recovery = document.createElement('p'),
+      details = document.createElement('details'),
+      summary = document.createElement('summary'),
+      diagnostic = document.createElement('p')
+    recovery.className = 'muted'
+    recovery.textContent =
+      'Recording unavailable. Refresh the article or ask your agent to check it.'
+    summary.textContent = 'Recording details'
+    diagnostic.textContent =
+      reason ?? 'No verified recording for this observation.'
+    details.append(summary, diagnostic)
+    return [recovery, details]
+  }
+  /** Builds the entry of a linked observation: its study and time, and the controls that open it; called by {@link drawObservations}. @example observationEntry(link) */
+  const observationEntry = (link: EvidenceLink): HTMLElement => {
+    const container = document.createElement('div'),
+      caption = document.createElement('p')
+    caption.textContent = `${link.outcome} saved study · ${link.studyId} · ${(link.elapsedMs / 1000).toFixed(2)} s${link.status === 'unavailable' ? ` · ${link.reason}` : ''}`
+    container.append(
+      caption,
+      ...evidenceKinds.map((recording) => evidenceControl(link, recording)),
+    )
+    if (link.recording.status !== 'available')
+      container.append(...recordingRecovery(link.recording.reason))
+    return container
+  }
+  /**
+   * Lists the observations linked to an article, again only when they change; called by {@link renderArticle}.
+   * Observation identity is independent of current citation status and selected citation index.
+   * @param article - The shown article.
+   * @param isNewArticle - Whether the article was just opened: it already owns its title or explicit Return focus, and only its own list update hands the keyboard to the same control.
+   * @example drawObservations(article, false)
+   */
+  const drawObservations = (
+    { links, place }: ShownArticle,
+    isNewArticle: boolean,
+  ): void => {
+    const list = element('observations'),
+      evidenceKey = JSON.stringify([place, links])
+    if (list.dataset.key === evidenceKey) return
+    list.dataset.key = evidenceKey
+    const focused = keyboardControl()
+    const focusedId =
+      !isNewArticle && focused && list.contains(focused)
+        ? focused.id
+        : undefined
+    list.replaceChildren(...links.map(observationEntry))
+    if (!links.length)
+      text(
+        'observations',
+        'No runtime observation linked. This article explains source-derived behavior.',
+      )
+    if (focusedId) placeFocus(() => document.getElementById(focusedId))
+  }
+  /** Names what keeps the cited sources from standing for the current files; a changed one comes first. Read by the source, status and progress lines. @example sourceWarning(message) // => 'Review needed' */
+  const sourceWarning = ({
+    sources,
+  }: RepositoryViewMessage):
+    'Review needed' | 'Current source unverified' | undefined => {
+    if (sources.some((source) => source.status === 'changed'))
+      return 'Review needed'
+    return sources.some((source) => source.status === 'unavailable')
+      ? 'Current source unverified'
+      : undefined
+  }
+  /** Says how the article's cited sources stand to the current files; called by {@link renderArticle}. @example sourceStatusLine(message) // => 'All cited source hashes match the current files.' */
+  const sourceStatusLine = (message: RepositoryViewMessage): string => {
+    if (!message.sources.length) return 'Checking current citations…'
+    switch (sourceWarning(message)) {
+      case 'Review needed':
+        return 'Review needed — cited source changed. Retained source and earlier understanding remain available.'
+      case 'Current source unverified':
+        return 'Current source unverified — retained source remains available.'
+      default:
+        return 'All cited source hashes match the current files.'
+    }
+  }
+  /** Keeps old article actions inert until the selected article and source have finished loading; called by {@link renderArticle} once every control is drawn. @example offerArticleControls(message, article) */
+  const offerArticleControls = (
+    message: RepositoryViewMessage,
+    { links, node, selection }: ShownArticle,
+  ): void => {
     document
       .querySelectorAll<HTMLButtonElement | HTMLSelectElement>(
         '#reader button, #reader select, #books, #versions, #load-latest',
@@ -601,86 +675,155 @@ function repositoryClient(
       })
     // Unavailable evidence remains focusable for exact Return; its handler blocks activation independently.
     for (const link of links)
-      for (const recording of [false, true]) {
-        const control = element(
-          `evidence-${link.linkIndex}-${recording ? 'recording' : 'observation'}`,
+      for (const recording of evidenceKinds)
+        element(evidenceId(link, recording)).setAttribute(
+          'aria-disabled',
+          String(message.loading || !isEvidenceAvailable(link, recording)),
         )
-        if (control instanceof HTMLButtonElement)
-          control.setAttribute(
-            'aria-disabled',
-            String(
-              message.loading ||
-                link.status !== 'available' ||
-                (recording && link.recording.status !== 'available'),
-            ),
-          )
-      }
-    const selectedAnchor = node.anchors[selection.anchorIndex],
+    const anchor = node.anchors[selection.anchorIndex],
       currentFile = element('current-file')
     if (currentFile instanceof HTMLButtonElement)
       currentFile.disabled =
         message.loading ||
         !message.sources.some(
           (source) =>
-            source.path === selectedAnchor?.path &&
-            source.hash === selectedAnchor.hash &&
+            source.path === anchor?.path &&
+            source.hash === anchor.hash &&
             source.status === 'current',
         )
-    // Native disabled blurs a focused checkbox; saving retains its focus and exposes the temporary ARIA state.
+  }
+  /** Sets the learner's understanding check; called by {@link renderArticle}. @example renderUnderstandingCheck(message) */
+  const renderUnderstandingCheck = ({
+    loading,
+    saving,
+    understanding,
+  }: RepositoryViewMessage): void => {
     const checkbox = element('understand')
-    if (checkbox instanceof HTMLInputElement) {
-      checkbox.checked = understanding?.understood ?? false
-      checkbox.disabled = message.loading || !understanding?.known
-      checkbox.setAttribute(
-        'aria-disabled',
-        String(message.saving || checkbox.disabled),
-      )
-    }
-    if (!message.loading)
-      text(
-        'state',
-        `Revision ${selection.revision} · ${new Date(book.revision.publishedAt).toLocaleString()}${changedSource ? ' · Review needed' : unavailable ? ' · Current source unverified' : ''}`,
-      )
-    text(
-      'progress-status',
-      changedSource || unavailable
-        ? `${changedSource ? 'Review needed' : 'Current source unverified'}${understanding?.understood ? ' · historical understanding retained' : ''}`
-        : understanding?.reviewNeeded
-          ? 'Review needed'
-          : '',
-    )
-    element('progress-status').hidden = !element('progress-status').textContent
+    if (!(checkbox instanceof HTMLInputElement)) return
+    // Native disabled blurs a focused checkbox; saving retains its focus and exposes the temporary ARIA state.
+    checkbox.checked = understanding?.understood ?? false
+    checkbox.disabled = loading || !understanding?.known
+    checkbox.setAttribute('aria-disabled', String(saving || checkbox.disabled))
+  }
+  /** Words what the learner has to do again for the article, and that an earlier decision is kept; called by {@link renderProgress}. @example progressLine(message) // => 'Review needed · historical understanding retained' */
+  const progressLine = (message: RepositoryViewMessage): string => {
+    const warning = sourceWarning(message),
+      { understanding } = message
+    if (warning)
+      return `${warning}${understanding?.understood ? ' · historical understanding retained' : ''}`
+    return understanding?.reviewNeeded ? 'Review needed' : ''
+  }
+  /** Writes the article's progress and the learner's earlier decisions; called by {@link renderArticle}. @example renderProgress(message) */
+  const renderProgress = (message: RepositoryViewMessage): void => {
+    const progress = progressLine(message)
+    text('progress-status', progress)
+    element('progress-status').hidden = !progress
     text(
       'history',
-      understanding?.history
+      message.understanding?.history
         .map(
           (decision) =>
             `${decision.understood ? 'Understood' : 'Unchecked'} · ${new Date(decision.at).toLocaleString()} · ${decision.context.kind === 'citations' ? decision.context.hash.slice(0, 12) : decision.sourceHash.slice(0, 12)}`,
         )
         .join('\n') || 'No understanding decision yet.',
     )
+  }
+  /**
+   * Brings the learner to the place a host revision asks for, once the article is loaded, even when the article's DOM already exists; status-only updates leave focus alone. Called by {@link renderArticle}.
+   * @param message - The current message, whose revision is presented once.
+   * @param requested - The place its selection names, if any.
+   * @param isNewArticle - Whether {@link openArticle} took the place over already.
+   * @example presentRevision(message, message.selection.location, false)
+   */
+  const presentRevision = (
+    message: RepositoryViewMessage,
+    requested: RepositorySelection['location'],
+    isNewArticle: boolean,
+  ): void => {
+    if (message.loading || presentedRevision === message.revision) return
+    presentedRevision = message.revision
+    if (!isNewArticle) location = requested ?? location
+    cancelPendingNavigation()
+    const target = location
+    if (!target) return
+    navigationFrame = requestAnimationFrame(() => {
+      navigationFrame = undefined
+      // A loading model retires this frame's reading and keyboard restoration.
+      if (current?.revision === message.revision && !current.loading)
+        restore(true, target)
+    })
+  }
+  /**
+   * Draws the article a message shows, keeping its DOM while only a status changes, and tells the host; called by {@link renderRepository}.
+   * @param message - The current message.
+   * @param article - Its article.
+   * @param settledPose - The reading place before a status update, which the update must not move; `undefined` for any other message.
+   * @example renderArticle(message, article, undefined)
+   */
+  const renderArticle = (
+    message: RepositoryViewMessage,
+    article: ShownArticle,
+    settledPose: RepositorySelection['location'],
+  ): void => {
+    const { book, node, selection } = article,
+      isNewArticle = article.place !== shownContent
+    choose(
+      element('nodes'),
+      book.revision.document.nodes.map((value) => ({
+        value: value.id,
+        label: value.title,
+      })),
+      node.id,
+    )
+    if (isNewArticle) openArticle(article)
+    drawCitations(article)
+    visitCitation(message, article)
+    labelCitations(message, article)
+    drawObservations(article, isNewArticle)
+    text('source-status', sourceStatusLine(message))
+    text('save-state', message.saving ? 'Saving…' : '')
+    offerArticleControls(message, article)
+    renderUnderstandingCheck(message)
+    if (!message.loading)
+      text(
+        'state',
+        [revisionLine(selection, book), sourceWarning(message)]
+          .filter(Boolean)
+          .join(' · '),
+      )
+    renderProgress(message)
     // Preserve the current viewport through status reflow without changing its saved navigation intent or taking keyboard focus.
-    if (!changed && statusLocation) restore(false, statusLocation)
-    // Restore explicit return/navigation even when the article DOM already exists; status-only updates leave focus alone.
-    if (!message.loading && presentedRevision !== message.revision) {
-      presentedRevision = message.revision
-      if (!changed) location = selection.location ?? location
-      cancelPendingNavigation()
-      const target = location
-      if (target)
-        navigationFrame = requestAnimationFrame(() => {
-          navigationFrame = undefined
-          // A loading model retires this frame's reading and keyboard restoration.
-          if (current?.revision === message.revision && !current.loading)
-            restore(true, target)
-        })
-    }
+    if (!isNewArticle && settledPose) restore(false, settledPose)
+    presentRevision(message, selection.location, isNewArticle)
     api.postMessage({
       type: 'rendered',
       revision: message.revision,
       selection: { ...selection, location },
       width: window.innerWidth,
     })
+  }
+  /** Says whether a message only updates the status of the settled article the pane shows; read by {@link renderRepository} before that message becomes the current one. @example isStatusUpdate(message) // => true for a second message of one revision */
+  const isStatusUpdate = (message: RepositoryViewMessage): boolean =>
+    !message.loading &&
+    current?.revision === message.revision &&
+    !current.loading
+  /** Draws a message of the reader, the whole state of the pane; called by the pane's message listener. @example renderRepository(message) */
+  const renderRepository = (message: RepositoryViewMessage): void => {
+    // Status labels can reflow a settled article; capture the actual pose before changing them, including recent unsaved scrolling.
+    const settledPose = isStatusUpdate(message) ? capture() : undefined
+    current = message
+    renderLibraryState(message)
+    renderBookChoice(message)
+    renderRevisionChoice(message)
+    const article = shownArticle(message)
+    if (article) renderArticle(message, article, settledPose)
+  }
+  window.addEventListener('message', (event) => {
+    const message: RepositoryReadyRequest | RepositoryViewMessage | undefined =
+      event.data
+    // The reader asks again for a ready that reached it while the pane still counted as hidden (CR5-6).
+    if (message?.type === 'announce-ready') api.postMessage({ type: 'ready' })
+    else if (message?.type === 'repository') renderRepository(message)
   })
   api.postMessage({ type: 'ready' })
 }

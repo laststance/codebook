@@ -2,6 +2,15 @@ import type * as vscode from 'vscode'
 
 import type { StudyWorkspace } from '../studyWorkspace'
 
+import type { ManualApplicationLayout } from './manualApplicationLayout'
+import type { MaximizedRead } from './maximizedRead'
+import type { MeasurementBorrow } from './measurementBorrow'
+import type { OutputTerminalColumn } from './outputTerminalColumn'
+import type { PauseKeyboard } from './pauseKeyboard'
+import type { PlacementReport } from './placementReport'
+import type { PreparationKeyboard } from './preparationKeyboard'
+import type { RunStopFiles } from './runStopFiles'
+
 /**
  * What {@link PresentationGuards} reads, writes and calls on the workspace it was cut out of.
  *
@@ -10,18 +19,18 @@ import type { StudyWorkspace } from '../studyWorkspace'
 export interface PresentationGuardsHost {
   readonly sampleKeyboardOutsideEditors: StudyWorkspace['sampleKeyboardOutsideEditors']
   readonly hasComposition: StudyWorkspace['hasComposition']
-  readonly isLearnersEditor: StudyWorkspace['isLearnersEditor']
-  readonly isActiveTextEditorInFrontOfGroup: StudyWorkspace['isActiveTextEditorInFrontOfGroup']
+  readonly isLearnersEditor: PauseKeyboard['isLearnersEditor']
+  readonly isActiveTextEditorInFrontOfGroup: MeasurementBorrow['isActiveTextEditorInFrontOfGroup']
   readonly learnerTabKey: StudyWorkspace['learnerTabKey']
   readonly sourceUri: StudyWorkspace['sourceUri']
   readonly isCodebookPaneInput: StudyWorkspace['isCodebookPaneInput']
-  readonly isOwnedOutputTerminalTab: StudyWorkspace['isOwnedOutputTerminalTab']
-  readonly isBorrowedMeasurementSource: StudyWorkspace['isBorrowedMeasurementSource']
+  readonly isOwnedOutputTerminalTab: OutputTerminalColumn['isOwnedOutputTerminalTab']
+  readonly isBorrowedMeasurementSource: MeasurementBorrow['isBorrowedMeasurementSource']
   readonly hasActiveStudyPane: StudyWorkspace['hasActiveStudyPane']
   readonly app: StudyWorkspace['app']
-  readonly activeTextDocumentUri: StudyWorkspace['activeTextDocumentUri']
+  readonly activeTextDocumentUri: PauseKeyboard['activeTextDocumentUri']
   readonly confirmedCompositionState: StudyWorkspace['confirmedCompositionState']
-  readonly hasSameTabState: StudyWorkspace['hasSameTabState']
+  readonly hasSameTabState: PlacementReport['hasSameTabState']
   readonly restoreRetainedLayout: StudyWorkspace['restoreRetainedLayout']
   presentationOperation: StudyWorkspace['presentationOperation']
   readonly deadPaneTabs: StudyWorkspace['deadPaneTabs']
@@ -30,53 +39,53 @@ export interface PresentationGuardsHost {
   readonly assertPresentationAdmission: StudyWorkspace['assertPresentationAdmission']
   readonly mainEditorFocusBorrows: StudyWorkspace['mainEditorFocusBorrows']
   readonly stopFileDestinationFocuses: StudyWorkspace['stopFileDestinationFocuses']
-  readonly stopFileDestinationColumn: StudyWorkspace['stopFileDestinationColumn']
+  readonly stopFileDestinationColumn: RunStopFiles['stopFileDestinationColumn']
   readonly namesAnotherEditorPartsTab: StudyWorkspace['namesAnotherEditorPartsTab']
-  readonly chatPartHasKeyboard: StudyWorkspace['chatPartHasKeyboard']
+  readonly chatPartHasKeyboard: PreparationKeyboard['chatPartHasKeyboard']
   readonly arrange: StudyWorkspace['arrange']
-  readonly resetApplicationLayoutToDefault: StudyWorkspace['resetApplicationLayoutToDefault']
+  readonly resetApplicationLayoutToDefault: ManualApplicationLayout['resetApplicationLayoutToDefault']
   readonly settleDefaultLayoutReset: StudyWorkspace['settleDefaultLayoutReset']
   readonly showTextDocumentNoted: StudyWorkspace['showTextDocumentNoted']
   readonly isCursorHost: StudyWorkspace['isCursorHost']
   readonly confirmCompositionByReceipt: StudyWorkspace['confirmCompositionByReceipt']
-  readonly wasShownByItsStop: StudyWorkspace['wasShownByItsStop']
+  readonly wasShownByItsStop: PauseKeyboard['wasShownByItsStop']
   readonly reportsKeyboard: StudyWorkspace['reportsKeyboard']
   readonly sourceReady: StudyWorkspace['sourceReady']
   readonly presentationId: StudyWorkspace['presentationId']
   readonly executeEditorCommand: StudyWorkspace['executeEditorCommand']
   readonly initialize: StudyWorkspace['initialize']
   readonly controls: StudyWorkspace['controls']
-  readonly showSideBarsHiddenByRead: StudyWorkspace['showSideBarsHiddenByRead']
+  readonly showSideBarsHiddenByRead: MaximizedRead['showSideBarsHiddenByRead']
   readonly isTestReplayRestore: StudyWorkspace['isTestReplayRestore']
   readonly activeTextEditorWithKeyboard: StudyWorkspace['activeTextEditorWithKeyboard']
   readonly publish: StudyWorkspace['publish']
   readonly leftoverTabs: StudyWorkspace['leftoverTabs']
-  readonly debuggerGaveEditorKeyboard: StudyWorkspace['debuggerGaveEditorKeyboard']
+  readonly debuggerGaveEditorKeyboard: PauseKeyboard['debuggerGaveEditorKeyboard']
   readonly recordingActive: StudyWorkspace['recordingActive']
   readonly announcedStops: StudyWorkspace['announcedStops']
-  readonly noteApplicationFrontAtStop: StudyWorkspace['noteApplicationFrontAtStop']
-  readonly noteStopFileCoveringApplication: StudyWorkspace['noteStopFileCoveringApplication']
+  readonly noteApplicationFrontAtStop: RunStopFiles['noteApplicationFrontAtStop']
+  readonly noteStopFileCoveringApplication: RunStopFiles['noteStopFileCoveringApplication']
   readonly sessionsStoppedBehindApplication: StudyWorkspace['sessionsStoppedBehindApplication']
-  readonly noteTabsAtStop: StudyWorkspace['noteTabsAtStop']
-  readonly noteStopPreview: StudyWorkspace['noteStopPreview']
-  readonly settleStopPreviews: StudyWorkspace['settleStopPreviews']
+  readonly noteTabsAtStop: RunStopFiles['noteTabsAtStop']
+  readonly noteStopPreview: RunStopFiles['noteStopPreview']
+  readonly settleStopPreviews: RunStopFiles['settleStopPreviews']
   readonly applicationGroupChange: StudyWorkspace['applicationGroupChange']
-  readonly holdsDebuggersFileOfPause: StudyWorkspace['holdsDebuggersFileOfPause']
+  readonly holdsDebuggersFileOfPause: PauseKeyboard['holdsDebuggersFileOfPause']
   readonly focusPresentationPanel: StudyWorkspace['focusPresentationPanel']
   readonly editorGroupIdentities: StudyWorkspace['editorGroupIdentities']
   readonly ownedOutputTerminalGroups: StudyWorkspace['ownedOutputTerminalGroups']
   readonly knownMainEditorGroupIdentities: StudyWorkspace['knownMainEditorGroupIdentities']
   readonly outputTerminalStopDestinationIdentities: StudyWorkspace['outputTerminalStopDestinationIdentities']
-  readonly pruneKnownMainEditorGroups: StudyWorkspace['pruneKnownMainEditorGroups']
+  readonly pruneKnownMainEditorGroups: OutputTerminalColumn['pruneKnownMainEditorGroups']
   requestedPresentation: StudyWorkspace['requestedPresentation']
-  readonly hasKeyboardInEditors: StudyWorkspace['hasKeyboardInEditors']
+  readonly hasKeyboardInEditors: PauseKeyboard['hasKeyboardInEditors']
   readonly disposables: StudyWorkspace['disposables']
   learnerMovedToSource: StudyWorkspace['learnerMovedToSource']
   readonly placeOfRememberedGroup: StudyWorkspace['placeOfRememberedGroup']
   readonly stopHandOver: StudyWorkspace['stopHandOver']
   readonly liveComposition: StudyWorkspace['liveComposition']
   presentationYieldedToLearner: StudyWorkspace['presentationYieldedToLearner']
-  readonly knowsKeyboardPlaceAtAdmission: StudyWorkspace['knowsKeyboardPlaceAtAdmission']
+  readonly knowsKeyboardPlaceAtAdmission: MaximizedRead['knowsKeyboardPlaceAtAdmission']
   readonly coveredSourceCause: StudyWorkspace['coveredSourceCause']
   readonly chatFocusCommand: StudyWorkspace['chatFocusCommand']
   readonly studyPanePositions: StudyWorkspace['studyPanePositions']
@@ -88,7 +97,7 @@ export interface PresentationGuardsHost {
   readonly savePresentationPreference: StudyWorkspace['savePresentationPreference']
   readonly repositoryNavigation: StudyWorkspace['repositoryNavigation']
   readonly textTabUri: StudyWorkspace['textTabUri']
-  readonly refusePlacement: StudyWorkspace['refusePlacement']
+  readonly refusePlacement: PlacementReport['refusePlacement']
   readonly readStudyPane: StudyWorkspace['readStudyPane']
   readonly firstGroupFrontAtBorrow: StudyWorkspace['firstGroupFrontAtBorrow']
   nodeSourceSlotTabsAwaitingArea: StudyWorkspace['nodeSourceSlotTabsAwaitingArea']
@@ -99,11 +108,11 @@ export interface PresentationGuardsHost {
   readonly trackFocusedStudyPane: StudyWorkspace['trackFocusedStudyPane']
   readonly isCapturedSourceInput: StudyWorkspace['isCapturedSourceInput']
   readonly runFocusReturnCommand: StudyWorkspace['runFocusReturnCommand']
-  readonly giveStopKeyboard: StudyWorkspace['giveStopKeyboard']
+  readonly giveStopKeyboard: PauseKeyboard['giveStopKeyboard']
   retiredBrowserReplayTabs: StudyWorkspace['retiredBrowserReplayTabs']
-  readonly hasLiveRun: StudyWorkspace['hasLiveRun']
+  readonly hasLiveRun: PauseKeyboard['hasLiveRun']
   presentationReason: StudyWorkspace['presentationReason']
-  readonly isStopHandOverDue: StudyWorkspace['isStopHandOverDue']
+  readonly isStopHandOverDue: PauseKeyboard['isStopHandOverDue']
   readonly repositoryLayoutRestored: StudyWorkspace['repositoryLayoutRestored']
   presentationConfirmed: StudyWorkspace['presentationConfirmed']
   readonly assertPreviewsKept: StudyWorkspace['assertPreviewsKept']
@@ -133,34 +142,34 @@ export interface PresentationGuardsHost {
   readonly service: StudyWorkspace['service']
   learnerChoseEditorAtFrame: StudyWorkspace['learnerChoseEditorAtFrame']
   readonly ownEffectAnswers: StudyWorkspace['ownEffectAnswers']
-  readonly giveKeyboardBackAtPause: StudyWorkspace['giveKeyboardBackAtPause']
+  readonly giveKeyboardBackAtPause: PauseKeyboard['giveKeyboardBackAtPause']
   readonly focusReturnCommand: StudyWorkspace['focusReturnCommand']
   learnerWorkedInEditorAtMs: StudyWorkspace['learnerWorkedInEditorAtMs']
-  readonly describeActiveEditor: StudyWorkspace['describeActiveEditor']
-  readonly focusBorrowCount: StudyWorkspace['focusBorrowCount']
+  readonly describeActiveEditor: PlacementReport['describeActiveEditor']
+  readonly focusBorrowCount: PreparationKeyboard['focusBorrowCount']
   readonly editorTabName: StudyWorkspace['editorTabName']
   maximizedByRead: StudyWorkspace['maximizedByRead']
   readonly playback: StudyWorkspace['playback']
-  readonly readingFocusOrigin: StudyWorkspace['readingFocusOrigin']
+  readonly readingFocusOrigin: MaximizedRead['readingFocusOrigin']
   readonly returningCurrent: StudyWorkspace['returningCurrent']
   readonly giveGroupSizesBackAfterExpand: StudyWorkspace['giveGroupSizesBackAfterExpand']
   readonly presentationEditorScope: StudyWorkspace['presentationEditorScope']
   readonly hasRetainedStudyTopology: StudyWorkspace['hasRetainedStudyTopology']
   readonly admitPresentation: StudyWorkspace['admitPresentation']
-  readonly expandToEndMaximization: StudyWorkspace['expandToEndMaximization']
-  readonly holdsKeyboardByPause: StudyWorkspace['holdsKeyboardByPause']
+  readonly expandToEndMaximization: MaximizedRead['expandToEndMaximization']
+  readonly holdsKeyboardByPause: PauseKeyboard['holdsKeyboardByPause']
   sourceKeyboardPlacedAtMs: StudyWorkspace['sourceKeyboardPlacedAtMs']
   readonly contextPanel: StudyWorkspace['contextPanel']
-  readonly returningPreparationFocus: StudyWorkspace['returningPreparationFocus']
+  readonly returningPreparationFocus: PreparationKeyboard['returningPreparationFocus']
   readonly placementEvents: StudyWorkspace['placementEvents']
   readonly paneViewStateReports: StudyWorkspace['paneViewStateReports']
   readonly pendingHistory: StudyWorkspace['pendingHistory']
   readonly assertPresentationIdle: StudyWorkspace['assertPresentationIdle']
-  readonly tabIdentity: StudyWorkspace['tabIdentity']
+  readonly tabIdentity: PreparationKeyboard['tabIdentity']
   readonly isOwnPaneOrSourceTab: StudyWorkspace['isOwnPaneOrSourceTab']
   readonly returnsKeyboardToChatAtPause: StudyWorkspace['returnsKeyboardToChatAtPause']
   readonly busy: StudyWorkspace['busy']
-  readonly leavePauseToLearner: StudyWorkspace['leavePauseToLearner']
+  readonly leavePauseToLearner: PauseKeyboard['leavePauseToLearner']
   readonly summaryComposition: StudyWorkspace['summaryComposition']
   readonly learnersTabKeysOf: StudyWorkspace['learnersTabKeysOf']
 }
@@ -182,27 +191,29 @@ export function createPresentationGuardsHost(
     sampleKeyboardOutsideEditors: (...args): void =>
       workspace['sampleKeyboardOutsideEditors'](...args),
     hasComposition: (...args) => workspace['hasComposition'](...args),
-    isLearnersEditor: (...args) => workspace['isLearnersEditor'](...args),
+    isLearnersEditor: (...args) =>
+      workspace['pauseKeyboard'].isLearnersEditor(...args),
     isActiveTextEditorInFrontOfGroup: (...args) =>
-      workspace['isActiveTextEditorInFrontOfGroup'](...args),
+      workspace['measurementBorrow'].isActiveTextEditorInFrontOfGroup(...args),
     learnerTabKey: (...args) => workspace['learnerTabKey'](...args),
     get sourceUri() {
       return workspace['sourceUri']
     },
     isCodebookPaneInput: (...args) => workspace['isCodebookPaneInput'](...args),
     isOwnedOutputTerminalTab: (...args) =>
-      workspace['isOwnedOutputTerminalTab'](...args),
+      workspace['outputTerminalColumn'].isOwnedOutputTerminalTab(...args),
     isBorrowedMeasurementSource: (...args) =>
-      workspace['isBorrowedMeasurementSource'](...args),
+      workspace['measurementBorrow'].isBorrowedMeasurementSource(...args),
     hasActiveStudyPane: (...args) => workspace['hasActiveStudyPane'](...args),
     get app() {
       return workspace['app']
     },
     activeTextDocumentUri: (...args) =>
-      workspace['activeTextDocumentUri'](...args),
+      workspace['pauseKeyboard'].activeTextDocumentUri(...args),
     confirmedCompositionState: (...args) =>
       workspace['confirmedCompositionState'](...args),
-    hasSameTabState: (...args) => workspace['hasSameTabState'](...args),
+    hasSameTabState: (...args) =>
+      workspace['placementReport'].hasSameTabState(...args),
     restoreRetainedLayout: (...args) =>
       workspace['restoreRetainedLayout'](...args),
     get presentationOperation() {
@@ -230,13 +241,16 @@ export function createPresentationGuardsHost(
       return workspace['stopFileDestinationFocuses']
     },
     stopFileDestinationColumn: (...args) =>
-      workspace['stopFileDestinationColumn'](...args),
+      workspace['runStopFiles'].stopFileDestinationColumn(...args),
     namesAnotherEditorPartsTab: (...args) =>
       workspace['namesAnotherEditorPartsTab'](...args),
-    chatPartHasKeyboard: (...args) => workspace['chatPartHasKeyboard'](...args),
+    chatPartHasKeyboard: (...args) =>
+      workspace['preparationKeyboard'].chatPartHasKeyboard(...args),
     arrange: (...args): Promise<void> => workspace['arrange'](...args),
     resetApplicationLayoutToDefault: (...args) =>
-      workspace['resetApplicationLayoutToDefault'](...args),
+      workspace['manualApplicationLayout'].resetApplicationLayoutToDefault(
+        ...args,
+      ),
     settleDefaultLayoutReset: (...args) =>
       workspace['settleDefaultLayoutReset'](...args),
     showTextDocumentNoted: (...args) =>
@@ -244,7 +258,8 @@ export function createPresentationGuardsHost(
     isCursorHost: (...args) => workspace['isCursorHost'](...args),
     confirmCompositionByReceipt: (...args): void =>
       workspace['confirmCompositionByReceipt'](...args),
-    wasShownByItsStop: (...args) => workspace['wasShownByItsStop'](...args),
+    wasShownByItsStop: (...args) =>
+      workspace['pauseKeyboard'].wasShownByItsStop(...args),
     reportsKeyboard: (...args) => workspace['reportsKeyboard'](...args),
     sourceReady: (...args) => workspace['sourceReady'](...args),
     get presentationId() {
@@ -257,14 +272,14 @@ export function createPresentationGuardsHost(
       return workspace['controls']
     },
     showSideBarsHiddenByRead: (...args) =>
-      workspace['showSideBarsHiddenByRead'](...args),
+      workspace['maximizedRead'].showSideBarsHiddenByRead(...args),
     isTestReplayRestore: (...args) => workspace['isTestReplayRestore'](...args),
     activeTextEditorWithKeyboard: (...args) =>
       workspace['activeTextEditorWithKeyboard'](...args),
     publish: (...args): void => workspace['publish'](...args),
     leftoverTabs: (...args) => workspace['leftoverTabs'](...args),
     debuggerGaveEditorKeyboard: (...args) =>
-      workspace['debuggerGaveEditorKeyboard'](...args),
+      workspace['pauseKeyboard'].debuggerGaveEditorKeyboard(...args),
     get recordingActive() {
       return workspace['recordingActive']
     },
@@ -272,21 +287,23 @@ export function createPresentationGuardsHost(
       return workspace['announcedStops']
     },
     noteApplicationFrontAtStop: (...args): void =>
-      workspace['noteApplicationFrontAtStop'](...args),
+      workspace['runStopFiles'].noteApplicationFrontAtStop(...args),
     noteStopFileCoveringApplication: (...args): void =>
-      workspace['noteStopFileCoveringApplication'](...args),
+      workspace['runStopFiles'].noteStopFileCoveringApplication(...args),
     get sessionsStoppedBehindApplication() {
       return workspace['sessionsStoppedBehindApplication']
     },
-    noteTabsAtStop: (...args): void => workspace['noteTabsAtStop'](...args),
-    noteStopPreview: (...args): void => workspace['noteStopPreview'](...args),
+    noteTabsAtStop: (...args): void =>
+      workspace['runStopFiles'].noteTabsAtStop(...args),
+    noteStopPreview: (...args): void =>
+      workspace['runStopFiles'].noteStopPreview(...args),
     settleStopPreviews: (...args): void =>
-      workspace['settleStopPreviews'](...args),
+      workspace['runStopFiles'].settleStopPreviews(...args),
     get applicationGroupChange() {
       return workspace['applicationGroupChange']
     },
     holdsDebuggersFileOfPause: (...args) =>
-      workspace['holdsDebuggersFileOfPause'](...args),
+      workspace['pauseKeyboard'].holdsDebuggersFileOfPause(...args),
     focusPresentationPanel: (...args): Promise<void> =>
       workspace['focusPresentationPanel'](...args),
     get editorGroupIdentities() {
@@ -302,7 +319,7 @@ export function createPresentationGuardsHost(
       return workspace['outputTerminalStopDestinationIdentities']
     },
     pruneKnownMainEditorGroups: (...args): void =>
-      workspace['pruneKnownMainEditorGroups'](...args),
+      workspace['outputTerminalColumn'].pruneKnownMainEditorGroups(...args),
     get requestedPresentation() {
       return workspace['requestedPresentation']
     },
@@ -310,7 +327,7 @@ export function createPresentationGuardsHost(
       workspace['requestedPresentation'] = value
     },
     hasKeyboardInEditors: (...args) =>
-      workspace['hasKeyboardInEditors'](...args),
+      workspace['pauseKeyboard'].hasKeyboardInEditors(...args),
     get disposables() {
       return workspace['disposables']
     },
@@ -335,7 +352,7 @@ export function createPresentationGuardsHost(
       workspace['presentationYieldedToLearner'] = value
     },
     knowsKeyboardPlaceAtAdmission: (...args) =>
-      workspace['knowsKeyboardPlaceAtAdmission'](...args),
+      workspace['maximizedRead'].knowsKeyboardPlaceAtAdmission(...args),
     coveredSourceCause: (...args) => workspace['coveredSourceCause'](...args),
     chatFocusCommand: (...args) => workspace['chatFocusCommand'](...args),
     studyPanePositions: (...args) => workspace['studyPanePositions'](...args),
@@ -355,7 +372,8 @@ export function createPresentationGuardsHost(
       return workspace['repositoryNavigation']
     },
     textTabUri: (...args) => workspace['textTabUri'](...args),
-    refusePlacement: (...args) => workspace['refusePlacement'](...args),
+    refusePlacement: (...args) =>
+      workspace['placementReport'].refusePlacement(...args),
     readStudyPane: (...args): Promise<void> =>
       workspace['readStudyPane'](...args),
     get firstGroupFrontAtBorrow() {
@@ -379,21 +397,23 @@ export function createPresentationGuardsHost(
       workspace['isCapturedSourceInput'](input),
     runFocusReturnCommand: (...args) =>
       workspace['runFocusReturnCommand'](...args),
-    giveStopKeyboard: (...args): void => workspace['giveStopKeyboard'](...args),
+    giveStopKeyboard: (...args): void =>
+      workspace['pauseKeyboard'].giveStopKeyboard(...args),
     get retiredBrowserReplayTabs() {
       return workspace['retiredBrowserReplayTabs']
     },
     set retiredBrowserReplayTabs(value) {
       workspace['retiredBrowserReplayTabs'] = value
     },
-    hasLiveRun: (...args) => workspace['hasLiveRun'](...args),
+    hasLiveRun: (...args) => workspace['pauseKeyboard'].hasLiveRun(...args),
     get presentationReason() {
       return workspace['presentationReason']
     },
     set presentationReason(value) {
       workspace['presentationReason'] = value
     },
-    isStopHandOverDue: (...args) => workspace['isStopHandOverDue'](...args),
+    isStopHandOverDue: (...args) =>
+      workspace['pauseKeyboard'].isStopHandOverDue(...args),
     get repositoryLayoutRestored() {
       return workspace['repositoryLayoutRestored']
     },
@@ -487,7 +507,7 @@ export function createPresentationGuardsHost(
       return workspace['ownEffectAnswers']
     },
     giveKeyboardBackAtPause: (...args) =>
-      workspace['giveKeyboardBackAtPause'](...args),
+      workspace['pauseKeyboard'].giveKeyboardBackAtPause(...args),
     focusReturnCommand: (...args) => workspace['focusReturnCommand'](...args),
     get learnerWorkedInEditorAtMs() {
       return workspace['learnerWorkedInEditorAtMs']
@@ -496,8 +516,9 @@ export function createPresentationGuardsHost(
       workspace['learnerWorkedInEditorAtMs'] = value
     },
     describeActiveEditor: (...args) =>
-      workspace['describeActiveEditor'](...args),
-    focusBorrowCount: (...args) => workspace['focusBorrowCount'](...args),
+      workspace['placementReport'].describeActiveEditor(...args),
+    focusBorrowCount: (...args) =>
+      workspace['preparationKeyboard'].focusBorrowCount(...args),
     editorTabName: (...args) => workspace['editorTabName'](...args),
     get maximizedByRead() {
       return workspace['maximizedByRead']
@@ -508,7 +529,8 @@ export function createPresentationGuardsHost(
     get playback() {
       return workspace['playback']
     },
-    readingFocusOrigin: (...args) => workspace['readingFocusOrigin'](...args),
+    readingFocusOrigin: (...args) =>
+      workspace['maximizedRead'].readingFocusOrigin(...args),
     get returningCurrent() {
       return workspace['returningCurrent']
     },
@@ -521,9 +543,9 @@ export function createPresentationGuardsHost(
       workspace['hasRetainedStudyTopology'](...args),
     admitPresentation: (...args) => workspace['admitPresentation'](...args),
     expandToEndMaximization: (...args): Promise<void> =>
-      workspace['expandToEndMaximization'](...args),
+      workspace['maximizedRead'].expandToEndMaximization(...args),
     holdsKeyboardByPause: (...args) =>
-      workspace['holdsKeyboardByPause'](...args),
+      workspace['pauseKeyboard'].holdsKeyboardByPause(...args),
     get sourceKeyboardPlacedAtMs() {
       return workspace['sourceKeyboardPlacedAtMs']
     },
@@ -534,7 +556,7 @@ export function createPresentationGuardsHost(
       return workspace['contextPanel']
     },
     get returningPreparationFocus() {
-      return workspace['returningPreparationFocus']
+      return workspace['preparationKeyboard'].returningPreparationFocus
     },
     get placementEvents() {
       return workspace['placementEvents']
@@ -547,7 +569,8 @@ export function createPresentationGuardsHost(
     },
     assertPresentationIdle: (...args): void =>
       workspace['assertPresentationIdle'](...args),
-    tabIdentity: (...args) => workspace['tabIdentity'](...args),
+    tabIdentity: (...args) =>
+      workspace['preparationKeyboard'].tabIdentity(...args),
     isOwnPaneOrSourceTab: (...args) =>
       workspace['isOwnPaneOrSourceTab'](...args),
     returnsKeyboardToChatAtPause: (...args) =>
@@ -556,7 +579,7 @@ export function createPresentationGuardsHost(
       return workspace['busy']
     },
     leavePauseToLearner: (...args): void =>
-      workspace['leavePauseToLearner'](...args),
+      workspace['pauseKeyboard'].leavePauseToLearner(...args),
     get summaryComposition() {
       return workspace['summaryComposition']
     },

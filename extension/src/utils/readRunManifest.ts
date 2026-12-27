@@ -81,7 +81,7 @@ const FROZEN: Readonly<
  * Answers a run's `manifest` resource: what the run was started with, frozen once its preparation accepted it.
  *
  * Why it exists: every profile whose run resource names a `manifestUri` needs an answer behind it; one table holds them, so a new profile cannot be left out of a chain of branches unseen.
- * Called by {@link readResource}.
+ * Called by {@link readRunPart}.
  *
  * @param service - Masks the learner's secrets in the answer.
  * @param record - The run.

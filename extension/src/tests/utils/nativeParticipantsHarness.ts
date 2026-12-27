@@ -4,7 +4,6 @@ import type { TestContext } from 'node:test'
 import type { DebugSession, DebugSessionOptions } from 'vscode'
 
 import type { ConfiguredBrowserRun } from '../../configuredBrowserRun'
-import type * as ConfiguredBrowserRunModule from '../../configuredBrowserRun'
 import { configuredDefinitionSchema } from '../../configuredStudySchemas'
 import { SOURCE_BOUND_PAUSE_WAIT_DESCRIPTION } from '../../constants'
 import type * as OwnedRepositoryBreakpointModule from '../../ownedRepositoryBreakpoint'
@@ -30,6 +29,7 @@ import { createCrossRuntimeStudy } from './createCrossRuntimeStudy'
 import { createManualClock } from './createManualClock'
 import { createSourceBoundWaitHold } from './createSourceBoundWaitHold'
 import { debuggerPausedEvent } from './debuggerPausedEvent'
+import { loadBrowserRun } from './loadBrowserRun'
 import {
   loadConstantsWith,
   type RuntimeConstantOverrides,
@@ -984,8 +984,7 @@ export async function nativeParticipantsHarness(
   const ownedBreakpoint = await loadModule<
     typeof OwnedRepositoryBreakpointModule
   >(resolve(__dirname, '../../ownedRepositoryBreakpoint.js'), { vscode })
-  const module = await loadModule<typeof ConfiguredBrowserRunModule>(
-    resolve(__dirname, '../../configuredBrowserRun.js'),
+  const module = await loadBrowserRun(
     {
       vscode,
       ...(options.runtimeConstants

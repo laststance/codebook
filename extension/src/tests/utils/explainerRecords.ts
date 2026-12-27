@@ -14,7 +14,20 @@ type ExplainerReader = {
   paths: readonly string[]
   sourceOf: (path: string) => FigureSource | undefined
   hrefOf: (path: string, line: number) => string
+  earlierOf: (commit: string, path: string) => EarlierVersion
+  earlierSources: readonly (readonly [string, FigureSource])[]
 }
+/** A file at an earlier commit, or the sentence that says why it cannot be shown, and whether a file stands at its path today. */
+type EarlierVersion =
+  | { source: FigureSource; commit: string; date: string; isGone: boolean }
+  | { problem: string; isAboutCommit?: boolean }
+  | {
+      problem: string
+      isMissing: true
+      commit: string
+      date: string
+      isGone: boolean
+    }
 
 /** The part of `explainer-patterns.mjs` the tests call. */
 type ExplainerModule = {

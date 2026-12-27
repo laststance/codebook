@@ -1223,7 +1223,7 @@ async function repositoryFilesOf(root, system) {
   const failure = listFailureOf(listing);
   return failure === undefined ? { paths: [] } : { failure };
 }
-/** Finds Git in the folders of `PATH` that lie outside the project, by their real place, since a cloned repository could hold a program of that name and `PATH` may name its folder through a link. Called by {@link repositoryFilesOf}. @returns Its path, or undefined. @example await gitOnPath('/repo', SYSTEM_HERE) // => '/usr/bin/git' */
+/** Finds Git in the folders of `PATH` that lie outside the project, by their real place, since a cloned repository could hold a program of that name and `PATH` may name its folder through a link. Called by {@link repositoryFilesOf} and {@link historyRunnerOf}. @returns Its path, or undefined. @example await gitOnPath('/repo', SYSTEM_HERE) // => '/usr/bin/git' */
 async function gitOnPath(root, system) {
   const name = system.platform === 'win32' ? 'git.exe' : 'git';
   for (const named of pathFoldersOf(system)) {
@@ -1233,6 +1233,124 @@ async function gitOnPath(root, system) {
     if (await stat(program).then(found => found.isFile(), () => false)) return program;
   }
   return undefined;
+}
+/** How many bytes an earlier version of a file may have to be shown in a figure, and how many Git may answer to a question about a commit. Read by {@link earlierReaderOf}. */
+const EARLIER_FILE_MAX_BYTES = 1024 * 1024, GIT_ANSWER_MAX_BYTES = 64 * 1024;
+/** The digits of a commit's hash a sentence names. Read by {@link earlierReaderOf}. */
+const NAMED_HASH = 10;
+/** The variables that point Git at another repository than the project's; a hook that starts the publisher sets them. Read by {@link historyRunnerOf}. */
+const GIT_PLACE_VARIABLES = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_GRAFT_FILE', 'GIT_SHALLOW_FILE'];
+/**
+ * Makes the runner of the Git commands that read the project's history.
+ * Why its own form: it only reads objects (`rev-parse`, `cat-file`, `merge-base`, `ls-tree`), so Git starts no hook, no filter, no external diff and no signature program; it fetches nothing, by any protocol; and it reads the history as it was committed, without replaced objects.
+ * Called by {@link earlierReaderOf}.
+ * @returns The runner, which answers as the system's `runWhole` does; undefined without Git on `PATH`.
+ * @example await (await historyRunnerOf('/repo', SYSTEM_HERE))(['rev-parse', 'HEAD']) // => { error: null, stdout: '3f2a…', stderr: '' }
+ */
+async function historyRunnerOf(root, system) {
+  const git = await gitOnPath(root, system);
+  if (git === undefined) return undefined;
+  const environment = { ...system.environment, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
+  for (const name of GIT_PLACE_VARIABLES) delete environment[name];
+  return (args, maxBytes = GIT_ANSWER_MAX_BYTES) => system.runWhole(git, ['-C', root, '--no-replace-objects', '--literal-pathspecs', '-c', 'core.fsmonitor=false', ...args], environment, maxBytes);
+}
+/** Says why Git found no commit. Called by {@link earlierCommitOf}. @example unknownCommitProblemOf('3f2a91c', { stderr: 'fatal: not a git repository' }, false) // => 'this project is in no Git repository, …' */
+function unknownCommitProblemOf(commit, { error, stderr }, isShallow) {
+  if (error?.killed) return `Git did not answer within ${START_QUERY_TIMEOUT_MS / 1000} seconds.`;
+  if (/not a git repository/i.test(stderr)) return 'this project is in no Git repository, so no earlier version can be shown. Explain the code as it is with another pattern.';
+  if (/ is ambiguous/i.test(stderr)) return `“${commit}” is the start of more than one hash; write more of its digits.`;
+  // Any other failure, such as a repository of another user that Git does not trust, says nothing about the commit.
+  if (error && !/Needed a single revision/i.test(stderr)) return 'Git could not read this project’s history.';
+  return `this repository holds no commit “${commit}”${isShallow ? '; it is a shallow clone, which has only the newest ones' : ''}. An earlier version is only shown from a commit that is here.`;
+}
+/** The day a commit was made, in the time zone it names. Called by {@link earlierCommitOf}. @param object - The commit as Git keeps it. @returns The day, or undefined for a commit that names none. @example commitDayOf('tree 1\ncommitter A <a@example.com> 1798248608 +0900\n\nText') // => '2026-12-26' */
+function commitDayOf(object) {
+  const [, seconds, sign, hours, minutes] = /^committer .* (\d{1,11}) ([+-])(\d\d)(\d\d)$/m.exec(object.split('\n\n')[0]) ?? [];
+  if (seconds === undefined) return undefined;
+  const offset = (Number(hours) * 60 + Number(minutes)) * 60 * (sign === '-' ? -1 : 1);
+  return new Date((Number(seconds) + offset) * 1000).toISOString().slice(0, 10);
+}
+/** Finds the commit a hash names. Called by {@link earlierCommitOf}. A branch or a tag may be named like a hash, and Git then answers with what that leads to, so the answer has to be the object with this hash; one that is a tag of its own leads to its commit, which never changes either. @returns `hash`, the commit's whole one, or none, and what Git answered. @example await commitNamedBy(git, '3f2a91c') // => { hash: '3f2a91c04e…', answer: { … } } */
+async function commitNamedBy(git, name) {
+  const answer = await git(['rev-parse', '--verify', `${name}^{commit}`]), hash = answer.stdout.trim();
+  if (answer.error || hash.startsWith(name)) return { hash: answer.error ? undefined : hash, answer };
+  const itself = await git(['rev-parse', '--verify', name]);
+  return { hash: itself.stdout.trim().startsWith(name) ? hash : undefined, answer };
+}
+/** Whether one commit is an ancestor of another. Called by {@link earlierCommitOf}. @returns Undefined where Git cannot tell, such as within its time. @example await isAncestor(git, '3f2a91c04e…', 'HEAD') // => true */
+async function isAncestor(git, one, other) {
+  const { error } = await git(['merge-base', '--is-ancestor', one, other]);
+  if (!error) return true;
+  return error.code === 1 ? false : undefined;
+}
+/**
+ * Finds the commit a record names, and how it stands to the checked-out version: a later one has no earlier text, and one of another branch, such as the last release of an older major version, is shown as that.
+ * Called by {@link earlierReaderOf} once for each hash.
+ * @returns `commit`, its whole hash, `date`, and `isAside` for a commit the checked-out version does not come from, or `isUnplaced` for one of which nobody knows: the history of a shallow clone is cut, so there “no ancestor” proves nothing, while “an ancestor” does; or `problem` with `isAboutCommit`.
+ * @example await earlierCommitOf(git, '3f2a91c') // => { commit: '3f2a91c04e…', date: '2026-11-02', isAside: false, isUnplaced: false }
+ */
+async function earlierCommitOf(git, commit) {
+  const isShallow = async () => (await git(['rev-parse', '--is-shallow-repository'])).stdout.trim() === 'true';
+  const { hash, answer } = await commitNamedBy(git, commit);
+  if (hash === undefined) return { problem: unknownCommitProblemOf(commit, answer, await isShallow()), isAboutCommit: true };
+  const isBefore = await isAncestor(git, hash, 'HEAD');
+  if (!isBefore && await isAncestor(git, 'HEAD', hash)) return { problem: `“${commit}” is later than the checked-out version, so it shows no earlier text.`, isAboutCommit: true };
+  const isAside = isBefore === false && !await isShallow();
+  return { commit: hash, date: commitDayOf((await git(['cat-file', 'commit', hash])).stdout), isAside, isUnplaced: !isBefore && !isAside };
+}
+/** The folders above a path, the nearest last. Called by {@link missingProblemOf}. @example foldersAbove('src/a/b.ts') // => ['src', 'src/a'] */
+const foldersAbove = path => path.split('/').slice(0, -1).map((_name, index, names) => names.slice(0, index + 1).join('/'));
+/** Says that nothing stood at a path. Called by {@link entryInCommitOf}. A path below a submodule or a link is none of this history, so nobody can say whether a file stood there. @returns `problem`, with `isMissing` where it is sure that no file did. @example await missingProblemOf(git, '3f2a91c04e…', 'src/new.ts') // => { problem: '“src/new.ts” does not stand in 3f2a91c04e. …', isMissing: true } */
+async function missingProblemOf(git, commit, path) {
+  const at = commit.slice(0, NAMED_HASH), folders = foldersAbove(path);
+  const above = folders.length ? await git(['ls-tree', '-z', commit, '--', ...folders]) : { stdout: '' };
+  const elsewhere = above.stdout.split('\0').find(entry => /^1[26]0000 /.test(entry));
+  if (elsewhere !== undefined) return { problem: `“${elsewhere.split('\t')[1]}” is a submodule or a link in ${at}, so the history of this project does not hold “${path}”. Explain the code as it is with another pattern.` };
+  return { problem: `“${path}” does not stand in ${at}. Where the file had another path then, name it in oldPath; a file that is new since then has no earlier version.`, isMissing: true };
+}
+/** Finds the file at a path of a commit. Called by {@link textInCommitOf}. @returns The hash of its text as `blob`, or `problem`. @example await entryInCommitOf(git, '3f2a91c04e…', 'src/a.ts') // => { blob: '64e8bd8e…' } */
+async function entryInCommitOf(git, commit, path) {
+  const at = commit.slice(0, NAMED_HASH), listed = await git(['ls-tree', '-z', '-l', commit, '--', path]);
+  if (listed.error) return { problem: `Git could not read the files of ${at} here; a partial clone leaves some out.` };
+  if (listed.stdout === '') return missingProblemOf(git, commit, path);
+  // Git writes “-” for the size of a folder, and “BAD” for that of a text it does not hold, which reading it tells.
+  const [, mode, blob, size] = /^(\d+) \w+ ([0-9a-f]+) +(\S+)\t/.exec(listed.stdout) ?? [];
+  if (!mode?.startsWith('100')) return { problem: `“${path}” is no file in ${at}.` };
+  return Number(size) > EARLIER_FILE_MAX_BYTES ? { problem: `“${path}” has more than ${EARLIER_FILE_MAX_BYTES / 1024 / 1024} MiB in ${at}.` } : { blob };
+}
+/** The start of what Git holds of a file whose text is kept elsewhere (Git LFS). Read by {@link textInCommitOf}. */
+const LFS_POINTER = 'version https://git-lfs.github.com/spec/v1';
+/**
+ * Reads a file as it stood in a commit.
+ * Called by {@link earlierReaderOf}.
+ * @param path - The path from the project's root.
+ * @returns `text`, or `problem`, with `isMissing` where no file stood at the path.
+ * @example await textInCommitOf(git, '3f2a91c04e…', 'src/a.ts') // => { text: 'export const a = 1\n' }
+ */
+async function textInCommitOf(git, commit, path) {
+  const at = commit.slice(0, NAMED_HASH), { blob, ...found } = await entryInCommitOf(git, commit, path);
+  if (blob === undefined) return found;
+  const { error, stdout } = await git(['cat-file', 'blob', blob], EARLIER_FILE_MAX_BYTES + 1);
+  if (error) return { problem: `Git does not hold the text of “${path}” in ${at} here; a partial clone leaves such texts out.` };
+  if (stdout.startsWith(LFS_POINTER)) return { problem: `“${path}” is kept in Git LFS, so ${at} holds only a pointer to its text.` };
+  return stdout.includes('\0') ? { problem: `“${path}” is no text in ${at}.` } : { text: stdout };
+}
+/**
+ * Makes the reader of earlier versions of the project's files, for the figures that compare two versions.
+ * Called by {@link publishWiki}, which passes it to {@link renderWikiPages}. Git is looked for at the first question, so a Wiki without such a figure asks it nothing; each commit and each file is read once.
+ * @returns `(commit, path) =>` what the renderer's `readEarlier` answers.
+ * @example await earlierReaderOf('/repo', SYSTEM_HERE)('3f2a91c', 'src/a.ts') // => { commit: '3f2a91c04e…', date: '2026-11-02', text: '…' }
+ */
+function earlierReaderOf(root, system) {
+  const known = new Map();
+  const once = (name, read) => { if (!known.has(name)) known.set(name, read()); return known.get(name); };
+  const read = async (commit, path) => {
+    const git = await once('git', () => historyRunnerOf(root, system));
+    if (!git) return { problem: 'Git was not found on PATH, so no earlier version can be read.', isAboutCommit: true };
+    const found = await once(commit, () => earlierCommitOf(git, commit));
+    return found.problem === undefined ? { ...found, ...await textInCommitOf(git, found.commit, path) } : found;
+  };
+  return (commit, path) => once(`${commit}:${path}`, () => read(commit, path));
 }
 /**
  * The part of the publisher's answer that names code files of the repository the Wiki neither indexes nor excludes ({@link codeLeftOutOf}), so the agent adds them or excludes them on purpose.
@@ -1267,7 +1385,7 @@ export async function publishWiki({ projectRoot, outputDirectory, stageDirectory
   await requireNoJournal(journal, paths.lock);
   const { bytes, manifest, owned } = await readCandidateManifest(stage, root, output);
   // Validate authored content without modifying either the stage or published output.
-  const rendered = await renderWikiPages(manifest, { projectRoot: root, outputDirectory: output });
+  const rendered = await renderWikiPages(manifest, { projectRoot: root, outputDirectory: output, readEarlier: earlierReaderOf(root, system) });
   const { receiptBytes, receipt } = await readCandidateRecord(stage, root, output, bytes);
   const inspectPrior = () => inspectOutput(output, root, { allowLegacy: receipt.baseline?.legacy === true });
   let prior = await inspectPrior();

@@ -164,7 +164,7 @@ export class PresentationReceipts {
 
   /**
    * Says whether the panes stand in the mode's columns with the source in front while the layout receipt still describes the panes before that source came: a browser replay that took over a test replay's panes, or a source whose column had closed with its tab.
-   * Asked by {@link StudyWorkspace.renewReceiptOfStandingPanes}, which then measures the editor and writes the receipt of what stands.
+   * Asked by {@link ManualApplicationLayout.renewReceiptOfStandingPanes}, which then measures the editor and writes the receipt of what stands.
    * @returns `true` for a Study receipt, also one a reentry left unpromoted, that does not speak of the panes that stand now; `false` when a pane stands outside its column, so a learner's move keeps its receipt and is told.
    * @example this.standsUnderEarlierReceipt() // => true right after a browser replay showed its source over a test replay
    */
@@ -323,36 +323,37 @@ export class PresentationReceipts {
 
   /** Projects mode control independently of content/playback revisions; MCP reads never open the reader. Its reason is written for a chat; the panes get {@link presentationForLearner}. @example workspace.presentationState().presentationId */
   presentationState(): PresentationState {
-    const panes = this.host.studyPanePositions()
-    const { matchingColumns, currentSourceReady, matchingLayoutReceipt } =
-      this.arrangementAgainstMode()
+    const panes = this.host.studyPanePositions(),
+      arrangement = this.arrangementAgainstMode()
     const layoutConfirmed =
       this.host.presentationConfirmed &&
-      currentSourceReady &&
-      matchingColumns &&
-      matchingLayoutReceipt
+      arrangement.currentSourceReady &&
+      arrangement.matchingColumns &&
+      arrangement.matchingLayoutReceipt
+    const isOpen = this.host.opened && !this.host.closing,
+      isBrowserReplayShown = this.host.browserReplayShown()
     // A successful Restore can still lack one native receipt; expose that missing condition to the next public recovery step.
     const issue = this.host.presentationReason ? undefined : this.layoutIssue()
-    // A selected Node journal masks the live application, so agents must not read the reader as following the run.
     return {
       presentationId: this.host.presentationId,
       presentationControlRevision: this.host.presentationControlRevision,
       reader: {
         contentRevision: this.host.revision + this.host.readerSelectionRevision,
+        // A selected Node journal masks the live application, so agents must not read the reader as following the run.
         // A same-study Reload that is loading or failed still shows its browser replay, so an agent returns to the run before it starts another (Cycle 0052 task 18).
-        contentTab: this.host.browserReplayShown()
+        contentTab: isBrowserReplayShown
           ? 'recording'
           : this.host.selection.tab,
         followingCurrentRun:
           this.host.selection.follow &&
-          !this.host.browserReplayShown() &&
+          !isBrowserReplayShown &&
           !this.host.selectedNodeHistory,
       },
       mode: this.host.presentationMode,
       requestedMode: this.host.requestedPresentation,
       state: this.host.presentationTransition
         ? 'applying'
-        : this.host.opened && !this.host.closing
+        : isOpen
           ? 'open'
           : 'closed',
       layoutConfirmed,
@@ -565,6 +566,31 @@ export class PresentationReceipts {
     )
   }
 
+  /**
+   * Says whether a measured layout still is the confirmed one of a mode; asked by {@link confirmPresentationNoop}.
+   * @param mode - The mode the request names.
+   * @param layout - The layout the editor answered.
+   * @returns `true` while the panes stand confirmed at the mode's proportions.
+   * @example this.holdsConfirmedLayout('study-workspace', layout) // => false after the learner dragged a sash
+   */
+  private holdsConfirmedLayout(
+    mode: PresentationIntent['mode'],
+    layout: unknown,
+  ): boolean {
+    return (
+      this.host.presentationState().layoutConfirmed &&
+      isProportionalEditorLayout(STUDY_PRESENTATIONS[mode].layout, layout)
+    )
+  }
+
+  /** Answers a verified selection for {@link confirmPresentationNoop}: it recovers only presentation diagnostics, preserving unrelated failed controls. @example return this.verifiedState() */
+  private verifiedState(): PresentationState {
+    this.host.errors.delete('presentation')
+    this.host.presentationReason = undefined
+    this.host.requestedPresentation = undefined
+    return { ...this.host.presentationState(), state: 'open' }
+  }
+
   /** Rechecks actual native geometry before a same-mode no-op, retaining the revision only when no repair is needed; a repair keeps the request's `requester`. @example await this.confirmPresentationNoop(input, 'learner') */
   confirmPresentationNoop(
     input: PresentationIntent,
@@ -585,14 +611,7 @@ export class PresentationReceipts {
         transition.cancellation.signal.throwIfAborted()
         // Another editor part (an agent chat) has the keyboard, so the main grid cannot be measured without taking it: while no tab or group changed since the last arrangement, its confirmation is answered again, marked as not measured, as a status read answers it.
         if (layout === undefined && this.isArrangedAsConfirmed()) {
-          this.host.errors.delete('presentation')
-          this.host.presentationReason = undefined
-          this.host.requestedPresentation = undefined
-          return {
-            ...this.host.presentationState(),
-            state: 'open' as const,
-            layoutMeasured: false as const,
-          }
+          return { ...this.verifiedState(), layoutMeasured: false as const }
         }
         // Once a tab or group changed beside a focused tab of another editor part, nobody can focus the main editor first: the panes are arranged again below, which measures it.
         if (layout === undefined && !this.host.retainForeignTabFocus(undefined))
@@ -600,19 +619,8 @@ export class PresentationReceipts {
             'PRESENTATION_UNAVAILABLE',
             'Focus a Codebook pane or main text editor before confirming this presentation; its layout cannot be checked from the current editor part.',
           )
-        if (
-          this.host.presentationState().layoutConfirmed &&
-          isProportionalEditorLayout(
-            STUDY_PRESENTATIONS[input.mode].layout,
-            layout,
-          )
-        ) {
-          // A verified selection recovers only presentation diagnostics, preserving unrelated failed controls.
-          this.host.errors.delete('presentation')
-          this.host.presentationReason = undefined
-          this.host.requestedPresentation = undefined
-          return { ...this.host.presentationState(), state: 'open' as const }
-        }
+        if (this.holdsConfirmedLayout(input.mode, layout))
+          return this.verifiedState()
         this.host.presentationTransition = undefined
         this.host.presentationConfirmed = false
         return await this.host.changePresentation(input, requester)
@@ -706,6 +714,9 @@ export class PresentationReceipts {
       this.layoutSourceReady() &&
       Boolean(this.host.app?.visible && this.host.contextPanel?.visible) &&
       this.host.hasMainEditorFocus(STUDY_EDITOR_GROUP_COUNT)
+    /** Says whether the window is retained and the run's evidence is the one admitted at the start. @example if (!isEvidenceRetained()) return */
+    const isEvidenceRetained = (): boolean =>
+      retained() && runtimeIdentity === this.host.assertPresentationAdmission()
     let confirmed = false
     await this.host.withLayout(
       transition.cancellation.signal,
@@ -719,9 +730,8 @@ export class PresentationReceipts {
         )
         assertCurrent()
         if (
-          !retained() ||
           JSON.stringify(layout) !== enlarged.expandedSignature ||
-          runtimeIdentity !== this.host.assertPresentationAdmission()
+          !isEvidenceRetained()
         )
           return
         // Editor-layout reads omit maximization, so reapplying the measured grid must clear it before confirmation.
@@ -737,12 +747,11 @@ export class PresentationReceipts {
         )
         assertCurrent()
         if (
-          !retained() ||
           !isProportionalEditorLayout(
             STUDY_PRESENTATIONS[this.host.presentationMode].layout,
             restoredLayout,
           ) ||
-          runtimeIdentity !== this.host.assertPresentationAdmission()
+          !isEvidenceRetained()
         )
           return
         this.host.presentationControlRevision++

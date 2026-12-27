@@ -1,5 +1,6 @@
 import type {
   RecordingContext,
+  RecordingEntry,
   RecordingFrame,
   RecordingIndex,
 } from '../recordingSchemas'
@@ -50,6 +51,212 @@ function missingStopImageReason(
   return missedImage.reason
 }
 
+/** What the film shows at the playhead: its last frame or gap up to then, and when that was recorded. */
+interface ShownFilm {
+  frame: RecordingFrame | undefined
+  missing: string | undefined
+  shownSinceMs: number | undefined
+}
+
+/** The stop the replay stands at: the last one committed up to the playhead, the pause the recording sealed for it, and whether the playhead stands inside that pause or at its commit. */
+interface StandingStop {
+  observed: RecordingContext['study']['observations'][number] | undefined
+  interval: NonNullable<RecordingContext['pausedIntervals']>[number] | undefined
+  isInOwnPause: boolean
+}
+
+/**
+ * Refuses a time or a saved study that does not belong to the recording; called by {@link projectRecording} first.
+ * @param index - The verified recording journal.
+ * @param context - The saved study, if any.
+ * @param positionMs - The selected recorded time.
+ * @param recordingEndMs - The last time the journal vouches for.
+ * @throws When the time lies outside the verified range, or the study was recorded in another recording.
+ * @example assertOfRecording(index, context, -1, 900) // throws 'Playback position is outside the verified recording range.'
+ */
+function assertOfRecording(
+  { header }: RecordingIndex,
+  context: RecordingContext | undefined,
+  positionMs: number,
+  recordingEndMs: number,
+): void {
+  if (
+    !Number.isFinite(positionMs) ||
+    positionMs < header.startedMs ||
+    positionMs > recordingEndMs
+  )
+    throw new Error(
+      'Playback position is outside the verified recording range.',
+    )
+  if (
+    context &&
+    (context.version !== header.version ||
+      context.studyId !== header.studyId ||
+      context.workspaceKey !== header.workspaceKey ||
+      context.study.profile !== header.profile)
+  )
+    throw new Error('Playback context belongs to another recording.')
+}
+
+/**
+ * Gives what the film shows at a time; called by {@link projectRecording}.
+ * @param entries - The journal's entries in recorded order.
+ * @param positionMs - The selected recorded time.
+ * @returns The last frame, or the last gap's reason, up to then; nothing before the first of either.
+ * @example filmAt([{ type: 'gap', sequence: 1, elapsedMs: 100, reason: 'hidden' }], 200) // => { frame: undefined, missing: 'hidden', shownSinceMs: 100 }
+ */
+function filmAt(
+  entries: RecordingIndex['entries'],
+  positionMs: number,
+): ShownFilm {
+  let shown: Exclude<RecordingEntry, { type: 'end' }> | undefined
+  for (const entry of entries) {
+    if (entry.elapsedMs > positionMs) break
+    if (entry.type !== 'end') shown = entry
+  }
+  return {
+    frame: shown?.type === 'frame' ? shown : undefined,
+    missing: shown?.type === 'gap' ? shown.reason : undefined,
+    shownSinceMs: shown?.elapsedMs,
+  }
+}
+
+/**
+ * Finds the stop the replay stands at; called by {@link projectRecording}.
+ * @param context - The saved study, if any.
+ * @param positionMs - The selected recorded time.
+ * @returns The last stop committed up to then with its sealed pause; no stop before the first commit.
+ * @example standingStopAt(context, 500).isInOwnPause // => true at the commit time of a stop
+ */
+function standingStopAt(
+  context: RecordingContext | undefined,
+  positionMs: number,
+): StandingStop {
+  const observed = context?.study.observations
+    .filter((value) => value.elapsedMs <= positionMs)
+    .sort((left, right) => left.elapsedMs - right.elapsedMs)
+    .at(-1)
+  if (!observed) return { observed, interval: undefined, isInOwnPause: false }
+  const interval = context?.pausedIntervals?.find(
+    (value) =>
+      value.snapshotId === observed.id && value.startMs === observed.elapsedMs,
+  )
+  const isInInterval =
+    interval !== undefined &&
+    positionMs >= interval.startMs &&
+    positionMs < interval.endMs
+  return {
+    observed,
+    interval,
+    isInOwnPause: positionMs === observed.elapsedMs || isInInterval,
+  }
+}
+
+/**
+ * Divides the standing stop's explanations into those the replay shows at the playhead and those it lists for later; called by {@link projectRecording}, whose description gives the rule.
+ * @param context - The saved study, if any.
+ * @param stop - The stop the replay stands at ({@link standingStopAt}).
+ * @param positionMs - The selected recorded time.
+ * @param recordingEndMs - The last time the journal vouches for.
+ * @returns `observation`: the stop with its shown explanations, `undefined` once a stop with a debugger state was left; `laterInterpretations`: the others, each with the time it was saved.
+ * @example explanationsAt(context, stop, 500, 900).laterInterpretations // => [{ id: '…', availableMs: 700, … }]
+ */
+function explanationsAt(
+  context: RecordingContext | undefined,
+  { observed, interval, isInOwnPause }: StandingStop,
+  positionMs: number,
+  recordingEndMs: number,
+) {
+  const available = (id: string) =>
+    context?.interpretationAvailability.find((value) => value.id === id)
+      ?.elapsedMs
+  // An explanation without a receipt in the journal was saved after the recording ended.
+  const savedMs = (value: { id: string }) =>
+    available(value.id) ?? Number.POSITIVE_INFINITY
+  // In a stop's own recorded pause that stop shows what was saved until the pause ended; everywhere else only what was saved by the playhead.
+  const shownUntilMs = isInOwnPause && interval ? interval.endMs : positionMs
+  const isShown = (value: { id: string }, order: number) =>
+    savedMs(value) <= shownUntilMs || (isInOwnPause && order === 0)
+  const savedLater = (savedAtMs: number): ExplanationSavedLater | undefined => {
+    if (savedAtMs > recordingEndMs) return 'after-recording-ended'
+    // Without a sealed interval the recording does not say whether the pause was still held at that time.
+    if (!interval) return undefined
+    return savedAtMs <= interval.endMs
+      ? 'while-pause-held'
+      : 'after-pause-ended'
+  }
+  // A stop with a debugger's state is on screen only while its own pause is; keep interpretation availability bound to that stop.
+  const currentObservation =
+    observed?.debugger && !isInOwnPause ? undefined : observed
+  const observation = currentObservation && {
+    ...currentObservation,
+    interpretations: currentObservation.interpretations
+      .filter(isShown)
+      .map((value): ShownInterpretation => {
+        // An explanation shown ahead of the time it was saved at says when that was.
+        const saved =
+          savedMs(value) > positionMs ? savedLater(savedMs(value)) : undefined
+        return saved ? { ...value, savedLater: saved } : value
+      }),
+  }
+  const shownIds = new Set(
+    observation?.interpretations.map((value) => value.id),
+  )
+  const laterInterpretations =
+    observed?.interpretations
+      .filter((value) => savedMs(value) > positionMs && !shownIds.has(value.id))
+      .map((value) => ({
+        ...value,
+        availableMs: available(value.id) ?? null,
+      })) ?? []
+  return { observation, laterInterpretations }
+}
+
+/**
+ * Says what the recording had confirmed by the playhead about an image phase on screen; called by {@link projectRecording}.
+ * @param context - The saved study, if any.
+ * @param frame - The frame the film shows.
+ * @param stopId - The stop on screen, if any.
+ * @param positionMs - The selected recorded time.
+ * @returns Whether the frame was the page while the stop's pause held, and whether the browser had finished drawing it; both `false` for a frame of the stream.
+ * @example confirmationsAt(context, undefined, undefined, 500) // => { pauseConfirmed: false, rendererConfirmed: false }
+ */
+function confirmationsAt(
+  context: RecordingContext | undefined,
+  frame: RecordingFrame | undefined,
+  stopId: string | undefined,
+  positionMs: number,
+): { pauseConfirmed: boolean; rendererConfirmed: boolean } {
+  const hasPassed = (timeMs: number | undefined): boolean =>
+    timeMs !== undefined && timeMs <= positionMs
+  const phase =
+    frame?.kind === 'phase'
+      ? context?.phases.findLast(
+          (phase) =>
+            phase.phase === frame.phase &&
+            phase.hash === frame.hash &&
+            (phase.pixelsMs === undefined || phase.pixelsMs <= positionMs) &&
+            (stopId === undefined ||
+              !phase.snapshotId ||
+              phase.snapshotId === stopId),
+        )
+      : undefined
+  if (!phase) return { pauseConfirmed: false, rendererConfirmed: false }
+  return {
+    pauseConfirmed:
+      hasPassed(phase.pauseVerifiedMs) && phase.snapshotId === stopId,
+    rendererConfirmed:
+      hasPassed(phase.rendererConfirmedMs) &&
+      (!phase.snapshotId ||
+        Boolean(
+          context?.study.observations.some(
+            (value) =>
+              value.id === phase.snapshotId && value.elapsedMs <= positionMs,
+          ),
+        )),
+  }
+}
+
 /**
  * Selects what the replay shows at one recorded time, for {@link PlaybackController}, the Study workspace and the article links of {@link RepositoryBookStore}.
  *
@@ -74,145 +281,37 @@ export function projectRecording(
   positionMs: number,
 ) {
   const recordingEndMs = index.endMs ?? index.lastVerifiedMs
-  if (
-    !Number.isFinite(positionMs) ||
-    positionMs < index.header.startedMs ||
-    positionMs > recordingEndMs
-  )
-    throw new Error(
-      'Playback position is outside the verified recording range.',
-    )
-  if (
-    context &&
-    (context.version !== index.header.version ||
-      context.studyId !== index.header.studyId ||
-      context.workspaceKey !== index.header.workspaceKey ||
-      context.study.profile !== index.header.profile)
-  )
-    throw new Error('Playback context belongs to another recording.')
-  let frame: RecordingFrame | undefined,
-    missing: string | undefined,
-    shownSinceMs: number | undefined
-  for (const entry of index.entries) {
-    if (entry.elapsedMs > positionMs) break
-    if (entry.type === 'frame') {
-      frame = entry
-      missing = undefined
-      shownSinceMs = entry.elapsedMs
-    }
-    if (entry.type === 'gap') {
-      missing = entry.reason
-      frame = undefined
-      shownSinceMs = entry.elapsedMs
-    }
-  }
-  const observed = context?.study.observations
-    .filter((value) => value.elapsedMs <= positionMs)
-    .sort((left, right) => left.elapsedMs - right.elapsedMs)
-    .at(-1)
-  const interval = context?.pausedIntervals?.find(
-    (value) =>
-      value.snapshotId === observed?.id && value.startMs === observed.elapsedMs,
-  )
-  const hasHistoricalState = Boolean(
-    observed &&
-    (positionMs === observed.elapsedMs ||
-      (interval &&
-        positionMs >= interval.startMs &&
-        positionMs < interval.endMs)),
-  )
+  assertOfRecording(index, context, positionMs, recordingEndMs)
+  const film = filmAt(index.entries, positionMs)
+  const stop = standingStopAt(context, positionMs)
+  const { observed, isInOwnPause } = stop
   // At a stop whose own image was never taken the replay says why there instead of what was recorded before its pause began, as the Study pane does at that stop.
   const missingStopImage = missingStopImageReason(
     context,
-    hasHistoricalState ? observed : undefined,
-    shownSinceMs,
+    isInOwnPause ? observed : undefined,
+    film.shownSinceMs,
   )
-  if (missingStopImage !== undefined) {
-    frame = undefined
-    missing = missingStopImage
-  }
-  const currentObservation =
-    observed?.debugger && !hasHistoricalState ? undefined : observed
-  const available = (id: string) =>
-    context?.interpretationAvailability.find((value) => value.id === id)
-      ?.elapsedMs
-  // An explanation without a receipt in the journal was saved after the recording ended.
-  const savedMs = (value: { id: string }) =>
-    available(value.id) ?? Number.POSITIVE_INFINITY
-  // In a stop's own recorded pause that stop shows what was saved until the pause ended; everywhere else only what was saved by the playhead.
-  const shownUntilMs =
-    hasHistoricalState && interval ? interval.endMs : positionMs
-  const isShown = (value: { id: string }, order: number) =>
-    savedMs(value) <= shownUntilMs || (hasHistoricalState && order === 0)
-  const savedLater = (savedAtMs: number): ExplanationSavedLater | undefined => {
-    if (savedAtMs > recordingEndMs) return 'after-recording-ended'
-    // Without a sealed interval the recording does not say whether the pause was still held at that time.
-    if (!interval) return undefined
-    return savedAtMs <= interval.endMs
-      ? 'while-pause-held'
-      : 'after-pause-ended'
-  }
-  // Keep interpretation availability bound to the selected recorded source.
-  const observation = currentObservation && {
-    ...currentObservation,
-    interpretations: currentObservation.interpretations
-      .filter(isShown)
-      .map((value): ShownInterpretation => {
-        // An explanation shown ahead of the time it was saved at says when that was.
-        const saved =
-          savedMs(value) > positionMs ? savedLater(savedMs(value)) : undefined
-        return saved ? { ...value, savedLater: saved } : value
-      }),
-  }
-  const shownIds = new Set(
-    observation?.interpretations.map((value) => value.id),
+  const frame = missingStopImage === undefined ? film.frame : undefined
+  const { observation, laterInterpretations } = explanationsAt(
+    context,
+    stop,
+    positionMs,
+    recordingEndMs,
   )
-  const laterInterpretations =
-    observed?.interpretations
-      .filter((value) => savedMs(value) > positionMs && !shownIds.has(value.id))
-      .map((value) => ({
-        ...value,
-        availableMs: available(value.id) ?? null,
-      })) ?? []
-  const phase =
-    frame?.kind === 'phase'
-      ? context?.phases.findLast(
-          (phase) =>
-            phase.phase === frame.phase &&
-            phase.hash === frame.hash &&
-            (phase.pixelsMs === undefined || phase.pixelsMs <= positionMs) &&
-            (!observation ||
-              !phase.snapshotId ||
-              phase.snapshotId === observation.id),
-        )
-      : undefined
-  // No sealed pause interval means only the exact receipt point establishes debugger correspondence.
-  const debuggerSnapshot = hasHistoricalState ? observed?.debugger : undefined
   return {
     positionMs,
     frame,
     missing:
-      missing ??
+      missingStopImage ??
+      film.missing ??
       (!frame
         ? 'No application frame was received at this position.'
         : undefined),
     observation,
-    debugger: debuggerSnapshot,
+    // No sealed pause interval means only the exact receipt point establishes debugger correspondence.
+    debugger: isInOwnPause ? observed?.debugger : undefined,
     laterInterpretations,
-    pauseConfirmed: Boolean(
-      phase?.pauseVerifiedMs !== undefined &&
-      phase.pauseVerifiedMs <= positionMs &&
-      phase.snapshotId === observation?.id,
-    ),
-    rendererConfirmed: Boolean(
-      phase?.rendererConfirmedMs !== undefined &&
-      phase.rendererConfirmedMs <= positionMs &&
-      (!phase.snapshotId ||
-        context?.study.observations.some(
-          (value) =>
-            value.id === phase.snapshotId && value.elapsedMs <= positionMs,
-        )),
-    ),
+    ...confirmationsAt(context, frame, observation?.id, positionMs),
     contextStatus: context ? ('available' as const) : ('unavailable' as const),
   }
 }

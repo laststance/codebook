@@ -20,6 +20,7 @@ export const slotsOf = (records: readonly ExplainerRecord[]): string =>
  * @param options.version - The version of the field; 1 when omitted.
  * @param options.more - What the page's field holds beside its version and records.
  * @param options.sources - The files; those of the invented project when omitted.
+ * @param options.earlier - The files at earlier commits, by the commit's whole hash; none when omitted. Each was committed on 2026-11-02.
  * @returns The page's content with its figures, or the message of the refusal.
  */
 export async function outcomeOf(
@@ -29,11 +30,24 @@ export async function outcomeOf(
     more?: Record<string, unknown>
     version?: number
     sources?: Record<string, string[]>
+    earlier?: Record<string, Record<string, string[]>>
   } = {},
 ): Promise<string> {
   const { renderWikiExplainers } = await loadExplainerModule()
   const sources = options.sources ?? DOOR_SOURCES
   const read = new Map<string, FigureSource>()
+  const commits = Object.entries(options.earlier ?? {}).map(
+    ([commit, files]) => ({
+      commit,
+      date: '2026-11-02',
+      files: new Map(
+        Object.entries(files).map(([path, lines]) => [
+          path,
+          readFigureSource(lines, path),
+        ]),
+      ),
+    }),
+  )
   try {
     return renderWikiExplainers(
       {
@@ -50,6 +64,32 @@ export async function outcomeOf(
           return read.get(path)
         },
         hrefOf: (path, line) => `vscode://sample/${path}:${line}`,
+        earlierOf: (named, path) => {
+          const found = commits.find(({ commit }) => commit.startsWith(named))
+          if (!found)
+            return {
+              problem: `this repository holds no commit “${named}”.`,
+              isAboutCommit: true,
+            }
+          const { commit, date, files } = found
+          const source = files.get(path)
+          const isGone = !Object.hasOwn(sources, path)
+          return source
+            ? { source, commit, date, isGone }
+            : {
+                problem: `“${path}” does not stand in ${commit.slice(0, 10)}.`,
+                isMissing: true,
+                commit,
+                date,
+                isGone,
+              }
+        },
+        earlierSources: commits.flatMap(({ commit, files }) =>
+          Array.from(files, ([path, source]): [string, FigureSource] => [
+            `${path} at ${commit.slice(0, 7)}`,
+            source,
+          ]),
+        ),
       },
     ).contentHtml
   } catch (error) {

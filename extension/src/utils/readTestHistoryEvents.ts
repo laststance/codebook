@@ -74,7 +74,7 @@ function leanTestEvent(entry: NodeTestHistoryEntry): LeanTestEvent | undefined {
 
 /**
  * Answers a test history's events list: every entry a learning step may cite, lean, in pages (a Bun run's storage-only `stops-unattributed` entry is left out); the output is masked again as one stream per channel ({@link maskSavedOutputEntries}) so a history saved before the shape rules serves no Cookie line, Authorization value or `rawHeaders` list its test logged.
- * Called by {@link readResource} for `codebook://node-history/<studyId>/events` of a test history, with the cursor of a later page when one is asked.
+ * Called by {@link readTestHistory} for `codebook://node-history/<studyId>/events` of a test history, with the cursor of a later page when one is asked.
  * @param baseUri - `codebook://node-history/<studyId>`.
  * @param entries - The journal entries as stored.
  * @param page - The page cursor `pages/<hash>/<offset>`, absent for the first page.
@@ -99,7 +99,7 @@ export function readTestEventsPage(
 
 /**
  * Answers one test-history entry: a stop by its frame, its facts, the declared inspections without a fact ({@link unreadNodeTestFacts}) and its names, or by its whole debugger snapshot at the address its first answer gives ({@link readStopDetail}), masked again by {@link maskSavedFacts} and {@link maskSavedDebugSnapshot}; an output and the result's output tail in full, masked again by {@link maskSavedOutputEntries}; so a history saved before the shape rules serves no cookie or credential value.
- * Called by {@link readResource} for `events/<sequence>` and `events/<sequence>/debugger-snapshot`.
+ * Called by {@link readTestHistory} for `events/<sequence>` and `events/<sequence>/debugger-snapshot`.
  * @param baseUri - `codebook://node-history/<studyId>`.
  * @param history - The verified history, whose header holds the run's declaration and whose seal or journal says whether its stops are the cited test's.
  * @param sequence - The entry asked for.

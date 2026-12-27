@@ -113,17 +113,25 @@ test('the references that SKILL.md and its list of patterns name are exactly the
   assert.deepEqual(named, [
     'browser-and-server-runs.md',
     'deepwiki.md',
+    'explainer-comparing.md',
     'explainer-models.md',
     'explainer-patterns.md',
+    'explainer-practising.md',
+    'explainer-reading.md',
     'explainer-recorded.md',
+    'explainer-structure.md',
     'test-extension-script-runs.md',
   ])
   assert.deepEqual(files, [
     'browser-and-server-runs.md',
     'deepwiki.md',
+    'explainer-comparing.md',
     'explainer-models.md',
     'explainer-patterns.md',
+    'explainer-practising.md',
+    'explainer-reading.md',
     'explainer-recorded.md',
+    'explainer-structure.md',
     'test-extension-script-runs.md',
   ])
 })
@@ -145,9 +153,13 @@ test('the docs tests’ list of skill files is SKILL.md plus every file of the r
     'SKILL.md',
     'references/browser-and-server-runs.md',
     'references/deepwiki.md',
+    'references/explainer-comparing.md',
     'references/explainer-models.md',
     'references/explainer-patterns.md',
+    'references/explainer-practising.md',
+    'references/explainer-reading.md',
     'references/explainer-recorded.md',
+    'references/explainer-structure.md',
     'references/test-extension-script-runs.md',
   ])
 })

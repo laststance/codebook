@@ -154,7 +154,7 @@ export type NodeProcessRunOptions = {
 }
 
 /** What a run's owner fixes when it creates the core. */
-type NodeProcessRunInput = {
+export type NodeProcessRunInput = {
   /** The opened repository's real root. */
   workspace: string
   /** The service's run id: named in the debug session and the orphan record. */
@@ -804,10 +804,10 @@ export class NodeProcessRun {
               gateSignal.throwIfAborted()
             },
             onHoldReleaseDispatched: () => {
-              if (server.exitedEvent?.() ?? server.exited())
-                throw new Error(
-                  'The Bun script exited before its pre-entry hold was released.',
-                )
+              this.assertBunScriptRuns(
+                server,
+                'before its pre-entry hold was released',
+              )
               this.holdReleased = true
               preparation.onHoldReleaseDispatched?.()
             },
@@ -838,8 +838,7 @@ export class NodeProcessRun {
     const invokeBeforeRelease = (): void => {
       if (beforeReleaseInvoked) return
       beforeReleaseInvoked = true
-      const current = debug.currentlyBoundStops?.()
-      if (current) this.assertEveryStopBound(stops, current, 'script')
+      this.assertStopsStillBound(debug, stops, 'script')
       preparation.beforeRelease?.()
     }
     try {
@@ -980,6 +979,30 @@ export class NodeProcessRun {
     }
   }
 
+  /**
+   * Refuses a Bun script that has ended, before its hold is released and around the arming of its stops; an exit event that was observed counts before the process reads as exited.
+   * @param server - The script's process.
+   * @param moment - When it ended, as the refusal says it.
+   * @throws The refusal once the script has ended.
+   * @example this.assertBunScriptRuns(server, 'before its pre-entry hold was released')
+   */
+  private assertBunScriptRuns(server: OwnedNodeProcess, moment: string): void {
+    if (server.exitedEvent?.() ?? server.exited())
+      throw new Error(`The Bun script exited ${moment}.`)
+  }
+
+  /**
+   * Refuses a server that has ended, before and after {@link armDeferredStops} arms its stops.
+   * @param server - The run's process, if it has one.
+   * @throws The server's exit with its last output ({@link serverExitedError}).
+   * @example this.assertServerRuns(this.server)
+   */
+  private assertServerRuns(server: OwnedNodeProcess | undefined): void {
+    const exit = server?.exited()
+    if (server && exit)
+      throw serverExitedError(exit, server.output(), this.input.workspace)
+  }
+
   /** Arms and verifies every declared stop while Bun is paused at its entry gate, re-reading current bindings before returning. */
   private async armStopsAtBunScriptGate(
     server: OwnedNodeProcess,
@@ -990,19 +1013,13 @@ export class NodeProcessRun {
     const debug = this.requireDebugger()
     try {
       const armed = await this.step('arming the declared stops', async () => {
+        const whileArming = 'while Codebook was arming declared stops'
         signal.throwIfAborted()
-        if (server.exitedEvent?.() ?? server.exited())
-          throw new Error(
-            'The Bun script exited while Codebook was arming declared stops.',
-          )
+        this.assertBunScriptRuns(server, whileArming)
         const answered = await debug.armStops(stops, signal)
         this.assertEveryStopBound(stops, answered, 'script')
-        const current = debug.currentlyBoundStops?.()
-        if (current) this.assertEveryStopBound(stops, current, 'script')
-        if (server.exitedEvent?.() ?? server.exited())
-          throw new Error(
-            'The Bun script exited while Codebook was arming declared stops.',
-          )
+        this.assertStopsStillBound(debug, stops, 'script')
+        this.assertBunScriptRuns(server, whileArming)
         return answered
       })
       this.applyBoundLines(armed)
@@ -1032,28 +1049,15 @@ export class NodeProcessRun {
     this.armingDeferredStops = true
     const armed = await this.step('arming the declared stops', async () => {
       const server = this.server
-      const exitBefore = server?.exited()
-      if (server && exitBefore)
-        throw serverExitedError(
-          exitBefore,
-          server.output(),
-          this.input.workspace,
-        )
+      this.assertServerRuns(server)
       const debug = this.requireDebugger()
       const answered = await debug.armStops(stops, signal)
       // The server already runs its code, so a stop the debugger left unverified now never binds: the run ends before its request.
       this.assertEveryStopBound(stops, answered)
       // A stop the adapter withdrew after it verified it is read again right before the run is marked prepared.
-      const current = debug.currentlyBoundStops?.()
-      if (current) this.assertEveryStopBound(stops, current)
+      this.assertStopsStillBound(debug, stops)
       // A server that exited meanwhile must not be published as ready.
-      const exitAfter = server?.exited()
-      if (server && exitAfter)
-        throw serverExitedError(
-          exitAfter,
-          server.output(),
-          this.input.workspace,
-        )
+      this.assertServerRuns(server)
       return answered
     }).finally(() => {
       this.armingDeferredStops = false
@@ -1132,6 +1136,23 @@ export class NodeProcessRun {
           `Declared stop ${stop.declaredStopIndex + 1} at ${stop.path}:${stop.line} bound to line ${answer.boundLine} instead of its declared line.`,
         )
     }
+  }
+
+  /**
+   * Reads the stops' bindings once more and refuses one the adapter withdrew after it answered the arming; called by {@link armDeferredStops}, {@link armStopsAtBunScriptGate} and right before the gate's release. A debugger that cannot re-read them passes.
+   * @param debug - The run's debugger.
+   * @param stops - The declared stops.
+   * @param runKind - Whether wording names a server or script run.
+   * @throws What {@link assertEveryStopBound} throws for the bindings that stand now.
+   * @example this.assertStopsStillBound(debug, stops, 'script')
+   */
+  private assertStopsStillBound(
+    debug: NodeServerDebugger,
+    stops: NodeServerStopTarget[],
+    runKind?: 'server' | 'script',
+  ): void {
+    const current = debug.currentlyBoundStops?.()
+    if (current) this.assertEveryStopBound(stops, current, runKind)
   }
 
   /**

@@ -58,6 +58,59 @@ import {
   STUDY_PANE_KINDS,
 } from './support'
 
+/** The place outside the text editors and the Study panes that had the keyboard before an arrangement, and what tells later whether only Codebook moved it since; {@link PresentationGuards.retainForeignTabFocus} captures it. */
+interface HeldForeignFocus {
+  /** The column and the number of groups at the capture. */
+  readonly column: vscode.ViewColumn
+  readonly groupCount: number
+  /** The tab that had the keyboard; `undefined` for a chat over a group without a tab. */
+  readonly tab: vscode.Tab | undefined
+  /** The learner's file the editor named while another editor part's chat had the keyboard. */
+  readonly heldUri: string | undefined
+  readonly heldByAnotherPart: boolean
+  readonly emptyGroupHeldByChat: boolean
+  readonly borrowsBefore: number
+  /** How often Codebook's own preparation had focused the group beside the Application (Cycle 0134 N2). */
+  readonly destinationFocusesBefore: number
+  /** The learner's last click or key in a text editor (row 741). */
+  readonly learnerSignBefore: number | undefined
+  readonly chatEditorTab: boolean
+}
+
+/** One report of the editor's groups with what {@link PresentationGuards.observeEditorGroups} read from it. */
+interface EditorGroupReport {
+  readonly event: vscode.TabGroupChangeEvent | undefined
+  readonly current: readonly vscode.TabGroup[]
+  readonly previous: readonly ObservedEditorGroup[]
+  readonly issuedColumnShift: number | undefined
+  /** Whether each group is a new object, as in every tab change Cursor reports. */
+  readonly everyGroupReplaced: boolean
+  /** Whether Codebook's own removal of a group is under way and the editor reports a tab change that opens and closes no group. */
+  readonly isOwnRemovalReport: boolean
+}
+
+/** A group object that replaced another one, with the earlier groups it can be by its tabs. */
+interface ReplacedEditorGroup {
+  readonly group: vscode.TabGroup
+  readonly matches: readonly ObservedEditorGroup[]
+}
+
+/** The replaced groups of one report: matches that kept their number of tabs come before copies a contraction added tabs to. */
+interface ReplacedEditorGroups {
+  readonly exact: readonly ReplacedEditorGroup[]
+  readonly expanded: readonly ReplacedEditorGroup[]
+  /** Whether any group was recognized by its tabs, which lets a group without tabs keep its identity too. */
+  readonly hasRecognized: boolean
+}
+
+/** A group as the reader saw it last. */
+interface ObservedEditorGroup {
+  group: vscode.TabGroup
+  column: vscode.ViewColumn
+  /** How many tabs the group held when it was recorded; an object the editor keeps can change its tabs afterwards. */
+  tabCount: number
+}
+
 /**
  * Guards a presentation (admission, focus, placed evidence, pauses) and watches the learner's own input (keyboard, selections, group moves), so these checks are read apart from the entry and placement code of {@link StudyWorkspace}.
  *
@@ -75,12 +128,7 @@ export class PresentationGuards {
   /** The file and the editor group of the preview tab that was in front of the active group when the editor reported the stack item it shows now, if any; {@link keptPreviewTabOfFrame} reads from it whether the learner has kept that tab open since. The tab is known by its document and view column, never by its object: Cursor's extension host builds every tab object anew whenever the editor sends its whole tab model, and an object taken before then keeps answering what it answered last. */
   private previewTabOfFrame?: { uri: string; column: vscode.ViewColumn }
 
-  private observedEditorGroups: {
-    group: vscode.TabGroup
-    column: vscode.ViewColumn
-    /** How many tabs the group held when it was recorded; an object the editor keeps can change its tabs afterwards. */
-    tabCount: number
-  }[] = []
+  private observedEditorGroups: readonly ObservedEditorGroup[] = []
 
   /**
    * Waits until the editor's tab model and its active text editor agree after leftover tabs closed, because the editor reports the two separately; called by {@link selectAfterClosingLeftoverTabs} before the selection is admitted on what remains.
@@ -304,6 +352,55 @@ export class PresentationGuards {
     requester: PresentationRequester,
     fromPane = requester === 'learner',
   ): Promise<PresentationState> {
+    this.assertRequestCurrent(input)
+    // A selection closes the tabs of an earlier extension host before it is admitted. Which captured-source tabs are leftovers is decided by {@link leftoverTabs} once the library key is known.
+    if (
+      leftoverTabs === 'pending' &&
+      input.action === 'select' &&
+      this.meetsLeftoverTab()
+    )
+      return this.selectAfterClosingLeftoverTabs(input, requester)
+    if (input.action === 'focus') return this.focusCurrentPresentation(input)
+    // A test replay in the summary composition has no recording to arrange: its Restore shows its slot again, as in the Study composition (Cycle 0051, DS-A; F413).
+    if (
+      this.host.summaryComposition &&
+      this.host.isTestReplayRestore(input, this.host.presentationState())
+    )
+      return this.host.restoreTestReplayArrangement(input.action)
+    if (this.host.liveComposition || this.host.summaryComposition)
+      return this.arrangeComposition(input, requester, fromPane)
+    const state = this.host.presentationState()
+    // An Enlarge's Restore, and a test replay's (which has no article source for the placement below), are answered by the retained layout itself (F413).
+    const retainedRestore = this.host.restoreRetainedLayout(
+      input,
+      state,
+      requester,
+    )
+    if (retainedRestore) return retainedRestore
+    // Selecting the current arrangement repairs geometry without replacing panes or touching foreign previews.
+    if (this.repairsStudyArrangement(input, state))
+      return this.restoreStudyArrangement(input, requester)
+    // A restore of the confirmed layout made while no Study pane and no text editor has the keyboard (an agent's call from the chat, right after its own selection) is answered like that selection: nothing is arranged again and the keyboard stays where it is.
+    if (this.keepsConfirmedArrangement(input, state))
+      return this.host.confirmPresentationNoop(input, requester)
+    if (
+      input.action === 'save-preference' &&
+      (input.mode !== state.mode || !state.layoutConfirmed)
+    )
+      throw new StudyError(
+        'PRESENTATION_UNAVAILABLE',
+        'Only the current confirmed layout can save its preference. Restore the layout first.',
+      )
+    return this.startPresentationChange(input, leftoverTabs, requester)
+  }
+
+  /**
+   * Refuses a request that was made for another reader lifetime or control revision, competes with a pending change, or comes from a background window; the first check of {@link admitPresentation}.
+   * @param input - The requested change.
+   * @throws The refusal's `StudyError`, before any native effect.
+   * @example this.assertRequestCurrent(input)
+   */
+  private assertRequestCurrent(input: PresentationIntent): void {
     if (input.presentationId !== this.host.presentationId)
       throw new StudyError(
         'PRESENTATION_INSTANCE_GONE',
@@ -321,154 +418,47 @@ export class PresentationGuards {
         'PRESENTATION_UNAVAILABLE',
         'Focus this Codebook work window before changing its presentation.',
       )
-    // A selection closes the tabs of an earlier extension host before it is admitted. Which captured-source tabs are leftovers is decided by {@link leftoverTabs} once the library key is known.
-    if (
-      leftoverTabs === 'pending' &&
-      input.action === 'select' &&
-      this.meetsLeftoverTab()
-    )
-      return this.selectAfterClosingLeftoverTabs(input, requester)
-    if (input.action === 'focus') return this.focusCurrentPresentation(input)
-    // A test replay in the summary composition has no recording to arrange: its Restore shows its slot again, as in the Study composition (Cycle 0051, DS-A; F413).
-    if (
-      this.host.summaryComposition &&
-      this.host.isTestReplayRestore(input, this.host.presentationState())
-    )
-      return this.host.restoreTestReplayArrangement(input.action)
-    if (this.host.liveComposition || this.host.summaryComposition) {
-      this.host.assertCompositionAllows(input)
-      // Selecting the arrangement that is confirmed already changes nothing: it is read once more without taking the focus, and only a layout that no longer holds is arranged again.
-      if (
-        input.action === 'select' &&
-        this.host.presentationState().layoutConfirmed
-      )
-        return this.host.confirmCompositionNoop(input, requester)
-      const transition = {
-        id: this.host.presentationId,
-        cancellation: new AbortController(),
-        runtimeIdentity: this.host.assertPresentationAdmission(),
-      }
-      const knowsKeyboardPlace = this.host.knowsKeyboardPlaceAtAdmission()
-      const focusedPane = this.host.trackFocusedStudyPane(),
-        lifetime = this.host.lifetime,
-        // A refusal after Codebook focused the main editor's first group is told that nothing was arranged (row 738).
-        borrowsBefore = this.host.focusBorrowCount()
-      // The arrangement notes its own refusal for the learner's newer input, as a presentation change does (row 738).
-      this.host.presentationYieldedToLearner = false
-      // A press in a Codebook view (no Study pane is pressed) reads like the command: the view keeps no tab the measurement could give back (row 647).
-      const returnForeignFocus = this.host.retainForeignTabFocus(
-        undefined,
-        !this.isPressInStudyPane(fromPane),
-        false,
-        true,
-      )
-      const recordedBundle = this.host.recordingActive
-        ? this.host.playback?.bundle()
-        : undefined
-      this.host.presentationTransition = transition
-      this.host.presentationControlRevision++
-      const pending = (async () => {
-        let rollbackDefaultLayout: () => void = () => undefined
-        try {
-          // Read/Enlarge may hide the other main leaf; restore visibility before measuring the two-pane layout. A chat tab that had the keyboard gets it back below.
-          await focusedPane.endReadMaximization(() =>
-            this.endReadForAdmission(
-              requester,
-              knowsKeyboardPlace || Boolean(returnForeignFocus),
-            ),
-          )
-          this.host.assertLifetime(lifetime)
-          transition.cancellation.signal.throwIfAborted()
-          focusedPane.assertCurrent()
-          const recoveredCoveredReplay = await this.revealCoveredReplay(
-            input.action,
-            transition.cancellation.signal,
-            focusedPane.beforeScopeFocus,
-          )
-          this.host.assertLifetime(lifetime)
-          focusedPane.assertUndeparted()
-          rollbackDefaultLayout = this.host.resetApplicationLayoutToDefault(
-            input.action,
-          )
-          await this.host.arrange(
-            transition.cancellation.signal,
-            'study',
-            false,
-            undefined,
-            focusedPane.beforeScopeFocus,
-            undefined,
-            input.action === 'select',
-          )
-          rollbackDefaultLayout = this.host.settleDefaultLayoutReset(
-            rollbackDefaultLayout,
-          )
-          // An arrangement that applied its layout owes no sizes any more; one that arranged nothing (beside a group of the learner's) leaves the groups as an Expand of the reader's left them, and they get their sizes back.
-          await this.host.giveGroupSizesBackAfterExpand(() =>
-            focusedPane.assertUndeparted(),
-          )
-          // The measurement may have left the focus in the main editor; the editor part that held the keyboard (an agent chat) gets it back. The editor does not report that return as a change of its tab groups, so the watched focus is checked for a learner's change before it and not for its return after it.
-          if (returnForeignFocus) {
-            focusedPane.assertUndeparted()
-            focusedPane.dispose()
-            await returnForeignFocus()
-          }
-          this.host.assertLifetime(lifetime)
-          transition.cancellation.signal.throwIfAborted()
-          if (!returnForeignFocus)
-            this.assertCompositionFocus(focusedPane, recoveredCoveredReplay)
-          this.assertPlacedEvidenceUnchanged(
-            transition.runtimeIdentity,
-            recordedBundle,
-          )
-          this.host.confirmCompositionByReceipt()
-        } catch (error) {
-          rollbackDefaultLayout()
-          this.host.presentationConfirmed = false
-          this.host.presentationReason = String(error)
-          await this.returnForeignFocusAfterFailure(
-            focusedPane,
-            returnForeignFocus,
-            lifetime,
-            borrowsBefore,
-          )
-          throw error
-        } finally {
-          focusedPane.dispose()
-          this.host.endPresentationTransition(transition)
-          this.host.presentationYieldedToLearner = false
-          this.host.publish()
-        }
-        return this.host.confirmedCompositionState()
-      })().finally(() => {
-        if (this.host.presentationOperation === pending)
-          this.host.presentationOperation = undefined
-      })
-      this.host.presentationOperation = pending
-      return pending
-    }
-    const state = this.host.presentationState()
-    // An Enlarge's Restore, and a test replay's (which has no article source for the placement below), are answered by the retained layout itself (F413).
-    const retainedRestore = this.host.restoreRetainedLayout(
-      input,
-      state,
-      requester,
-    )
-    if (retainedRestore) return retainedRestore
-    // Selecting the current arrangement repairs geometry without replacing panes or touching foreign previews.
-    if (
+  }
+
+  /**
+   * Says whether a Restore or a selection only has to repair the geometry of the current three-pane Study: its layout is not confirmed, its panes stand in their columns, and one of them or the captured source is the active editor; asked by {@link admitPresentation}.
+   * @param input - The requested change.
+   * @param state - The presentation's state at the admission.
+   * @returns `true` when {@link restoreStudyArrangement} answers the request.
+   * @example this.repairsStudyArrangement(input, state) // => true after a Read, whose split is not confirmed
+   */
+  private repairsStudyArrangement(
+    input: PresentationIntent,
+    state: PresentationState,
+  ): boolean {
+    return (
       (input.action === 'restore' || input.action === 'select') &&
       input.mode === 'study-workspace' &&
       input.mode === state.mode &&
       !state.layoutConfirmed &&
       this.host.hasStudyPaneColumns() &&
-      (this.host.app?.active ||
+      Boolean(
+        this.host.app?.active ||
         this.host.contextPanel?.active ||
         vscode.window.activeTextEditor?.document.uri.toString() ===
-          this.host.sourceUri?.toString())
+          this.host.sourceUri?.toString(),
+      )
     )
-      return this.restoreStudyArrangement(input, requester)
-    // A restore of the confirmed layout made while no Study pane and no text editor has the keyboard (an agent's call from the chat, right after its own selection) is answered like that selection: nothing is arranged again and the keyboard stays where it is.
-    if (
+  }
+
+  /**
+   * Says whether a request asks for the arrangement that is confirmed already; asked by {@link admitPresentation}.
+   * A Restore counts only while no Study pane and no text editor has the keyboard: an agent's call from the chat, right after its own selection.
+   * @param input - The requested change.
+   * @param state - The presentation's state at the admission.
+   * @returns `true` when {@link StudyWorkspace.confirmPresentationNoop} answers the request without arranging anything.
+   * @example this.keepsConfirmedArrangement({ action: 'select', mode: 'study-workspace' }, state) // => true
+   */
+  private keepsConfirmedArrangement(
+    input: PresentationIntent,
+    state: PresentationState,
+  ): boolean {
+    return (
       (input.action === 'select' ||
         (input.action === 'restore' &&
           !this.host.app?.active &&
@@ -478,15 +468,147 @@ export class PresentationGuards {
       state.layoutConfirmed &&
       state.preference.status !== 'unknown'
     )
-      return this.host.confirmPresentationNoop(input, requester)
+  }
+
+  /**
+   * Arranges the panes of a live run or a recording again for {@link admitPresentation}; selecting the arrangement that is confirmed already changes nothing.
+   * @param input - The admitted change.
+   * @param requester - Who asked for it.
+   * @param fromPane - Whether a control of a Study pane or view asked for it ({@link admitPresentation}).
+   * @returns The confirmed state after the arrangement.
+   * @throws When the learner's input, the evidence or the panes changed meanwhile; the reason is published as the presentation's reason.
+   * @example return this.arrangeComposition(input, 'agent', false)
+   */
+  private arrangeComposition(
+    input: PresentationIntent,
+    requester: PresentationRequester,
+    fromPane: boolean,
+  ): Promise<PresentationState> {
+    this.host.assertCompositionAllows(input)
+    // Selecting the arrangement that is confirmed already changes nothing: it is read once more without taking the focus, and only a layout that no longer holds is arranged again.
     if (
-      input.action === 'save-preference' &&
-      (input.mode !== state.mode || !state.layoutConfirmed)
+      input.action === 'select' &&
+      this.host.presentationState().layoutConfirmed
     )
-      throw new StudyError(
-        'PRESENTATION_UNAVAILABLE',
-        'Only the current confirmed layout can save its preference. Restore the layout first.',
-      )
+      return this.host.confirmCompositionNoop(input, requester)
+    const transition = {
+      id: this.host.presentationId,
+      cancellation: new AbortController(),
+      runtimeIdentity: this.host.assertPresentationAdmission(),
+    }
+    const knowsKeyboardPlace = this.host.knowsKeyboardPlaceAtAdmission()
+    const focusedPane = this.host.trackFocusedStudyPane(),
+      lifetime = this.host.lifetime,
+      // A refusal after Codebook focused the main editor's first group is told that nothing was arranged (row 738).
+      borrowsBefore = this.host.focusBorrowCount()
+    // The arrangement notes its own refusal for the learner's newer input, as a presentation change does (row 738).
+    this.host.presentationYieldedToLearner = false
+    // A press in a Codebook view (no Study pane is pressed) reads like the command: the view keeps no tab the measurement could give back (row 647).
+    const returnForeignFocus = this.host.retainForeignTabFocus(
+      undefined,
+      !this.isPressInStudyPane(fromPane),
+      false,
+      true,
+    )
+    const recordedBundle = this.host.recordingActive
+      ? this.host.playback?.bundle()
+      : undefined
+    this.host.presentationTransition = transition
+    this.host.presentationControlRevision++
+    const pending = (async () => {
+      let rollbackDefaultLayout: () => void = () => undefined
+      try {
+        // Read/Enlarge may hide the other main leaf; restore visibility before measuring the two-pane layout. A chat tab that had the keyboard gets it back below.
+        await focusedPane.endReadMaximization(() =>
+          this.endReadForAdmission(
+            requester,
+            knowsKeyboardPlace || Boolean(returnForeignFocus),
+          ),
+        )
+        this.host.assertLifetime(lifetime)
+        transition.cancellation.signal.throwIfAborted()
+        focusedPane.assertCurrent()
+        const recoveredCoveredReplay = await this.revealCoveredReplay(
+          input.action,
+          transition.cancellation.signal,
+          focusedPane.beforeScopeFocus,
+        )
+        this.host.assertLifetime(lifetime)
+        focusedPane.assertUndeparted()
+        rollbackDefaultLayout = this.host.resetApplicationLayoutToDefault(
+          input.action,
+        )
+        await this.host.arrange(
+          transition.cancellation.signal,
+          'study',
+          false,
+          undefined,
+          focusedPane.beforeScopeFocus,
+          undefined,
+          input.action === 'select',
+        )
+        rollbackDefaultLayout = this.host.settleDefaultLayoutReset(
+          rollbackDefaultLayout,
+        )
+        // An arrangement that applied its layout owes no sizes any more; one that arranged nothing (beside a group of the learner's) leaves the groups as an Expand of the reader's left them, and they get their sizes back.
+        await this.host.giveGroupSizesBackAfterExpand(() =>
+          focusedPane.assertUndeparted(),
+        )
+        // The measurement may have left the focus in the main editor; the editor part that held the keyboard (an agent chat) gets it back. The editor does not report that return as a change of its tab groups, so the watched focus is checked for a learner's change before it and not for its return after it.
+        if (returnForeignFocus) {
+          focusedPane.assertUndeparted()
+          focusedPane.dispose()
+          await returnForeignFocus()
+        }
+        this.host.assertLifetime(lifetime)
+        transition.cancellation.signal.throwIfAborted()
+        if (!returnForeignFocus)
+          this.assertCompositionFocus(focusedPane, recoveredCoveredReplay)
+        this.assertPlacedEvidenceUnchanged(
+          transition.runtimeIdentity,
+          recordedBundle,
+        )
+        this.host.confirmCompositionByReceipt()
+      } catch (error) {
+        rollbackDefaultLayout()
+        this.host.presentationConfirmed = false
+        this.host.presentationReason = String(error)
+        await this.returnForeignFocusAfterFailure(
+          focusedPane,
+          returnForeignFocus,
+          lifetime,
+          borrowsBefore,
+        )
+        throw error
+      } finally {
+        focusedPane.dispose()
+        this.host.endPresentationTransition(transition)
+        this.host.presentationYieldedToLearner = false
+        this.host.publish()
+      }
+      return this.host.confirmedCompositionState()
+    })().finally(() => {
+      if (this.host.presentationOperation === pending)
+        this.host.presentationOperation = undefined
+    })
+    this.host.presentationOperation = pending
+    return pending
+  }
+
+  /**
+   * Starts the full placement of the three-pane Study for {@link admitPresentation} and publishes that it runs; the keyboard's place is captured before any effect.
+   * @param input - The admitted change; saving a preference captures no evidence and no focus.
+   * @param leftoverTabs - What the close of an earlier session's tabs reported ({@link admitPresentation}).
+   * @param requester - Who asked for it.
+   * @returns The state after {@link StudyWorkspace.performPresentation}.
+   * @throws When the evidence is not stable or the learner's focus cannot be kept.
+   * @example return this.startPresentationChange(input, 'pending', 'learner')
+   */
+  private startPresentationChange(
+    input: PresentationIntent,
+    leftoverTabs: 'pending' | LeftoverTabClose,
+    requester: PresentationRequester,
+  ): Promise<PresentationState> {
     const runtimeIdentity =
       input.action === 'save-preference'
         ? undefined
@@ -527,15 +649,12 @@ export class PresentationGuards {
   }
 
   /**
-   * Clears a finished presentation transition and operation, then publishes, for {@link admitPresentation} and {@link focusCurrentPresentation}.
+   * Clears a finished presentation transition and operation, then publishes, for {@link startPresentationChange}, {@link restoreStudyArrangement}, {@link focusCurrentPresentation} and {@link StudyWorkspace.restoreTestReplayArrangement}.
    * @param transition - The transition the finished operation started; cleared only while it is still current.
    * @param pending - The operation promise; cleared only while it is still current.
    * @example .finally(() => this.settlePresentation(transition, pending))
    */
-  private settlePresentation(
-    transition: object,
-    pending: Promise<unknown>,
-  ): void {
+  settlePresentation(transition: object, pending: Promise<unknown>): void {
     // A newer transition or operation owns the field now: leave it alone.
     if (this.host.presentationTransition === transition)
       this.host.presentationTransition = undefined
@@ -932,16 +1051,7 @@ export class PresentationGuards {
         await this.host.giveGroupSizesBackAfterExpand(() =>
           focusedPane.assertCurrent(),
         )
-        if (
-          !vscode.window.state.focused ||
-          transition.runtimeIdentity !==
-            this.host.assertPresentationAdmission() ||
-          !this.host.hasStudyPaneColumns()
-        )
-          throw new StudyError(
-            'PRESENTATION_UNAVAILABLE',
-            'Study focus or evidence changed during Restore. Inspect the current panes before retrying.',
-          )
+        this.assertRestoreEvidence(runtimeIdentity)
         if (this.host.layoutReceipt && this.host.sourceReady()) {
           this.host.presentationConfirmed = true
           this.host.requestedPresentation = undefined
@@ -982,16 +1092,30 @@ export class PresentationGuards {
         throw error
       } finally {
         focusedPane.dispose()
-        if (this.host.presentationTransition === transition)
-          this.host.presentationTransition = undefined
-        if (this.host.presentationOperation === pending)
-          this.host.presentationOperation = undefined
-        this.host.publish()
+        this.settlePresentation(transition, pending)
       }
     })()
     this.host.presentationOperation = pending
     this.host.publish()
     return pending
+  }
+
+  /**
+   * Refuses a Restore whose window, evidence or panes changed while it arranged the layout; called by {@link restoreStudyArrangement} before it confirms.
+   * @param runtimeIdentity - The live evidence at the admission ({@link assertPresentationAdmission}).
+   * @throws When the window lost the focus, the evidence is another one, or a pane left its column.
+   * @example this.assertRestoreEvidence(runtimeIdentity)
+   */
+  private assertRestoreEvidence(runtimeIdentity: string): void {
+    if (
+      !vscode.window.state.focused ||
+      runtimeIdentity !== this.host.assertPresentationAdmission() ||
+      !this.host.hasStudyPaneColumns()
+    )
+      throw new StudyError(
+        'PRESENTATION_UNAVAILABLE',
+        'Study focus or evidence changed during Restore. Inspect the current panes before retrying.',
+      )
   }
 
   /** Admits stable live evidence only; capture, resume reservation and source/navigation work cannot be moved underneath. @example const identity = this.assertPresentationAdmission() */
@@ -1375,7 +1499,7 @@ export class PresentationGuards {
    * @param activatedByClose - The tab the editor activated in place of a focused leftover tab this selection just closed; {@link capturePresentationFocus} keeps that group's focus itself.
    * @param fromWiki - `true` for an entry the Repository Wiki asked for ({@link open} with the origin `repository`: a recording or observation visit): the Wiki's tab in front of the active group has the keyboard although VS Code may still report a text editor of another group as the active one ({@link activeTextEditorWithKeyboard}, row 659), so that report does not end the search for the tab to give the keyboard back to. Another extension's webview in front of the active group is read past for every entry (row 671); the Wiki only for its own entries, since Cursor reports the text editor the Wiki took the keyboard from for a moment after a learner's own entry from it, which keeps its own handoff.
    * @param withoutPanePress - `true` for an arrangement of the live or recording panes that no control of a Study pane or view asked for (the composition branch of {@link admitPresentation}): an agent's (row 628), and the learner's Arrange Study Workspace run from the command palette or a shortcut (row 638). A Study pane's tab the editor names while no Study pane and no text editor is active is then read as the chat input of another editor part over that tab, as a learner's file is, because Cursor's Focus Agent, with which an agent's Return Current gave the chat its keyboard back, changes no tab or group. A press in a Study pane or view keeps its rule: such a tab is no foreign tab to return to.
-   * @param namesEmptyGroupHeldByChat - `true` for a caller that arranges panes (an entry, an admitted change, a Return Current): a main group that shows no tab, named active while Cursor's Agent chat input has the keyboard ({@link StudyWorkspace.chatPartHasKeyboard}), then gets the chat's own give-back through {@link CURSOR_FOCUS_AGENT_COMMAND}, only after Codebook's measurement borrowed the main editor's keyboard. Readers of the keyboard's place (the pause record, a close, a leftover proof) leave it `false` and keep their rules.
+   * @param namesEmptyGroupHeldByChat - `true` for a caller that arranges panes (an entry, an admitted change, a Return Current): a main group that shows no tab, named active while Cursor's Agent chat input has the keyboard ({@link PreparationKeyboard.chatPartHasKeyboard}), then gets the chat's own give-back through {@link CURSOR_FOCUS_AGENT_COMMAND}, only after Codebook's measurement borrowed the main editor's keyboard. Readers of the keyboard's place (the pause record, a close, a leftover proof) leave it `false` and keep their rules.
    * @returns
    * - `undefined` when a Study pane or a text editor has the focus, no tab is active, the active tab is a Study pane's (outside `withoutPanePress`), or the focused tab is one {@link capturePresentationFocus} refuses or handles (a preview, a captured source without a text editor, `activatedByClose`).
    * - Otherwise the function that gives the keyboard back once the panes are arranged, and answers whether it ran a focus command. Its third argument names why a chat gets the keyboard back, where the editor cannot tell that chat's input from a view: a return to a chat then tells the learner the sentence of that cause once ({@link CHAT_KEYBOARD_RETURNED_MESSAGES}, row 648); left out, nothing is told. Called with `true` by {@link returnsKeyboardToChatAtPause} and {@link judgeKeyboardAtPauseEnd}, it gives the keyboard back at a pause without asking the editor where the focus is (the caller knows that a text editor has it: the paused file the editor's debugger opened, or the captured source shown in its place), and then only to the chat through {@link CURSOR_FOCUS_AGENT_COMMAND}: a tab of one of the main editor's groups gets nothing back at a pause, like a learner's file. {@link returnsKeyboardToChatAfterSideBars} calls it with `true` in the same way after a close showed a side bar a Read hid: the caller knows that the bar's command took the keyboard. A tab of one of the main editor's groups gets it through the editor's focus command for that group, while the tab is still the one its group shows. A tab of another editor part (Cursor's Agent chat), and the chat input that held the keyboard while the editor named a learner's file without an active text editor, get it through {@link CURSOR_FOCUS_AGENT_COMMAND} where the host registers it: the numbered focus command of such a group's column would open a new empty group in the main editor, so it is never run for it, and without the host's command the focus stays where the arrangement ended. The keyboard is given back only for a group no Study pane uses and while the focus is where the arrangement left it (a Codebook pane, the captured source, or the file's editor the measurement focused) and, outside a pause's return (the cause `pause`), the learner clicked or typed in no text editor since this capture (row 741); in every other case the focus stays and nothing is guessed.
@@ -1428,8 +1552,85 @@ export class PresentationGuards {
           heldByAnotherPart,
         )
     if (!tab && !emptyGroupHeldByChat) return undefined
-    const column = group.viewColumn,
-      groupCount = vscode.window.tabGroups.all.length
+    const held: HeldForeignFocus = {
+      column: group.viewColumn,
+      groupCount: vscode.window.tabGroups.all.length,
+      tab,
+      heldUri,
+      heldByAnotherPart,
+      emptyGroupHeldByChat,
+      borrowsBefore: this.host.mainEditorFocusBorrows,
+      destinationFocusesBefore: this.host.stopFileDestinationFocuses,
+      learnerSignBefore: this.host.learnerWorkedInEditorAtMs,
+      // VS Code's chat opened as an editor tab gets its keyboard back also where the editor took it (row 632).
+      chatEditorTab: isChatEditorTabInput(
+        tab?.input,
+        Reflect.get(vscode, 'TabInputChat'),
+      ),
+    }
+    return (takenByEditor = false, stillCurrent, toldCause) =>
+      this.giveForeignFocusBack(held, takenByEditor, stillCurrent, toldCause)
+  }
+
+  /**
+   * Gives the keyboard back to the place {@link retainForeignTabFocus} captured before an arrangement; the body of the function it returns, whose arguments and answer are described there.
+   * @param held - The captured place.
+   * @param takenByEditor - `true` when the caller knows that the editor itself took the keyboard.
+   * @param stillCurrent - Asked after the host's commands were read; `false` revokes the return.
+   * @param toldCause - Why a chat gets its keyboard back, for its sentence.
+   * @returns `true` when a focus command ran.
+   * @example await this.giveForeignFocusBack(held, false, undefined, 'arrangement')
+   */
+  private async giveForeignFocusBack(
+    held: HeldForeignFocus,
+    takenByEditor: boolean,
+    stillCurrent: (() => boolean) | undefined,
+    toldCause: ChatKeyboardReturnCause | undefined,
+  ): Promise<boolean> {
+    const target = held.heldByAnotherPart
+      ? undefined
+      : this.groupOfHeldTab(held, toldCause)
+    if (
+      !vscode.window.state.focused ||
+      // The focus is never given to a group a Study pane uses or one that is gone.
+      (!held.heldByAnotherPart && !this.isGroupWithoutStudyPane(target)) ||
+      !(takenByEditor || this.isKeyboardWhereArrangementLeftIt(held, target))
+    )
+      return false
+    const command = await this.host.focusReturnCommand(
+      target,
+      takenByEditor,
+      held.chatEditorTab,
+    )
+    // A newer pause, replay or learner choice can revoke a return while native command discovery waits.
+    if (stillCurrent && !stillCurrent()) return false
+    // A click or key the learner gave in a text editor since this capture, also where the arrangement or its measurement left the keyboard, is the learner's newer place (row 741); a pause's return keeps its own rules for the learner's signs ({@link keepsPauseReturnCurrent}, {@link keepsPauseEndReturnCurrent}).
+    if (
+      toldCause !== 'pause' &&
+      this.host.learnerWorkedInEditorAtMs !== held.learnerSignBefore
+    )
+      return false
+    // A return after a measurement that borrowed the main editor's focus beside the chat is told with the arrangement's cause, unless the caller names another (rows 647 and 655).
+    const borrowedMainEditor =
+      this.host.mainEditorFocusBorrows !== held.borrowsBefore
+    return this.host.runFocusReturnCommand(
+      command,
+      toldCause ?? (borrowedMainEditor ? 'arrangement' : undefined),
+      held.chatEditorTab,
+    )
+  }
+
+  /**
+   * Finds the group that shows the captured tab now; asked by {@link giveForeignFocusBack} for a tab of the main editor.
+   * @param held - The captured place.
+   * @param toldCause - Why the keyboard goes back; only a leftover proof may find the tab in another group.
+   * @returns The group, or `undefined` when no group shows that tab in front.
+   * @example const target = this.groupOfHeldTab(held, toldCause)
+   */
+  private groupOfHeldTab(
+    { column, groupCount, tab }: HeldForeignFocus,
+    toldCause: ChatKeyboardReturnCause | undefined,
+  ): vscode.TabGroup | undefined {
     /** Names the kind of a tab's input; a tab the editor API has no input kind for (the chat) has none. */
     const inputKind = (input: unknown): unknown =>
       typeof input === 'object' && input !== null
@@ -1440,94 +1641,89 @@ export class PresentationGuards {
       tab !== undefined &&
       candidate.activeTab?.label === tab.label &&
       inputKind(candidate.activeTab.input) === inputKind(tab.input)
-    const borrowsBefore = this.host.mainEditorFocusBorrows,
-      // How often Codebook's own preparation focused the group beside the Application before the arrangement (Cycle 0134 N2).
-      destinationFocusesBefore = this.host.stopFileDestinationFocuses,
-      // The learner's last click or key in a text editor before the arrangement (row 741).
-      learnerSignBefore = this.host.learnerWorkedInEditorAtMs
-    // VS Code's chat opened as an editor tab gets its keyboard back also where the editor took it (row 632).
-    const chatEditorTab = isChatEditorTabInput(
-      tab?.input,
-      Reflect.get(vscode, 'TabInputChat'),
+    // Groups the arrangement opened or closed in the main editor shift the column of a group behind them.
+    const shownColumn = column + vscode.window.tabGroups.all.length - groupCount
+    return (
+      vscode.window.tabGroups.all.find(
+        (candidate) =>
+          candidate.viewColumn === shownColumn && showsThatTab(candidate),
+      ) ?? this.onlyGroupShowingAfterLeftoverProof(showsThatTab, toldCause)
     )
-    return async (
-      takenByEditor = false,
-      stillCurrent,
-      toldCause,
-    ): Promise<boolean> => {
-      // Groups the arrangement opened or closed in the main editor shift the column of a group behind them.
-      const shownColumn =
-        column + vscode.window.tabGroups.all.length - groupCount
-      const target = heldByAnotherPart
-        ? undefined
-        : (vscode.window.tabGroups.all.find(
-            (candidate) =>
-              candidate.viewColumn === shownColumn && showsThatTab(candidate),
-          ) ?? this.onlyGroupShowingAfterLeftoverProof(showsThatTab, toldCause))
-      const active = vscode.window.tabGroups.activeTabGroup,
-        activeUri =
-          active.activeTab?.input instanceof vscode.TabInputText
-            ? active.activeTab.input.uri.toString()
-            : undefined,
-        panes = this.host.studyPanePositions()
-      // The focus is given back only from where the arrangement or its measurement left it, and never to a group a Study pane uses or one that is gone. The arrangement leaves it on a Codebook pane, the captured source or the learner's file it focused. The measurement leaves it in the first group, which the editor names then, or still names the group it named before: Cursor reports no focus of a pane beside the chat. Its chat part's group, named since a tab closed during the arrangement, stays named over the first group's text editor the borrow focused (row 723).
-      // A learner's other tab in front of the first group since the borrow is the learner's newer place, also under the chat part's name (row 732).
-      const leftByMeasurement =
-        this.host.mainEditorFocusBorrows !== borrowsBefore &&
-        !this.showsLearnersOtherTabInFirstGroup() &&
-        this.isGroupLeftByMeasurement(active, target)
-      // The preparation of an Application beside the chat focused the group beside the view itself, so that the stop files open there: the keyboard stands in that group as Codebook's own placement left it, never as the learner's choice (Cycle 0134 N2); the learner's own newer click or key is still checked below.
-      const leftByDestinationFocus =
-        this.host.stopFileDestinationFocuses !== destinationFocusesBefore &&
-        active.viewColumn === this.host.stopFileDestinationColumn()
-      // The measurement focused the main editor beside the chat's empty group: the keyboard stands where Codebook's own borrow left it.
-      const leftByBorrowBesideEmptyGroup =
-        emptyGroupHeldByChat &&
-        this.host.mainEditorFocusBorrows !== borrowsBefore &&
-        !this.showsLearnersOtherTabInFirstGroup()
-      if (
-        !vscode.window.state.focused ||
-        (!heldByAnotherPart &&
-          (!target ||
-            [panes.appColumn, panes.sourceColumn, panes.contextColumn].includes(
-              target.viewColumn,
-            ))) ||
-        !(
-          leftByMeasurement ||
-          leftByDestinationFocus ||
-          leftByBorrowBesideEmptyGroup ||
-          takenByEditor ||
-          this.host.app?.active ||
-          this.host.contextPanel?.active ||
-          (activeUri !== undefined &&
-            (activeUri === this.host.sourceUri?.toString() ||
-              (activeUri === heldUri && active.viewColumn === column))) ||
-          this.isCapturedSourceUnderAnotherPartsName(active)
-        )
+  }
+
+  /** Says whether a group still exists and holds no Study pane's column, so it may get the keyboard back ({@link giveForeignFocusBack}). @example this.isGroupWithoutStudyPane(target) */
+  private isGroupWithoutStudyPane(
+    target: vscode.TabGroup | undefined,
+  ): boolean {
+    const panes = this.host.studyPanePositions()
+    return (
+      target !== undefined &&
+      ![panes.appColumn, panes.sourceColumn, panes.contextColumn].includes(
+        target.viewColumn,
       )
-        return false
-      const command = await this.host.focusReturnCommand(
-        target,
-        takenByEditor,
-        chatEditorTab,
-      )
-      // A newer pause, replay or learner choice can revoke a return while native command discovery waits.
-      if (stillCurrent && !stillCurrent()) return false
-      // A click or key the learner gave in a text editor since this capture, also where the arrangement or its measurement left the keyboard, is the learner's newer place (row 741); a pause's return keeps its own rules for the learner's signs ({@link keepsPauseReturnCurrent}, {@link keepsPauseEndReturnCurrent}).
-      if (
-        toldCause !== 'pause' &&
-        this.host.learnerWorkedInEditorAtMs !== learnerSignBefore
-      )
-        return false
-      // A return after a measurement that borrowed the main editor's focus beside the chat is told with the arrangement's cause, unless the caller names another (rows 647 and 655).
-      const borrowedMainEditor =
-        this.host.mainEditorFocusBorrows !== borrowsBefore
-      return this.host.runFocusReturnCommand(
-        command,
-        toldCause ?? (borrowedMainEditor ? 'arrangement' : undefined),
-        chatEditorTab,
-      )
-    }
+    )
+  }
+
+  /**
+   * Says whether the keyboard still stands where the arrangement or its measurement left it, so giving it back takes it from nobody; asked by {@link giveForeignFocusBack}.
+   * The arrangement leaves it on a Codebook pane, the captured source or the learner's file it focused. The preparation of an Application beside the chat focuses the group beside the view itself, so that the stop files open there: the keyboard stands in that group as Codebook's own placement left it, never as the learner's choice (Cycle 0134 N2); the learner's own newer click or key is still checked by the caller.
+   * @param held - The captured place.
+   * @param target - The group the keyboard goes back to; `undefined` for a chat.
+   * @returns `true` when none of the learner's newer places has the keyboard.
+   * @example this.isKeyboardWhereArrangementLeftIt(held, target)
+   */
+  private isKeyboardWhereArrangementLeftIt(
+    held: HeldForeignFocus,
+    target: vscode.TabGroup | undefined,
+  ): boolean {
+    const active = vscode.window.tabGroups.activeTabGroup
+    const leftByDestinationFocus =
+      this.host.stopFileDestinationFocuses !== held.destinationFocusesBefore &&
+      active.viewColumn === this.host.stopFileDestinationColumn()
+    return (
+      this.isKeyboardLeftByBorrow(held, active, target) ||
+      leftByDestinationFocus ||
+      Boolean(this.host.app?.active || this.host.contextPanel?.active) ||
+      this.isPlacedFileInFront(held, active) ||
+      this.isCapturedSourceUnderAnotherPartsName(active)
+    )
+  }
+
+  /**
+   * Says whether the measurement's borrow left the keyboard where it stands; the first condition of {@link isKeyboardWhereArrangementLeftIt}.
+   * The measurement leaves it in the first group, which the editor names then, or still names the group it named before: Cursor reports no focus of a pane beside the chat. Its chat part's group, named since a tab closed during the arrangement, stays named over the first group's text editor the borrow focused (row 723). Beside the chat's empty group the keyboard stands where Codebook's own borrow left it.
+   * A learner's other tab in front of the first group since the borrow is the learner's newer place, also under the chat part's name (row 732).
+   * @param held - The captured place.
+   * @param active - The group the editor names as active now.
+   * @param target - The group the keyboard goes back to; `undefined` for a chat.
+   * @returns `true` after a borrow whose place the learner has not left.
+   * @example this.isKeyboardLeftByBorrow(held, active, target)
+   */
+  private isKeyboardLeftByBorrow(
+    held: HeldForeignFocus,
+    active: vscode.TabGroup,
+    target: vscode.TabGroup | undefined,
+  ): boolean {
+    return (
+      this.host.mainEditorFocusBorrows !== held.borrowsBefore &&
+      !this.showsLearnersOtherTabInFirstGroup() &&
+      (held.emptyGroupHeldByChat ||
+        this.isGroupLeftByMeasurement(active, target))
+    )
+  }
+
+  /** Says whether the active group shows the captured source, or the file that stood under the chat's input when the place was captured ({@link isKeyboardWhereArrangementLeftIt}). @example this.isPlacedFileInFront(held, active) */
+  private isPlacedFileInFront(
+    { column, heldUri }: HeldForeignFocus,
+    active: vscode.TabGroup,
+  ): boolean {
+    const input = active.activeTab?.input
+    if (!(input instanceof vscode.TabInputText)) return false
+    const activeUri = input.uri.toString()
+    return (
+      activeUri === this.host.sourceUri?.toString() ||
+      (activeUri === heldUri && active.viewColumn === column)
+    )
   }
 
   /**
@@ -2617,7 +2813,7 @@ export class PresentationGuards {
    * @param accepts - Whether the guard began in an entry's arrangement with the focus in an own pane.
    * @param active - The group the editor names active now.
    * @param baseline - What the guard compared against so far.
-   * @param current - The panes' active states as the guard reads them now ({@link StudyWorkspace.paneActivityForPlacement}).
+   * @param current - The panes' active states as the guard reads them now ({@link PlacementReport.paneActivityForPlacement}).
    * @returns The new baseline for such a report; `baseline` itself for a learner's text tab, a group without an own pane in front, or a guard outside an entry.
    * @example this.adoptOwnPaneFocusReport(true, applicationGroup, baseline, { appActive: false, contextActive: true }) // => a baseline naming the Application's group and tab
    */
@@ -3111,198 +3307,22 @@ export class PresentationGuards {
   /** Retains logical ownership across Cursor's wrapper-only tab-model resync, never across moved or replaced groups. @example this.observeEditorGroups(event) */
   observeEditorGroups(event?: vscode.TabGroupChangeEvent): void {
     const current = vscode.window.tabGroups.all,
-      previous = this.observedEditorGroups,
-      issuedColumnShift = this.issuedApplicationColumnShift(
-        event,
-        current,
-        previous,
-      )
-    // Actual Return retains verified main scope while its Study receipt is released; later wrapper refreshes must preserve that boundary too.
-    const signature =
-      this.host.layoutReceipt?.signature ??
-      this.host.repositoryLayoutRestored?.signature
-    const placementScope = this.host.presentationEditorScope
-    // Only this live placement may retain its measured part boundary after releasing the old layout confirmation.
-    const placementMainCount =
-      placementScope &&
-      this.host.placingPresentation &&
-      placementScope.lifetime === this.host.lifetime &&
-      placementScope.signal ===
-        this.host.presentationTransition?.cancellation.signal &&
-      !placementScope.signal.aborted
-        ? placementScope.mainCount
-        : undefined
-    const mainCount =
-      placementMainCount ??
-      (signature === undefined
-        ? undefined
-        : editorLayoutGroupCount(JSON.parse(signature)))
-    // A unique unchanged empty foreign part may refresh its wrapper; main empty groups and lifecycle changes stay unowned.
-    const emptyOutsideBefore =
-      mainCount === undefined
-        ? []
-        : previous.filter(
-            (entry) => entry.column > mainCount && !entry.group.tabs.length,
-          )
-    const emptyOutsideAfter =
-      mainCount === undefined
-        ? []
-        : current.filter(
-            (group) => group.viewColumn > mainCount && !group.tabs.length,
-          )
-    const emptyOutsideMatch =
-      event &&
-      !event.opened.length &&
-      !event.closed.length &&
-      current.length === previous.length &&
-      emptyOutsideBefore.length === 1 &&
-      emptyOutsideAfter.length === 1 &&
-      emptyOutsideBefore[0]!.column === emptyOutsideAfter[0]!.viewColumn &&
-      event.changed.includes(emptyOutsideAfter[0]!)
-        ? { before: emptyOutsideBefore[0]!, after: emptyOutsideAfter[0]! }
-        : undefined
-    // Cursor answers every tab that opened, closed or became active with a model in which each group is a new object: no tab object survives either, so a tab without a known input is known by its label there.
-    const everyGroupReplaced = Boolean(
-      event &&
-      previous.length &&
-      previous.every((entry) => !current.includes(entry.group)) &&
-      current.every(
-        (group) =>
-          event.opened.includes(group) || event.changed.includes(group),
-      ),
-    )
-    // Codebook's own removal of a group is under way and the editor reports a tab change that opens and closes no group.
-    const isOwnRemovalReport = this.isOwnRemovalTabReport(
+      previous = this.observedEditorGroups
+    const report: EditorGroupReport = {
       event,
       current,
       previous,
-    )
-    // Opened/closed groups never inherit identity; only changed replacement wrappers may represent survivors.
-    const survivors = event
-      ? previous.filter(
-          (entry) =>
-            !event.closed.includes(entry.group) &&
-            !current.includes(entry.group),
-        )
-      : []
-    const replacements = event
-      ? current
-          .filter(
-            (group) =>
-              !this.host.editorGroupIdentities.has(group) &&
-              !event.opened.includes(group) &&
-              event.changed.includes(group),
-          )
-          .map((group) => ({
-            group,
-            matches: this.narrowedToColumnDuringOwnRemoval(
-              survivors.filter(
-                (entry) =>
-                  this.retainsEditorTabs(
-                    entry.group,
-                    group,
-                    everyGroupReplaced,
-                  ) ||
-                  (emptyOutsideMatch?.before === entry &&
-                    emptyOutsideMatch.after === group),
-              ),
-              group,
-              isOwnRemovalReport,
-            ),
-          }))
-      : []
-    // Exact survivors precede copied contraction tabs; ambiguous exact candidates cannot fall back to a weaker match.
-    const exactReplacements = replacements.map(({ group, matches }) => ({
-      group,
-      matches: matches.filter(
-        (entry) => entry.group.tabs.length === group.tabs.length,
+      issuedColumnShift: this.issuedApplicationColumnShift(
+        event,
+        current,
+        previous,
       ),
-    }))
-    const expandedReplacements = replacements.map(({ group, matches }) => ({
-      group,
-      matches: exactReplacements.some(
-        (replacement) =>
-          replacement.group === group && replacement.matches.length,
-      )
-        ? []
-        : matches.filter(
-            (entry) =>
-              !exactReplacements.some((replacement) =>
-                replacement.matches.includes(entry),
-              ),
-          ),
-    }))
-    /**
-     * Says whether the event opened or closed a group or changed how many there are; asked by {@link replacedEveryGroupInPlace}.
-     * @returns `true` when the set of groups changed, `false` when the event only changed groups that stay.
-     * @example hasGroupSetChanged() // => false for a tab change that replaced three groups by three
-     */
-    const hasGroupSetChanged = (): boolean =>
-      Boolean(event?.opened.length) ||
-      Boolean(event?.closed.length) ||
-      current.length !== previous.length
-    /**
-     * Says whether the event replaced every group object while the set of groups stayed; the first condition of {@link emptySurvivor}.
-     * @returns `true` when every group was replaced and none was opened or closed.
-     * @example replacedEveryGroupInPlace() // => true after Cursor replaced every group object for one opened tab
-     */
-    const replacedEveryGroupInPlace = (): boolean =>
-      everyGroupReplaced && !hasGroupSetChanged()
-    /**
-     * Says whether another group of the event was recognized by its tabs; the last condition of {@link emptySurvivor}, asked only for a group without tabs.
-     * @returns `true` when a replaced group has exactly one match.
-     * @example hasRecognizedReplacement()
-     */
-    const hasRecognizedReplacement = (): boolean =>
-      replacements.some(({ matches }) => matches.length === 1)
-    /**
-     * Finds the group that alone stood in a group's column before the event and had no tabs; the survivor {@link emptySurvivor} names.
-     * @param group - The group that is not yet known.
-     * @returns The only earlier group of that column when it was empty, otherwise `undefined`.
-     * @example soleEmptyGroupBefore(group)
-     */
-    const soleEmptyGroupBefore = (
-      group: vscode.TabGroup,
-    ): (typeof previous)[number] | undefined => {
-      const sameColumn = previous.filter(
-        (entry) => entry.column === group.viewColumn,
-      )
-      return sameColumn.length === 1 && !sameColumn[0]!.group.tabs.length
-        ? sameColumn[0]
-        : undefined
+      everyGroupReplaced: Boolean(
+        event && this.replacesEveryGroup(event, current, previous),
+      ),
+      isOwnRemovalReport: this.isOwnRemovalTabReport(event, current, previous),
     }
-    /**
-     * Finds the earlier group that a group without tabs still is; asked by the loop below for every group that is neither opened nor known.
-     * A group without tabs has nothing to be recognized by; it stays the same group when every group was replaced in its own column and another group of that event was recognized by its tabs.
-     * @param group - A group of the editor's current model.
-     * @returns The earlier group of the same column, or `undefined` when the group has tabs, the event did not replace every group in place, or no other group was recognized by its tabs.
-     * @example const emptyMatch = emptySurvivor(group)
-     */
-    const emptySurvivor = (
-      group: vscode.TabGroup,
-    ): (typeof previous)[number] | undefined => {
-      // Only this issued insertion may retain an empty survivor through a one-column shift; manual group moves remain unowned.
-      if (
-        issuedColumnShift !== undefined &&
-        !group.tabs.length &&
-        hasRecognizedReplacement()
-      ) {
-        const shifted = previous.filter(
-          (entry) =>
-            entry.column + issuedColumnShift === group.viewColumn &&
-            !entry.group.tabs.length &&
-            !event?.closed.includes(entry.group),
-        )
-        return shifted.length === 1 ? shifted[0] : undefined
-      }
-      if (
-        !replacedEveryGroupInPlace() ||
-        group.tabs.length ||
-        !hasRecognizedReplacement()
-      )
-        return undefined
-      return soleEmptyGroupBefore(group)
-    }
+    const replaced = this.replacedGroupsOf(report)
     // With no tab in any group, before or after the event, the groups that stay keep their order (Cycle 0133 D12).
     const orderedEmptyPairs = this.orderedEmptySurvivors(
       event,
@@ -3310,75 +3330,21 @@ export class PresentationGuards {
       previous,
     )
     for (const group of current) {
-      if (event?.opened.includes(group)) {
-        this.host.editorGroupIdentities.set(group, Symbol())
-        continue
-      }
-      if (this.host.editorGroupIdentities.has(group)) continue
-      // An issued first source or output-terminal insertion/close may replace its wrapper; a real opened/replaced group was handled above.
-      const createdWrapperIdentity = this.createdGroupWrapperIdentity(
-        group,
-        event,
-        current,
-        previous,
-      )
-      if (createdWrapperIdentity) {
-        this.host.editorGroupIdentities.set(group, createdWrapperIdentity)
-        continue
-      }
-      const emptyMatch =
-        this.groupEmptiedByOwnRemoval(group, previous, isOwnRemovalReport) ??
-        emptySurvivor(group) ??
-        orderedEmptyPairs?.get(group) ??
-        this.emptySurvivorAfterClosedGroups(
-          group,
-          event,
-          current,
-          previous,
-          everyGroupReplaced && hasRecognizedReplacement(),
-        )
-      if (emptyMatch) {
-        this.host.editorGroupIdentities.set(
-          group,
-          this.host.editorGroupIdentities.get(emptyMatch.group) ?? Symbol(),
-        )
-        continue
-      }
-      const candidates = exactReplacements.some(
-        (replacement) =>
-          replacement.group === group && replacement.matches.length,
-      )
-        ? exactReplacements
-        : expandedReplacements
-      const matches =
-          candidates.find((replacement) => replacement.group === group)
-            ?.matches ?? [],
-        match = matches.length === 1 ? matches[0] : undefined
-      // Content must identify one survivor in both directions before column equality can reject a manual move.
-      const retained =
-        match &&
-        candidates.filter((replacement) => replacement.matches.includes(match))
-          .length === 1 &&
-        (match.column === group.viewColumn ||
-          this.movedByIssuedShift(
-            issuedColumnShift,
-            match.column,
-            group.viewColumn,
-          ) ||
-          this.columnAfterClosedGroups(
-            event,
-            current,
-            previous,
-            match.column,
-          ) === group.viewColumn)
+      const isOpened = event?.opened.includes(group)
+      if (!isOpened && this.host.editorGroupIdentities.has(group)) continue
       this.host.editorGroupIdentities.set(
         group,
-        retained
-          ? (this.host.editorGroupIdentities.get(match.group) ?? Symbol())
-          : Symbol(),
+        (isOpened
+          ? undefined
+          : this.survivingIdentity(
+              group,
+              report,
+              replaced,
+              orderedEmptyPairs,
+            )) ?? Symbol(),
       )
     }
-    this.followCreatedSourceGroup(current, issuedColumnShift)
+    this.followCreatedSourceGroup(current, report.issuedColumnShift)
     this.carryStopDestinationMainIdentity(event, current, previous)
     this.observedEditorGroups = current.map((group) => ({
       group,
@@ -3386,6 +3352,277 @@ export class PresentationGuards {
       tabCount: group.tabs.length,
     }))
     this.host.pruneKnownMainEditorGroups(current)
+  }
+
+  /**
+   * Says whether an event replaced each group by a new object. Cursor answers every tab that opened, closed or became active with a model in which each group is a new object: no tab object survives either, so a tab without a known input is known by its label there.
+   * @param event - The editor's report.
+   * @param current - The groups now.
+   * @param previous - The groups before.
+   * @returns `true` when no earlier object is left and the event names every current one.
+   * @example this.replacesEveryGroup(event, current, previous)
+   */
+  private replacesEveryGroup(
+    event: vscode.TabGroupChangeEvent,
+    current: readonly vscode.TabGroup[],
+    previous: readonly ObservedEditorGroup[],
+  ): boolean {
+    return (
+      previous.length > 0 &&
+      previous.every((entry) => !current.includes(entry.group)) &&
+      current.every(
+        (group) =>
+          event.opened.includes(group) || event.changed.includes(group),
+      )
+    )
+  }
+
+  /**
+   * Reads how many groups the main editor has from what Codebook measured last; asked by {@link refreshedEmptyOutsideGroup}, which tells another editor part's group by it.
+   * Only a live placement may retain its measured part boundary after releasing the old layout confirmation. Actual Return retains verified main scope while its Study receipt is released; later wrapper refreshes must preserve that boundary too.
+   * @returns The count, or `undefined` while no measured layout is held.
+   * @example this.measuredMainGroupCount() // => 3 under a confirmed three-pane Study
+   */
+  private measuredMainGroupCount(): number | undefined {
+    const placementScope = this.host.presentationEditorScope
+    if (
+      placementScope &&
+      this.host.placingPresentation &&
+      placementScope.lifetime === this.host.lifetime &&
+      placementScope.signal ===
+        this.host.presentationTransition?.cancellation.signal &&
+      !placementScope.signal.aborted
+    )
+      return placementScope.mainCount
+    const signature =
+      this.host.layoutReceipt?.signature ??
+      this.host.repositoryLayoutRestored?.signature
+    return signature === undefined
+      ? undefined
+      : editorLayoutGroupCount(JSON.parse(signature))
+  }
+
+  /**
+   * Finds the one empty group of another editor part whose object the event refreshed: a unique unchanged empty foreign part may refresh its wrapper, while main empty groups and lifecycle changes stay unowned.
+   * @param report - The editor's report.
+   * @returns The group before and after, or `undefined` when no such pair is unambiguous.
+   * @example const emptyOutside = this.refreshedEmptyOutsideGroup(report)
+   */
+  private refreshedEmptyOutsideGroup(
+    report: EditorGroupReport,
+  ): { before: ObservedEditorGroup; after: vscode.TabGroup } | undefined {
+    const { current, event, previous } = report,
+      mainCount = this.measuredMainGroupCount()
+    if (
+      !event ||
+      !this.isInPlaceGroupChangeEvent(event, current, previous) ||
+      mainCount === undefined
+    )
+      return undefined
+    const before = previous.filter(
+        (entry) => entry.column > mainCount && !entry.group.tabs.length,
+      ),
+      after = current.filter(
+        (group) => group.viewColumn > mainCount && !group.tabs.length,
+      )
+    return before.length === 1 &&
+      after.length === 1 &&
+      before[0]!.column === after[0]!.viewColumn &&
+      event.changed.includes(after[0]!)
+      ? { before: before[0]!, after: after[0]! }
+      : undefined
+  }
+
+  /**
+   * Matches the group objects an event replaced with the earlier groups by their tabs; the first step of {@link observeEditorGroups}.
+   * Opened/closed groups never inherit identity; only changed replacement wrappers may represent survivors. Exact survivors precede copied contraction tabs; ambiguous exact candidates cannot fall back to a weaker match.
+   * @param report - The editor's report.
+   * @returns Every replaced group with its exact and its expanded matches.
+   * @example const replaced = this.replacedGroupsOf(report)
+   */
+  private replacedGroupsOf(report: EditorGroupReport): ReplacedEditorGroups {
+    const { current, event, previous } = report
+    if (!event) return { exact: [], expanded: [], hasRecognized: false }
+    const emptyOutside = this.refreshedEmptyOutsideGroup(report)
+    const survivors = previous.filter(
+      (entry) =>
+        !event.closed.includes(entry.group) && !current.includes(entry.group),
+    )
+    const replacements = current
+      .filter(
+        (group) =>
+          !this.host.editorGroupIdentities.has(group) &&
+          !event.opened.includes(group) &&
+          event.changed.includes(group),
+      )
+      .map((group) => ({
+        group,
+        matches: this.narrowedToColumnDuringOwnRemoval(
+          survivors.filter(
+            (entry) =>
+              this.retainsEditorTabs(
+                entry.group,
+                group,
+                report.everyGroupReplaced,
+              ) ||
+              (emptyOutside?.before === entry && emptyOutside.after === group),
+          ),
+          group,
+          report.isOwnRemovalReport,
+        ),
+      }))
+    const exact = replacements.map(({ group, matches }) => ({
+      group,
+      matches: matches.filter(
+        (entry) => entry.group.tabs.length === group.tabs.length,
+      ),
+    }))
+    const expanded = replacements.map(({ group, matches }) => ({
+      group,
+      matches: this.hasMatch(exact, group)
+        ? []
+        : matches.filter(
+            (entry) =>
+              !exact.some((replacement) => replacement.matches.includes(entry)),
+          ),
+    }))
+    return {
+      exact,
+      expanded,
+      hasRecognized: replacements.some(({ matches }) => matches.length === 1),
+    }
+  }
+
+  /** Says whether a list of replaced groups names an earlier group for this one. @example this.hasMatch(replaced.exact, group) */
+  private hasMatch(
+    replaced: readonly ReplacedEditorGroup[],
+    group: vscode.TabGroup,
+  ): boolean {
+    return replaced.some(
+      (replacement) =>
+        replacement.group === group && replacement.matches.length,
+    )
+  }
+
+  /**
+   * Finds the identity a group object the reader does not know carries on: from an insertion or removal Codebook issued, from the earlier group without tabs it still is, or from the earlier group its tabs name; asked by {@link observeEditorGroups} for every group that is neither opened nor known.
+   * @param group - A group of the editor's current model.
+   * @param report - The editor's report.
+   * @param replaced - The groups recognized by their tabs.
+   * @param orderedEmptyPairs - The pairs of a window without any tab ({@link orderedEmptySurvivors}).
+   * @returns The identity, or `undefined` for a group that is a new one to the reader.
+   * @example this.survivingIdentity(group, report, replaced, orderedEmptyPairs)
+   */
+  private survivingIdentity(
+    group: vscode.TabGroup,
+    report: EditorGroupReport,
+    replaced: ReplacedEditorGroups,
+    orderedEmptyPairs: ReturnType<PresentationGuards['orderedEmptySurvivors']>,
+  ): symbol | undefined {
+    const { current, event, previous } = report
+    // An issued first source or output-terminal insertion/close may replace its wrapper; a real opened/replaced group was handled by the caller.
+    const createdWrapperIdentity = this.createdGroupWrapperIdentity(
+      group,
+      event,
+      current,
+      previous,
+    )
+    if (createdWrapperIdentity) return createdWrapperIdentity
+    const survivor =
+      this.groupEmptiedByOwnRemoval(
+        group,
+        previous,
+        report.isOwnRemovalReport,
+      ) ??
+      this.emptySurvivor(group, report, replaced.hasRecognized) ??
+      orderedEmptyPairs?.get(group) ??
+      this.emptySurvivorAfterClosedGroups(
+        group,
+        event,
+        current,
+        previous,
+        report.everyGroupReplaced && replaced.hasRecognized,
+      ) ??
+      this.survivorByTabs(group, report, replaced)
+    return survivor && this.host.editorGroupIdentities.get(survivor.group)
+  }
+
+  /**
+   * Finds the earlier group a replaced one is by its tabs; the last answer of {@link survivingIdentity}.
+   * @param group - The replaced group.
+   * @param report - The editor's report.
+   * @param replaced - The groups recognized by their tabs.
+   * @returns The only earlier group its content names, in both directions, while its column stayed or moved by a change Codebook or a closed group explains; otherwise `undefined`.
+   * @example this.survivorByTabs(group, report, replaced)
+   */
+  private survivorByTabs(
+    group: vscode.TabGroup,
+    { current, event, issuedColumnShift, previous }: EditorGroupReport,
+    replaced: ReplacedEditorGroups,
+  ): ObservedEditorGroup | undefined {
+    const candidates = this.hasMatch(replaced.exact, group)
+      ? replaced.exact
+      : replaced.expanded
+    const matches =
+      candidates.find((replacement) => replacement.group === group)?.matches ??
+      []
+    const match = matches[0]
+    // Content must identify one survivor in both directions before column equality can reject a manual move.
+    if (
+      !match ||
+      matches.length !== 1 ||
+      candidates.filter((replacement) => replacement.matches.includes(match))
+        .length !== 1
+    )
+      return undefined
+    return match.column === group.viewColumn ||
+      this.movedByIssuedShift(
+        issuedColumnShift,
+        match.column,
+        group.viewColumn,
+      ) ||
+      this.columnAfterClosedGroups(event, current, previous, match.column) ===
+        group.viewColumn
+      ? match
+      : undefined
+  }
+
+  /**
+   * Finds the earlier group that a group without tabs still is; asked by {@link survivingIdentity}.
+   * A group without tabs has nothing to be recognized by; it stays the same group when every group was replaced in its own column and another group of that event was recognized by its tabs. Only a column shift Codebook issued may retain an empty survivor in the next column; manual group moves remain unowned.
+   * @param group - A group of the editor's current model.
+   * @param report - The editor's report.
+   * @param hasRecognizedReplacement - Whether another group of the event was recognized by its tabs.
+   * @returns The earlier group, or `undefined` when the group has tabs, the event did not replace every group in place, no other group was recognized by its tabs, or its column held no single empty group.
+   * @example this.emptySurvivor(group, report, true)
+   */
+  private emptySurvivor(
+    group: vscode.TabGroup,
+    report: EditorGroupReport,
+    hasRecognizedReplacement: boolean,
+  ): ObservedEditorGroup | undefined {
+    const { event, issuedColumnShift, previous } = report
+    if (group.tabs.length || !hasRecognizedReplacement) return undefined
+    if (issuedColumnShift !== undefined) {
+      const shifted = previous.filter(
+        (entry) =>
+          entry.column + issuedColumnShift === group.viewColumn &&
+          !entry.group.tabs.length &&
+          !event?.closed.includes(entry.group),
+      )
+      return shifted.length === 1 ? shifted[0] : undefined
+    }
+    if (
+      !report.everyGroupReplaced ||
+      !this.isInPlaceGroupChangeEvent(event, report.current, previous)
+    )
+      return undefined
+    const sameColumn = previous.filter(
+      (entry) => entry.column === group.viewColumn,
+    )
+    return sameColumn.length === 1 && !sameColumn[0]!.group.tabs.length
+      ? sameColumn[0]
+      : undefined
   }
 
   /**
@@ -3634,7 +3871,7 @@ export class PresentationGuards {
     return survivors.length === 1 ? survivors[0] : undefined
   }
 
-  /** Returns whether `event` changed groups in place without opening or closing any group; used by {@link createdGroupWrapperIdentity}. */
+  /** Returns whether `event` changed groups in place without opening or closing any group; used by {@link createdGroupWrapperIdentity}, {@link refreshedEmptyOutsideGroup} and {@link emptySurvivor}. */
   private isInPlaceGroupChangeEvent(
     event: vscode.TabGroupChangeEvent | undefined,
     current: readonly vscode.TabGroup[],
@@ -3955,9 +4192,11 @@ export class PresentationGuards {
         previous.some((value, index) => value !== current[index])
       )
         return false
-      return [...new Set(previous)].every((value) => {
-        const count = previous.filter((candidate) => candidate === value).length
-        if (count === 1) return true
+      /** Says whether a pane kind that stands more than once in the group is the overlap the placement noted: the same column, the same number of tabs and previews, and none elsewhere. @example isOwnedOverlap('webview:codebook.studyContext', 2) */
+      const isOwnedOverlap = (
+        value: string | undefined,
+        count: number,
+      ): boolean => {
         const overlap = value && scope.overlappingPanes.get(value)
         return Boolean(
           overlap &&
@@ -3973,6 +4212,10 @@ export class PresentationGuards {
             .flatMap((group) => group.tabs)
             .filter((tab) => key(tab) === value).length === overlap.tabCount,
         )
+      }
+      return [...new Set(previous)].every((value) => {
+        const count = previous.filter((candidate) => candidate === value).length
+        return count === 1 || isOwnedOverlap(value, count)
       })
     }
     let retained = 0

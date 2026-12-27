@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
 
-import type * as ConfiguredBrowserRunModule from '../configuredBrowserRun'
 import { StudyError } from '../errors'
 import { EXPO_WEB_DEV_ADAPTER } from '../expoWebDevAdapter'
 import type * as OwnedRepositoryBreakpointModule from '../ownedRepositoryBreakpoint'
@@ -11,6 +10,7 @@ import {
   createExpoWebRepository,
   expoWebStartRequest,
 } from './utils/expoWebFixture'
+import { loadBrowserRun } from './utils/loadBrowserRun'
 import { loadModule } from './utils/loadModule'
 
 // Value: protects=the run's real readiness path: Metro answering 500 for the entry page ends the run with EXPO_WEB_LAUNCHER_FAILED bundle-failed quoting Metro's masked message, promptly, instead of the generic "Application root failed" text; fails_when=the shared readiness check throws before the Expo bundle check reads the page; why_new=Cycle 0089 ship review F7; seam=ConfiguredBrowserRun.proveServerReady on the real Expo adapter and launcher with the fake Metro (entry-error mode); no_claim=the preparation steps around it (native check)
@@ -31,9 +31,7 @@ test('a Metro 500 for the entry page ends the run as bundle-failed with the mask
   const breakpointModule = await loadModule<
     typeof OwnedRepositoryBreakpointModule
   >(resolve(__dirname, '../ownedRepositoryBreakpoint.js'), { vscode })
-  const { ConfiguredBrowserRun } = await loadModule<
-    typeof ConfiguredBrowserRunModule
-  >(resolve(__dirname, '../configuredBrowserRun.js'), {
+  const { ConfiguredBrowserRun } = await loadBrowserRun({
     vscode,
     './ownedRepositoryBreakpoint': breakpointModule,
     './runtimeSupport/hostBrowser': { HostBrowser: class {} },

@@ -1589,6 +1589,12 @@ const SERVED_SCRIPT_HASHES = [
   'GGDgTJ/JBLbBX0GV8Cg8pUlsxnB7ebrcy2xa+L96gzw=',
   'bT4ApEK/4K5s53410Vw5UPbq382zMkK1zLk1g7ncxOY=',
   'Ry1iZvPUWl6exfG3+UeeXq+6L3qSwp3CSyjBoYkAhik=',
+  'rItHkG3Mc+dUwaNTPMoDK1ELaG10MUqoA29j633woug=',
+  'KbfQ/iMTuWKi4KiY+wvA1GIe6E8d5yV7Ab2rENEvGbc=',
+  // Of explainer-reading.mjs.
+  'm9u8HWgOLhnDzWfGM6bE+yVfj5Tl+GzEZknTXDYuNoM=',
+  // Of explainer-practising.mjs.
+  'WLfE9pxU/kou+TbiNDHzA21XQzzDxSqsI1Z5EULDHQ8=',
 ]
 /** The policy every page the reader serves carries, the reader's own script's hashes included. */
 const SERVED_PAGE_POLICY = `default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-src 'none'; form-action 'self'; script-src 'self' ${SERVED_SCRIPT_HASHES.map((hash) => `'sha256-${hash}'`).join(' ')}; object-src 'none'; base-uri 'none'`

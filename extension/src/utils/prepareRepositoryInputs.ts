@@ -186,62 +186,75 @@ export function inspectInput(
   },
   pointerAt: typeof pointerAtMiddleOf,
 ) {
-  if (!input.origins.includes(location.origin))
-    return { ready: false, reason: 'wrong-origin' }
-  const matches = document.querySelectorAll(input.selector),
-    element = matches[0]
-  if (
-    matches.length !== 1 ||
-    element !== this ||
-    !(
-      element instanceof HTMLInputElement ||
-      element instanceof HTMLTextAreaElement
+  type TextControl = HTMLInputElement | HTMLTextAreaElement
+  const isTextControl = (element: Element): element is TextControl =>
+    element instanceof HTMLInputElement ||
+    element instanceof HTMLTextAreaElement
+  // The retained node, while the selector still names it and nothing else.
+  const retainedControl = (): TextControl | undefined => {
+    const matches = document.querySelectorAll(input.selector)
+    return matches.length === 1 && matches[0] === this && isTextControl(this)
+      ? this
+      : undefined
+  }
+  const takesPlainText = (control: TextControl): boolean =>
+    !(control instanceof HTMLInputElement) ||
+    ['text', 'search', 'email', 'password', 'tel', 'url'].includes(control.type)
+  const isDrawn = (control: TextControl): boolean => {
+    const rect = control.getBoundingClientRect(),
+      style = getComputedStyle(control)
+    return (
+      rect.width > 0 &&
+      rect.height > 0 &&
+      style.display !== 'none' &&
+      style.visibility === 'visible'
     )
-  )
-    return { ready: false, reason: 'unique-text-control-required' }
-  if (
-    element instanceof HTMLInputElement &&
-    !['text', 'search', 'email', 'password', 'tel', 'url'].includes(
-      element.type,
-    )
-  )
-    return { ready: false, reason: 'unsupported-input-type' }
-  const rect = element.getBoundingClientRect(),
-    style = getComputedStyle(element)
-  if (
-    !element.isConnected ||
-    element.disabled ||
-    element.readOnly ||
-    rect.width <= 0 ||
-    rect.height <= 0 ||
-    style.display === 'none' ||
-    style.visibility !== 'visible'
-  )
-    return { ready: false, reason: 'input-not-editable' }
-  // The field's own opacity says nothing: a pointer at its middle must meet it, or the label that operates it.
-  if (!['element', 'label'].includes(pointerAt(element).meets))
-    return { ready: false, reason: 'input-obscured' }
-  if (input.phase === 'verify')
-    return {
-      ready: element.value === input.text && document.activeElement === element,
+  }
+  const isEditable = (control: TextControl): boolean =>
+    control.isConnected &&
+    !control.disabled &&
+    !control.readOnly &&
+    isDrawn(control)
+  const refusalOf = (control: TextControl): string | undefined => {
+    if (!takesPlainText(control)) return 'unsupported-input-type'
+    if (!isEditable(control)) return 'input-not-editable'
+    // The field's own opacity says nothing: a pointer at its middle must meet it, or the label that operates it.
+    return ['element', 'label'].includes(pointerAt(control).meets)
+      ? undefined
+      : 'input-obscured'
+  }
+  const answers = {
+    focus: (control: TextControl) => {
+      control.focus()
+      control.select()
+      return {
+        ready: document.activeElement === control,
+        reason: 'input-focus-changed',
+        control: {
+          // Both control kinds expose these as strings (`textarea` reports its own type).
+          type: control.type,
+          name: control.name,
+          id: control.id,
+          autocomplete: control.autocomplete,
+          isTransparent: getComputedStyle(control).opacity === '0',
+        },
+      }
+    },
+    verify: (control: TextControl) => ({
+      ready: control.value === input.text && document.activeElement === control,
       // This function runs in the page, so it spells {@link TEXT_CHANGED_REASON} and {@link FOCUS_CHANGED_REASON} out.
       reason:
-        element.value === input.text
+        control.value === input.text
           ? 'input-focus-changed'
           : 'input-result-changed',
-    }
-  element.focus()
-  element.select()
-  return {
-    ready: document.activeElement === element,
-    reason: 'input-focus-changed',
-    control: {
-      // Both control kinds expose these as strings (`textarea` reports its own type).
-      type: element.type,
-      name: element.name,
-      id: element.id,
-      autocomplete: element.autocomplete,
-      isTransparent: style.opacity === '0',
-    },
+    }),
   }
+  if (!input.origins.includes(location.origin))
+    return { ready: false, reason: 'wrong-origin' }
+  const control = retainedControl()
+  if (!control) return { ready: false, reason: 'unique-text-control-required' }
+  const refusal = refusalOf(control)
+  return refusal
+    ? { ready: false, reason: refusal }
+    : answers[input.phase](control)
 }

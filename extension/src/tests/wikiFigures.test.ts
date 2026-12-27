@@ -886,3 +886,51 @@ test('the figures of a page that only a newer Codebook knows hold a small number
     'Wiki page index.html: 1 place in the figures (explainers) must be corrected:\n- what only a newer Codebook knows of this page’s figures holds 16060 characters; this version keeps at most 16000. Update Codebook before you update this Wiki.',
   )
 })
+
+// Value: protects=the reader of a project whose files hand on what others declare; fails_when=the publisher reads only the files a figure cites, so a true call is refused in a real Wiki; why_new=Cycle 0211; seam=none (the real renderer and the real reader of sources, from files with the line ends and the mark of Windows)
+test('a published call tree follows a name through a file that no figure cites', async (context) => {
+  // Arrange
+  const files = {
+    'src/page.ts':
+      "\uFEFFimport { load } from './api'\r\nexport function open() {\r\n  load()\r\n}\r\n",
+    'src/api.ts': "export * from './books'\n",
+    'src/books.ts': 'export function load() {}\n',
+  }
+  const tree: ExplainerRecord = {
+    id: 'open',
+    kind: 'call-tree',
+    title: 'What open does',
+    point: 'It loads the books.',
+    calls: [
+      {
+        id: 'open',
+        name: 'open',
+        path: 'src/page.ts',
+        line: 2,
+        has: 'function open',
+      },
+      {
+        id: 'load',
+        name: 'load',
+        in: 'open',
+        path: 'src/books.ts',
+        line: 1,
+        has: 'function load',
+      },
+    ],
+  }
+
+  // Act
+  const page = entryOf(
+    await renderedWiki(context, files, [
+      { records: [tree], version: 3 },
+      { path: 'pages/api.html', source: 'src/api.ts' },
+    ]),
+  )
+
+  // Assert
+  assert.match(
+    page,
+    /called on <a href="[^"]*path=src%2Fpage\.ts&amp;line=3&[^"]*">line 3<\/a>/,
+  )
+})

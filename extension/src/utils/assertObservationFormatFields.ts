@@ -33,6 +33,18 @@ import {
 
 type Observation = ConfiguredStudy['observations'][number]
 
+/** The observation fields that came with format 8 and later formats; {@link assertObservationFormatFields} finds none of them in a study of format 7 or earlier. */
+const EXECUTION_FIELDS = [
+  'scope',
+  'apiRequest',
+  'routeHandler',
+  'apiRoute',
+  'execution',
+  'attribution',
+  'operationIndex',
+  'executionIndex',
+] as const satisfies readonly (keyof Observation)[]
+
 /**
  * Checks one format 8 observation against its declared stop: the three required fields, the execution that fits the stop's participant, and the attribution fields that only a server render carries.
  * @param observation - The observation.
@@ -517,16 +529,8 @@ export function assertObservationFormatFields(
         study.observations.some(
           ({ declaredIndex }) => declaredIndex !== undefined,
         )) ||
-      study.observations.some(
-        (observation) =>
-          observation.scope !== undefined ||
-          observation.apiRequest !== undefined ||
-          observation.routeHandler !== undefined ||
-          observation.apiRoute !== undefined ||
-          observation.execution !== undefined ||
-          observation.attribution !== undefined ||
-          observation.operationIndex !== undefined ||
-          observation.executionIndex !== undefined,
+      study.observations.some((observation) =>
+        EXECUTION_FIELDS.some((field) => observation[field] !== undefined),
       )
     if (hasNewField)
       throw new Error('Only a study of format 8 keeps execution fields.')

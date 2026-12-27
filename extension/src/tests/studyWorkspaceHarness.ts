@@ -6526,11 +6526,111 @@ export async function workspaceHarness(
         __dirname,
         '../studyWorkspace/capturedSourceReturn.js',
       ),
+      './studyWorkspace/applicationRegistration': resolve(
+        __dirname,
+        '../studyWorkspace/applicationRegistration.js',
+      ),
+      './studyWorkspace/mainEditorMeasurement': resolve(
+        __dirname,
+        '../studyWorkspace/mainEditorMeasurement.js',
+      ),
+      './studyWorkspace/paneMessages': resolve(
+        __dirname,
+        '../studyWorkspace/paneMessages.js',
+      ),
+      './studyWorkspace/presentationChange': resolve(
+        __dirname,
+        '../studyWorkspace/presentationChange.js',
+      ),
+      './studyWorkspace/presentationPlacement': resolve(
+        __dirname,
+        '../studyWorkspace/presentationPlacement.js',
+      ),
+      './studyWorkspace/readerControls': resolve(
+        __dirname,
+        '../studyWorkspace/readerControls.js',
+      ),
+      './studyWorkspace/readerEntry': resolve(
+        __dirname,
+        '../studyWorkspace/readerEntry.js',
+      ),
+      './studyWorkspace/sourceRender': resolve(
+        __dirname,
+        '../studyWorkspace/sourceRender.js',
+      ),
+      './studyWorkspace/studyArrangement': resolve(
+        __dirname,
+        '../studyWorkspace/studyArrangement.js',
+      ),
+      './studyWorkspace/studyMessages': resolve(
+        __dirname,
+        '../studyWorkspace/studyMessages.js',
+      ),
       './studyWorkspace/support': resolve(
         __dirname,
         '../studyWorkspace/support.js',
       ),
       './support': resolve(__dirname, '../studyWorkspace/support.js'),
+      './studyWorkspace/measurementBorrow': resolve(
+        __dirname,
+        '../studyWorkspace/measurementBorrow.js',
+      ),
+      './studyWorkspace/manualApplicationLayout': resolve(
+        __dirname,
+        '../studyWorkspace/manualApplicationLayout.js',
+      ),
+      './studyWorkspace/learningSummaryPlace': resolve(
+        __dirname,
+        '../studyWorkspace/learningSummaryPlace.js',
+      ),
+      './studyWorkspace/maximizedRead': resolve(
+        __dirname,
+        '../studyWorkspace/maximizedRead.js',
+      ),
+      './studyWorkspace/placementReport': resolve(
+        __dirname,
+        '../studyWorkspace/placementReport.js',
+      ),
+      './studyWorkspace/pauseKeyboard': resolve(
+        __dirname,
+        '../studyWorkspace/pauseKeyboard.js',
+      ),
+      './studyWorkspace/articleLayout': resolve(
+        __dirname,
+        '../studyWorkspace/articleLayout.js',
+      ),
+      './studyWorkspace/nodeReplayMoments': resolve(
+        __dirname,
+        '../studyWorkspace/nodeReplayMoments.js',
+      ),
+      './studyWorkspace/savedStudyRemoval': resolve(
+        __dirname,
+        '../studyWorkspace/savedStudyRemoval.js',
+      ),
+      './studyWorkspace/workspaceClosing': resolve(
+        __dirname,
+        '../studyWorkspace/workspaceClosing.js',
+      ),
+      './studyWorkspace/runStopFiles': resolve(
+        __dirname,
+        '../studyWorkspace/runStopFiles.js',
+      ),
+      './studyWorkspace/leftoverGroups': resolve(
+        __dirname,
+        '../studyWorkspace/leftoverGroups.js',
+      ),
+      './studyWorkspace/preparationKeyboard': resolve(
+        __dirname,
+        '../studyWorkspace/preparationKeyboard.js',
+      ),
+      './studyWorkspace/applicationEditorGroup': resolve(
+        __dirname,
+        '../studyWorkspace/applicationEditorGroup.js',
+      ),
+      './studyWorkspace/outputTerminalColumn': resolve(
+        __dirname,
+        '../studyWorkspace/outputTerminalColumn.js',
+      ),
       './studyWorkspace/presentationGuards': resolve(
         __dirname,
         '../studyWorkspace/presentationGuards.js',
@@ -10474,7 +10574,7 @@ export async function configuredWorkspaceHarness(sourceText?: string) {
 
 /**
  * Starts each actual-Return regression from a saved recording and the learner's native two-row article layout; `recordedDebugger` also attaches captured native debugger state to its stop.
- * Its Return to Wiki restores the learner's layout only ({@link StudyWorkspace.arrangeRepository}) beside a Wiki tab no reader owns, so the tabs it leaves are not the editors': a test of those tabs opens the article in a real Repository Wiki reader first with `openRepositoryWiki`, whose open the Return then runs as the extension's does (Cycle 0046 row 703).
+ * Its Return to Wiki restores the learner's layout only ({@link ArticleLayout.arrangeRepository}) beside a Wiki tab no reader owns, so the tabs it leaves are not the editors': a test of those tabs opens the article in a real Repository Wiki reader first with `openRepositoryWiki`, whose open the Return then runs as the extension's does (Cycle 0046 row 703).
  * @param capturedApplication - Also retain a real paused-browser PNG checkpoint ({@link recordedReaderHarness}).
  * @param recordedDebugger - Present the recorded stop through the historical debugger ({@link recordedReaderHarness}).
  * @returns The recorded reader's harness with the article's `binding` and `origin`, and `openRepositoryWiki`.
@@ -10534,7 +10634,7 @@ export async function articleRecordingLayoutHarness(
     let books: RepositoryBookStore | undefined
     /**
      * Opens the learner's article in a real Repository Wiki reader in place of the fixture's Wiki tab, and makes the Study's Return to Wiki open it again as the extension does (`extension.ts`: `returnToRepository` runs the reader's `open(selection, undefined, true, preserveNativeInput)`), for a test of the tabs the article Return leaves (Cycle 0046 row 703).
-     * Without it the Return only restores the learner's layout ({@link StudyWorkspace.arrangeRepository}): the real one then shows the article's cited copy again in front of the first group without the keyboard (`load` → `revealSource`) and reveals the Wiki with the keyboard (`revealReadyPanel` → `activateReadyPanel`), which C60's `c60-cu-567` read in Cursor 3.23.12 as the cited copy in front of the learner's first group and the Repository Wiki in front of the active group. The harness's folder becomes a Git repository whose `app/login-form.tsx` the article cites, as that round's article did; the cited copy opens right after the tab in front of the first group with the keyboard, and the Wiki in the second group with the keyboard, right after the tab that group shows.
+     * Without it the Return only restores the learner's layout ({@link ArticleLayout.arrangeRepository}): the real one then shows the article's cited copy again in front of the first group without the keyboard (`load` → `revealSource`) and reveals the Wiki with the keyboard (`revealReadyPanel` → `activateReadyPanel`), which C60's `c60-cu-567` read in Cursor 3.23.12 as the cited copy in front of the learner's first group and the Repository Wiki in front of the active group. The harness's folder becomes a Git repository whose `app/login-form.tsx` the article cites, as that round's article did; the cited copy opens right after the tab in front of the first group with the keyboard, and the Wiki in the second group with the keyboard, right after the tab that group shows.
      * @returns The reader, whose `open` the Return runs from now on.
      * @throws What the reader's first open is refused with.
      * @example const wiki = await harness.openRepositoryWiki() // login-form.tsx's cited copy in front of the first group, the Wiki in front of the second with the keyboard
@@ -10691,7 +10791,7 @@ export function readerSeams(harness: {
     isSummaryArrangement: (): boolean => reader['summaryComposition'],
     /** Says whether an agent's next request would read the keyboard's place as the learner's own (no Codebook pane active): the reading of rows 613 and 654 that decides whether the request gives the keyboard back or keeps it and tells where it is. @example readerSeams(harness).knowsLearnersPlace() // => false right after the reader's render of a pause gave the captured source the keyboard */
     knowsLearnersPlace: (): boolean => reader['knowsLearnersPlace'](undefined),
-    /** Reads the main editor's layout without borrowing focus, as the presentation state's confirmation does ({@link StudyWorkspace.readPassivePresentationLayout}): the layout, or `undefined` when the read cannot tell that the main editor answered. @example await readerSeams(harness).readPassiveLayout() // => undefined while VS Code's floating window of text editors is the focused one */
+    /** Reads the main editor's layout without borrowing focus, as the presentation state's confirmation does ({@link MeasurementBorrow.readPassivePresentationLayout}): the layout, or `undefined` when the read cannot tell that the main editor answered. @example await readerSeams(harness).readPassiveLayout() // => undefined while VS Code's floating window of text editors is the focused one */
     readPassiveLayout: (): Promise<unknown> =>
       reader['readPassivePresentationLayout'](),
     /** Measures the main editor as an arrangement does before its effects ({@link StudyWorkspace.readMainEditorGrid}), and names the view columns of the groups it measured as the main editor's. @example await readerSeams(harness).measureMainEditorGrid() // => [1] beside VS Code's floating window */

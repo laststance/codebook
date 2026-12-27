@@ -1,5 +1,11 @@
 import type { StudyWorkspace } from '../studyWorkspace'
 
+import type { ApplicationEditorGroup } from './applicationEditorGroup'
+import type { LearningSummaryPlace } from './learningSummaryPlace'
+import type { ManualApplicationLayout } from './manualApplicationLayout'
+import type { NodeReplayMoments } from './nodeReplayMoments'
+import type { SavedStudyRemoval } from './savedStudyRemoval'
+
 /**
  * What {@link ReplayOpening} reads, writes and calls on the workspace it was cut out of.
  *
@@ -40,14 +46,14 @@ export interface ReplayOpeningHost {
   readonly executeEditorCommand: StudyWorkspace['executeEditorCommand']
   readonly nodeHistoryCatalog: StudyWorkspace['nodeHistoryCatalog']
   readonly nodeServerHistoryCatalog: StudyWorkspace['nodeServerHistoryCatalog']
-  readonly nodeHistoryCatalogFor: StudyWorkspace['nodeHistoryCatalogFor']
+  readonly nodeHistoryCatalogFor: SavedStudyRemoval['nodeHistoryCatalogFor']
   readonly nodeScriptHistoryCatalog: StudyWorkspace['nodeScriptHistoryCatalog']
   readonly nodeRustTestHistoryCatalog: StudyWorkspace['nodeRustTestHistoryCatalog']
   readonly nodeRustBinHistoryCatalog: StudyWorkspace['nodeRustBinHistoryCatalog']
   readonly nodeSwiftTestHistoryCatalog: StudyWorkspace['nodeSwiftTestHistoryCatalog']
   readonly nodeBashScriptHistoryCatalog: StudyWorkspace['nodeBashScriptHistoryCatalog']
   readonly nodeExtensionHistoryCatalog: StudyWorkspace['nodeExtensionHistoryCatalog']
-  readonly recordOfStudy: StudyWorkspace['recordOfStudy']
+  readonly recordOfStudy: SavedStudyRemoval['recordOfStudy']
   readonly supersedeReplayEntries: StudyWorkspace['supersedeReplayEntries']
   readonly replayEntryCancellation: StudyWorkspace['replayEntryCancellation']
   readonly controlRefusals: StudyWorkspace['controlRefusals']
@@ -56,7 +62,7 @@ export interface ReplayOpeningHost {
   readonly openNodeHistory: StudyWorkspace['openNodeHistory']
   readonly revision: StudyWorkspace['revision']
   readonly dropChoiceRetiredErrors: StudyWorkspace['dropChoiceRetiredErrors']
-  readonly moveSummaryToOwnSideBarEntryOnce: StudyWorkspace['moveSummaryToOwnSideBarEntryOnce']
+  readonly moveSummaryToOwnSideBarEntryOnce: LearningSummaryPlace['moveSummaryToOwnSideBarEntryOnce']
   heldBackReplay: StudyWorkspace['heldBackReplay']
   readonly isHeldBackSelection: StudyWorkspace['isHeldBackSelection']
   readonly closing: StudyWorkspace['closing']
@@ -100,7 +106,7 @@ export interface ReplayOpeningHost {
   selectedNodeHistoryLearningMaterial: StudyWorkspace['selectedNodeHistoryLearningMaterial']
   selectedNodeHistoryFigures: StudyWorkspace['selectedNodeHistoryFigures']
   readonly heldExplanation: StudyWorkspace['heldExplanation']
-  readonly showNodeHistoryStart: StudyWorkspace['showNodeHistoryStart']
+  readonly showNodeHistoryStart: NodeReplayMoments['showNodeHistoryStart']
   readonly takeSavedExplanation: StudyWorkspace['takeSavedExplanation']
   selectedNodeHistoryPage: StudyWorkspace['selectedNodeHistoryPage']
   selectedNodeHistorySequence: StudyWorkspace['selectedNodeHistorySequence']
@@ -135,8 +141,8 @@ export interface ReplayOpeningHost {
   replayNeedsReveal: StudyWorkspace['replayNeedsReveal']
   readonly prepareApplicationGroup: StudyWorkspace['prepareApplicationGroup']
   readonly prepareRecordedSourceDestination: StudyWorkspace['prepareRecordedSourceDestination']
-  readonly renewReceiptOfReturnedSource: StudyWorkspace['renewReceiptOfReturnedSource']
-  readonly assertApplicationReveal: StudyWorkspace['assertApplicationReveal']
+  readonly renewReceiptOfReturnedSource: ManualApplicationLayout['renewReceiptOfReturnedSource']
+  readonly assertApplicationReveal: ApplicationEditorGroup['assertApplicationReveal']
   readonly service: StudyWorkspace['service']
   playbackPending: StudyWorkspace['playbackPending']
   playbackPresentingReady: StudyWorkspace['playbackPresentingReady']
@@ -288,7 +294,8 @@ export function createReplayOpeningHost(
     get nodeExtensionHistoryCatalog() {
       return workspace['nodeExtensionHistoryCatalog']
     },
-    recordOfStudy: (...args) => workspace['recordOfStudy'](...args),
+    recordOfStudy: (...args) =>
+      workspace['savedStudyRemoval'].recordOfStudy(...args),
     supersedeReplayEntries: (...args) =>
       workspace['supersedeReplayEntries'](...args),
     get replayEntryCancellation() {
@@ -309,7 +316,9 @@ export function createReplayOpeningHost(
     dropChoiceRetiredErrors: (...args) =>
       workspace['dropChoiceRetiredErrors'](...args),
     moveSummaryToOwnSideBarEntryOnce: (...args): Promise<void> =>
-      workspace['moveSummaryToOwnSideBarEntryOnce'](...args),
+      workspace['learningSummaryPlace'].moveSummaryToOwnSideBarEntryOnce(
+        ...args,
+      ),
     get heldBackReplay() {
       return workspace['heldBackReplay']
     },
@@ -343,7 +352,7 @@ export function createReplayOpeningHost(
     returnCurrentSelection: (...args): Promise<void> =>
       workspace['returnCurrentSelection'](...args),
     nodeHistoryCatalogFor: (...args) =>
-      workspace['nodeHistoryCatalogFor'](...args),
+      workspace['savedStudyRemoval'].nodeHistoryCatalogFor(...args),
     replayOpenDiagnosticIdentity: (...args) =>
       workspace['replayOpenDiagnosticIdentity'](...args),
     get summaryComposition() {
@@ -485,7 +494,7 @@ export function createReplayOpeningHost(
       return workspace['heldExplanation']
     },
     showNodeHistoryStart: (...input): Promise<void> =>
-      workspace['showNodeHistoryStart'](...input),
+      workspace['nodeReplayMoments'].showNodeHistoryStart(...input),
     get selectedNodeHistoryFigures() {
       return workspace['selectedNodeHistoryFigures']
     },
@@ -604,9 +613,11 @@ export function createReplayOpeningHost(
     prepareRecordedSourceDestination: (...args): Promise<void> =>
       workspace['prepareRecordedSourceDestination'](...args),
     renewReceiptOfReturnedSource: (...args): Promise<void> =>
-      workspace['renewReceiptOfReturnedSource'](...args),
+      workspace['manualApplicationLayout'].renewReceiptOfReturnedSource(
+        ...args,
+      ),
     assertApplicationReveal: (...args): void =>
-      workspace['assertApplicationReveal'](...args),
+      workspace['applicationEditorGroup'].assertApplicationReveal(...args),
     get service() {
       return workspace['service']
     },

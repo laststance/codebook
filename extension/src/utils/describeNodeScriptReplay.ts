@@ -35,7 +35,6 @@ export const NODE_SCRIPT_REPLAY_TEXT = {
   nextEvent: 'Next event',
   play: 'Play',
   pause: 'Pause',
-  stepDetails: 'Step details',
   playingStatus: 'Script replay playing',
   pausedStatus: 'Script replay paused',
   showMore: 'Show more',
