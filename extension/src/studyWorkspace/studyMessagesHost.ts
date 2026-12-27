@@ -45,6 +45,7 @@ export interface StudyMessagesHost {
   readonly playbackPresentingReady: StudyWorkspace['playbackPresentingReady']
   readonly shownReplayFigures: StudyWorkspace['shownReplayFigures']
   readonly heldExplanation: StudyWorkspace['heldExplanation']
+  readonly chosenReplayStep: StudyWorkspace['chosenReplayStep']
   readonly presentationForLearner: StudyWorkspace['presentationReceipts']['presentationForLearner']
   readonly progress: StudyWorkspace['progress']
   readonly removedReplayFoldersField: StudyWorkspace['removedReplayFoldersField']
@@ -92,6 +93,9 @@ export function createStudyMessagesHost(
     shownReplayFigures: (...args) => workspace['shownReplayFigures'](...args),
     get heldExplanation() {
       return workspace['heldExplanation']
+    },
+    get chosenReplayStep() {
+      return workspace['chosenReplayStep']
     },
     presentationForLearner: () => {
       // Typed by its class, so that the dead-code check sees the use.

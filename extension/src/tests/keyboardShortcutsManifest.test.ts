@@ -129,3 +129,28 @@ test('each native view has the Keyboard shortcuts control last in its title bar'
     },
   ])
 })
+
+// Value: protects=Escape in a list the timeline opened, which gives the timeline its keyboard back, and every other Escape of the editor; fails_when=the binding is missing or holds outside such a list, or the Command Palette offers a command that closes nothing; no_claim=that the host prefers this binding to its own (native check)
+test('Escape is Codebook’s own only in a list that gives a view the keyboard back', async () => {
+  // Arrange
+  const manifest = await readManifest()
+  const command = 'codebook.closeKeyboardShortcuts'
+
+  // Act
+  const bindings = manifest.contributes.keybindings.filter(
+    (entry) => entry.command === command,
+  )
+  const paletteEntries = (
+    manifest.contributes.menus.commandPalette ?? []
+  ).filter((entry) => entry.command === command)
+
+  // Assert
+  assert.deepEqual(bindings, [
+    {
+      command,
+      key: 'escape',
+      when: 'codebook.shortcutListReturnsKeyboard && inQuickInput',
+    },
+  ])
+  assert.deepEqual(paletteEntries, [{ command, when: 'false' }])
+})

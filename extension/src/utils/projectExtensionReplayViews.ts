@@ -12,6 +12,7 @@ import {
   describeExtensionStopGap,
   describeExtensionThread,
   NODE_EXTENSION_REPLAY_TEXT,
+  placeOfExtensionMoment,
 } from './describeExtensionReplay'
 import { formatEventSeconds } from './formatEventSeconds'
 import { labelLearningStepActions } from './labelLearningStepActions'
@@ -462,7 +463,10 @@ function projectExtensionSection(
         }
       : {}),
     ...(moment
-      ? { position: sectionPosition(moment, model, input.pending) }
+      ? {
+          position: sectionPosition(moment, model, input.pending),
+          moment: placeOfExtensionMoment(moment, model),
+        }
       : {}),
     ...momentLines(moment, input.isMomentStopVerified, input.pending),
     ...momentExplanation(moment, steps, Boolean(learning), input.pending),

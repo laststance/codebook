@@ -5,9 +5,11 @@ import type {
   ExtensionMomentFrame,
   ExtensionReplayEvent,
   ExtensionReplayModel,
+  ExtensionReplayMoment,
   ExtensionReplayPause,
 } from './buildExtensionReplayModel'
 import { NODE_TEST_REPLAY_TEXT } from './describeNodeTestReplay'
+import type { ReplayMomentPlace } from './describeReplayMoment'
 import { formatEventSeconds } from './formatEventSeconds'
 import { stripTerminalControls } from './stripTerminalControls'
 
@@ -42,7 +44,6 @@ export const NODE_EXTENSION_REPLAY_TEXT = {
     'Only your explicit choice is saved; a recorded frame never marks understanding.',
   recordedTime: 'recorded extension time',
   noRecordedTime: 'No recorded extension time selected',
-  journalPlayback: 'Extension journal playback',
   playLabel: 'Play Extension replay',
   pauseLabel: 'Pause Extension replay',
   sequenceLabel: 'Extension replay learning sequence',
@@ -167,6 +168,28 @@ export function describeExtensionPosition(
     case 'result':
       return `${NODE_EXTENSION_REPLAY_TEXT.eventResult} · ${model.result?.outcome ?? 'unavailable'} · ${time}`
   }
+}
+
+/**
+ * Names where an Extension replay stands, for the strip of controls: inside a stop, whose values the debugger keeps over the frames in between, or at a frame or the result outside every stop. Called by {@link projectExtensionReplayViews}'s section.
+ * @param moment - The moment at the selected event.
+ * @param model - The replay model, for the number of declared stops.
+ * @returns The stop by its context and number; else the event's name, and a missing moment for the end of a stop.
+ * @example placeOfExtensionMoment(moment, model) // => { kind: 'state', name: 'page stop 1 of 2' }
+ */
+export function placeOfExtensionMoment(
+  { event, stop }: Pick<ExtensionReplayMoment, 'event' | 'stop'>,
+  model: Pick<ExtensionReplayModel, 'header'>,
+): ReplayMomentPlace {
+  if (stop)
+    return {
+      kind: stop.hasSnapshot ? 'state' : 'missing',
+      name: `${describeExtensionContext(stop.context)} stop ${stop.stopIndex} of ${model.header.declaredStops.length}`,
+    }
+  if (event.type === 'frame') return { kind: 'event', name: 'recorded frame' }
+  return event.type === 'result'
+    ? { kind: 'event', name: 'recorded result' }
+    : { kind: 'missing', name: 'this moment' }
 }
 
 /**

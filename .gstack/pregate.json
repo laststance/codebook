@@ -120,6 +120,12 @@
     "extension/src/utils/installShortcutHelp.ts": [
       "extension/scripts/tests/publishWiki.test.mjs"
     ],
+    "extension/src/utils/installShortcutTooltip.ts": [
+      "extension/scripts/tests/publishWiki.test.mjs"
+    ],
+    "extension/src/utils/keepIdFree.ts": [
+      "extension/scripts/tests/publishWiki.test.mjs"
+    ],
     "codecov.yml": [
       "extension/scripts/tests/workflowPins.test.mjs"
     ],

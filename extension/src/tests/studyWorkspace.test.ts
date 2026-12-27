@@ -5,7 +5,6 @@ import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 
-import { SUMMARY_FOCUS_RELEASE_WAIT_MS } from '../constants'
 import { NodeTestHistoryStore } from '../nodeTestHistoryStore'
 import type { NodeTestSourceStop } from '../ownedNodeTestRun'
 import { RecordingStore } from '../recordingStore'
@@ -28,6 +27,7 @@ import {
   resetFakeClock,
 } from './utils/fakeClock'
 import { nodeTestHistoryHeader } from './utils/nodeTestHistoryFixture'
+import { pastSummaryFocusRelease } from './utils/pastSummaryFocusRelease'
 import { READER_RESULT_BOUND_MS } from './utils/readerResultBound'
 import { shownTestOutput } from './utils/shownTestOutput'
 
@@ -1996,7 +1996,7 @@ test('opening a recording while a Node history stop still loads its native value
 })
 
 // Value: protects=a reopened reader never tells the learner to load values from a native session that closing disposed; fails_when=closing keeps the Node stop's Run and Debug hint; why_new=the session-end notification is ignored while the reader closes; seam=none; no_claim=the real debug session (TestReplayDebugger stands in)
-test('closing the reader drops the Run and Debug hint of a saved Node stop', async () => {
+test('closing the reader drops the Run and Debug hint of a saved Node stop that the chat then shows again', async () => {
   // Arrange
   const harness = await workspaceHarness()
   try {
@@ -2038,7 +2038,8 @@ test('closing the reader drops the Run and Debug hint of a saved Node stop', asy
 
     // Act
     await harness.reader.close()
-    await harness.reader.open()
+    // An entry for the chat: the learner's own opens the replay again, with a new recorded session.
+    await harness.reader.open(undefined, 'study', false, true)
     await waitUntil(
       () =>
         harness.postedMessages().slice(-1)[0]?.nodeHistoryPosition?.sequence ===
@@ -2451,7 +2452,7 @@ test('a shown Node stop whose captured text no longer matches its hash is report
 })
 
 // Value: protects=Inspect offered again for a saved Node stop after closing disposed its native session; fails_when=close() keeps the stop's debugger availability, so the reopened reader hides Inspect although no session shows the stop; why_new=Cycle 0044 (0032-T6d / 0033-S7c); seam=none; no_claim=the real debug session (TestReplayDebugger stands in)
-test('a saved Node stop shown in Run and Debug before the reader closed offers Inspect again after the reader reopens', async () => {
+test('a saved Node stop shown in Run and Debug before the reader closed offers Inspect again when the chat opens the reader', async () => {
   // Arrange
   const harness = await workspaceHarness()
   try {
@@ -2492,7 +2493,8 @@ test('a saved Node stop shown in Run and Debug before the reader closed offers I
 
     // Act
     await harness.reader.close()
-    await harness.reader.open()
+    // An entry for the chat: the learner's own opens the replay again, with a new recorded session.
+    await harness.reader.open(undefined, 'study', false, true)
     await waitUntil(
       () =>
         harness.postedMessages().slice(-1)[0]?.nodeHistoryPosition?.sequence ===
@@ -3335,101 +3337,8 @@ test('a window round trip during summary opening cannot confirm an obsolete focu
   }
 })
 
-// Value: protects=Cursor's learner being told how to keep the Learning summary on the right; fails_when=the reader shows the summary where Cursor put it (the primary side bar) and never says so, or offers the move again on every replay; why_new=Cycle 0044 (0031-U2: Cursor rejects the secondarySidebar container and its chat containers refuse added views); seam=vscode.env.appName, showInformationMessage and executeCommand stubs
-test('in Cursor the first shown Learning summary offers the Move View step once, and choosing it opens the move list for the summary', async () => {
-  // Arrange
-  const harness = await recordedReaderHarness()
-  try {
-    harness.useHostAppName('Cursor')
-    harness.answerInformationMessages(async ([move]) => move)
-    await harness.reader.openRecording(harness.studyId)
-    await harness.controller.settle()
-
-    // Act
-    await harness.reader.showLearningSummary()
-    await waitUntil(
-      () => harness.commands.includes('workbench.action.moveFocusedView'),
-      'the Move View list for the Learning summary',
-      1_000,
-    )
-    await harness.reader.showLearningSummary()
-    await new Promise<void>((resolve) => setImmediate(resolve))
-
-    // Assert
-    assert.deepEqual(harness.informationMessages, [
-      {
-        message:
-          'Cursor opens the Codebook Learning summary in its primary side bar. To keep it on the right, move it once: choose "New Secondary Side Bar Entry" in the list that opens.',
-        items: ['Move Learning Summary…'],
-      },
-    ])
-    assert.equal(
-      harness.commands.filter(
-        (command) => command === 'workbench.action.moveFocusedView',
-      ).length,
-      1,
-    )
-  } finally {
-    await harness.close()
-  }
-})
-
-// Value: protects=Cursor's learner being offered the move again after an offer nobody answered; fails_when=the offer is recorded as made before it is shown, so a notification Cursor removed after 15 s is never offered again in that workspace; why_new=Cycle 0045 NF-25 (the stored key meant "offered", not "answered"); seam=a second reader over the same workspace state stands for the next editor session
-test('an unanswered Move Learning Summary offer is made again in the next editor session', async () => {
-  // Arrange: in Cursor the offer was made after the summary was shown, and its notification went away unanswered.
-  const harness = await recordedReaderHarness()
-  let nextSession: ReturnType<typeof harness.createReader> | undefined
-  try {
-    harness.useHostAppName('Cursor')
-    await harness.reader.openRecording(harness.studyId)
-    await harness.controller.settle()
-    await waitUntil(
-      () => harness.informationMessages.length === 1,
-      'the offer of the first editor session',
-      1_000,
-    )
-    await harness.reader.showLearningSummary()
-    const offersInFirstSession = harness.informationMessages.length
-    await harness.reader.dispose()
-
-    // Act: the editor is started again and the same recording is opened.
-    nextSession = harness.createReader()
-    await nextSession.attach(harness.service)
-    await nextSession.openRecording(harness.studyId)
-    await harness.service.playbackController!.settle()
-    await waitUntil(
-      () => harness.informationMessages.length > offersInFirstSession,
-      'the offer of the next editor session',
-      1_000,
-    ).catch(() => undefined)
-
-    // Assert: once per session, and again in the next one. Between them the first session's reader was disposed while its Application pane was the active editor, so the active editor group got the keyboard and the learner was told (Cycle 0046 row 342).
-    assert.equal(offersInFirstSession, 1)
-    assert.deepEqual(harness.informationMessages, [
-      {
-        message:
-          'Cursor opens the Codebook Learning summary in its primary side bar. To keep it on the right, move it once: choose "New Secondary Side Bar Entry" in the list that opens.',
-        items: ['Move Learning Summary…'],
-      },
-      {
-        message:
-          'Study workspace closed. The keyboard is in the active editor group now: closing the panes can leave it nowhere, and the editor does not tell Codebook whether it was in a pane, a file, the terminal, a view or the chat. If you were typing outside the editor, click there to type again.',
-        items: [],
-      },
-      {
-        message:
-          'Cursor opens the Codebook Learning summary in its primary side bar. To keep it on the right, move it once: choose "New Secondary Side Bar Entry" in the list that opens.',
-        items: ['Move Learning Summary…'],
-      },
-    ])
-  } finally {
-    await nextSession?.dispose()
-    await harness.close()
-  }
-})
-
-// Value: protects=a way to move the Learning summary that stays after Cursor removed the offer's notification; fails_when=the reader does not turn on, from activation on, the context key that shows "Move Learning Summary…" in the summary's title and the Command Palette, or the command behind it no longer opens the editor's Move View list for the summary; why_new=Cycle 0045 NF-25 as DR-9 (Cursor removes an information notification with a button after 15 s, so a notification cannot be the only way); seam=the harness keeps the context keys set with setContext, and a reader created after the host was named stands for Cursor's activation
-test("in Cursor the Learning summary offers Move Learning Summary… in its title after the offer's notification is gone", async () => {
+// Value: protects=the way to another place for the Learning summary in Cursor, reachable at any time; fails_when=the reader does not turn on, from activation on, the context key that shows "Move Learning Summary…" in the summary's title and the Command Palette, or the command behind it no longer leads to the editor's Move View list; why_new=Cycle 0045 NF-25 as DR-9, changed when the offer went and the summary got its place below the application; seam=contextKey, the harness's list rows; no_claim=the manifest's own title action and the native list
+test('in Cursor the learner reaches Move Learning Summary… from activation on, and it leads to the editor’s Move View list', async () => {
   // Arrange: Cursor activates the extension, which constructs the reader.
   const harness = await recordedReaderHarness()
   let cursorSession: ReturnType<typeof harness.createReader> | undefined
@@ -3446,81 +3355,51 @@ test("in Cursor the Learning summary offers Move Learning Summary… in its titl
     await cursorSession.attach(harness.service)
     await cursorSession.openRecording(harness.studyId)
     await harness.service.playbackController!.settle()
-    await waitUntil(
-      () => harness.informationMessages.length === 1,
-      'the offer, which goes away unanswered',
-      1_000,
-    )
-    const moveListsBefore = harness.commands.filter(
-      (command) => command === 'workbench.action.moveFocusedView',
-    ).length
+    const moveLists = (): number =>
+      harness.commands.filter(
+        (command) => command === 'workbench.action.moveFocusedView',
+      ).length
+    const moveListsBefore = moveLists()
 
-    // Act: the learner presses the title action, which runs the contributed command, and shows the summary again.
+    // Act: the learner closes Codebook's list, then chooses a view in it.
     await cursorSession.moveLearningSummary()
-    await cursorSession.showLearningSummary()
-    await new Promise<void>((resolve) => setImmediate(resolve))
+    const moveListsAfterClosing = moveLists()
+    harness.chooseQuickPickRow('In a view of its own…')
+    await cursorSession.moveLearningSummary()
 
-    // Assert: the control is on from activation, it opens the Move View list, and the step once taken is not offered again.
+    // Assert
     assert.equal(controlBeforeActivation, undefined)
     assert.equal(controlAtActivation, true)
     assert.equal(harness.contextKey('codebook.learningSummaryMovable'), true)
-    assert.equal(moveListsBefore, 0)
-    assert.equal(
-      harness.commands.filter(
-        (command) => command === 'workbench.action.moveFocusedView',
-      ).length,
-      1,
+    assert.deepEqual(
+      [moveListsBefore, moveListsAfterClosing, moveLists()],
+      [0, 0, 1],
     )
-    assert.equal(harness.informationMessages.length, 1)
   } finally {
     await cursorSession?.dispose()
     await harness.close()
   }
 })
 
-// Value: protects=Cursor's learner being told why the Learning summary left the screen at Show Variables and how to keep both in view; fails_when=Run and Debug takes the summary's place in the shared side bar and nothing is offered, so the summary and the recorded values are never on screen together; why_new=Cycle 0045 NF-9 as DR-9 (second native round, candidate 14: after one press Run and Debug stayed in front and no Move offer appeared); seam=the harness's Variables focus command hides the summary, as Cursor's shared side bar does
-test("in Cursor, Show Variables that took the Learning summary's place in the side bar offers the Move View step", async () => {
-  // Arrange: Cursor, where the summary shares its side bar with Run and Debug; the recording is open with its summary in front, and the offer made at the open went away unanswered.
+// Value: protects=the recorded values and the Learning summary on one screen in Cursor: Show Variables brings Run and Debug into the side bar and the summary stays below the application; fails_when=the summary shares the side bar with Run and Debug again, or the press asks the learner to move something; why_new=Cycle 0045 NF-9 as DR-9, changed when the summary left the side bar; seam=shareSummarySideBarWithRunAndDebug; no_claim=the native side bar
+test('in Cursor, Show Variables leaves the Learning summary on the screen and asks for nothing', async () => {
+  // Arrange: Cursor, whose side bar shows one view container at a time; the replay is open.
   const harness = await recordedReaderHarness(true, true)
   try {
+    await harness.reader.close()
     harness.useHostAppName('Cursor')
     harness.shareSummarySideBarWithRunAndDebug()
     await harness.reader.openRecording(harness.studyId)
     await harness.controller.settle()
-    await waitUntil(
-      () => harness.informationMessages.length === 1,
-      'the unanswered offer made at the open',
-      1_000,
-    )
-    const summaryInFrontBeforeThePress = harness.summary.visible
-    harness.answerInformationMessages(async ([move]) => move)
+    const messagesBefore = harness.informationMessages.length
 
-    // Act: one press of Show Variables, which the learner answers with the offered step, and a second press.
+    // Act
     await harness.reader.action('show-variables')
-    await waitUntil(
-      () => harness.commands.includes('workbench.action.moveFocusedView'),
-      'the Move View list for the Learning summary',
-      1_000,
-    )
-    await harness.reader.action('show-variables')
-    await new Promise<void>((resolve) => setImmediate(resolve))
 
-    // Assert: the offer says what happened, is made once in the session, and its button opens the Move View list.
-    assert.equal(summaryInFrontBeforeThePress, true)
-    assert.equal(harness.summary.visible, false)
-    assert.deepEqual(harness.informationMessages.slice(1), [
-      {
-        message:
-          "Run and Debug took the Learning summary's place in Cursor's side bar. Move the summary to the right once to keep both in view.",
-        items: ['Move Learning Summary…'],
-      },
-    ])
-    assert.equal(
-      harness.commands.filter(
-        (command) => command === 'workbench.action.moveFocusedView',
-      ).length,
-      1,
-    )
+    // Assert
+    assert.equal(harness.isSummaryShown(), true)
+    assert.ok(harness.summaryPart.html.includes('id="learning-title"'))
+    assert.deepEqual(harness.informationMessages.slice(messagesBefore), [])
   } finally {
     await harness.close()
   }
@@ -3603,13 +3482,6 @@ function focusEditorGroupRuns(commands: readonly string[]): number {
   ).length
 }
 
-/** Waits past the bound in which a hidden summary's report that it lost the focus can still arrive, so a focus command that was going to run has run. @example await pastSummaryFocusRelease() */
-function pastSummaryFocusRelease(): Promise<void> {
-  return new Promise((resolve) =>
-    setTimeout(resolve, SUMMARY_FOCUS_RELEASE_WAIT_MS + 150),
-  )
-}
-
 // Value: protects=the keyboard staying usable after the learner closes the side bar from the Learning summary in Cursor; fails_when=the summary's view is hidden while its document holds the focus and nothing moves the focus, so it stays in the hidden webview and no visible element has it; why_new=Cycle 0045 NF-17 as DR-20 (native observation of 2026-10-04, Cursor 3.23.12: the active element was still the summary's hidden iframe after its side bar closed); seam=the pane's focus report is delivered as its message, and the fake summary view is hidden as the editor hides it
 test('closing the side bar while the Learning summary holds the keyboard focus moves the focus to the active editor group', async () => {
   // Arrange: a recording is open with its summary in front, and the summary's document reported that it gained the focus.
@@ -3683,10 +3555,14 @@ test('opening another view in the Learning summary’s place leaves the keyboard
 
 // Value: protects=Show Variables ending with the keyboard focus in Run and Debug in Cursor; fails_when=the summary that Run and Debug displaced in the shared side bar is taken for a closed side bar and the focus is sent to the editor group, away from Variables; why_new=Cycle 0045 NF-17 with DR-24 (the Variables focus command hides the summary on purpose there, and the document's blur report can arrive after the view was hidden); seam=the harness's Variables focus command hides the summary, as Cursor's shared side bar does
 test('in Cursor, Show Variables pressed in the Learning summary leaves the keyboard focus in Run and Debug when its view takes the summary’s place', async () => {
-  // Arrange: Cursor's shared side bar, a recording open with its summary in front, and the summary's document holding the focus.
+  // Arrange: Cursor's shared side bar, where the learner has the summary; a recording open with its summary in front, and the summary's document holding the focus.
   const harness = await recordedReaderHarness(true, true)
   try {
     harness.useHostAppName('Cursor')
+    await harness.globalState.update(
+      'codebook.learningSummary.place.v1',
+      'view',
+    )
     harness.shareSummarySideBarWithRunAndDebug()
     await harness.reader.openRecording(harness.studyId)
     await harness.controller.settle()

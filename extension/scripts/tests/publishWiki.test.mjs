@@ -4203,9 +4203,13 @@ test('the publisher keeps a page’s content apart from every id the shell’s t
     ([, id]) => id,
   )
   const helpScript = await textOf('src/utils/installShortcutHelp.ts')
+  const tooltipScript = await textOf('src/utils/installShortcutTooltip.ts')
+  const freeIdScript = await textOf('src/utils/keepIdFree.ts')
   const idsTheSourcesAssign = {
     statusScript: assignedIdsOf(statusScript),
-    keyboardHelp: assignedIdsOf(helpScript),
+    keyboardHelp: [freeIdScript, helpScript, tooltipScript].flatMap(
+      assignedIdsOf,
+    ),
     questionForm: assignedIdsOf(await textOf('src/deepWikiReader.ts')),
     entryScript: assignedIdsOf(entryScript),
   }
@@ -4215,8 +4219,8 @@ test('the publisher keeps a page’s content apart from every id the shell’s t
         statusScript,
       )?.[1],
     // The keyboard help's helper numbers the id its element was given, which is one of the two literals below.
-    keepIdFree: /const keepIdFree = [\s\S]*?const wanted = ([\w.]+)/.exec(
-      helpScript,
+    keepIdFree: /function keepIdFree\([\s\S]*?const wanted = ([\w.]+)/.exec(
+      freeIdScript,
     )?.[1],
     freeOpenTargetIdIn: [
       /targetId \?\?= (\w+)\(/.exec(entryScript)?.[1],

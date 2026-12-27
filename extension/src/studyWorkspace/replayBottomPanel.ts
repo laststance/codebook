@@ -20,6 +20,10 @@ interface ReplayBottomPanelHost {
   hasKeptClaim(): boolean
   /** Keeps for the window after a reload whether the panel is the replay's. */
   keepClaim(isReplays: boolean): void
+  /** Waits until Codebook's own change of the panel's height ended ({@link ReplayPanelHeight.settled}). */
+  heightSettled(): Promise<void>
+  /** Told once the panel is known as the replay's, whose height Codebook may then fit to the controls. */
+  claimed(): void
 }
 
 /**
@@ -56,6 +60,8 @@ export class ReplayBottomPanel {
    * @throws What `show` throws.
    */
   async reveal(show: () => PromiseLike<unknown>): Promise<void> {
+    // A height read between two steps of an earlier replay would prove nothing.
+    await this.host.heightSettled()
     // The view is in front already: whoever opened the panel, this reveal does not.
     if (this.host.isShown()) {
       await show()
@@ -97,13 +103,18 @@ export class ReplayBottomPanel {
    * @returns `true` for a replay's panel that still shows its view, also after a reload; `false` without proof, once the view was hidden, and after a change of the height, as when the learner dragged the panel's border.
    */
   async isStillReplays(): Promise<boolean> {
-    if (this.isRestored) return this.host.isShown()
+    await this.host.heightSettled()
+    if (this.host.isShown()) return this.isUntouched()
+    // The reload did not bring the panel back: one the learner opens later is theirs.
+    if (!this.isRestored) this.host.keepClaim(false)
+    return false
+  }
+
+  /** Whether the panel in front is the replay's at the height a replay left it at; the part of {@link isStillReplays} that {@link ReplayPanelHeight} asks between its own steps. @example await panel.isUntouched() // => false once the learner dragged its border */
+  async isUntouched(): Promise<boolean> {
+    // No height of the window before a reload is known.
+    if (this.isRestored) return true
     const opened = this.openedHeightPx
-    if (!this.host.isShown()) {
-      // The reload did not bring the panel back: one the learner opens later is theirs.
-      this.host.keepClaim(false)
-      return false
-    }
     if (opened === undefined) return false
     const now = await this.host.readPaneHeight()
     if (this.openedHeightPx !== opened) return false
@@ -115,6 +126,20 @@ export class ReplayBottomPanel {
     // A panel the learner resized is theirs from now on, also after a reload.
     this.forget()
     return false
+  }
+
+  /** Whether the panel is known as the replay's, read without asking the pane; a change of the height shows only in {@link isStillReplays}. @example panel.isClaimed() // => true once the pane above got lower */
+  isClaimed(): boolean {
+    return this.isRestored || this.openedHeightPx !== undefined
+  }
+
+  /** Takes the pane's present height as the replay's after Codebook changed the panel's height itself, so {@link isStillReplays} does not read that as the learner's. Called by {@link ReplayPanelHeight}. @example await panel.noteOwnResize() */
+  async noteOwnResize(): Promise<void> {
+    if (this.openedHeightPx === undefined) return
+    const { generation } = this,
+      height = await this.readFirstHeight()
+    if (height !== undefined && generation === this.generation)
+      this.openedHeightPx = height
   }
 
   /** Asks a pane until its document answers, as a new one needs a moment; ends at once without a pane, and after {@link PANE_HEIGHT_FIRST_ANSWER_TIMEOUT_MS}. */
@@ -142,6 +167,7 @@ export class ReplayBottomPanel {
       ) {
         this.openedHeightPx = height
         this.host.keepClaim(true)
+        this.host.claimed()
         return
       }
       await delay(BOTTOM_PANEL_PROOF_INTERVAL_MS, undefined, { ref: false })

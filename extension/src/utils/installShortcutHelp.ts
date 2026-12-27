@@ -1,44 +1,52 @@
+import type { SavedStudyProfile } from '../nodeHistoryRepository'
+
+import type { installShortcutKey } from './installShortcutKey'
+import type { installShortcutTooltip } from './installShortcutTooltip'
+import type { keepIdFree } from './keepIdFree'
+
+/** One shortcut, as the lists and the tooltip of a page name it. */
 export interface ShortcutHelpEntry {
   action: string
+  /** The keys, each other way apart by ` / `. */
   keys: string
   context: string
+  /** The control the keys act on; the page's list names the shortcut only while one of these is shown and enabled. */
   selector?: string
+  /** What has to be open for the keys to act: a replay of one of these profiles, or a study that is no replay; without it they act in every one. */
+  during?: readonly (SavedStudyProfile | 'study')[]
 }
 
 /**
- * Installs scoped discovery when {@link studyHtml} starts its webview; browser readers can reuse the same DOM-only procedure.
- * The dialog is named by its heading and a control is described by the tooltip, both through an id: each of the two ids is the list's own only while no element of the page carries it, else it gets a number, so a page whose content holds one of them (a Wiki page published before the publisher kept such ids apart) cannot name the dialog or describe a control with its own element.
+ * Installs a page's own Keyboard shortcuts list, a searchable dialog, for the pages that have room for it: the Study pane and the Learning summary ({@link studyHtml}), and the served Wiki ({@link startDeepWikiReader}). The other pages ask the editor for its list ({@link installShortcutRequest}).
+ * The dialog is named by its heading and a control is described by the tooltip, both through an id that no element of the page carries ({@link keepIdFree}).
  * The line that says a search matched nothing is a status region that stays in the dialog, rendered and empty, while the search has matches: its sentence is then a change of a region that exists, which a screen reader announces. It is never taken out with `hidden`.
+ * Written into a page as its source text ({@link shortcutHelpScript}), so it uses only its parameters and the page's globals.
  * @param entries - The shortcuts of the page; one with a selector is listed only while a control it names is shown and enabled.
  * @param rootSelector - The part of the page that must be shown for the list to open.
- * @example installShortcutHelp(entries, '#study-content')
+ * @param parts - The page functions it is built from, handed over as the page's script cannot import them.
+ * @example installShortcutHelp(entries, '#study-content', { installShortcutKey, installShortcutTooltip, keepIdFree })
  */
 export function installShortcutHelp(
   entries: ShortcutHelpEntry[],
   rootSelector: string,
+  parts: {
+    installShortcutKey: typeof installShortcutKey
+    installShortcutTooltip: typeof installShortcutTooltip
+    keepIdFree: typeof keepIdFree
+  },
 ): void {
-  /**
-   * Gives an element of the keyboard help an id no element of the page carries: the id it has, or that id with a number. Called for the heading and for the tooltip before either is added to the page.
-   * A reference by id finds the first element of the page with that id, which would be the page's own element, not the list's.
-   * @param element - The element, already given the id it wants and not yet in the page.
-   * @example keepIdFree(heading) // 'shortcut-title' stays, or becomes 'shortcut-title-2' on a page whose content carries it
-   */
-  const keepIdFree = (element: HTMLElement): void => {
-    const wanted = element.id
-    for (let count = 2; document.querySelector('#' + element.id); count += 1)
-      element.id = wanted + '-' + count
-  }
   const dialog = document.createElement('dialog')
   dialog.className = 'shortcut-dialog'
   const heading = document.createElement('h2')
   heading.id = 'shortcut-title'
-  keepIdFree(heading)
+  parts.keepIdFree(heading)
   dialog.setAttribute('aria-labelledby', heading.id)
   heading.textContent = 'Keyboard shortcuts'
   const close = document.createElement('button')
   close.type = 'button'
   close.textContent = 'Close'
   close.setAttribute('aria-label', 'Close keyboard shortcuts')
+  close.setAttribute('data-shortcut-close', '')
   const search = document.createElement('input')
   search.type = 'search'
   search.placeholder = 'Search shortcuts'
@@ -62,7 +70,8 @@ export function installShortcutHelp(
         !entry.selector ||
         Array.from(document.querySelectorAll<HTMLElement>(entry.selector)).some(
           (control) =>
-            control.getClientRects().length > 0 &&
+            // A control in a closed disclosure has a box, but nobody sees or reaches it.
+            control.checkVisibility() &&
             !control.closest('[hidden],[inert]') &&
             !control.matches(':disabled'),
         ),
@@ -119,7 +128,7 @@ export function installShortcutHelp(
     showNoMatch(list.childElementCount === 0)
     clear.hidden = !query
   }
-  /** Says whether the part of the page the list belongs to is shown; asked by `open` and by the ? key before either acts. @example isRootShown() // => false while another part of the page replaces it */
+  /** Says whether the part of the page the list belongs to is shown; asked by `open` before it acts. @example isRootShown() // => false while another part of the page replaces it */
   const isRootShown = (): boolean =>
     Boolean(document.querySelector(rootSelector)?.getClientRects().length)
   const open = (): void => {
@@ -134,10 +143,7 @@ export function installShortcutHelp(
     dialog.showModal()
     search.focus({ preventScroll: true })
   }
-  for (const control of Array.from(
-    document.querySelectorAll<HTMLElement>('[data-shortcut-help]'),
-  ))
-    control.addEventListener('click', open)
+  parts.installShortcutKey(open)
   close.addEventListener('click', () => dialog.close())
   dialog.addEventListener(
     'keydown',
@@ -151,7 +157,6 @@ export function installShortcutHelp(
     { capture: true },
   )
   dialog.addEventListener('close', () => {
-    hideTooltip()
     const target =
       previousFocus?.isConnected &&
       previousFocus.getClientRects().length &&
@@ -173,79 +178,16 @@ export function installShortcutHelp(
     render()
     search.focus({ preventScroll: true })
   })
-  /** Says whether a key press is the plain ? that nothing else took. @example isHelpKey(event) // => false for Ctrl+? */
-  const isHelpKey = (event: KeyboardEvent): boolean =>
-    event.key === '?' &&
-    ![
-      event.defaultPrevented,
-      event.isComposing,
-      event.ctrlKey,
-      event.metaKey,
-      event.altKey,
-    ].some(Boolean)
-  /** Says whether a key press goes into text: editing, selection widgets and nested editable elements retain their ordinary text handling. @example isTyped(event) // => true for a ? typed into the question field */
-  const isTyped = (event: KeyboardEvent): boolean => {
-    const target = event
-      .composedPath()
-      .find((value) => value instanceof HTMLElement)
-    return (
-      target instanceof HTMLElement &&
-      (target.isContentEditable ||
-        target.closest(
-          'input,textarea,select,[contenteditable]:not([contenteditable="false"])',
-        ) !== null)
-    )
-  }
-  document.addEventListener('keydown', (event) => {
-    if (!isHelpKey(event) || isTyped(event) || !isRootShown()) return
-    event.preventDefault()
-    open()
-  })
-  const tooltip = document.createElement('div')
-  tooltip.id = 'shortcut-tooltip'
-  keepIdFree(tooltip)
-  tooltip.className = 'shortcut-tooltip'
-  tooltip.setAttribute('role', 'tooltip')
-  tooltip.hidden = true
-  document.body.append(tooltip)
-  let tooltipOwner: HTMLElement | undefined
-  const hideTooltip = (): void => {
-    tooltip.hidden = true
-    tooltipOwner?.removeAttribute('aria-describedby')
-    tooltipOwner = undefined
-  }
-  // One registry supplies both visible key labels and tooltips for the actual local key handlers.
-  const controls = new Set(
-    entries.flatMap((entry) =>
-      entry.selector
-        ? Array.from(document.querySelectorAll<HTMLElement>(entry.selector))
-        : [],
-    ),
+  parts.installShortcutTooltip(
+    [
+      ...entries,
+      {
+        action: 'Close keyboard shortcuts',
+        keys: 'Esc',
+        context: 'Keyboard shortcuts dialog',
+        selector: '[data-shortcut-close]',
+      },
+    ],
+    parts.keepIdFree,
   )
-  controls.add(close)
-  /** Words a control's shortcuts, for its title and its tooltip. @example tooltipTextOf(close) // => 'Close keyboard shortcuts — Esc' */
-  const tooltipTextOf = (control: HTMLElement): string =>
-    control === close
-      ? 'Close keyboard shortcuts — Esc'
-      : entries
-          .filter((entry) => entry.selector && control.matches(entry.selector))
-          .map((entry) => `${entry.action} — ${entry.keys} (${entry.context})`)
-          .join('; ')
-  for (const control of controls) {
-    const text = tooltipTextOf(control)
-    control.title = text
-    const show = (): void => {
-      hideTooltip()
-      tooltipOwner = control
-      ;(dialog.contains(control) ? dialog : document.body).append(tooltip)
-      // The control's current title: a page may reword it for the content the control shows (a test replay's slider), and the tooltip says what the title says.
-      tooltip.textContent = control.title || text
-      tooltip.hidden = false
-      control.setAttribute('aria-describedby', tooltip.id)
-    }
-    control.addEventListener('mouseenter', show)
-    control.addEventListener('focus', show)
-    control.addEventListener('mouseleave', hideTooltip)
-    control.addEventListener('blur', hideTooltip)
-  }
 }

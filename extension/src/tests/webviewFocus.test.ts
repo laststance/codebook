@@ -65,6 +65,10 @@ function focusRenderer(emit: (message: unknown) => void = () => {}) {
       focused = false
       windowEvents.get('blur')?.({})
     },
+    /** Passes the keyboard to a frame of the document: its window is blurred, and the document still has the focus. */
+    passToFrame(): void {
+      windowEvents.get('blur')?.({})
+    },
   }
 }
 
@@ -584,6 +588,30 @@ for (const acquisition of [
       ['prepare', 'commit', 'cancel'],
     )
   })
+
+// Value: protects=Focus of the Application pane in Cursor, whose page passes the keyboard on to the Learning summary in it when that had it last; fails_when=the pane drops the request at that blur and "Study focus could not be confirmed" ends the learner's or the chat's request after 5 s; no_claim=the browser's own order of these events (Reader DOM check)
+test('a pane whose page passes the keyboard on to a frame in it still proves its focus', async () => {
+  // Arrange: the reveal gives the document the keyboard, and its page passes it on before the commit comes.
+  const harness = focusHarness()
+  harness.intercept((message) => {
+    if (message.phase !== 'commit') return undefined
+    harness.renderer().passToFrame()
+    harness.renderer().send(message)
+    return Promise.resolve(true)
+  })
+
+  // Act
+  await harness.run(250)
+
+  // Assert
+  assert.deepEqual(
+    harness
+      .renderer()
+      .receipts.map(({ phase, focused }) => ({ phase, focused }))
+      .at(-1),
+    { phase: 'focused', focused: true },
+  )
+})
 
 for (const loss of ['blur', 'hide'] as const)
   test(`${loss} before native activation cannot reuse an earlier successful document receipt`, async () => {

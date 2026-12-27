@@ -81,13 +81,21 @@ export class ReplayDebuggerSlot {
     return this.owner
   }
 
+  /** Whether the next explicit open replaces the live owner ({@link replaceUnavailable}); `false` without one, which the next presentation makes. @example slot.needsReplacement // => true after the learner stopped the recorded session */
+  get needsReplacement(): boolean {
+    return (
+      this.owner !== undefined &&
+      (!this.owner.available || this.owner.isOutdated)
+    )
+  }
+
   /** Whether a retired owner is still being disposed. @example if (slot.retiring) await slot.retired() */
   get retiring(): boolean {
     return this.retirement !== undefined
   }
 
   /**
-   * Replaces a historical debugger the learner stopped or that gave up after a bound.
+   * Replaces a historical debugger the learner stopped or that gave up after a bound, and one that began beside a debug session which has ended since ({@link ReplayDebugger.isOutdated}).
    *
    * Only explicit replay/history opens and explicit Node stop selections call this, so playback never relaunches it silently.
    * It also waits for a replacement that an earlier request started: the playback controller lets an aborted load leave
@@ -98,8 +106,7 @@ export class ReplayDebuggerSlot {
    * @example await slot.replaceUnavailable(signal)
    */
   async replaceUnavailable(signal?: AbortSignal): Promise<void> {
-    const current = this.owner
-    if (current && !current.available) void this.retire(current)
+    if (this.owner && this.needsReplacement) void this.retire(this.owner)
     await this.retired(signal)
   }
 
@@ -215,10 +222,12 @@ export interface NodeHistoryMomentInput {
   serverStopThread: (stop: NodeTestHistoryStop) => ServerStopThread | undefined
   /** An Extension replay's thread label for the selected stop, which replaces the test and server words; absent for the other replays. */
   extensionThread?: string
-  /** An Extension replay's stop whose source is not recorded: the debugger shows its snapshot (when it has one) under its thread label, which names what is missing, with no source slot, and never the "Not recorded" thread of a moment without a stop. */
+  /** A stop the debugger cannot show whole: an Extension replay's stop whose source is not recorded, or one whose values wait for the learner's guess. The debugger shows its snapshot (when it has one) under its thread label, which names what is missing, with no source slot, and never the "Not recorded" thread of a moment without a stop. */
   partialStop?: {
     snapshot: ReplayDebugSnapshot | undefined
     thread: string
+    /** The values wait for the learner's guess ({@link HeldExplanation.holdsValuesAt}), so the debugger does not count as showing the stop and Inspect stays offered. */
+    isHeld?: true
   }
 }
 
@@ -296,7 +305,7 @@ export async function presentNodeHistoryMoment(
   )
   return {
     presented: true,
-    debugAvailable: true,
+    debugAvailable: !partialStop?.isHeld,
     valuesUninspected: inspection === 'uninspected',
   }
 }

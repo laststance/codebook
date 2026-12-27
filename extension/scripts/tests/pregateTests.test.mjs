@@ -304,6 +304,8 @@ test('the pre-gate policy declares the script test that reads each repository fi
     ),
     editorLinks: declared('extension/src/utils/rebindDeepWikiEditorLinks.ts'),
     shortcutHelp: declared('extension/src/utils/installShortcutHelp.ts'),
+    shortcutTooltip: declared('extension/src/utils/installShortcutTooltip.ts'),
+    freeId: declared('extension/src/utils/keepIdFree.ts'),
   }
   const namedTests = Object.values(policy.dependencies).flat()
   const missingTests = namedTests.filter(
@@ -356,6 +358,8 @@ test('the pre-gate policy declares the script test that reads each repository fi
     wikiUpdateStatus: publishWiki,
     editorLinks: publishWiki,
     shortcutHelp: publishWiki,
+    shortcutTooltip: publishWiki,
+    freeId: publishWiki,
   })
   assert.deepEqual(missingTests, [])
 })

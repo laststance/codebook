@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { STUDY_SHORTCUTS, STUDY_UI_OPTIONS } from '../ui/constants'
+import { STUDY_SHORTCUTS } from '../ui/constants'
 
-// protects=the Keyboard shortcuts list names an Extension replay's timeline keys under their own context, agreeing with the slider's tooltip (D035); fails_when=the Extension replay shares the test replay's list entries or the tooltip and list name different contexts; no_claim=the page's DOM matching
-test('the shortcut list gives an Extension replay its own six timeline entries, named as its tooltip names them', () => {
-  // Arrange
+// Value: protects=the Keyboard shortcuts list and the slider's tooltip naming an Extension replay's timeline keys under their own context (D035); both read these entries, by the slider's state in the selector; fails_when=the Extension replay shares the test replay's entries, or an entry's selector fits the slider of another replay; no_claim=the page's DOM matching (shortcutTooltip.test.ts)
+test('the shortcut list gives an Extension replay its own six timeline entries, which no other replay’s slider matches', () => {
+  // Arrange / Act
   const extensionEntries = STUDY_SHORTCUTS.filter(
     (entry) => entry.context === 'Focused Extension replay timeline',
   )
@@ -13,11 +13,18 @@ test('the shortcut list gives an Extension replay its own six timeline entries, 
     (entry) => entry.context === 'Focused test replay timeline',
   )
 
-  // Act
-  const tooltip = STUDY_UI_OPTIONS.extensionReplayTimelineTitle
-
   // Assert
-  assert.equal(extensionEntries.length, 6)
+  assert.deepEqual(
+    extensionEntries.map((entry) => [entry.action, entry.keys]),
+    [
+      ['Previous event', '← / ↓'],
+      ['Next event', '→ / ↑'],
+      ['Previous stop', 'Page Down'],
+      ['Next stop', 'Page Up'],
+      ['First event', 'Home'],
+      ['Last event', 'End'],
+    ],
+  )
   assert.deepEqual(
     extensionEntries.map((entry) => entry.selector),
     Array(6).fill(
@@ -30,5 +37,4 @@ test('the shortcut list gives an Extension replay its own six timeline entries, 
       '#playhead[data-replay-family="test"]:not([data-replay-profile])',
     ),
   )
-  assert.match(tooltip, /\(Focused Extension replay timeline\)/)
 })

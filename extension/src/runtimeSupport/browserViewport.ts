@@ -110,6 +110,12 @@ export interface ViewportLease {
   keepsPaneOpen?(signal: AbortSignal): Promise<void>
   /** Called right after the leased pane took the keyboard from that editor, so the owner can tell the learner where it is. */
   tookKeyboardFromEditor?(): void
+  /**
+   * Asked for each page of a recorded application: the pane's owner adds what else the pane holds, in Cursor the Learning summary below the application.
+   * @param page - The page of {@link viewportHtml}.
+   * @returns The page to write.
+   */
+  completePage?(page: string): string
 }
 /**
  * Prepares an owned App viewport before {@link HostBrowser.launch} starts its debugger; asynchronous factories retain the run's cancellation signal.
@@ -525,7 +531,8 @@ export class BrowserViewport {
 
   /** Writes the document this viewport's renderer starts from: the image document of its profile. @example this.panel.webview.html = this.currentHtml() */
   private currentHtml(): string {
-    return viewportHtml(this.mode, this.extensionPane?.surface)
+    const page = viewportHtml(this.mode, this.extensionPane?.surface)
+    return this.lease?.completePage?.(page) ?? page
   }
 
   /** Sends the stored pane state to the current renderer; a renderer that is not ready yet gets it with its ready receipt ({@link bindPanel}). @example this.postExtensionPane() */

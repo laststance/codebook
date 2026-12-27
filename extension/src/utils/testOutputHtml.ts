@@ -4,6 +4,7 @@ import {
 } from '../constants'
 import { installWebviewFocus } from '../runtimeSupport/utils/installWebviewFocus'
 import { EXTENSION_FRAME_STYLES, STUDY_STYLES } from '../ui/constants'
+import { shortcutRequestScript } from '../ui/shortcutHelpScript'
 
 import { BASH_SCRIPT_REPLAY_TEXT } from './describeBashScriptReplay'
 import { NODE_EXTENSION_REPLAY_TEXT } from './describeExtensionReplay'
@@ -19,6 +20,7 @@ import {
   installNodeTestOutput,
   type NodeTestOutputReading,
 } from './installNodeTestOutput'
+import { installPaneHeightReport } from './installPaneHeightReport'
 import type { NodeTestApplicationView } from './projectNodeTestApplication'
 
 /**
@@ -80,7 +82,7 @@ export function testOutputHtml(
   }).replaceAll('<', '\\u003c')
   const muted = (id: string, value: string | undefined): string =>
     `<p id="${id}" class="muted"${value === undefined ? ' hidden' : ''}>${escapeHtml(value ?? '')}</p>`
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none';${view.profile === 'chrome-extension' ? ' img-src data:;' : ''} style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'"><style nonce="${nonce}">${STUDY_STYLES}${view.profile === 'chrome-extension' ? EXTENSION_FRAME_STYLES : ''}</style><title>${escapeHtml(view.name)}</title></head><body class="test-output"><main id="test-output-main" aria-label="${escapeHtml(view.name)}"><header class="test-output-header"><p id="test-output-time" class="status">${escapeHtml(view.time)}</p>${isNodeRun ? '' : `<p id="test-output-test" class="muted" title="${escapeHtml(view.test)}">${escapeHtml(view.test)}</p>`}</header>${isNodeRun ? serverRegions(view) : ''}${view.profile === 'chrome-extension' ? extensionFrameRegion(view) : ''}${muted('test-output-inspector', view.inspector)}${muted('test-output-cut', view.cut)}<pre id="test-output" tabindex="0" role="region" aria-label="${escapeHtml(view.region ?? view.name)}"${view.profile === 'chrome-extension' ? ' hidden' : ''}></pre>${muted('test-output-placeholder', view.placeholder)}<p id="test-output-end" class="status"${view.end === undefined ? ' hidden' : ''}>${escapeHtml(view.end ?? '')}</p><button id="test-output-jump" type="button" hidden>${escapeHtml(words.jumpToLatest)}</button><p class="muted test-output-footer">${escapeHtml(words.applicationFooter)}</p></main><script nonce="${nonce}">const api = acquireVsCodeApi();(${installWebviewFocus.toString()})(api);(${installClampedTitleStop.toString()})('${isNodeRun ? 'test-output-request-line' : 'test-output-test'}');${isNodeRun ? `(${installClampedTitleStop.toString()})('test-output-request-claim');` : ''}(${installNodeTestOutput.toString()})(api, ${scriptOptions})</script></body></html>`
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none';${view.profile === 'chrome-extension' ? ' img-src data:;' : ''} style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'"><style nonce="${nonce}">${STUDY_STYLES}${view.profile === 'chrome-extension' ? EXTENSION_FRAME_STYLES : ''}</style><title>${escapeHtml(view.name)}</title></head><body class="test-output"><main id="test-output-main" aria-label="${escapeHtml(view.name)}"><header class="test-output-header"><p id="test-output-time" class="status">${escapeHtml(view.time)}</p>${isNodeRun ? '' : `<p id="test-output-test" class="muted" title="${escapeHtml(view.test)}">${escapeHtml(view.test)}</p>`}</header>${isNodeRun ? serverRegions(view) : ''}${view.profile === 'chrome-extension' ? extensionFrameRegion(view) : ''}${muted('test-output-inspector', view.inspector)}${muted('test-output-cut', view.cut)}<pre id="test-output" tabindex="0" role="region" aria-label="${escapeHtml(view.region ?? view.name)}"${view.profile === 'chrome-extension' ? ' hidden' : ''}></pre>${muted('test-output-placeholder', view.placeholder)}<p id="test-output-end" class="status"${view.end === undefined ? ' hidden' : ''}>${escapeHtml(view.end ?? '')}</p><button id="test-output-jump" type="button" hidden>${escapeHtml(words.jumpToLatest)}</button><p class="muted test-output-footer">${escapeHtml(words.applicationFooter)}</p></main><script nonce="${nonce}">const api = acquireVsCodeApi();(${installWebviewFocus.toString()})(api);(${installPaneHeightReport.toString()})(api);${shortcutRequestScript()}(${installClampedTitleStop.toString()})('${isNodeRun ? 'test-output-request-line' : 'test-output-test'}');${isNodeRun ? `(${installClampedTitleStop.toString()})('test-output-request-claim');` : ''}(${installNodeTestOutput.toString()})(api, ${scriptOptions})</script></body></html>`
 }
 
 /**

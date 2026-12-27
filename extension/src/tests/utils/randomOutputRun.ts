@@ -301,7 +301,12 @@ function misplaced(
   const times = shown
     .filter(({ by }) => by !== 'run')
     .map(({ elapsedMs }) => elapsedMs)
+  // Output that is hidden may be dropped on purpose; a report never is.
+  const lostReports = arrivals.filter(
+    (name) => name.startsWith('report ') && !names.includes(name),
+  )
   return [
+    ...lostReports.map((name) => `${name} is not shown`),
     ...(new Set(names).size < names.length ? ['a line is shown twice'] : []),
     ...(names.join() === inOrder.join()
       ? []

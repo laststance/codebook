@@ -1142,11 +1142,13 @@ test('test replay: an unreadable step file reports unreadable, refuses a press a
 
 const BROWSER_STEPS: [string, string] = ['select', 'apply']
 
-/** A browser recording whose agent explained its one stop with three steps: two cite the stop and so have a recorded position, one is unknown and has none. */
-async function openBrowserFamily(): Promise<OpenedReplay> {
+/** A browser recording whose agent explained its one stop with three steps: two cite the stop and so have a recorded position, one is unknown and has none. The debugger's values are recorded with the stop only when a test asks for them. */
+async function openBrowserFamily(
+  hasRecordedValues = false,
+): Promise<OpenedReplay> {
   const harness = await recordedReaderHarness(
     true,
-    false,
+    hasRecordedValues,
     1,
     async (stopped) => {
       const { service } = stopped
@@ -1256,6 +1258,44 @@ async function openBrowserFamily(): Promise<OpenedReplay> {
     },
   }
 }
+
+// protects=the learner who presses the second of two steps of one stop reads one step in the summary and another in the strip of controls; fails_when=the press does not reach the host, or a page works the step out for itself; no_claim=what the pages draw of it.
+test('the step a learner presses in a page’s replay is the one the summary and the strip name', async () => {
+  // Arrange: both steps cite the recording's one stop.
+  const { harness, studyId } = await openBrowserFamily(true)
+  try {
+    const opened = lastView(harness)!,
+      position = opened.recording!.learningSummary!.positions.find(
+        ({ stepId }) => stepId === 'apply',
+      )!
+
+    // Act
+    harness.receiveContext({
+      type: 'playback',
+      revision: opened.revision,
+      expectedRevision: opened.recording!.revision,
+      action: 'seek',
+      positionMs: position.elapsedMs,
+      stepId: 'apply',
+    })
+    await waitUntil(
+      () => lastView(harness)?.recording?.shownStepId === 'apply',
+      'the pressed step to be shown',
+      READER_RESULT_BOUND_MS,
+    )
+
+    // Assert
+    assert.equal(opened.recording!.studyId, studyId)
+    assert.equal(opened.recording!.shownStepId, 'select')
+    assert.equal(opened.replayMoment, 'Recorded state · Selected theme')
+    assert.equal(
+      lastView(harness)!.replayMoment,
+      'Recorded state · Applied theme',
+    )
+  } finally {
+    await harness.close()
+  }
+})
 
 /** Publishes a Repository Wiki book twice in the harness's folder, as the agent's Wiki update does. */
 async function updateWiki(

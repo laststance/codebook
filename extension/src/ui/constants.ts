@@ -20,6 +20,7 @@ import {
   STUDY_REMOVAL_REFUSALS_WITHOUT_TRASH,
   STUDY_REMOVAL_WITHOUT_TRASH_MESSAGE,
 } from '../constants'
+import type { NodeHistoryProfile } from '../nodeHistoryRepository'
 import { NODE_TEST_TIMING_STOP_TEXT } from '../nodeTestNativeConstants'
 import { BASH_SCRIPT_REPLAY_TEXT } from '../utils/describeBashScriptReplay'
 import { NODE_EXTENSION_REPLAY_TEXT } from '../utils/describeExtensionReplay'
@@ -31,6 +32,11 @@ import { RUST_TEST_REPLAY_TEXT } from '../utils/describeRustTestReplay'
 import { SWIFT_TEST_REPLAY_TEXT } from '../utils/describeSwiftTestReplay'
 import type { ShortcutHelpEntry } from '../utils/installShortcutHelp'
 import { nodeReplayRecordingRefusal } from '../utils/studyRemovalMessages'
+
+import { REPLAY_STRIP_AIMS, REPLAY_STRIP_STYLES } from './replayStripStyles'
+import { SHORTCUT_TOOLTIP_STYLES } from './shortcutTooltipStyles'
+import { SUMMARY_TRANSPORT_STYLES } from './summaryTransportStyles'
+
 const STUDY_FOCUS_MARGIN_PX = 4
 const STUDY_COMPACT_READER_MAX_WIDTH_PX = 759
 /** The height a sequence diagram takes in the Learning summary before its own area scrolls (DS-B), so the selected step below it stays near; the whole drawing stays reachable by that area's scroll. */
@@ -70,95 +76,55 @@ const STUDY_SEQUENCE_LAYOUT = {
 }
 /** The shared slider while it shows a browser recording: the page marks it `data-replay-family="test"` during a test replay (DS-C), so each family's shortcut entries name only its own slider. */
 const BROWSER_PLAYHEAD_SELECTOR = '#playhead:not([data-replay-family="test"])'
-/** The shared slider while it shows a test replay. */
-const TEST_PLAYHEAD_SELECTOR =
-  '#playhead[data-replay-family="test"]:not([data-replay-profile])'
-/** The shared slider while it shows a server replay: the page marks it with its profile, so a server replay's shortcut entries name a server replay and never a test. */
-const SERVER_PLAYHEAD_SELECTOR =
-  '#playhead[data-replay-family="test"][data-replay-profile="node-server"]'
-/** The shared slider while it shows a script replay: the page marks it with its profile, so a script replay's shortcut entries name a script replay. */
-const SCRIPT_PLAYHEAD_SELECTOR =
-  '#playhead[data-replay-family="test"][data-replay-profile="node-script"]'
-/** The shared slider while it shows a Rust test replay: the page marks it with its profile, so a Rust test replay's shortcut entries name a Rust test replay. */
-const RUST_TEST_PLAYHEAD_SELECTOR =
-  '#playhead[data-replay-family="test"][data-replay-profile="rust-test"]'
-/** The shared slider while it shows a Rust binary replay: the page marks it with its profile, so a Rust binary replay's shortcut entries name a Rust binary replay. */
-const RUST_BIN_PLAYHEAD_SELECTOR =
-  '#playhead[data-replay-family="test"][data-replay-profile="rust-bin"]'
-/** The shared slider while it shows a Swift test replay: the page marks it with its profile, so a Swift test replay's shortcut entries name a Swift test replay. */
-const SWIFT_TEST_PLAYHEAD_SELECTOR =
-  '#playhead[data-replay-family="test"][data-replay-profile="swift-test"]'
-/** The shared slider while it shows a Bash script replay: the page marks it with its profile, so a Bash script replay's shortcut entries name a Bash script replay. */
-const BASH_SCRIPT_PLAYHEAD_SELECTOR =
-  '#playhead[data-replay-family="test"][data-replay-profile="bash-script"]'
-/** The shared slider while it shows an Extension replay: the page marks it with its profile, so an Extension replay's shortcut entries name an Extension replay and never a test. */
-const EXTENSION_PLAYHEAD_SELECTOR =
-  '#playhead[data-replay-family="test"][data-replay-profile="chrome-extension"]'
-/** The test replay timeline's keys (C2 and DS-C): arrows step by event, Page keys by stop (Page Up forward, as for a recording), Home and End select the first and last event. */
-const TEST_REPLAY_TIMELINE_SHORTCUTS: ShortcutHelpEntry[] = (
-  [
-    ['Previous event', '← / ↓'],
-    ['Next event', '→ / ↑'],
-    ['Previous stop', 'Page Down'],
-    ['Next stop', 'Page Up'],
-    ['First event', 'Home'],
-    ['Last event', 'End'],
-  ] as const
-).map(([action, keys]) => ({
-  action,
-  keys,
-  context: 'Focused test replay timeline',
-  selector: TEST_PLAYHEAD_SELECTOR,
-}))
-/** The server replay timeline's keys: the test replay's, under the server replay's own name and slider. */
-const SERVER_REPLAY_TIMELINE_SHORTCUTS: ShortcutHelpEntry[] =
-  TEST_REPLAY_TIMELINE_SHORTCUTS.map((entry) => ({
-    ...entry,
-    context: 'Focused server replay timeline',
-    selector: SERVER_PLAYHEAD_SELECTOR,
-  }))
-/** The script replay timeline's keys: the test replay's, under the script replay's own name and slider. */
-const SCRIPT_REPLAY_TIMELINE_SHORTCUTS: ShortcutHelpEntry[] =
-  TEST_REPLAY_TIMELINE_SHORTCUTS.map((entry) => ({
-    ...entry,
-    context: 'Focused script replay timeline',
-    selector: SCRIPT_PLAYHEAD_SELECTOR,
-  }))
-/** The Rust test replay timeline's keys: the test replay's, under the Rust test replay's own name and slider. */
-const RUST_TEST_REPLAY_TIMELINE_SHORTCUTS: ShortcutHelpEntry[] =
-  TEST_REPLAY_TIMELINE_SHORTCUTS.map((entry) => ({
-    ...entry,
-    context: 'Focused Rust test replay timeline',
-    selector: RUST_TEST_PLAYHEAD_SELECTOR,
-  }))
-/** The Rust binary replay timeline's keys: the test replay's, under the Rust binary replay's own name and slider. */
-const RUST_BIN_REPLAY_TIMELINE_SHORTCUTS: ShortcutHelpEntry[] =
-  TEST_REPLAY_TIMELINE_SHORTCUTS.map((entry) => ({
-    ...entry,
-    context: 'Focused Rust binary replay timeline',
-    selector: RUST_BIN_PLAYHEAD_SELECTOR,
-  }))
-/** The Swift test replay timeline's keys: the test replay's, under the Swift test replay's own name and slider. */
-const SWIFT_TEST_REPLAY_TIMELINE_SHORTCUTS: ShortcutHelpEntry[] =
-  TEST_REPLAY_TIMELINE_SHORTCUTS.map((entry) => ({
-    ...entry,
-    context: 'Focused Swift test replay timeline',
-    selector: SWIFT_TEST_PLAYHEAD_SELECTOR,
-  }))
-/** The Bash script replay timeline's keys: the test replay's, under the Bash script replay's own name and slider. */
-const BASH_SCRIPT_REPLAY_TIMELINE_SHORTCUTS: ShortcutHelpEntry[] =
-  TEST_REPLAY_TIMELINE_SHORTCUTS.map((entry) => ({
-    ...entry,
-    context: 'Focused Bash script replay timeline',
-    selector: BASH_SCRIPT_PLAYHEAD_SELECTOR,
-  }))
-/** The Extension replay timeline's keys: the test replay's, under the Extension replay's own name and slider. */
-const EXTENSION_REPLAY_TIMELINE_SHORTCUTS: ShortcutHelpEntry[] =
-  TEST_REPLAY_TIMELINE_SHORTCUTS.map((entry) => ({
-    ...entry,
-    context: 'Focused Extension replay timeline',
-    selector: EXTENSION_PLAYHEAD_SELECTOR,
-  }))
+/** The kinds of replay whose timeline steps by event, in the order of the lists, each with the name its keys are listed under, so a server replay's keys never read as a test's. */
+const EVENT_REPLAYS = [
+  ['node-test', 'test'],
+  ['node-server', 'server'],
+  ['node-script', 'script'],
+  ['rust-test', 'Rust test'],
+  ['rust-bin', 'Rust binary'],
+  ['swift-test', 'Swift test'],
+  ['bash-script', 'Bash script'],
+  ['chrome-extension', 'Extension'],
+] as const satisfies readonly (readonly [NodeHistoryProfile, string])[]
+/** The keys of those timelines (C2 and DS-C): arrows step by event, Page keys by stop (Page Up forward, as for a recording), Home and End select the first and last event. */
+const EVENT_TIMELINE_KEYS = [
+  ['Previous event', '← / ↓'],
+  ['Next event', '→ / ↑'],
+  ['Previous stop', 'Page Down'],
+  ['Next stop', 'Page Up'],
+  ['First event', 'Home'],
+  ['Last event', 'End'],
+] as const
+/**
+ * Names the shared slider while it shows one kind of replay that steps by event: the page marks it with the replay's profile, and leaves a test replay without one ({@link EVENT_REPLAYS}).
+ * @param profile - The kind of replay.
+ * @returns The selector of the slider in that state, which no other kind of replay matches.
+ * @example eventPlayheadSelector('rust-test') // => '#playhead[data-replay-family="test"][data-replay-profile="rust-test"]'
+ */
+const eventPlayheadSelector = (profile: NodeHistoryProfile): string =>
+  '#playhead[data-replay-family="test"]' +
+  (profile === 'node-test'
+    ? ':not([data-replay-profile])'
+    : `[data-replay-profile="${profile}"]`)
+/** The timeline's keys of every kind of replay that steps by event, each kind under its own name and slider. */
+const EVENT_TIMELINE_SHORTCUTS: ShortcutHelpEntry[] = EVENT_REPLAYS.flatMap(
+  ([profile, name]) =>
+    EVENT_TIMELINE_KEYS.map(([action, keys]) => ({
+      action,
+      keys,
+      context: `Focused ${name} replay timeline`,
+      selector: eventPlayheadSelector(profile),
+      during: [profile],
+    })),
+)
+/** The help key and the control that names it, in the editor's pages; the Repository Wiki pane, which has no other shortcut, uses it alone. */
+export const KEYBOARD_SHORTCUTS_SHORTCUT: ShortcutHelpEntry = {
+  action: 'Keyboard shortcuts',
+  keys: '?',
+  context: 'Codebook, outside text inputs',
+  selector: '[data-shortcut-help]',
+}
 /**
  * The DeepWiki reader's own shortcuts: the help key and its close key. The reader embeds them in its page script and the native Keyboard shortcuts list shows them, so the two cannot drift.
  *
@@ -185,12 +151,7 @@ export const DEEP_WIKI_SHORTCUTS: ShortcutHelpEntry[] = [
   },
 ]
 export const STUDY_SHORTCUTS: ShortcutHelpEntry[] = [
-  {
-    action: 'Keyboard shortcuts',
-    keys: '?',
-    context: 'Codebook, outside text inputs',
-    selector: '[data-shortcut-help]',
-  },
+  KEYBOARD_SHORTCUTS_SHORTCUT,
   {
     action: 'Close keyboard shortcuts',
     keys: 'Esc',
@@ -201,56 +162,57 @@ export const STUDY_SHORTCUTS: ShortcutHelpEntry[] = [
     keys: '← / ↓',
     context: 'Focused recording timeline',
     selector: BROWSER_PLAYHEAD_SELECTOR,
+    during: ['browser'],
   },
   {
     action: 'Seek forward one second',
     keys: '→ / ↑',
     context: 'Focused recording timeline',
     selector: BROWSER_PLAYHEAD_SELECTOR,
+    during: ['browser'],
   },
   {
     action: `Seek backward ${PLAYBACK_PAGE_STEP_MS / MILLISECONDS_PER_SECOND} seconds`,
     keys: 'Page Down',
     context: 'Focused recording timeline',
     selector: BROWSER_PLAYHEAD_SELECTOR,
+    during: ['browser'],
   },
   {
     action: `Seek forward ${PLAYBACK_PAGE_STEP_MS / MILLISECONDS_PER_SECOND} seconds`,
     keys: 'Page Up',
     context: 'Focused recording timeline',
     selector: BROWSER_PLAYHEAD_SELECTOR,
+    during: ['browser'],
   },
   {
     action: 'Seek recording start',
     keys: 'Home',
     context: 'Focused recording timeline',
     selector: BROWSER_PLAYHEAD_SELECTOR,
+    during: ['browser'],
   },
   {
     action: 'Seek recording end',
     keys: 'End',
     context: 'Focused recording timeline',
     selector: BROWSER_PLAYHEAD_SELECTOR,
+    during: ['browser'],
   },
-  ...TEST_REPLAY_TIMELINE_SHORTCUTS,
-  ...SERVER_REPLAY_TIMELINE_SHORTCUTS,
-  ...SCRIPT_REPLAY_TIMELINE_SHORTCUTS,
-  ...RUST_TEST_REPLAY_TIMELINE_SHORTCUTS,
-  ...RUST_BIN_REPLAY_TIMELINE_SHORTCUTS,
-  ...SWIFT_TEST_REPLAY_TIMELINE_SHORTCUTS,
-  ...BASH_SCRIPT_REPLAY_TIMELINE_SHORTCUTS,
-  ...EXTENSION_REPLAY_TIMELINE_SHORTCUTS,
+  ...EVENT_TIMELINE_SHORTCUTS,
   {
     action: 'Previous / next content tab',
     keys: '← / →',
     context: 'Focused content tabs',
     selector: '[role="tab"]',
+    during: ['study', 'browser'],
   },
   {
     action: 'First / last content tab',
     keys: 'Home / End',
     context: 'Focused content tabs',
     selector: '[role="tab"]',
+    during: ['study', 'browser'],
   },
 ]
 const TIMELINE_FULL_WIDTH_PERCENT = 100
@@ -263,13 +225,20 @@ const APPLICATION_COVERED_ANNOUNCEMENT =
  */
 const TIMELINE_COVERAGE_TEXT = {
   /** The strip's accessible name when no coverage is known. */
-  unknownName: 'Historical source and debugger coverage unknown',
-  gapSingular: 'source/debugger history gap',
-  gapPlural: 'source/debugger history gaps',
+  unknownName: 'Unrecorded intervals not known',
+  /** Names the striped part of a timeline, as region 2 of the approved image does. */
+  legend: 'Unrecorded interval',
+  /** The tooltip of that name in a page's replay; the other replays have a sentence of their own. */
+  legendDetail:
+    'Source and debugger are not recorded in the striped part. Ticks mark recorded stops.',
+  /** Stands in its place for a recording that does not tell what it recorded beside the picture. */
+  unknownLegend: 'Unrecorded intervals not known',
+  gapSingular: 'unrecorded interval',
+  gapPlural: 'unrecorded intervals',
   stopSingular: 'recorded stop',
   stopPlural: 'recorded stops',
   /** The tooltip of a gap span, before its times. */
-  gapTitle: 'Not recorded at this moment',
+  gapTitle: 'Unrecorded interval',
   /** The tooltip of a recorded stop tick, before its time. */
   stopTitle: 'Recorded source and debugger',
 } as const
@@ -321,6 +290,17 @@ export const STUDY_UI_OPTIONS = {
   extensionReplay: NODE_EXTENSION_REPLAY_TEXT,
   /** The words of both transports' coverage strips. */
   coverage: TIMELINE_COVERAGE_TEXT,
+  /** The heights the replay's controls aim at in the bottom panel ({@link installStripReport}). */
+  strip: REPLAY_STRIP_AIMS,
+  /** The transport's line while a recording has no moment to name yet. */
+  loadingRecording: 'Loading recording…',
+  /** Stands for the shown time before any moment is shown, and what the slider then says. */
+  noTimeYet: '–:––',
+  /** A replay that ends before this time shows the tenths of its seconds as well. */
+  shortReplayMs: 10_000,
+  noPositionYet: 'No recorded time selected yet',
+  /** Ends the time of a recording that broke off: it is the last one that is proven. */
+  endUnknown: ' (end unknown)',
   sequence: STUDY_SEQUENCE_LAYOUT,
   /** The words of a replay with server-render pauses (Cycle 0071, task 3a): the run-level note beside the playhead and the details that open from it. */
   pauses: {
@@ -344,6 +324,9 @@ export const STUDY_UI_OPTIONS = {
     next: 'Next operation',
     /** Marks closer than this many pixels stack vertically. */
     stackPx: OPERATION_MARK_STACK_PX,
+    /** How many lines of marks stand above the timeline at most, in the bottom panel and in the Learning summary; the rest is gathered behind one mark. */
+    maxLines: 2,
+    maxLinesInSummary: 1,
     /** The height of one stacked line of marks. */
     lineHeightPx: OPERATION_MARK_STACK_PX + 4,
     /** Below this webview width the failed mark's word hides, so its place counts the number and symbol only. */
@@ -462,38 +445,6 @@ export const STUDY_UI_OPTIONS = {
   // The 5A button of the transport's status row (Cycle 0051, DS-E): its visible label is the name PRODUCT_GOAL.md gives it, and its accessible name and tooltip say what pressing it does, containing the label (WCAG 2.5.3).
   learningSummaryButton: 'Learning summary',
   showLearningSummary: 'Show learning summary',
-  // The shared slider's tooltip while it shows a test replay, in the format of the recording timeline's tooltip, so the tooltip, the shortcut list and the keys agree (D035).
-  testReplayTimelineTitle: TEST_REPLAY_TIMELINE_SHORTCUTS.map(
-    (entry) => `${entry.action} — ${entry.keys} (${entry.context})`,
-  ).join('; '),
-  // The same tooltip while the slider shows a server replay: its own name for the context, never `test`.
-  serverReplayTimelineTitle: SERVER_REPLAY_TIMELINE_SHORTCUTS.map(
-    (entry) => `${entry.action} — ${entry.keys} (${entry.context})`,
-  ).join('; '),
-  // The same tooltip while the slider shows a script replay: its own name for the context.
-  scriptReplayTimelineTitle: SCRIPT_REPLAY_TIMELINE_SHORTCUTS.map(
-    (entry) => `${entry.action} — ${entry.keys} (${entry.context})`,
-  ).join('; '),
-  // The same tooltip while the slider shows a Rust test replay: its own name for the context.
-  rustTestReplayTimelineTitle: RUST_TEST_REPLAY_TIMELINE_SHORTCUTS.map(
-    (entry) => `${entry.action} — ${entry.keys} (${entry.context})`,
-  ).join('; '),
-  // The same tooltip while the slider shows a Rust binary replay: its own name for the context.
-  rustBinReplayTimelineTitle: RUST_BIN_REPLAY_TIMELINE_SHORTCUTS.map(
-    (entry) => `${entry.action} — ${entry.keys} (${entry.context})`,
-  ).join('; '),
-  // The same tooltip while the slider shows a Swift test replay: its own name for the context.
-  swiftTestReplayTimelineTitle: SWIFT_TEST_REPLAY_TIMELINE_SHORTCUTS.map(
-    (entry) => `${entry.action} — ${entry.keys} (${entry.context})`,
-  ).join('; '),
-  // The same tooltip while the slider shows a Bash script replay: its own name for the context.
-  bashScriptReplayTimelineTitle: BASH_SCRIPT_REPLAY_TIMELINE_SHORTCUTS.map(
-    (entry) => `${entry.action} — ${entry.keys} (${entry.context})`,
-  ).join('; '),
-  // The same tooltip while the slider shows an Extension replay: its own name for the context.
-  extensionReplayTimelineTitle: EXTENSION_REPLAY_TIMELINE_SHORTCUTS.map(
-    (entry) => `${entry.action} — ${entry.keys} (${entry.context})`,
-  ).join('; '),
   // The shared slider's keyboard shortcuts while it shows a test replay, for its `aria-keyshortcuts`.
   testReplayTimelineKeys:
     'ArrowLeft ArrowRight ArrowUp ArrowDown PageUp PageDown Home End',
@@ -530,18 +481,20 @@ export const STUDY_UI_OPTIONS = {
   ],
 }
 export const STUDY_STYLES = `
-.shortcut-dialog{width:min(640px,90vw);max-height:85vh;overflow:auto;background:var(--vscode-editor-background,#181818);color:var(--vscode-foreground,#ddd);border:1px solid var(--vscode-panel-border,#777);border-radius:8px;padding:20px}.shortcut-dialog::backdrop{background:rgb(0 0 0 / .5)}.shortcut-dialog input{display:block;width:100%;padding:10px;margin:16px 0;background:var(--vscode-input-background,#333);color:var(--vscode-input-foreground,#fff);border:1px solid var(--vscode-input-border,#777)}.shortcut-row{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:12px 0;border-bottom:1px solid var(--vscode-panel-border,#444)}.shortcut-list section{padding:12px 0;border:0}.shortcut-list h3{font-size:13px;color:var(--vscode-descriptionForeground,#aaa);margin:0 0 8px}kbd{font:inherit;white-space:nowrap;border:1px solid var(--vscode-panel-border,#777);border-radius:4px;padding:2px 6px}.shortcut-tooltip{position:fixed;z-index:10;left:16px;right:16px;bottom:12px;max-height:40vh;overflow:auto;padding:8px 12px;background:var(--vscode-editorHoverWidget-background,#333);color:var(--vscode-editorHoverWidget-foreground,#fff);border:1px solid var(--vscode-editorHoverWidget-border,#777);pointer-events:none}
+.shortcut-dialog{width:min(640px,90vw);max-height:85vh;overflow:auto;background:var(--vscode-editor-background,#181818);color:var(--vscode-foreground,#ddd);border:1px solid var(--vscode-panel-border,#777);border-radius:8px;padding:20px}.shortcut-dialog::backdrop{background:rgb(0 0 0 / .5)}.shortcut-dialog input{display:block;width:100%;padding:10px;margin:16px 0;background:var(--vscode-input-background,#333);color:var(--vscode-input-foreground,#fff);border:1px solid var(--vscode-input-border,#777)}.shortcut-dialog input::placeholder{color:var(--vscode-descriptionForeground,#aaa);opacity:1}.shortcut-row{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:12px 0;border-bottom:1px solid var(--vscode-panel-border,#444)}@media(max-width:260px){.shortcut-dialog{padding:12px}.shortcut-row{flex-wrap:wrap;gap:4px 16px}}.shortcut-list section{padding:12px 0;border:0}.shortcut-list h3{font-size:13px;color:var(--vscode-descriptionForeground,#aaa);margin:0 0 8px}${SHORTCUT_TOOLTIP_STYLES}
 
 /* The presentation status stands under the "Study view and pane controls" disclosure, not inside it: a closed disclosure renders nothing of what it holds, and a status region must exist before its first text. */
 .presentation-header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8px 12px;padding-bottom:12px;border-bottom:1px solid var(--vscode-panel-border,#444)}#reader-options{margin-bottom:8px}#reader-options>summary{font-weight:600}.study-read-tools{grid-column:1/-1}.presentation-header h1{grid-column:1/-1;margin:0}.presentation-header label{margin:0;align-items:center;min-width:0}.presentation-header select{width:100%;min-width:0}.presentation-status{margin:0 0 8px}.presentation-tools{gap:8px}.mode-caption{margin:4px 0 8px}#presentation-options{min-width:0}#presentation-options>summary{white-space:nowrap}#presentation-options[open]{grid-column:1/-1;grid-row:4}.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}#evidence-details{margin:12px 0}@media(min-width:760px){.presentation-header{grid-template-columns:minmax(12ch,1fr) minmax(220px,auto) auto;align-items:center}.presentation-header h1{grid-column:auto}#presentation-options[open]{grid-row:3}}body[data-presentation=living-book] #selected{max-width:72ch;margin-inline:auto}body[data-presentation=living-book] #overview-text{font-size:18px;line-height:1.6}body[data-presentation=guided-walkthrough] #flow{gap:8px}body[data-presentation=guided-walkthrough] #flow button{padding:8px 12px;border:1px solid var(--vscode-panel-border,#444)}@media(min-width:760px){body[data-presentation=guided-walkthrough] #live-content{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:24px}}#study-controls{margin:12px 0}#study-controls>summary{font-weight:600}
 #playhead{width:100%;min-height:44px;accent-color:var(--vscode-focusBorder,#007fd4)}#recording-transport{padding:12px 0}#playback-position{font-variant-numeric:tabular-nums}#playback-position .playback-presented{display:inline-block;text-align:end}button,select,summary{min-height:44px}summary{cursor:pointer;padding:10px 0}summary:focus-visible,#interpretations:focus-visible{outline:2px solid var(--vscode-focusBorder,#007fd4)}details[open]{padding-bottom:12px}@media(max-width:${STUDY_COMPACT_READER_MAX_WIDTH_PX}px){body[data-content-tab=live] .live-strip{position:static}body[data-content-tab=live] #interpretations{max-height:30vh;overflow:auto;overscroll-behavior:contain}}
 /* A status region stays rendered while it is empty and takes no room, so its first text changes a region assistive technology already knows; only lines that are no status region leave the page while empty. */
 .error:empty:not([role=status]){display:none}[role=status]:empty{margin:0;padding:0;border:0}/* The selected-observation text keeps its line break: the page request line stands under the line that names the moment. */#observation{border:0;padding:0;margin:8px 0 12px;color:var(--vscode-descriptionForeground,#aaa);white-space:pre-line}@media(min-width:900px){.live-strip{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 12px}.live-strip>.row{justify-content:flex-end}.live-strip>#deadline{grid-column:1/-1}}
+/* The editor's theme decides how the browser draws a check box, a slider and a scroll bar, not the system's: a light theme on a dark system would show an empty check box as a dark, filled one. */
+:root:has(>body:is(.vscode-light,.vscode-high-contrast-light)){color-scheme:light}:root:has(>body:is(.vscode-dark,.vscode-high-contrast:not(.vscode-high-contrast-light))){color-scheme:dark}
 :root{color-scheme:light dark;font-family:var(--vscode-font-family,system-ui);color:var(--vscode-foreground,#d4d4d4);background:var(--vscode-editor-background,#181818);font-size:16px;line-height:1.5;scroll-padding-top:calc(var(--codebook-sticky-height,0px) + ${STUDY_FOCUS_MARGIN_PX}px);scroll-padding-bottom:calc(var(--playback-height,0px) + ${STUDY_FOCUS_MARGIN_PX}px)}
 #save-state{display:block;margin-top:4px}#flow{display:flex;flex-wrap:wrap;gap:8px 16px}.live-strip.flowing{position:static}[role=tablist]{flex-wrap:wrap}[role=tab]{overflow-wrap:normal}
 /* The host styles body directly; inherit the reading scale explicitly. */
 /* Titles keep twelve characters per line: body wraps anywhere, and a pane squeezed during arrangement would show them one character per line. */
-*{box-sizing:border-box}body{margin:0;padding:16px;overflow-wrap:anywhere;font-size:inherit;line-height:inherit}h1{font-size:20px;line-height:1.25;margin:16px 0 8px;min-width:12ch}h2{font-size:16px;margin:0 0 12px}p{margin:8px 0 16px}button,input,select{font:inherit}button{cursor:pointer;padding:6px 10px;border:1px solid var(--vscode-button-border,var(--vscode-contrastBorder,transparent));border-radius:4px;background:var(--vscode-button-secondaryBackground,#333);color:var(--vscode-button-secondaryForeground,#eee)}button.primary{background:var(--vscode-button-background,#0e639c);color:var(--vscode-button-foreground,#fff)}button:hover:not(:disabled):not([aria-disabled=true]){filter:brightness(1.12)}button:disabled,button[aria-disabled=true]{opacity:.6;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--vscode-focusBorder,#007fd4);outline-offset:2px}.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.muted{color:var(--vscode-descriptionForeground,#aaa)}.status{border:1px solid var(--vscode-contrastBorder,var(--vscode-panel-border,#555));padding:8px 12px;margin:12px 0}.error{color:var(--vscode-editorError-foreground,var(--vscode-foreground,#d4d4d4));white-space:pre-wrap}section{padding:20px 0;border-bottom:1px solid var(--vscode-panel-border,#444)}[role=tablist]{display:flex;gap:8px;border-bottom:1px solid var(--vscode-panel-border,#444);padding-bottom:12px}[role=tab][aria-selected=true]{border-bottom:3px solid var(--vscode-focusBorder,#007fd4)}.link{background:none;border:0;color:var(--vscode-textLink-foreground,#4daafc);text-decoration:underline;padding:4px 0}.link.visited{color:var(--vscode-textLink-activeForeground,#9b8cdd)}label{display:flex;align-items:flex-start;gap:12px;margin:12px 0}input[type=checkbox]{width:20px;height:20px;accent-color:var(--vscode-focusBorder,#007fd4)}.interpretation{white-space:pre-wrap}img{display:block;max-width:100%;height:auto;border:1px solid var(--vscode-panel-border,#444)}.moments{display:flex;gap:8px;flex-wrap:wrap}.moments button[aria-current=true]{outline:2px solid var(--vscode-focusBorder,#007fd4)}.live-strip{position:sticky;top:0;z-index:1;padding:12px;background:var(--vscode-editor-background,#181818);border-bottom:1px solid var(--vscode-panel-border,#444)}body.moments-only{padding:8px 16px}body.moments-only .live-strip{position:static;padding:0 0 8px}body.moments-only section{padding:8px 0}select{max-width:100%;padding:6px;background:var(--vscode-dropdown-background,#333);color:var(--vscode-dropdown-foreground,#eee);border:1px solid var(--vscode-dropdown-border,#666)}[hidden]{display:none!important}@media(max-width:360px){body{padding:12px}.row{gap:8px}}body.vscode-high-contrast button,body.vscode-high-contrast-light button{border-color:var(--vscode-contrastBorder)}
+*{box-sizing:border-box}body{margin:0;padding:16px;overflow-wrap:anywhere;font-size:inherit;line-height:inherit}h1{font-size:20px;line-height:1.25;margin:16px 0 8px;min-width:12ch}h2{font-size:16px;margin:0 0 12px}p{margin:8px 0 16px}button,input,select{font:inherit}button{cursor:pointer;padding:6px 10px;border:1px solid var(--vscode-button-border,var(--vscode-contrastBorder,transparent));border-radius:4px;background:var(--vscode-button-secondaryBackground,#333);color:var(--vscode-button-secondaryForeground,#eee)}button.primary{background:var(--vscode-button-background,#0e639c);color:var(--vscode-button-foreground,#fff)}button:hover:not(:disabled):not([aria-disabled=true]){filter:brightness(1.12)}button:disabled,button[aria-disabled=true]{opacity:.6;cursor:default}/* A button that cannot act now keeps the keyboard, so its ring is not faded with it. */button[aria-disabled=true]:focus-visible{opacity:1;color:color-mix(in srgb,var(--vscode-button-secondaryForeground,#eee) 60%,transparent)}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--vscode-focusBorder,#007fd4);outline-offset:2px}.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.muted{color:var(--vscode-descriptionForeground,#aaa)}.status{border:1px solid var(--vscode-contrastBorder,var(--vscode-panel-border,#555));padding:8px 12px;margin:12px 0}.error{color:var(--vscode-editorError-foreground,var(--vscode-foreground,#d4d4d4));white-space:pre-wrap}section{padding:20px 0;border-bottom:1px solid var(--vscode-panel-border,#444)}[role=tablist]{display:flex;gap:8px;border-bottom:1px solid var(--vscode-panel-border,#444);padding-bottom:12px}[role=tab][aria-selected=true]{border-bottom:3px solid var(--vscode-focusBorder,#007fd4)}.link{background:none;border:0;color:var(--vscode-textLink-foreground,#4daafc);text-decoration:underline;padding:4px 0}.link.visited{color:var(--vscode-textLink-activeForeground,#9b8cdd)}label{display:flex;align-items:flex-start;gap:12px;margin:12px 0}input[type=checkbox]{width:20px;height:20px;accent-color:var(--vscode-focusBorder,#007fd4)}.interpretation{white-space:pre-wrap}img{display:block;max-width:100%;height:auto;border:1px solid var(--vscode-panel-border,#444)}.moments{display:flex;gap:8px;flex-wrap:wrap}.moments button[aria-current=true]{outline:2px solid var(--vscode-focusBorder,#007fd4)}.live-strip{position:sticky;top:0;z-index:1;padding:12px;background:var(--vscode-editor-background,#181818);border-bottom:1px solid var(--vscode-panel-border,#444)}body.moments-only{padding:8px 16px}body.moments-only .live-strip{position:static;padding:0 0 8px}body.moments-only section{padding:8px 0}select{max-width:100%;padding:6px;background:var(--vscode-dropdown-background,#333);color:var(--vscode-dropdown-foreground,#eee);border:1px solid var(--vscode-dropdown-border,#666)}[hidden]{display:none!important}@media(max-width:360px){body{padding:12px}.row{gap:8px}}body.vscode-high-contrast button,body.vscode-high-contrast-light button{border-color:var(--vscode-contrastBorder)}
 .learning-header{margin-bottom:12px}.learning-header p{margin:0}.learning-header h1{margin:4px 0 8px}
 /* During a replay the bottom panel shows the transport alone. The live strip and the recording's save state are left out there by their own emptiness, not by this rule: both are status regions, which stay rendered so that their text, written when the replay is left, changes a region that exists. */
 body.moments-only[data-replay=true] .learning-header,body.moments-only[data-replay=true] #study-library-line,body.moments-only[data-replay=true] #observed-moments,body.moments-only[data-replay=true] #saved-studies,body.moments-only[data-replay=true] [data-action="open-article"],body.moments-only[data-replay=true] [data-action="return-wiki"],body.moments-only[data-replay=true] #evidence-details{display:none}
@@ -553,13 +506,11 @@ body[data-replay=true] #recording-transport{position:fixed;z-index:3;bottom:0;le
 body[data-replay=true]:not(.moments-only) #recording-transport:has(#playback-options[open]){max-height:40vh}
 body.moments-only[data-replay=true] #study-content{display:flex;flex-direction:column}
 body.moments-only[data-replay=true] #recording-transport{order:-1;position:sticky;top:0;max-height:none;overflow:visible;padding:0;border-top:0}
-/* The bottom panel is wide and short: the values hint and its button share one row there, so the button, 44 px high like the status row above it, stays inside a panel 180 px high. Every other part of the transport keeps a row of its own. */
-body.moments-only #recording-transport{display:flex;flex-wrap:wrap;align-items:center}body.moments-only #recording-transport>*{flex:0 0 100%;min-width:0}body.moments-only #recording-transport>#playback-hint{flex:1 1 60%}body.moments-only #recording-transport>#playback-show-variables{flex:none;margin-left:12px}
-.playback-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.playback-row button{min-height:32px;padding:4px 8px}.playback-row #playhead{flex:1;min-width:80px;width:auto;min-height:32px}.playback-row #playback-position{font-size:12px;white-space:nowrap}#playback-show-variables{margin:6px 0}
-.timeline-track{position:relative;flex:1;min-width:100px;display:flex;flex-direction:column;align-items:stretch}.timeline-track #playhead{width:100%;flex:none}.timeline-track #history-coverage,.timeline-track .history-coverage{position:relative;height:6px;margin:0 8px;overflow:hidden;background:var(--vscode-panel-border,#555)}.timeline-track .history-gap{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(135deg,var(--vscode-editorWarning-foreground,#d7ba7d) 0 3px,transparent 3px 6px)}.timeline-track .history-stop{position:absolute;top:0;bottom:0;width:3px;background:var(--vscode-focusBorder,#007fd4)}#history-coverage-label,.history-coverage-label{font-size:11px;line-height:1.2}
-.playback-status-row{display:flex;justify-content:space-between;gap:12px;align-items:start;font-size:12px}.playback-status-row summary{padding:13px 0}.playback-status-row>#recording-status{margin-top:13px}body.moments-only .playback-status-row{flex-wrap:wrap;row-gap:0}body.moments-only #application-covered-remedy{order:1;flex-basis:100%}.playback-status-row p{margin:8px 0}#playback-pending:empty,#playback-reason:empty{display:none}#playback-hint:empty,#node-history-hint:empty{margin:0}#playback-pending,#playback-reason,#playback-hint,#node-history-hint{margin:6px 0 0;font-size:12px}
+${REPLAY_STRIP_STYLES}${SUMMARY_TRANSPORT_STYLES}.playback-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.playback-row button{min-height:32px;padding:4px 8px}.playback-row #playhead{flex:1;min-width:80px;width:auto;min-height:32px}.playback-row #playback-position{font-size:12px;white-space:nowrap}#playback-show-variables{margin:6px 0}
+.timeline-track{position:relative;flex:1;min-width:100px;display:flex;flex-direction:column;align-items:stretch}.timeline-track #playhead{width:100%;flex:none}.timeline-track #history-coverage,.timeline-track .history-coverage{position:relative;height:6px;margin:0 8px;overflow:hidden;background:var(--vscode-panel-border,#555)}.timeline-track .history-gap{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(135deg,var(--vscode-editorWarning-foreground,#d7ba7d) 0 3px,transparent 3px 6px)}.timeline-track .history-stop{position:absolute;top:0;bottom:0;width:3px;background:var(--vscode-focusBorder,#007fd4)}#history-coverage-label,.history-coverage-label{font-size:11px;line-height:1.2}/* The name of the striped part stands beside a field with the same stripes. */.names-stripes::before{content:'';display:inline-block;width:14px;height:6px;margin-right:6px;vertical-align:middle;background:repeating-linear-gradient(135deg,var(--vscode-editorWarning-foreground,#d7ba7d) 0 3px,transparent 3px 6px) var(--vscode-panel-border,#555)}
+.playback-status-row{display:flex;justify-content:space-between;gap:12px;align-items:start;font-size:12px}.playback-status-row summary{padding:13px 0}.playback-status-row>:is(#recording-status,#recorded-moment){margin-top:13px}#recorded-moment:empty{display:none}.playback-status-row p{margin:8px 0}#playback-pending:empty,#playback-reason:empty{display:none}#playback-hint:empty,#node-history-hint:empty{margin:0}#playback-pending,#playback-reason,#playback-hint,#node-history-hint{margin:6px 0 0;font-size:12px}
 /* The live strip and the replay transport stay in the page while this pane does not show them, so the status regions inside exist before their first text. Each shows nothing and takes no room exactly while its own status is empty: #runtime for the strip, #recording-status for the transport. */
-.live-strip:has(>#runtime:empty),#recording-transport:has(#recording-status:empty){padding:0;border:0}.live-strip:has(>#runtime:empty)>:not(#runtime),#recording-transport:has(#recording-status:empty)>:not(.playback-status-row,[role=status]),#recording-transport:has(#recording-status:empty) #playback-options,#recording-transport:has(#recording-status:empty) #show-learning-summary{display:none}.playback-status-row>#recording-status:empty{margin:0}
+.live-strip:has(>#runtime:empty),#recording-transport:has(#recording-status:empty){padding:0;border:0}.live-strip:has(>#runtime:empty)>:not(#runtime),#recording-transport:has(#recording-status:empty)>:not(.playback-status-row,[role=status]),#recording-transport:has(#recording-status:empty) #playback-options,#recording-transport:has(#recording-status:empty) :is(#show-learning-summary,#playback-show-variables,#history-coverage-label){display:none}.playback-status-row>#recording-status:empty{margin:0}
 
 #saved-studies select{width:100%}#delete-study-row,#study-unopenable,#study-newer,#study-repairable,#delete-study-reason,#delete-study-status,#study-files,#removed-replays{margin:8px 0 0}#delete-study-reason:empty{display:none}#delete-study-status:empty{margin:0}#study-files-list,#removed-replays-list{margin:0 0 8px;padding-left:20px}#study-files-note{margin:0 0 8px}#copy-study-files-status{margin:8px 0 0}#copy-study-files-status:empty{margin:0}
 #learning-summary,.step-text{white-space:pre-wrap}.sequence-diagram{overflow:auto;max-height:${SEQUENCE_DIAGRAM_MAX_HEIGHT_PX}px;margin:16px 0}.sequence-diagram svg{display:block;max-width:none;font-size:${STUDY_SEQUENCE_LAYOUT.fontSizePx}px}/* A label can cross a lifeline: the page's colour around its letters keeps it readable there. */.sequence-diagram text{fill:var(--vscode-foreground,#ddd);paint-order:stroke;stroke:var(--vscode-editor-background,#181818);stroke-width:4px;stroke-linejoin:round}.sequence-lifeline{stroke:var(--vscode-descriptionForeground,#aaa);stroke-dasharray:4 4}.sequence-arrow{fill:none;stroke:var(--vscode-textLink-foreground,#4daafc);stroke-width:2}.sequence-arrow.source-derived{stroke-dasharray:6 4}.sequence-arrow.unknown{stroke-dasharray:2 5;stroke:var(--vscode-descriptionForeground,#aaa)}
@@ -583,10 +534,10 @@ body[data-explanation-held=browser] :is(#learning-explanation,#interpretation-se
 .playback-events{display:inline-flex;gap:6px;flex:none}
 .first-execution-note{margin:2px 8px;font-size:.9em;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline}.first-execution-note details{display:inline}.first-execution-note summary{cursor:pointer;display:inline}.moments button.pause-moment{display:flex;flex-wrap:wrap;align-items:baseline;min-width:0;max-width:100%;overflow:hidden;white-space:nowrap;text-align:left}.pause-moment .pause-state,.pause-moment .pause-attribution,.pause-moment .pause-declared,.pause-moment .pause-time{flex:none}.pause-moment .pause-kind{flex:0 100 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.pause-moment .pause-path{display:flex;flex:0 1000 auto;min-width:6em;max-width:100%;overflow:hidden}.pause-moment .pause-path-head{flex:0 1000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.pause-moment .pause-path-tail{flex:0 100 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.pause-moment .pause-attribution{font-weight:600}
 /* The replay's operation row (Cycle 0070): numbered marks directly above the playhead, apart from the history-coverage strip. A done mark is filled, a failed one carries a cross and its word, a pending one is outlined with a question mark: shape and text, never colour alone. Marks closer than ${OPERATION_MARK_STACK_PX} px stack on further lines. */
-.timeline-track .operation-row{position:relative;margin:0 8px 2px}.operation-row .operation-mark{position:absolute;transform:translateX(-50%);min-height:${OPERATION_MARK_STACK_PX}px;min-width:${OPERATION_MARK_STACK_PX}px;padding:0 6px;font-size:12px;line-height:1;white-space:nowrap;border:1px solid var(--vscode-button-background,#0e639c);border-radius:12px;background:transparent;color:var(--vscode-foreground,#ddd)}.operation-row .operation-mark[data-state=done]{background:var(--vscode-button-background,#0e639c);color:var(--vscode-button-foreground,#fff)}.operation-row .operation-mark[data-state=pending]{border-style:dashed}.operation-row .operation-mark[aria-current=true]{outline:2px solid var(--vscode-focusBorder,#007fd4);outline-offset:1px}.operation-row .operation-mark:focus-visible{outline:2px solid var(--vscode-focusBorder,#007fd4);outline-offset:2px}#operation-caption{margin:4px 0 0;font-size:12px}#operation-caption[hidden]{display:none}
+.timeline-track .operation-row{position:relative;margin:0 8px 2px}.operation-row .operation-mark{position:absolute;transform:translateX(-50%);min-height:${OPERATION_MARK_STACK_PX}px;min-width:${OPERATION_MARK_STACK_PX}px;padding:0 6px;font-size:12px;line-height:1;white-space:nowrap;border:1px solid var(--vscode-contrastBorder,var(--vscode-button-background,#0e639c));border-radius:12px;background:transparent;color:var(--vscode-foreground,#ddd)}.operation-row .operation-mark[data-state=done]{background:var(--vscode-button-background,#0e639c);color:var(--vscode-button-foreground,#fff)}.operation-row .operation-mark[data-state=pending]{border-style:dashed}.operation-row .operation-mark[aria-current=true]{outline:2px solid var(--vscode-focusBorder,#007fd4);outline-offset:1px}.operation-row .operation-mark:focus-visible{outline:2px solid var(--vscode-focusBorder,#007fd4);outline-offset:2px}#operation-caption{margin:4px 0 0;font-size:12px}#operation-caption[hidden]{display:none}
 @media(max-width:${OPERATION_MARK_LABELS_MIN_WIDTH_PX - 1}px){.operation-row .operation-mark-label{display:none}}.playback-status-row #show-learning-summary{flex:none;margin-left:auto;min-height:32px;padding:4px 8px}
-/* A test replay's Application pane: the header and footer stay pinned and the output region is the only scroller (DS4); a standard-error line starts with a mark in the terminal's red, and the mark, never the color alone, says so. */
-body.test-output{height:100vh;padding:0;overflow:hidden}body.test-output main{display:flex;flex-direction:column;height:100%;min-height:0;padding:12px 16px}#test-output-test,#test-output-request-line{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}#test-output-test:focus,#test-output-request-line:focus{display:block;overflow:visible}.server-region{flex:none;margin:4px 0;padding:8px 0}#test-output-request-claim{max-height:20vh;overflow:auto;overflow-wrap:anywhere}#test-output-request-claim:focus-visible{outline:2px solid var(--vscode-focusBorder,#007fd4)}#test-output-response-body{max-height:30vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0;padding:8px;border:1px solid var(--vscode-panel-border,#444)}#test-output-response-body:focus-visible{outline:2px solid var(--vscode-focusBorder,#007fd4)}#test-output-response-state{overflow-wrap:anywhere}#test-output{flex:1;min-height:0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;padding:8px;border:1px solid var(--vscode-panel-border,#444)}#test-output:focus-visible{outline:2px solid var(--vscode-focusBorder,#007fd4)}.stderr-mark{color:var(--vscode-terminal-ansiRed,#f14c4c)}#test-output-jump{align-self:flex-start}body.test-output p{margin:4px 0}
+/* A test replay's Application pane: the header and footer stay pinned and the output region is the only scroller (DS4); a standard-error line starts with a mark in the editor's error color, which unlike the terminal's red can be read in all four themes, and the mark, never the color alone, says so. */
+body.test-output{height:100vh;padding:0;overflow:hidden}body.test-output main{display:flex;flex-direction:column;height:100%;min-height:0;padding:12px 16px}#test-output-test,#test-output-request-line{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}#test-output-test:focus,#test-output-request-line:focus{display:block;overflow:visible}.server-region{flex:none;margin:4px 0;padding:8px 0}#test-output-request-claim{max-height:20vh;overflow:auto;overflow-wrap:anywhere}#test-output-request-claim:focus-visible{outline:2px solid var(--vscode-focusBorder,#007fd4)}#test-output-response-body{max-height:30vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0;padding:8px;border:1px solid var(--vscode-panel-border,#444)}#test-output-response-body:focus-visible{outline:2px solid var(--vscode-focusBorder,#007fd4)}#test-output-response-state{overflow-wrap:anywhere}#test-output{flex:1;min-height:0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;padding:8px;border:1px solid var(--vscode-panel-border,#444)}#test-output:focus-visible{outline:2px solid var(--vscode-focusBorder,#007fd4)}.stderr-mark{color:var(--vscode-editorError-foreground,#f14c4c)}#test-output-jump{align-self:flex-start}body.test-output p{margin:4px 0}
 /* A Learning summary in a narrow side bar keeps a long title to two lines and its sequence in view; the full title stays in its tooltip, and a title the clamp cuts is a tab stop that is shown whole while it has the keyboard focus. A wider summary shows the title whole. */
 #title:focus-visible,#learning-title:focus-visible{outline:2px solid var(--vscode-focusBorder,#007fd4);outline-offset:2px}
 /* Compact replay keeps its empty header spacing; a disclosed layout notice uses the shared gap. */

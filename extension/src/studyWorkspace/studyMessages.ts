@@ -29,6 +29,7 @@ import { projectPlaybackStudy } from '../utils/projectPlaybackStudy'
 import { stripTerminalControls } from '../utils/stripTerminalControls'
 import { withoutErrorName } from '../utils/withoutErrorName'
 
+import { replayMomentField, shownStepField } from './shownReplayMoment'
 import type { StudyMessagesHost } from './studyMessagesHost'
 import { NODE_HISTORY_READER_PAGE_SIZE } from './support'
 
@@ -169,11 +170,22 @@ export class StudyMessages {
     const { bundle, isShown: browserReplay, playbackState } = recording
     const moment = this.shownNodeMoment()
     // Built once so the Node replay's step checks count the same positions its summary shows.
-    const nodeViews = this.host.nodeHistoryViews(moment.history, moment.event)
+    const nodeViews = this.host.nodeHistoryViews(moment.history, moment.event),
+      model = this.modelOf(run, recording, study, this.host.baselines)
+    // What the panes name the shown moment by.
+    const momentFields = {
+      recording: this.recordingField(recording, model),
+      ...this.nodeHistoryFields(moment.history),
+      nodeHistoryPosition: this.nodePositionField(moment),
+      ...nodeViews,
+      ...this.host.heldExplanation.fieldFor(
+        this.host.shownReplayFigures(bundle),
+      ),
+    }
     return {
       type: 'study',
       revision: this.host.revision,
-      model: this.modelOf(run, recording, study, this.host.baselines),
+      model,
       presentation: this.host.presentationForLearner(),
       contentTab: browserReplay ? 'recording' : this.host.selection.tab,
       repositoryReturnAvailable: Boolean(
@@ -184,7 +196,6 @@ export class StudyMessages {
       repositoryArticleAvailable: Boolean(
         study !== undefined && this.host.controls.openArticle,
       ),
-      recording: this.recordingField(recording),
       // The recorded test names come without terminal and bidirectional controls, stripped when the catalog was listed (F131, F326).
       nodeHistoryCatalog: this.host.nodeHistoryCatalog,
       nodeServerHistoryCatalog: this.host.nodeServerHistoryCatalog,
@@ -206,14 +217,10 @@ export class StudyMessages {
           nodeViews.nodeHistoryLearningSummary,
         ),
       ),
-      ...this.nodeHistoryFields(moment.history),
       nodeHistoryPlayback: this.nodePlaybackField(moment),
-      nodeHistoryPosition: this.nodePositionField(moment),
-      ...nodeViews,
+      ...momentFields,
+      ...replayMomentField(momentFields),
       ...projectBrowserReplayFigures(browserReplay, bundle, playbackState),
-      ...this.host.heldExplanation.fieldFor(
-        this.host.shownReplayFigures(bundle),
-      ),
       ...(moment.history && this.host.nodeHistoryOpenToken !== undefined
         ? { nodeHistoryScrollToken: this.host.nodeHistoryOpenToken }
         : {}),
@@ -328,12 +335,11 @@ export class StudyMessages {
       : projectStudy(projectionInput)
   }
 
-  /** Projects the browser replay's transport; `undefined` while none is shown. @example this.recordingField(recording)?.pauseConfirmed */
-  private recordingField({
-    bundle,
-    learningSummary,
-    playbackState,
-  }: ShownRecording): StudyViewMessage['recording'] {
+  /** Projects the browser replay's transport beside the moment `model` shows; `undefined` while none is shown. @example this.recordingField(recording, model)?.pauseConfirmed */
+  private recordingField(
+    { bundle, learningSummary, playbackState }: ShownRecording,
+    model: StudyViewMessage['model'],
+  ): StudyViewMessage['recording'] {
     if (!playbackState) return undefined
     const projection = bundle?.projection
     return {
@@ -342,6 +348,11 @@ export class StudyMessages {
       rendererConfirmed: projection?.rendererConfirmed ?? false,
       laterInterpretations: projection?.laterInterpretations ?? [],
       learningSummary,
+      ...shownStepField(
+        { ...playbackState, learningSummary },
+        model.observation?.snapshotUri,
+        this.host.chosenReplayStep,
+      ),
       nativeValuesUninspected:
         projection?.debugger !== undefined &&
         projection.debugger === this.host.replayUninspectedSnapshot,

@@ -15,6 +15,8 @@ import { studyIdSchema } from '../studyModel'
 import { openRequestNumberSchema } from '../utils/readOpenRequest'
 import { webviewFocusReceiptSchema } from '../webviewFocusSchemas'
 
+import { stripSizeSchema } from './replayPanelHeight'
+
 const actionSchema = z.enum([
   'run',
   'click',
@@ -84,6 +86,8 @@ export const messageSchema = z.discriminatedUnion('type', [
     action: z.enum(['play', 'pause', 'seek']),
     expectedRevision: z.number().int().nonnegative(),
     positionMs: z.number().finite().nonnegative().optional(),
+    // A press of a summary step names it: several steps can stand at one moment ({@link ChosenReplayStep}).
+    stepId: nodeLearningStepIdSchema.optional(),
   }),
   z.strictObject({
     type: z.literal('history'),
@@ -115,6 +119,8 @@ export const messageSchema = z.discriminatedUnion('type', [
   }),
   // A pane's document says when it gains and when it loses the keyboard focus; the reader keeps the Learning summary's last report.
   z.strictObject({ type: z.literal('pane-focus'), focused: z.boolean() }),
+  // The bottom panel's document says how high it is drawn and how high the replay's controls need it ({@link ReplayPanelHeight}).
+  stripSizeSchema.extend({ type: z.literal('strip-size') }),
   z.strictObject({
     type: z.literal('node-history'),
     ...revisionShape,

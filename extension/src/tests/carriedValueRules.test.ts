@@ -384,6 +384,82 @@ test('a value that would lead the path to another route is not sent', () => {
   })
 })
 
+// protects=the path and the body a learner reads: no answer can name the place its other value stands in as one for a secret; fails_when=`/{{kind}}/{{id}}` goes out and is shown as /token/<value>, or an ordinary word there keeps the request back; no_claim=a word that no list knows as one for a secret
+test('a value does not go into a place that another value of the answer names like a secret', () => {
+  // Arrange
+  const values = [
+    { name: 'kind', request: 1, field: 'kind' },
+    { name: 'id', request: 1, field: 'id' },
+  ]
+  const pathWith = (kind: string) =>
+    outgoingAfter(JSON.stringify({ kind, id: '42' }), {
+      method: 'POST',
+      path: '/{{kind}}/{{id}}',
+      carries: { values },
+    })
+  const recordWith = (kind: string) =>
+    outgoingAfter(JSON.stringify({ kind, id: '42' }), {
+      ...patchWith('{"name":"{{kind}}","value":"{{id}}"}'),
+      carries: { values },
+    })
+  // Act
+  const outcomes = {
+    path: pathWith('token').problem,
+    record: recordWith('api_token').problem,
+    ordinaryPath: pathWith('items').request.path,
+    ordinaryRecord: recordWith('color').request.body,
+  }
+  // Assert
+  const refusal =
+    'Request 2 was not sent: with the values of earlier answers in it, one of them stands in a place named like a secret; a token goes along with carries.token, which masks it.'
+  assert.deepEqual(outcomes, {
+    path: refusal,
+    record: refusal,
+    ordinaryPath: '/items/42',
+    ordinaryRecord: '{"name":"color","value":"42"}',
+  })
+})
+
+// Value: protects=the chat whose request takes an answer's word as the name of a record while it wrote the record's value itself: it goes out, as with the name written out; fails_when=a fixed value, or an answer that reads "[masked]", counts as a carried value in a secret place, so the refusal names something that is not there; why_new=the review of 0.2.201; seam=the run's own reading of the answers; no_claim=what the masks hide of such a request where it is shown
+test('a request goes out when an answer names a record whose value the chat wrote itself, and when an answer reads [masked]', () => {
+  // Arrange
+  const carries = {
+    values: [
+      { name: 'kind', request: 1, field: 'kind' },
+      { name: 'id', request: 1, field: 'id' },
+    ],
+  }
+  const bodyAfter = (kind: string, body: string) =>
+    outgoingAfter(JSON.stringify({ kind, id: 42 }), {
+      ...patchWith(body),
+      carries,
+    })
+
+  // Act
+  const ownValue = bodyAfter(
+    'password',
+    '{"name":"{{kind}}","value":"dark","id":"{{id}}"}',
+  )
+  const maskWord = bodyAfter('[masked]', '{"note":"{{kind}}","id":"{{id}}"}')
+  const carriedNumber = bodyAfter(
+    'password',
+    '{"key":"{{kind}}","value":"{{id}}"}',
+  )
+
+  // Assert
+  assert.equal(ownValue.problem, undefined)
+  assert.equal(
+    ownValue.request.body,
+    '{"name":"password","value":"dark","id":42}',
+  )
+  assert.equal(maskWord.problem, undefined)
+  assert.equal(maskWord.request.body, '{"note":"[masked]","id":42}')
+  assert.match(
+    carriedNumber.problem ?? '',
+    /one of them stands in a place named like a secret/,
+  )
+})
+
 // protects=the credential under the harmless name `id`: its shape, or a value the run hides in any form it may be written in, keeps it from the path; fails_when=it goes out, or an ordinary id is refused because its digits stand somewhere in a token; no_claim=a random secret nothing names, which looks like a random id
 test('a credential under a harmless name is not sent, and an ordinary id is, although its digits stand in a token', () => {
   // Arrange

@@ -5,6 +5,7 @@ import type {
   ServerReplayModel,
 } from './buildServerReplayModel'
 import { describeRecordedHold } from './describeRecordedHold'
+import type { ReplayMomentPlace } from './describeReplayMoment'
 import { describeRunEndHeadline, describeRunEndRegion } from './describeRunEnd'
 import { formatEventSeconds } from './formatEventSeconds'
 import { isResponseStillOpen } from './isResponseStillOpen'
@@ -98,7 +99,6 @@ export const NODE_SERVER_REPLAY_TEXT = {
   /** Names the slider, the readout, Play and Pause for a screen reader, and words the note under the understanding checkbox. */
   recordedTime: 'recorded server time',
   noRecordedTime: 'No recorded server time selected',
-  journalPlayback: 'Server journal playback',
   playLabel: 'Play server replay',
   pauseLabel: 'Pause server replay',
   understandingNote:
@@ -358,6 +358,46 @@ export function describeServerPosition(
       return `Request failed: ${event.code}${place}`
     case 'end':
       return `${describeRunEndHeadline(event, model.header?.profile)} · ${time}`
+  }
+}
+
+/** What the strip of controls calls each event that is no stop. */
+const SERVER_EVENT_NAMES = {
+  'sign-in': 'recorded sign-in',
+  request: 'recorded request',
+  'request-withdrawn': 'recorded request',
+  output: 'recorded output',
+  response: 'recorded response',
+  'request-failed': 'recorded request failure',
+  end: 'recorded end of the run',
+} as const satisfies Record<Exclude<ServerReplayEvent['type'], 'stop'>, string>
+
+/**
+ * Names where a server, script, Rust, Swift or Bash replay stands, for the strip of controls; called by {@link projectServerSection}.
+ * @param event - The selected event.
+ * @param model - The replay model.
+ * @param isUnverified - Whether the event is a stop whose recorded source is not shown.
+ * @returns The stop by its declared number, which the summary gives it too, with its hit where it was reached more than once; else the event's name.
+ * @example placeOfServerEvent(stop, model, false) // => { kind: 'state', name: 'stop 2 of 4' }
+ */
+export function placeOfServerEvent(
+  event: ServerReplayEvent,
+  model: Pick<ServerReplayModel, 'repeatedStops' | 'header'>,
+  isUnverified: boolean,
+): ReplayMomentPlace {
+  const request = requestSuffixOf(event, model)
+  if (event.type !== 'stop')
+    return {
+      kind: 'event',
+      name: `${SERVER_EVENT_NAMES[event.type]}${request}`,
+    }
+  const number = event.declaredStopIndex + 1,
+    hit = model.repeatedStops.has(event.declaredStopIndex)
+      ? ` · hit ${event.hit}`
+      : ''
+  return {
+    kind: isUnverified ? 'missing' : 'state',
+    name: `stop ${number} of ${model.header.declaredStops.length}${hit}${request}`,
   }
 }
 

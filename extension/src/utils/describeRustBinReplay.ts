@@ -57,7 +57,6 @@ export const RUST_BIN_REPLAY_TEXT = {
     'This Rust binary replay is still being recorded in another window. It opens once the recording is sealed or interrupted.',
   recordedTime: 'recorded Rust binary time',
   noRecordedTime: 'No recorded Rust binary time selected',
-  journalPlayback: 'Rust binary journal playback',
   playLabel: 'Play Rust binary replay',
   pauseLabel: 'Pause Rust binary replay',
   understandingNote:

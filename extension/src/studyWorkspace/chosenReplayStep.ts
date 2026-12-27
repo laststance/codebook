@@ -1,0 +1,25 @@
+/** A step of an explanation the learner pressed, and the moment the replay went to for it. */
+interface ChosenStep {
+  studyId: string
+  stepId: string
+  positionMs: number
+}
+
+/**
+ * Remembers which step of a page's replay the learner pressed last. Several steps can stand at one stop, and the recording does not tell which of them the learner reads.
+ * The Study workspace has one, because the Learning summary, the Study pane and the strip of controls are pages of their own and have to name the same step. {@link PaneMessages} notes the press, {@link StudyMessages} reads it. Nothing of it is saved: a replay that opens again starts with the first step of its moment.
+ * @example const chosen = new ChosenReplayStep(); chosen.note({ studyId, stepId: 'insert', positionMs: 1_250 })
+ */
+export class ChosenReplayStep {
+  private step?: ChosenStep
+
+  /** Keeps the step of a press; one of another replay takes its place. @example chosen.note({ studyId, stepId: 'insert', positionMs: 1_250 }) */
+  note(step: ChosenStep): void {
+    this.step = step
+  }
+
+  /** Gives the step pressed in a replay. It counts while the replay shows its moment ({@link selectedLearningStep}). @example chosen.of(otherStudyId) // => undefined */
+  of(studyId: string | undefined): ChosenStep | undefined {
+    return this.step?.studyId === studyId ? this.step : undefined
+  }
+}

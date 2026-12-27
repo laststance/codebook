@@ -30,6 +30,8 @@ function panelUnderPane(kept = { claim: false }) {
     keepClaim: (isReplays) => {
       kept.claim = isReplays
     },
+    heightSettled: async () => undefined,
+    claimed: () => undefined,
   })
   return {
     kept,

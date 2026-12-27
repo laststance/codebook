@@ -10,6 +10,7 @@ import {
   type AnsweredValue,
 } from './answeredValuesOf'
 import { cutTextToFit } from './cutTextToFit'
+import { fillsSecretPlace } from './fillsSecretPlace'
 import { hasDotSegment } from './hasDotSegment'
 import { isSecretLikeValue } from './isSecretLikeValue'
 import { isSignInRoute } from './isSignInRoute'
@@ -147,6 +148,11 @@ export function fillCarriedValues(input: FillInput): FilledRequest {
     })
   }
   const filled = { ...request, ...withValues(request, values) }
+  if (fillsSecretPlace(request, (place) => writtenAt(place, values)))
+    return {
+      problem:
+        'with the values of earlier answers in it, one of them stands in a place named like a secret; a token goes along with carries.token, which masks it',
+    }
   const brokenRule = brokenRuleOf(filled, signInPath)
   if (brokenRule !== undefined)
     return {
@@ -164,10 +170,17 @@ function withValues(
   values: ReadonlyMap<string, PlainValue>,
   show: (text: string) => string = (text) => text,
 ): { path: string; body?: string } {
-  return mapRequestPlaces(request, (place) => {
-    const value = values.get(placeholderNameOf(place.text) ?? '')
-    return value && writtenFor(place, { ...value, text: show(value.text) })
-  })
+  return mapRequestPlaces(request, (place) => writtenAt(place, values, show))
+}
+
+/** Gives what goes to one place of a request, as {@link withValues} writes it; `undefined` for a place without a placeholder. */
+function writtenAt(
+  place: RequestPlace,
+  values: ReadonlyMap<string, PlainValue>,
+  show: (text: string) => string = (text) => text,
+): string | undefined {
+  const value = values.get(placeholderNameOf(place.text) ?? '')
+  return value && writtenFor(place, { ...value, text: show(value.text) })
 }
 
 /** Takes an answered value that may be shown and sent, or says why it goes nowhere. Called by {@link fillCarriedValues}. */

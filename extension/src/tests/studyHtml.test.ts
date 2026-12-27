@@ -100,13 +100,15 @@ test('the transport of the Learning summary holds the covered remedy as a visual
   // Assert
   assert.equal(
     summaryHtml.includes(
-      '<span id="recording-status" role="status" aria-live="polite"></span><span id="application-covered-remedy" class="visually-hidden" role="status" aria-live="polite"></span>',
+      // The name of the unrecorded interval stands before it (Cycle 0213).
+      '<span id="application-covered-remedy" class="visually-hidden" role="status" aria-live="polite"></span><details id="playback-options">',
     ),
     true,
   )
   assert.equal(
     bottomPanelHtml.includes(
-      '<span id="recording-status" role="status" aria-live="polite"></span><span id="application-covered-remedy" class="muted" role="status" aria-live="polite"></span>',
+      // Between the two stand the name of the unrecorded interval and Show Variables (Cycle 0213); the remedy's own line below them is seen in Chrome (study-bootstrap-qa).
+      '<span id="application-covered-remedy" class="muted" role="status" aria-live="polite"></span>',
     ),
     true,
   )

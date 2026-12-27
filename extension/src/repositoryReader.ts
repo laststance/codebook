@@ -35,6 +35,7 @@ import {
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { waitUntil } from './runtimeSupport/utils/waitUntil'
 import { repositoryHtml } from './ui/repositoryHtml'
+import { answerShortcutListRequest } from './utils/answerShortcutListRequest'
 import { citationLearningState } from './utils/citationLearningState'
 import { editorTabInputKinds } from './utils/editorTabInputKinds'
 import { holdsEditorTab } from './utils/holdsEditorTab'
@@ -2309,7 +2310,11 @@ export class RepositoryReader {
       })
     })
     panel.webview.onDidReceiveMessage((value) => {
-      if (this.panel !== panel) return
+      if (
+        this.panel !== panel ||
+        answerShortcutListRequest(vscode.commands, value)
+      )
+        return
       const revision = this.revision,
         generation = this.generation
       void this.receive(value).catch((error) => {

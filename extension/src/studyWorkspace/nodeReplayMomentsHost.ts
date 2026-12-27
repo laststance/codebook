@@ -26,6 +26,8 @@ export interface NodeReplayMomentsHost {
   readonly studyFilesKey: SavedStudyRemoval['studyFilesKey']
   readonly isSelectedNodeHistory: SavedStudyRemoval['isSelectedNodeHistory']
   readonly selectedNodeHistory: StudyWorkspace['selectedNodeHistory']
+  readonly selectedNodeHistoryFigures: StudyWorkspace['selectedNodeHistoryFigures']
+  readonly heldExplanation: StudyWorkspace['heldExplanation']
   readonly closing: StudyWorkspace['closing']
   readonly nodeHistoryStore: StudyWorkspace['nodeHistoryStore']
   readonly nodeHistoryStoreOf: StudyWorkspace['nodeHistoryStoreOf']
@@ -110,6 +112,12 @@ export function createNodeReplayMomentsHost(
       workspace['savedStudyRemoval'].isSelectedNodeHistory(...args),
     get selectedNodeHistory() {
       return workspace['selectedNodeHistory']
+    },
+    get selectedNodeHistoryFigures() {
+      return workspace['selectedNodeHistoryFigures']
+    },
+    get heldExplanation() {
+      return workspace['heldExplanation']
     },
     get closing() {
       return workspace['closing']

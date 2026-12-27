@@ -14,7 +14,7 @@ import { FIRST_REPLAY_POSITION_WARNING } from './support'
 type LayoutReceipt = StudyWorkspace['layoutReceipt']
 
 /** What one entry into the reader was asked for; {@link StudyWorkspace.open} fills it. */
-interface ReaderEntryRequest {
+export interface ReaderEntryRequest {
   readonly signal: AbortSignal | undefined
   /** The navigation and placement contract of the entry. */
   readonly origin: 'study' | 'repository' | 'presentation'
@@ -690,7 +690,7 @@ export class ReaderEntry {
     )
       return
     const pendingBefore = this.host.playback?.state().presentationRevision
-    this.host.revealPlaybackForEntry(origin, forAgent)
+    this.host.revealPlaybackForEntry(origin, forAgent, firstOpen)
     const pending = this.host.playback?.state().presentationRevision
     // The reveal of a recording that was never read to its end reads it again; this entry arranges that recording's panes, so the read does not open the reader a second time.
     if (pending !== pendingBefore) this.host.recordingRevealedByEntry = pending

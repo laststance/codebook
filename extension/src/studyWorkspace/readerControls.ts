@@ -77,10 +77,7 @@ export class ReaderControls {
     retry: () => this.retry(),
     'reload-recording': (fromPane) => this.reloadRecording(fromPane),
     'show-variables': () => this.showVariables(),
-    'show-explanation': () => {
-      this.host.heldExplanation.show(this.host.shownReplayFigures())
-      this.host.publish()
-    },
+    'show-explanation': () => this.showExplanation(),
   }
 
   constructor(private readonly host: ReaderControlsHost) {}
@@ -247,6 +244,15 @@ export class ReaderControls {
     if (!this.host.contextPanel && !this.host.liveComposition)
       return this.host.open()
     this.host.revealPane(this.host.contextPanel, undefined, false)
+  }
+
+  /** Opens the explanation that waited for the learner's guess, and with it the values the debugger held back at the moment the replay opened at. @example await this.showExplanation() */
+  private async showExplanation(): Promise<void> {
+    const areValuesHeld = this.host.heldExplanation.show(
+      this.host.shownReplayFigures(),
+    )
+    this.host.publish()
+    if (areValuesHeld) await this.host.showHeldValues()
   }
 
   /** Opens Run and Debug with the recorded values: one click replaces opening Run and Debug, expanding Variables and expanding its first scope by hand. @example await this.showVariables() */

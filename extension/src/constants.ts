@@ -573,7 +573,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.200'
+export const EXTENSION_VERSION = '0.2.201'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -1204,6 +1204,17 @@ export const LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE =
  */
 export const LEARNING_SUMMARY_KEPT_BEHIND_DEVIN_LOCAL_MESSAGE =
   'Codebook showed the replay an agent asked for and left its controls in the background, so Devin Local, or whatever you are using, keeps its place. To play it, press Show Learning Summary on this notice (on later agent opens, run Codebook: Show Learning Summary), or open the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel). To go back to Devin Local after that, use Toggle Agent Sidebar in the title bar; the replay stays where it was.'
+/**
+ * What the reader asks when a chat opens a replay in a window where placing it would take the keyboard ({@link letLearnerPlaceReplay}): there is no Application pane yet, and the editor adds its group only after a focus command. The letters the learner types meanwhile, in Source Control for example, would be lost, so the replay waits for {@link OPEN_REPLAY_ACTION}.
+ * @example void showPlainNotice(vscode.window, 'information', CHAT_OPEN_WAITS_MESSAGE, OPEN_REPLAY_ACTION)
+ */
+export const CHAT_OPEN_WAITS_MESSAGE =
+  'Your chat opened a replay. Placing it in this window takes the keyboard for a moment, so Codebook waits until you are ready.'
+/** The one button of {@link CHAT_OPEN_WAITS_MESSAGE}: the replay may take its place now. */
+export const OPEN_REPLAY_ACTION = 'Open Replay'
+/** Why a chat's open ended when the learner closed {@link CHAT_OPEN_WAITS_MESSAGE}; the chat reads it. */
+export const CHAT_OPEN_DECLINED_REASON =
+  'The learner closed the notice that asks before the replay takes the keyboard, so it was not opened. They can open it from the Learning Library.'
 /** The one button of {@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE}, {@link LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE} and {@link LEARNING_SUMMARY_KEPT_BEHIND_DEVIN_LOCAL_MESSAGE}: it brings the Learning summary to the front where it stands, as the learner's own Show Learning Summary does. */
 export const SHOW_LEARNING_SUMMARY_ACTION = 'Show Learning Summary'
 /** The command id of the learner's own Show Learning Summary (the title `Codebook: Show Learning Summary` in `package.json`): the extension registers it, and {@link SHOW_LEARNING_SUMMARY_ACTION} runs it, so a press reaches the reader the extension holds when it is pressed. */
@@ -1273,7 +1284,7 @@ export const CHAT_KEYBOARD_RETURNED_MESSAGES = {
   refusedLeftoverProof:
     'Codebook gave the keyboard back to the chat after it could not close the editor groups an earlier window had left: proving them moved the keyboard to another group. The editor does not tell Codebook whether you were typing in that chat or in the terminal or another view: if you were typing elsewhere, click there to type again.',
 } as const
-/** Workspace-state key recording that Cursor's learner took the Move View step for the Learning summary (the offer's button or the summary's title action), so the offer after a shown summary is not made again. An offer that was only shown stores nothing: Cursor removes an unanswered notification by itself, and the offer returns in the next editor session. */
+/** Workspace-state key that releases before 0.2.201 wrote when Cursor's learner took the Move View step for the Learning summary. It is read only now: nobody can tell whether the learner moved the view or closed the list, so the summary stays in the view there until they choose ({@link SummaryPlaceChoice.place}). */
 export const SUMMARY_PLACEMENT_ANSWERED_KEY =
   'codebook.summaryPlacementAnswered.v1'
 /** The two buttons of the modal warning that answers a foreign preview tab blocking Open replay; each one retries the open (F158, D33). */
@@ -1333,20 +1344,29 @@ export const SUMMARY_MOVE_REFUSED_NOTICE =
 /** What the learner of a profile whose move gave no answer ({@link SUMMARY_OWN_SIDE_BAR_ENTRY_STATUS.pending} found at a later open) is told, once per editor session until the button answers. It claims nothing about where the summary sits: the move may have finished before the editor ended. Its button is {@link SUMMARY_PLACEMENT_ACTION}, as for {@link SUMMARY_MOVE_REFUSED_NOTICE}. */
 export const SUMMARY_MOVE_UNCONFIRMED_NOTICE =
   'Codebook could not confirm that the Learning summary moved into a tab of its own in the secondary side bar. If it is not there, choose "New Secondary Side Bar Entry" in the list that opens to place it yourself.'
+/** What the learner is told when the open of a replay brought Run and Debug to the front in the side bar where their Learning summary was in view, once per editor session; {@link SUMMARY_OWN_TAB_ACTION} (VS Code, Devin Desktop) or {@link SUMMARY_PLACEMENT_ACTION} (Cursor) moves the summary. */
+export const SUMMARY_COVERED_NOTICE =
+  'Run and Debug shows the recorded values where the Learning summary stood. Move the Learning summary to keep both in view.'
 /** The Application pane's own title: at its creation, and again when another writer takes its document after a browser replay retitled it (Cycle 0052 task 4). */
 export const APPLICATION_PANE_TITLE = 'codebook · Application'
 /** The Application pane's title while it shows a browser replay's recorded frames. */
 export const RECORDED_APPLICATION_PANE_TITLE = 'codebook · Recorded application'
-/** Why the Learning summary opens on the left in Cursor and how to keep it on the right; Cursor rejects an extension's own secondary side bar container, so only the learner's Move View can place it there. */
-export const SUMMARY_PLACEMENT_OFFER =
-  'Cursor opens the Codebook Learning summary in its primary side bar. To keep it on the right, move it once: choose "New Secondary Side Bar Entry" in the list that opens.'
-/** What Cursor's learner is told when Show Variables opened Run and Debug in the side bar the Learning summary shares with it, with the same button as {@link SUMMARY_PLACEMENT_OFFER}. */
-export const SUMMARY_DISPLACED_OFFER =
-  "Run and Debug took the Learning summary's place in Cursor's side bar. Move the summary to the right once to keep both in view."
-/** The button of {@link SUMMARY_PLACEMENT_OFFER} and {@link SUMMARY_DISPLACED_OFFER}; it opens the editor's own Move View list for the Learning summary. */
+/** The button of {@link SUMMARY_MOVE_REFUSED_NOTICE} and {@link SUMMARY_MOVE_UNCONFIRMED_NOTICE}; it opens the editor's own Move View list for the Learning summary. */
 export const SUMMARY_PLACEMENT_ACTION = 'Move Learning Summary…'
 /** The context key the reader turns on in Cursor; while it is on, the manifest shows "Codebook: Move Learning Summary…" in the Learning summary's title and in the Command Palette. */
 export const SUMMARY_PLACEMENT_CONTEXT_KEY = 'codebook.learningSummaryMovable'
+/** Profile-wide (global state) key of the place the learner chose for the Learning summary in Cursor ({@link SUMMARY_PLACES}); without a value it stands below the application. */
+export const SUMMARY_PLACE_KEY = 'codebook.learningSummary.place.v1'
+/** The two places of the Learning summary in Cursor: in the Application pane, below the application, or in a view of its own. */
+export const SUMMARY_PLACES = { pane: 'pane', view: 'view' } as const
+/** Profile-wide (global state) key of the share of the Application pane's height the learner gave the Learning summary in Cursor. */
+export const SUMMARY_SHARE_KEY = 'codebook.learningSummary.share.v1'
+/** The share the Learning summary takes until the learner moves the divider, and the bounds of a move. */
+export const SUMMARY_PART_DEFAULT_SHARE = 0.5
+export const SUMMARY_PART_MIN_SHARE = 0.2
+export const SUMMARY_PART_MAX_SHARE = 0.8
+/** How much one arrow key gives the Learning summary or takes from it. */
+export const SUMMARY_PART_SHARE_STEP = 0.05
 /** How long closing the reader waits for each pending storage write (saved replay position, archive writes, library queue); a write still pending then keeps running. */
 export const READER_CLOSE_STORAGE_TIMEOUT_MS = 5_000
 export const STUDY_LAYOUT_STABLE_MISMATCH_MS = 750
@@ -1368,8 +1388,12 @@ export const EDITOR_EVEN_COLUMNS_TOLERANCE_PX = 2
 export const PANE_HEIGHT_READ_TIMEOUT_MS = 150
 /** The height HTML gives an iframe nobody laid out (300 × 150): a new pane's document can answer with it before the editor gave the pane its place, so it says nothing of the pane (measured in VS Code 1.151.1). */
 export const UNPLACED_IFRAME_HEIGHT_PX = 150
+/** The width of such an iframe, which tells it from a page that is really {@link UNPLACED_IFRAME_HEIGHT_PX} high. */
+export const UNPLACED_IFRAME_WIDTH_PX = 300
 /** The pause before a pane without an answer is asked for its height again: about one frame of the screen. */
 export const PANE_HEIGHT_RETRY_DELAY_MS = 16
+/** The pause before a pane is asked for its height after a change: one that comes back from behind another tab keeps the size it had there until the editor laid it out, which takes a few frames of the screen. */
+export const PANE_HEIGHT_SETTLE_MS = 100
 /** How long a new pane may take until its document answers how high it is drawn; the first webview of a window needs the longest. */
 export const PANE_HEIGHT_FIRST_ANSWER_TIMEOUT_MS = 1_500
 
@@ -1383,6 +1407,24 @@ export const BOTTOM_PANEL_PROOF_ATTEMPTS = 8
 export const BOTTOM_PANEL_PROOF_INTERVAL_MS = 100
 /** The editor's Hide Panel. It gives the main editor's active group the keyboard, whoever had it (VS Code 1.151.1 `setPanelHidden`, Cursor alike outside its unified layout). */
 export const CLOSE_BOTTOM_PANEL_COMMAND = 'workbench.action.closePanel'
+/** The workspace-state key of the height the replay's bottom panel gets back, for the window after a reload ({@link ReplayPanelHeight}). */
+export const REPLAY_PANEL_HEIGHT_KEY = 'codebook.replayPanelHeight.v1'
+/** How far one of the editor's view height commands moves the border between the editor area and the bottom panel (`BaseResizeViewAction.RESIZE_INCREMENT`, measured in VS Code 1.151.1, Cursor 3.36.4 and Devin Desktop 3.18.13). */
+export const PANEL_HEIGHT_STEP_PX = 60
+/** The most two readings of one height differ by the editor's rounding to whole screen pixels. */
+export const PANEL_HEIGHT_TOLERANCE_PX = 3
+/** How long the strip, or the pane above it, may take to show the height a command gave it. */
+export const PANEL_HEIGHT_STEP_TIMEOUT_MS = 600
+/** How long the end of a window waits until the bottom panel has its earlier height; the record then says it to the next window. */
+export const PANEL_HEIGHT_RETURN_TIMEOUT_MS = 1_000
+/** Makes the editor area one step higher, and so the bottom panel below it one step lower, whatever has the keyboard. With groups one above the other it resizes the active group instead ({@link isOneRowOfColumns}). */
+export const LOWER_BOTTOM_PANEL_COMMAND = 'workbench.action.increaseViewHeight'
+/** The way back of {@link LOWER_BOTTOM_PANEL_COMMAND}. */
+export const RAISE_BOTTOM_PANEL_COMMAND = 'workbench.action.decreaseViewHeight'
+/** Shows the replay's controls in the bottom panel; with `{ preserveFocus: true }` the keyboard stays where it is, also when the panel was hidden (VS Code 1.152 `registerFocusViewAction`). */
+export const SHOW_OBSERVED_MOMENTS_COMMAND = 'codebook.observedMoments.focus'
+/** The highest title row an editor draws above the views of its bottom panel; measured: 33 to 35 px. */
+export const PANEL_TITLE_ROW_MAX_PX = 60
 /** Gives the view in front of the secondary side bar the keyboard: the chat, in every supported editor but Cursor. */
 export const FOCUS_SECONDARY_SIDE_BAR_COMMAND =
   'workbench.action.focusAuxiliaryBar'
@@ -1504,6 +1546,10 @@ export const SHOW_NATIVE_VARIABLES_SCOPES_TIMEOUT_MS = 2_000
 export const SHOW_NATIVE_VARIABLES_VALUES_WAIT_MS = 200
 /** How many times Show Variables runs the list commands of {@link SHOW_NATIVE_VARIABLES_COMMANDS}, each after {@link SHOW_NATIVE_VARIABLES_VALUES_WAIT_MS} without the values: the second covers a host whose tree had no rows yet at the first. */
 export const SHOW_NATIVE_VARIABLES_EXPAND_ATTEMPTS = 2
+/** How long the presentation of a replay's first moment waits for the editor to bring Run and Debug forward ({@link ReplayOpenIntents}); an editor that never answers costs the open this second and no moment. */
+export const OPENED_REPLAY_VIEW_BOUND_MS = 1_000
+/** How long a replay the learner opened gives Variables, once it asked for the stop's scopes, to open the first scope by itself before {@link ReplayOpenIntents} borrows the keyboard for the list commands of {@link SHOW_NATIVE_VARIABLES_COMMANDS}. Longer than {@link SHOW_NATIVE_VARIABLES_VALUES_WAIT_MS}: nobody pressed Show Variables, so a slow editor is waited for before the keyboard is borrowed; both waits stay inside the two seconds an open has for its values. */
+export const OPENED_REPLAY_VALUES_WAIT_MS = 600
 /** The host's own Run and Debug view command, which Show Variables runs when the host registers no command that focuses Variables. VS Code 1.140 and Cursor 3.23 register `workbench.debug.action.focusVariablesView` (the view's own focus command; a `workbench.debug.variablesView.focus` does not exist in either). */
 export const NATIVE_RUN_AND_DEBUG_VIEW_COMMAND = 'workbench.view.debug'
 /** Selects the current native debugger model without moving editor keyboard focus; {@link ReplayDebugger} uses it only while its historical session remains the active owner. */
@@ -4520,6 +4566,8 @@ export const REPLAY_COVERED_LABEL =
   'Recorded application is covered by another tab'
 /** What the recorded session's thread and stop description read in Run and Debug while a moment with recorded debugger history loads (Cycle 0137, C1-L, D4): the moment is recorded and only loading, so "Not recorded at this moment" would be wrong. */
 export const REPLAY_LOADING_LABEL = 'Loading recorded values…'
+/** What Run and Debug reads in place of the values of the moment a replay opened at, while its explanation still asks for a guess that these values answer ({@link HeldExplanation.holdsValuesAt}). */
+export const REPLAY_VALUES_HELD_LABEL = 'Values wait for your guess'
 /** How long a stop change waits for native Run and Debug to read the placeholder that replaces the shown stop inside the running recorded session, before the next stop shows (Cycle 0137, D8). The editor reads it within tens of milliseconds of the `stopped` event (C1-E: Cursor loaded a stop's values 13–51 ms after it); past the bound the session ends as before, so no earlier stop's values can stay on screen. */
 export const REPLAY_DEBUG_IN_SESSION_RETIREMENT_MS = 250
 /** How long after native Run and Debug read a recorded stop's stack a replay moment still waits for its scopes request before committing without values (Cycle 0137, D8), once Codebook focused the stop explicitly. Call Stack reads the stack at once while a hidden Variables view asks for nothing, so without this bound the first stop of a replay waits the whole {@link REPLAY_DEBUG_INSPECTION_GRACE_MS}. VS Code's Variables view refreshes with no delay after an explicit stack-frame focus (its focus handler passes a zero delay when the focus is explicit), and `workbench.action.debug.focusProcess` focuses explicitly; a visible view therefore asks within tens of milliseconds (C1-E: Cursor loaded values 13–51 ms after `stopped`). */

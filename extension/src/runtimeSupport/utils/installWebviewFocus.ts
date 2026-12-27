@@ -47,7 +47,8 @@ export function installWebviewFocus(api: {
   window.addEventListener('focus', observe)
   // Learner departure revokes queued focus authority locally before a delayed host cancel can arrive.
   window.addEventListener('blur', () => {
-    prepared = undefined
+    // A frame of this page that takes the keyboard blurs the window too, and is no departure: the document still has the focus.
+    if (!document.hasFocus()) prepared = undefined
     observe()
   })
   document.addEventListener('visibilitychange', () => {

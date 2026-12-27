@@ -516,11 +516,14 @@ export class ArrivalOrderedOutput implements OutputFlow {
     if (bytes > 0) this.input.knownValues.onWithheld(bytes)
   }
 
-  /** The text at the front whose time still runs: one that waits for an answer has no limit, and a late one waits because it holds up nobody. */
+  /**
+   * The text at the front whose time still runs: one that waits for an answer has no limit, and one whose limit was told waits on because it holds up nobody.
+   * The clock is not asked here: it can pass the limit between {@link settle}, which left the text waiting, and this step, and then nobody would come back for it.
+   */
   private limitedText(): ArrivedText | undefined {
     const [front] = this.waiting
     if (!front || isReport(front) || front.isUnread) return undefined
-    return this.isLate(front) ? undefined : front
+    return front.isOverdue ? undefined : front
   }
 
   /** Sets the timer that ends the wait for the text at the front. */

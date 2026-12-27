@@ -3,6 +3,7 @@ import { z } from 'zod'
 import {
   EDITOR_LAYOUT_ROUNDING_FRACTION,
   HORIZONTAL_EDITOR_ORIENTATION,
+  REPOSITORY_MIN_EDITOR_GROUP_COUNT,
 } from '../constants'
 
 const leaf = z.strictObject({ size: z.number().finite().positive() })
@@ -10,9 +11,10 @@ const study = z.strictObject({
   orientation: z.literal(HORIZONTAL_EDITOR_ORIENTATION),
   groups: z.tuple([leaf, leaf, leaf]),
 })
+// The Wiki takes the columns that stand: two beside a replay or a live run, three beside the Study pane.
 const repository = z.strictObject({
   orientation: z.literal(HORIZONTAL_EDITOR_ORIENTATION),
-  groups: z.tuple([leaf, leaf, leaf]),
+  groups: z.array(leaf).min(REPOSITORY_MIN_EDITOR_GROUP_COUNT),
 })
 
 /** Verifies requested equal splits before {@link StudyWorkspace} adopts a host receipt, excluding manual sizes and other topologies. @example isBalancedEditorLayout({ orientation: 0, groups: [{ size: 220 }, { size: 220 }, { size: 220 }] }, 'repository') // true */

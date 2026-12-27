@@ -75,22 +75,73 @@ const questionKeyOf = ({
   choices,
 }: PlaceYourBetsFigure): string => JSON.stringify([id, question, fact, choices])
 
+/** The moment a replay opened at, as {@link HeldExplanation} watches it. */
+interface OpeningMoment {
+  studyId: string
+  /** Its event or its time; `undefined` until the replay shows its first moment. */
+  moment?: number
+  /** Whether the debugger was left without its values when it was shown last. */
+  isHeld: boolean
+}
+
 /**
- * Remembers whether the explanation of the shown replay waits behind its questions: its summary, sequence, steps and other figures name recorded values, and would give an answer away before the guess.
+ * Remembers whether the explanation of the shown replay waits behind its questions: its summary, sequence, steps and other figures name recorded values, and would give an answer away before the guess. The debugger's values of the moment the replay opened at wait with it when they stand behind an answer.
  * The Study workspace has one, because the Learning summary, the Study pane and the panel are pages of their own. It lives as long as the replay is open: nothing about a guess is saved.
  * @example const held = new HeldExplanation(); held.fieldFor(figures) // => { explanationHeld: true } for a figure that asks
  */
 export class HeldExplanation {
   private readonly done = new Set<string>()
+  private opening?: OpeningMoment
 
-  /** Begins again with every question open; called when a replay opens. @example held.reset() */
-  reset(): void {
+  /**
+   * Begins again with every question open; called when a replay opens.
+   * @param openedStudyId - The study whose first moment is watched for {@link holdsValuesAt}; omitted for the Wiki's evidence, which shows the moment an article names with its values.
+   * @example held.reset(studyId)
+   */
+  reset(openedStudyId?: string): void {
     this.done.clear()
+    this.opening =
+      openedStudyId === undefined
+        ? undefined
+        : { studyId: openedStudyId, isHeld: false }
   }
 
-  /** Shows the explanation: the learner asked for it, or answered every question. Called for the page's `show-explanation` action. @example held.show(figures) */
-  show(figures: Figures): void {
+  /**
+   * Shows the explanation: the learner asked for it, or answered every question. Called for the page's `show-explanation` action.
+   * @returns `true` when the debugger holds the values of the shown moment back, which are to be presented now.
+   * @example if (held.show(figures)) await this.host.showHeldValues()
+   */
+  show(figures: Figures): boolean {
     for (const bet of betsOf(figures)) this.done.add(questionKeyOf(bet))
+    return this.endHold()
+  }
+
+  /**
+   * Says whether the debugger is to be left without the values of a moment; asked for every moment a replay presents.
+   * Why: a replay returns to the place the learner left, also behind an answer, and Run and Debug stands open beside the question. Only the moment the replay opened at is held: whoever moves on, or asks for a stop in the debugger, wants to see it.
+   * @param studyId - The shown replay.
+   * @param moment - The moment's event, or its time in a browser recording.
+   * @param figures - The figures of its explanation.
+   * @returns `true` for the opening moment while a question is open and the moment stands at or behind an answer ({@link isBehindAnswer}).
+   * @example held.holdsValuesAt(studyId, 4, [betOnStop4]) // => true, until the learner has guessed or moved
+   */
+  holdsValuesAt(studyId: string, moment: number, figures: Figures): boolean {
+    const { opening } = this
+    if (opening?.studyId !== studyId) return false
+    opening.moment ??= moment
+    if (opening.moment !== moment) this.endHold()
+    else
+      opening.isHeld =
+        Boolean(this.fieldFor(figures).explanationHeld) &&
+        isBehindAnswer(figures, moment)
+    return this.opening?.isHeld ?? false
+  }
+
+  /** Lets every moment show its values from now on: the learner moved on, asked for a stop in the debugger, or opened the explanation. @returns Whether the values of the shown moment were held. @example held.endHold() */
+  endHold(): boolean {
+    const wasHeld = this.opening?.isHeld ?? false
+    this.opening = undefined
+    return wasHeld
   }
 
   /**

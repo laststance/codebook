@@ -124,13 +124,19 @@ function harness(
   manualInspection: boolean | 'stack on stop' = false,
   configurationGate?: Promise<void>,
   refusalGate?: Promise<void>,
-  listeners?: { changed?: () => void; failed?: (error: unknown) => void },
+  listeners?: {
+    changed?: () => void
+    failed?: (error: unknown) => void
+    beforeSelecting?: (isCurrent: () => boolean) => Promise<void>
+  },
   /** The id of another debug session whose paused thread holds the Run and Debug focus, as while a live run or a learner's own session is paused and selected in Call Stack. */
   focusedForeignPauseSessionId?: string,
   /** Holds an accepted launch before the editor asks the descriptor factory for its adapter, as a slow editor does. */
   descriptorGate?: Promise<void>,
   /** Models entry while another native debugger is already active, before this owner's public lifecycle subscriptions. */
   initialActiveSessionId?: string,
+  /** The debug type of that debugger. */
+  initialActiveSessionType = 'pwa-node',
 ) {
   const startedSessions = new TestEmitter<vscode.DebugSession>(),
     terminated = new TestEmitter<vscode.DebugSession>(),
@@ -213,7 +219,7 @@ function harness(
         if (session || initialActiveSessionId === undefined) return session
         return {
           id: initialActiveSessionId,
-          type: 'pwa-node',
+          type: initialActiveSessionType,
           name: 'Learner debugger',
           configuration: {
             type: 'pwa-node',
@@ -322,6 +328,7 @@ function harness(
       listeners?.changed?.()
     },
     listeners?.failed,
+    listeners?.beforeSelecting,
   )
   return {
     editor,
@@ -367,9 +374,12 @@ function harness(
         command: 'disconnect',
       })
     },
-    terminateForeign: (id = 'unrelated-live-session'): void => {
+    terminateForeign: (
+      id = 'unrelated-live-session',
+      type = 'pwa-node',
+    ): void => {
       assert.ok(session)
-      terminated.fire({ ...session, id })
+      terminated.fire({ ...session, id, type })
     },
     foreignStart: async () => {
       assert.ok(factory)
@@ -4674,6 +4684,216 @@ test('after a presented stop’s values load, the historical debugger reports it
       },
       { hasStopped: true, hasValues: true, isInOrder: true },
     )
+  } finally {
+    await fixture.owner.dispose()
+  }
+})
+
+/** Names what the recorded session told the editor each time it stopped. @example stopsToldBy(fixture) // => ['Recorded pause · 1.00 s'] */
+const stopsToldBy = (fixture: ReturnType<typeof harness>): string[] =>
+  fixture.messages.flatMap((message) =>
+    'event' in message && message.event === 'stopped'
+      ? [String(message.body.description)]
+      : [],
+  )
+
+// protects=Variables open their first scope by themselves only for a stop that comes while the view stands in front (VS Code 1.152 variablesView.ts), so an open has to show the view first; fails_when=the stop is given to the editor before the view was asked for, or the view before the session runs, when Run and Debug has no Variables; no_claim=that a real editor opens the scope
+test('Run and Debug can come forward once the recorded session runs, before the editor is told of the first stop', async () => {
+  // Arrange
+  const toldBeforeView: string[][] = []
+  const fixture = harness(
+    undefined,
+    undefined,
+    0,
+    false,
+    false,
+    undefined,
+    undefined,
+    {
+      beforeSelecting: async () => {
+        toldBeforeView.push(stopsToldBy(fixture))
+      },
+    },
+  )
+  try {
+    // Act
+    const inspection = await fixture.owner.present(
+      inspectedSnapshot,
+      'Recorded pause · 1.00 s',
+      new AbortController().signal,
+    )
+    const thread = fixture.request('threads').body.threads[0]
+    const { stackFrames } = fixture.request('stackTrace', {
+      threadId: thread.id,
+    }).body
+
+    // Assert: the view's own requests found the values, and the Call Stack the frame.
+    assert.equal(inspection, 'inspected')
+    assert.equal(stackFrames[0].name, 'LoginButton')
+    assert.equal(fixture.startCalls(), 1)
+    assert.equal(toldBeforeView.length, 1)
+    assert.equal(toldBeforeView[0]?.includes('Recorded pause · 1.00 s'), false)
+    assert.equal(stopsToldBy(fixture).at(-1), 'Recorded pause · 1.00 s')
+  } finally {
+    await fixture.owner.dispose()
+  }
+})
+
+// protects=the learner who goes on to another stop while Run and Debug still comes forward; fails_when=the overtaken stop is shown after the newer one, or the work that belongs to it is told that it is still wanted
+test('a stop that is overtaken while Run and Debug comes forward is never shown', async () => {
+  // Arrange
+  const checks: (() => boolean)[] = []
+  let releaseFirst = (): void => {}
+  const fixture = harness(
+    undefined,
+    undefined,
+    0,
+    false,
+    false,
+    undefined,
+    undefined,
+    {
+      beforeSelecting: (isCurrent) => {
+        checks.push(isCurrent)
+        return checks.length === 1
+          ? new Promise((resolve) => (releaseFirst = resolve))
+          : Promise.resolve()
+      },
+    },
+  )
+  try {
+    const { signal } = new AbortController()
+    const first = fixture.owner
+      .present(inspectedSnapshot, 'Recorded pause · 1.00 s', signal)
+      .then(() => 'shown', String)
+    await fixture.started
+    await flushNative()
+    const wasCurrent = checks[0]?.()
+
+    // Act
+    await fixture.owner.present(
+      firstSnapshot,
+      'Recorded pause · 2.00 s',
+      signal,
+    )
+    releaseFirst()
+
+    // Assert
+    assert.equal(
+      await first,
+      'Error: Historical debugger presentation was superseded.',
+    )
+    assert.equal(wasCurrent, true)
+    assert.equal(checks[0]?.(), false)
+    assert.equal(
+      stopsToldBy(fixture).includes('Recorded pause · 1.00 s'),
+      false,
+    )
+    assert.equal(stopsToldBy(fixture).at(-1), 'Recorded pause · 2.00 s')
+  } finally {
+    await fixture.owner.dispose()
+  }
+})
+
+// protects=a learner whose own program runs or is paused in the debugger: Run and Debug would show its values, or none, in place of the recorded ones; fails_when=an open is told that the recorded moment can be shown there
+test('Run and Debug can show a recorded moment only while no other debug session stands beside it', async () => {
+  // Arrange
+  const alone = harness()
+  const besidePause = harness(
+    undefined,
+    undefined,
+    0,
+    false,
+    false,
+    undefined,
+    undefined,
+    undefined,
+    'live-next-server',
+  )
+  try {
+    const { signal } = new AbortController()
+
+    // Act
+    const withoutSession = alone.owner.canShowItsMoment
+    await alone.owner.present(firstSnapshot, 'Recorded pause', signal)
+    const withSession = alone.owner.canShowItsMoment
+    alone.startForeignSession()
+    const besideRunning = alone.owner.canShowItsMoment
+    await besidePause.owner.present(firstSnapshot, 'Recorded pause', signal)
+
+    // Assert
+    assert.equal(withoutSession, false)
+    assert.equal(withSession, true)
+    assert.equal(besideRunning, false)
+    assert.equal(besidePause.owner.canShowItsMoment, false)
+  } finally {
+    await alone.owner.dispose()
+    await besidePause.owner.dispose()
+  }
+})
+
+/** A recorded debugger made while a session of the given type is the editor's active one. */
+const besideActiveSession = (type?: string): ReturnType<typeof harness> =>
+  harness(
+    undefined,
+    undefined,
+    0,
+    false,
+    false,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    'learner-server',
+    type,
+  )
+
+// protects=a learner who stopped their own server between two opens: the next open asks for a new recorded debugger, which can show its values; fails_when=the debugger made beside that server goes on refusing for as long as it lives, or takes the end of one session for the end of all, although the editor names the active one alone
+test('a recorded debugger that began beside a session of the learner is outdated once that session has ended', async () => {
+  // Arrange
+  const beside = besideActiveSession(),
+    alone = harness()
+  try {
+    const { signal } = new AbortController()
+    await beside.owner.present(firstSnapshot, 'Recorded pause', signal)
+    await alone.owner.present(firstSnapshot, 'Recorded pause', signal)
+    alone.startForeignSession()
+    // The recorded session of the replay before it ends late, while the learner's server runs on.
+    beside.terminateForeign('earlier-recorded-session', 'codebook-replay')
+    const whileItRuns = beside.owner.isOutdated
+
+    // Act
+    beside.terminateForeign('learner-server')
+    alone.terminateForeign('learner-foreign-session')
+
+    // Assert
+    assert.equal(whileItRuns, false)
+    assert.equal(beside.owner.isOutdated, true)
+    assert.equal(beside.owner.canShowItsMoment, false)
+    // One that began alone has seen every session come and go.
+    assert.equal(alone.owner.isOutdated, false)
+    assert.equal(alone.owner.canShowItsMoment, true)
+  } finally {
+    await beside.owner.dispose()
+    await alone.owner.dispose()
+  }
+})
+
+// protects=a learner whose replay gets a new recorded debugger while the editor still names the one before as active; fails_when=Codebook's own ending session counts as another program, so no open shows its values any more
+test('a recorded debugger that follows an earlier one counts as alone', async () => {
+  // Arrange
+  const fixture = besideActiveSession('codebook-replay')
+  try {
+    // Act
+    await fixture.owner.present(
+      firstSnapshot,
+      'Recorded pause',
+      new AbortController().signal,
+    )
+
+    // Assert
+    assert.equal(fixture.owner.canShowItsMoment, true)
   } finally {
     await fixture.owner.dispose()
   }

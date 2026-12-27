@@ -3,6 +3,7 @@ import * as vscode from 'vscode'
 import {
   NODE_HISTORY_LEAVE_SETTLE_MS,
   NODE_HISTORY_SLOT_DEADLINE_MS,
+  REPLAY_VALUES_HELD_LABEL,
   STUDY_PRESENTATIONS,
   STUDY_SOURCE_SCHEME,
 } from '../constants'
@@ -66,6 +67,23 @@ export type ExtensionMomentPresentation = {
   momentInput: Pick<NodeHistoryMomentInput, 'extensionThread' | 'partialStop'>
   /** Equal for two moments whose native presentation is the same. */
   nativeKey: string
+}
+
+/** What the debugger is given of a stop whose values wait for the learner's guess: a thread that says so, with no stack and no values. */
+const VALUES_HELD_FOR_GUESS: {
+  verifiedStop: undefined
+  extension: Pick<ExtensionMomentPresentation, 'momentInput'>
+} = {
+  verifiedStop: undefined,
+  extension: {
+    momentInput: {
+      partialStop: {
+        snapshot: undefined,
+        thread: REPLAY_VALUES_HELD_LABEL,
+        isHeld: true,
+      },
+    },
+  },
 }
 
 /** How one selection of a test replay's moment behaves; see {@link StudyWorkspace.selectNodeHistoryEvent}. */
@@ -180,11 +198,22 @@ export class NodeReplayMoments {
    */
   async presentAdmittedMoment(
     history: NodeTestHistoryIndex,
-    { extension, verifiedStop }: AdmittedNodeMoment,
+    moment: AdmittedNodeMoment,
     slot: vscode.Uri,
     request: number,
-    { isCurrent, keepOpenWithoutDebugger = false }: NodeHistorySelectionOptions,
+    {
+      isCurrent,
+      keepOpenWithoutDebugger = false,
+      requireDebugger = false,
+    }: NodeHistorySelectionOptions,
   ): Promise<boolean> {
+    const { extension, verifiedStop } = this.isHeldForGuess(
+      history,
+      moment,
+      requireDebugger,
+    )
+      ? VALUES_HELD_FOR_GUESS
+      : moment
     try {
       const isPresented = await this.host.presentNodeHistoryDebuggerOrKeepOpen(
         verifiedStop,
@@ -213,6 +242,29 @@ export class NodeReplayMoments {
         this.describeNodeHistoryMoveFailure(error, returned === 'returned'),
       )
     }
+  }
+
+  /**
+   * Says whether the debugger is left without the values of a moment because its replay asks for a guess first ({@link HeldExplanation.holdsValuesAt}); asked for every presented moment by {@link presentAdmittedMoment}.
+   * @param history - The selected replay.
+   * @param moment - The moment to present.
+   * @param requireDebugger - Whether the learner asked for this stop in the debugger (Inspect), which shows its values whatever the replay asks.
+   * @returns `false` for a moment without a stop, which has no value to hold.
+   * @example this.isHeldForGuess(history, moment, false) // => true for a place the learner left behind the answer, until they guessed
+   */
+  private isHeldForGuess(
+    history: NodeTestHistoryIndex,
+    { entry, extension, verifiedStop }: AdmittedNodeMoment,
+    requireDebugger: boolean,
+  ): boolean {
+    const { heldExplanation, selectedNodeHistoryFigures } = this.host
+    if (requireDebugger) heldExplanation.endHold()
+    const isHeld = heldExplanation.holdsValuesAt(
+      history.header.studyId,
+      entry.sequence,
+      selectedNodeHistoryFigures,
+    )
+    return isHeld && Boolean(verifiedStop ?? extension?.stop)
   }
 
   /**
@@ -537,18 +589,23 @@ export class NodeReplayMoments {
   }
 
   /**
-   * Shows a replay that stands before its first event: the recorded-source slot opens with the line that nothing is recorded there, so the source keeps its column beside the application, and no stop is selected.
+   * Shows a replay that stands before its first event: the recorded-source slot opens with the line that nothing is recorded there, so the source keeps its column beside the application, no stop is selected, and Run and Debug says the same as at every moment without a stop.
    * Called by {@link ReplayOpening.openNodeHistory} for a replay whose first event already holds the answer to a question of its explanation.
    * @param history - The history that opens.
    * @example await this.showNodeHistoryStart(history)
    */
   async showNodeHistoryStart(history: NodeTestHistoryIndex): Promise<void> {
-    await this.host.showNodeSourceSlot(
-      history,
-      undefined,
-      this.host.selectedNodeHistoryRequest,
-    )
+    const request = this.host.selectedNodeHistoryRequest
+    const slot = await this.host.showNodeSourceSlot(history, undefined, request)
     this.decorateNodeSourceSlot(true)
+    // A slot that failed to open has said so itself, and one that a newer selection took over is that selection's.
+    if (!slot || slot === 'failed') return
+    await this.host.presentNodeHistoryDebuggerOrKeepOpen(
+      undefined,
+      slot,
+      request,
+      true,
+    )
   }
 
   /**

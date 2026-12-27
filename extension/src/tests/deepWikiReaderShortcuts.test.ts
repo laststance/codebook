@@ -31,7 +31,7 @@ test('the reader script embeds the shared DeepWiki shortcut entries', async () =
 
     // Assert
     assert.ok(
-      script.includes(`(${JSON.stringify(DEEP_WIKI_SHORTCUTS)}, 'body');`),
+      script.includes(`(${JSON.stringify(DEEP_WIKI_SHORTCUTS)}, "body", {`),
     )
   } finally {
     await reader.close()

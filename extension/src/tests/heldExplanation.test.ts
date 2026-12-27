@@ -175,3 +175,32 @@ test('an explanation is held back from its open until its questions are done, an
   held.reset()
   assert.deepEqual(held.fieldFor(asked), { explanationHeld: true })
 })
+
+// protects=the learner who returns to a place behind an answer: the debugger holds its values back only there and only until they guessed; fails_when=a moment in front of every answer waits, the hold follows the learner to the next moment, or it comes back once they were elsewhere
+test('the values of the moment a replay opened at wait for the guess, and those of every other moment do not', () => {
+  // Arrange
+  const held = new HeldExplanation()
+  const figures = [betOn('tries', 8)]
+
+  // Act and assert: in front of the answer nothing waits.
+  held.reset('replay')
+  assert.equal(held.holdsValuesAt('replay', 3, figures), false)
+  // The place the learner left holds the answer, also when it is shown again.
+  held.reset('replay')
+  assert.equal(held.holdsValuesAt('replay', 8, figures), true)
+  assert.equal(held.holdsValuesAt('replay', 8, figures), true)
+  // Moving on ends it for good.
+  assert.equal(held.holdsValuesAt('replay', 9, figures), false)
+  assert.equal(held.holdsValuesAt('replay', 8, figures), false)
+  // The guess ends it, and says that the values are to be shown now.
+  held.reset('replay')
+  held.holdsValuesAt('replay', 8, figures)
+  assert.equal(held.show(figures), true)
+  assert.equal(held.holdsValuesAt('replay', 8, figures), false)
+  // The Wiki's evidence, and a replay without a question, wait for nothing.
+  held.reset()
+  assert.equal(held.holdsValuesAt('replay', 8, figures), false)
+  held.reset('replay')
+  assert.equal(held.holdsValuesAt('replay', 8, [TABLE]), false)
+  assert.equal(held.show([TABLE]), false)
+})

@@ -406,8 +406,8 @@ for (const entry of ['Open replay', 'Saved studies'] as const) {
     }
   })
 
-  // Value: protects=the learner's entry into a test replay in Cursor gives the same composition with the summary in its own container and the published Move View offer, as a browser replay does (D31 of #118); fails_when=the composition differs from VS Code's, a move runs in Cursor, or no offer is made; why_new=Cycle 0051 DS-A (AC1); seam=workspaceHarness with useHostAppName('Cursor'), the harness's information messages; no_claim=Cursor's own Move View list
-  test(`${entry} in Cursor opens a test replay with the Study pane closed, moves no view and offers Move View`, async () => {
+  // Value: protects=the learner's entry into a test replay in Cursor gives the same composition as elsewhere, with the summary below the application (D31 of #118, criterion 4 of the cycle on the replay screen); fails_when=the composition differs from VS Code's, a view is moved in Cursor, or a notice asks for a place; why_new=Cycle 0051 DS-A (AC1), changed when the offer went; seam=workspaceHarness with useHostAppName('Cursor'), the harness's information messages; no_claim=Cursor's own drawing
+  test(`${entry} in Cursor opens a test replay with the Study pane closed and the summary shown, moves no view and asks nothing`, async () => {
     // Arrange
     const harness = await workspaceHarness()
     harness.useHostAppName('Cursor')
@@ -416,13 +416,8 @@ for (const entry of ['Open replay', 'Saved studies'] as const) {
       if (entry === 'Open replay') await openByOpenReplay(harness)
       else await openFromSavedStudies(harness)
       await waitUntil(
-        () =>
-          harness.informationMessages.some(
-            (notice) =>
-              notice.message ===
-              'Cursor opens the Codebook Learning summary in its primary side bar. To keep it on the right, move it once: choose "New Secondary Side Bar Entry" in the list that opens.',
-          ),
-        'the Move View offer is made',
+        () => harness.isSummaryShown(),
+        'the Learning summary is shown',
         READER_RESULT_BOUND_MS,
       )
 
@@ -434,6 +429,7 @@ for (const entry of ['Open replay', 'Saved studies'] as const) {
         family: 'test',
       })
       assert.deepEqual(harness.moveViewsCalls(), [])
+      assert.deepEqual(harness.informationMessages, [])
     } finally {
       await harness.close()
     }
@@ -1763,12 +1759,12 @@ test('a first Open replay that fails after the summary got its document leaves t
     )
     await harness.reader.action('retry')
     const reader = harness.reader as unknown as {
-      offerSummaryPlacement: (...args: unknown[]) => void
+      noteWidthBesideSummary: (isInFront: boolean) => Promise<void>
     }
-    const offer = reader.offerSummaryPlacement.bind(harness.reader)
+    const noteWidth = reader.noteWidthBesideSummary.bind(harness.reader)
     let failed = false
-    reader.offerSummaryPlacement = (...args: unknown[]): void => {
-      if (failed) return offer(...args)
+    reader.noteWidthBesideSummary = async (isInFront): Promise<void> => {
+      if (failed) return noteWidth(isInFront)
       failed = true
       throw new Error('The editor refused the summary placement.')
     }
@@ -1933,8 +1929,9 @@ test('an agent’s Return to Live that supersedes an entering test replay leaves
     assert.deepEqual(
       {
         testReplay: harness.reader.inspect().view?.nodeHistory?.header.studyId,
-        summaryHoldsReaderDocument:
-          harness.summary.webview.html.includes('acquireVsCodeApi'),
+        summaryHoldsReaderDocument: harness.summary.webview.html.includes(
+          'id="learning-title"',
+        ),
       },
       { testReplay: undefined, summaryHoldsReaderDocument: false },
     )
@@ -2066,8 +2063,9 @@ test('an agent’s Return to Live that supersedes an entering and a waiting test
     assert.deepEqual(
       {
         testReplay: harness.reader.inspect().view?.nodeHistory?.header.studyId,
-        summaryHoldsReaderDocument:
-          harness.summary.webview.html.includes('acquireVsCodeApi'),
+        summaryHoldsReaderDocument: harness.summary.webview.html.includes(
+          'id="learning-title"',
+        ),
       },
       { testReplay: undefined, summaryHoldsReaderDocument: false },
     )

@@ -176,7 +176,7 @@ test('the palette opens the library and a saved replay, and no command of the li
   )
   assert.deepEqual(
     manifest.contributes.keybindings.map(({ command }) => command),
-    ['codebook.showKeyboardShortcuts'],
+    ['codebook.showKeyboardShortcuts', 'codebook.closeKeyboardShortcuts'],
   )
 })
 

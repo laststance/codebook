@@ -31,7 +31,7 @@ const TOKEN_ADVICE = 'a token goes along with carries.token, which masks it.'
 const CALLBACK_CODE = 'code'
 
 /** Says whether a place is one for a secret: a parameter or a property hides its value wherever Codebook shows a request, and a word of a path may announce a credential behind it. */
-function isSecretPlace({ part, names }: RequestPlace): boolean {
+export function isSecretPlace({ part, names }: RequestPlace): boolean {
   if (part === 'path') return names.some(isCredentialSegment)
   return (
     isSecretNamePath(names) ||
@@ -101,8 +101,8 @@ function unreadPlaceIssues(request: PlacedRequest): CarriedValueIssue[] {
   ]
 }
 
-/** Says whether a record of the body names its `value` as a secret beside it, as `{ "name": "api_token", "value": "{{id}}" }` does, and a placeholder stands there. */
-function holdsSecretRecord(request: PlacedRequest): boolean {
+/** Says whether a record of the body names its `value` as a secret beside it, as `{ "name": "api_token", "value": "{{id}}" }` does, and a placeholder stands there. Read for a declaration, and by {@link fillsSecretPlace} once answers wrote its names. */
+export function holdsSecretRecord(request: PlacedRequest): boolean {
   // Written without escapes, so each placeholder can be counted.
   const { body = '' } = mapRequestPlaces(request, ({ part, text, isName }) =>
     part === 'body' && !isName && placeholderNameOf(text) !== undefined

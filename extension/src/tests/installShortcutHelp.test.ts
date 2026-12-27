@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 
 import { installShortcutHelp } from '../utils/installShortcutHelp'
+import { keepIdFree } from '../utils/keepIdFree'
 
 type Listener = () => void
 
@@ -77,7 +78,7 @@ class ListElement {
  * Installs the Keyboard shortcuts list into a hand-written page the way the Study pane and the Wiki reader do, from the function's own text, and gives the test its hands on the search.
  * The page has no element the shortcuts name and no part the list waits for, so the list is rendered by its search alone.
  * @param contentIds - The ids that elements of the page's own content carry before the list is installed; each such element reads "Content of the page".
- * @returns The no-match line, what the dialog shows of it, the two ways a learner changes the search, and what the dialog and a focused control are named and described by.
+ * @returns The no-match line, what the dialog shows of it, the two ways a learner changes the search, and what the dialog is named by.
  * @example
  * ```ts
  * const list = installedList()
@@ -95,7 +96,8 @@ function installedList(contentIds: string[] = []) {
     body.append(content)
   }
   runInNewContext(
-    `(${installShortcutHelp.toString()})(entries, '#no-such-part')`,
+    // The key and the tooltip need a real page: shortcutKeyEverywhere.test.ts and shortcutTooltip.test.ts have one.
+    `(${installShortcutHelp.toString()})(entries, '#no-such-part', { installShortcutKey() {}, installShortcutTooltip() {}, keepIdFree: ${keepIdFree.toString()} })`,
     {
       entries: [
         {
@@ -170,16 +172,6 @@ function installedList(contentIds: string[] = []) {
       const id = dialog.attributes.get('aria-labelledby') ?? ''
       return { id, text: body.firstWithId(id)?.textContent }
     },
-    /** Puts the keyboard focus on the dialog's Close button, which shows the tooltip, and reads what describes the button: the id its `aria-describedby` states and the text of the first element of the page with that id. */
-    describedClose: () => {
-      const closeButton = only(
-        (element) =>
-          element.attributes.get('aria-label') === 'Close keyboard shortcuts',
-      )
-      fire(closeButton, 'focus')
-      const id = closeButton.attributes.get('aria-describedby') ?? ''
-      return { id, text: body.firstWithId(id)?.textContent }
-    },
   }
 }
 
@@ -238,36 +230,19 @@ test('the Keyboard shortcuts list keeps its no-match line in the dialog, not hid
   })
 })
 
-// Value: protects=the Keyboard shortcuts dialog being named "Keyboard shortcuts" and its tooltip describing the control it belongs to, also on a Wiki page whose own content carries the ids the list uses; fails_when=the list names its dialog and its tooltip through the fixed ids `shortcut-title` and `shortcut-tooltip`, so on a page that holds a heading with one of them (published before the publisher kept such ids apart) a screen reader reads that heading as the dialog's name or as the control's description, because it stands first in the page; why_new=Cycle 0046 row 101 (found by the Wiki reader's fixer); seam=a hand-written page whose content carries the ids
-test('on a page whose content carries the ids shortcut-title and shortcut-tooltip the Keyboard shortcuts dialog is still named by its own heading and a focused control is still described by the tooltip, and on a page without them both keep those ids', () => {
-  // Arrange: a page whose content holds both ids, and the tooltip's id with the number 2 as well; and a page that holds none.
-  const onPageWithTheIds = installedList([
-      'shortcut-title',
-      'shortcut-tooltip',
-      'shortcut-tooltip-2',
-    ]),
-    onPageWithoutThem = installedList()
-
-  // Act
-  const named = {
-    dialog: onPageWithTheIds.dialogName(),
-    close: onPageWithTheIds.describedClose(),
-  }
-  const namedWithoutThem = {
-    dialog: onPageWithoutThem.dialogName(),
-    close: onPageWithoutThem.describedClose(),
-  }
+// Value: protects=the Keyboard shortcuts dialog being named "Keyboard shortcuts", also on a Wiki page whose own content carries the id the list uses; fails_when=the list names its dialog through the fixed id `shortcut-title`, so on a page that holds a heading with it (published before the publisher kept such ids apart) a screen reader reads that heading as the dialog's name, because it stands first in the page; why_new=Cycle 0046 row 101 (found by the Wiki reader's fixer); seam=a hand-written page whose content carries the ids; no_claim=the tooltip's id (shortcutTooltip.test.ts, in Chrome)
+test('on a page whose content carries the id shortcut-title the Keyboard shortcuts dialog is still named by its own heading, and on a page without it the heading keeps that id', () => {
+  // Arrange / Act: a page whose content holds the id, one that holds it with the number 2 as well, and one that holds none.
+  const names = [
+    installedList(['shortcut-title']).dialogName(),
+    installedList(['shortcut-title', 'shortcut-title-2']).dialogName(),
+    installedList().dialogName(),
+  ]
 
   // Assert
-  assert.deepEqual(named, {
-    dialog: { id: 'shortcut-title-2', text: 'Keyboard shortcuts' },
-    close: {
-      id: 'shortcut-tooltip-3',
-      text: 'Close keyboard shortcuts — Esc',
-    },
-  })
-  assert.deepEqual(namedWithoutThem, {
-    dialog: { id: 'shortcut-title', text: 'Keyboard shortcuts' },
-    close: { id: 'shortcut-tooltip', text: 'Close keyboard shortcuts — Esc' },
-  })
+  assert.deepEqual(names, [
+    { id: 'shortcut-title-2', text: 'Keyboard shortcuts' },
+    { id: 'shortcut-title-3', text: 'Keyboard shortcuts' },
+    { id: 'shortcut-title', text: 'Keyboard shortcuts' },
+  ])
 })

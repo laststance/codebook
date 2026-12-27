@@ -1,5 +1,7 @@
 import type { StudyWorkspace } from '../studyWorkspace'
 
+import type { SummarySurfaces } from './summarySurfaces'
+
 /**
  * What {@link LearningSummaryPlace} reads and calls on the workspace it was cut out of.
  *
@@ -8,6 +10,7 @@ import type { StudyWorkspace } from '../studyWorkspace'
 export interface LearningSummaryPlaceHost {
   readonly isCursorHost: StudyWorkspace['isCursorHost']
   readonly summaryView: StudyWorkspace['summaryView']
+  readonly isSummaryInApplicationPane: SummarySurfaces['isInApplicationPane']
   readonly moments: StudyWorkspace['moments']
   readonly context: StudyWorkspace['context']
   readonly executeEditorCommand: StudyWorkspace['executeEditorCommand']
@@ -15,7 +18,6 @@ export interface LearningSummaryPlaceHost {
   readonly privateRoots: StudyWorkspace['privateRoots']
   readonly report: StudyWorkspace['report']
   readonly moveLearningSummary: StudyWorkspace['moveLearningSummary']
-  readonly offerSummaryPlacement: StudyWorkspace['offerSummaryPlacement']
   readonly replayDebuggers: StudyWorkspace['replayDebuggers']
   readonly closing: StudyWorkspace['closing']
   readonly disposed: StudyWorkspace['disposed']
@@ -36,6 +38,8 @@ export function createLearningSummaryPlaceHost(
 ): LearningSummaryPlaceHost {
   return {
     isCursorHost: (...args) => workspace['isCursorHost'](...args),
+    isSummaryInApplicationPane: () =>
+      workspace['summarySurfaces'].isInApplicationPane(),
     get summaryView() {
       return workspace['summaryView']
     },
@@ -54,8 +58,6 @@ export function createLearningSummaryPlaceHost(
     report: (...args): void => workspace['report'](...args),
     moveLearningSummary: (...args): Promise<void> =>
       workspace['moveLearningSummary'](...args),
-    offerSummaryPlacement: (...args): void =>
-      workspace['offerSummaryPlacement'](...args),
     get replayDebuggers() {
       return workspace['replayDebuggers']
     },

@@ -216,6 +216,8 @@ async function readerHarness(context: TestContext) {
     workspace = source.directory,
     connections = 0
   let receive = (_message: unknown): void => {}
+  /** The editor commands the reader ran, in order. */
+  const ranCommands: string[] = []
   const shown: { uri: Uri; text: string }[] = [],
     openedSources: { uri: Uri; text: string }[] = [],
     panels = new Set<object>(),
@@ -230,6 +232,11 @@ async function readerHarness(context: TestContext) {
     {
       './environment': { requireWorkspace: () => workspace },
       vscode: {
+        commands: {
+          async executeCommand(name: string): Promise<void> {
+            ranCommands.push(name)
+          },
+        },
         EventEmitter,
         Uri,
         TabInputText,
@@ -834,6 +841,7 @@ async function readerHarness(context: TestContext) {
     revealFocus,
     publishedMessages,
     receive: (message: unknown): void => receive(message),
+    ranCommands,
     requireSourceFocus(): void {
       requiresSourceFocus = true
     },
@@ -1285,6 +1293,24 @@ test('repository articles open retained source without connecting an agent or ma
   assert.equal(state.view.sources[0]?.status, 'current')
   assert.equal((await harness.library.readProgress()).decisions.length, 0)
   assert.equal('sources' in state.view.book!.revision, false)
+})
+
+// Value: protects=the learner who presses ? in the Repository Wiki pane: the editor's list opens over an article of any age, and the article, its place and its error line stay; fails_when=the message is refused as unknown, or as one of an earlier article; why_new=Issue 512, criterion 7: the pane had no ? at all; seam=readerHarness's fake editor; no_claim=the pane's own ? key (shortcutKeyEverywhere.test.ts) and the list
+test('? of the Repository Wiki pane opens the editor’s list and leaves the article as it is', async (context) => {
+  // Arrange
+  const harness = await readerHarness(context)
+  await harness.reader.open()
+  const before = harness.reader.inspect().view
+
+  // Act
+  harness.receive({ type: 'keyboard-shortcuts' })
+
+  // Assert
+  const after = harness.reader.inspect().view
+  assert.deepEqual(harness.ranCommands, ['codebook.showKeyboardShortcuts'])
+  assert.equal(after.error, before.error)
+  assert.equal(after.revision, before.revision)
+  assert.deepEqual(after.selection, before.selection)
 })
 
 // Regression: Cycle0046 native331 — opening an article through MCP must not take the learner's keyboard.

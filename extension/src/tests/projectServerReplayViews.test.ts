@@ -106,3 +106,37 @@ test('a selection going to the response reads the response position with the loa
   // Assert
   assert.match(result.views.nodeHistorySection?.position ?? '', / · loading…$/)
 })
+
+// protects=the strip of a server's replay counts requests, output and answers as stops, or gives a stop another number than the summary does; fails_when=an event that is no stop is named by a stop's number; no_claim=the words around the names (describeReplayMoment.test.ts)
+test('a server’s replay names its request, its stop, its output and its answer for the strip', async (context) => {
+  // Arrange
+  const { replay, sequences } = await presented(context)
+  const eventsOf = (type: string): number[] =>
+    replay.shownModel.events
+      .filter((event) => event.type === type)
+      .map(({ sequence }) => sequence)
+
+  // Act
+  const placeAt = (sequence: number) =>
+    projectServerReplayViews(inputAt(replay, sequence).input).views
+      .nodeHistorySection?.moment
+
+  // Assert
+  assert.deepEqual(
+    [
+      placeAt(eventsOf('request')[0]!),
+      placeAt(sequences.stops[0]!),
+      placeAt(eventsOf('output')[0]!),
+      placeAt(sequences.response!),
+    ],
+    [
+      { kind: 'event', name: 'recorded request' },
+      {
+        kind: 'state',
+        name: `stop 1 of ${replay.model.header.declaredStops.length}`,
+      },
+      { kind: 'event', name: 'recorded output' },
+      { kind: 'event', name: 'recorded response' },
+    ],
+  )
+})

@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
+import { shortcutRequestScript } from '../../ui/shortcutHelpScript'
+import { installPaneHeightReport } from '../../utils/installPaneHeightReport'
 import { INJECTED_DELAY_MS } from '../constants'
 
 import { installWebviewFocus } from './installWebviewFocus'
@@ -66,7 +68,9 @@ export function viewportHtml(
 <body>${headerMarkup}${bodyMarkup}
 <script nonce="${nonce}">
 const api = acquireVsCodeApi();
-(${installWebviewFocus.toString()})(api);
+(${installWebviewFocus.toString()})(api);(${installPaneHeightReport.toString()})(api);
+// The picture takes no key for the page it shows, so ? is always Codebook's here.
+${shortcutRequestScript()}
 const epoch = crypto.randomUUID();
 const isExtension = ${isExtension};
 const isPopup = ${isPopup};

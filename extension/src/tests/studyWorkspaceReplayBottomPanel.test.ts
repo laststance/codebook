@@ -282,6 +282,32 @@ for (const [where, leaveReplay] of [
     }
   })
 
+// protects=a learner without a side bar on the left who closes the one on the right after the open: the next run of their chat leaves both as they are; fails_when=the bar they closed is measured against the editor area of before Run and Debug opened its own, so the run opens it again; no_claim=how wide a real editor's bars are
+test('a side bar the learner closed stays closed at the next run also when the open of the replay had opened another one', async () => {
+  // Arrange: both bars are as wide as each other, so one that opened hides one that closed.
+  const { harness, key } = await windowWithReplay()
+  try {
+    harness.modelSideBars(
+      { primary: false, auxiliary: true },
+      { primary: 400, auxiliary: 400 },
+    )
+    await openReplayWithItsPanel(harness, key)
+    const afterOpen = harness.sideBars()
+    harness.hideSummary()
+    harness.modelSideBars({ primary: true, auxiliary: false })
+
+    // Act
+    await harness.reader.makeWayForRun(false)
+
+    // Assert
+    assert.equal(afterOpen.primary, true)
+    assert.equal(harness.sideBars().auxiliary, false)
+    assert.equal(harness.reader.presentationState().state, 'closed')
+  } finally {
+    await harness.close()
+  }
+})
+
 for (const kind of [
   'test replay',
   'server replay',
@@ -457,6 +483,8 @@ test('the first replay of a window keeps its panel when the editor reports the c
     readPaneHeight: async () => (isShown ? 653 : 949),
     hasKeptClaim: () => false,
     keepClaim: () => undefined,
+    heightSettled: async () => undefined,
+    claimed: () => undefined,
   })
 
   // Act

@@ -16,6 +16,7 @@ interface FakeDebugger {
   releaseDisposal: () => void
   failDisposal: (error: Error) => void
   setAvailable: (available: boolean) => void
+  setOutdated: (isOutdated: boolean) => void
 }
 
 /**
@@ -31,6 +32,7 @@ function fakeDebugger(
   options: { holdDisposal?: boolean; inspection?: ReplayInspection } = {},
 ): FakeDebugger {
   let available = true
+  let isOutdated = false
   let release = (): void => {}
   let fail = (_error: Error): void => {}
   const gate = new Promise<void>((resolve, reject) => {
@@ -44,6 +46,9 @@ function fakeDebugger(
   const view = {
     get available(): boolean {
       return available
+    },
+    get isOutdated(): boolean {
+      return isOutdated
     },
     async dispose(): Promise<void> {
       disposals.push(name)
@@ -68,6 +73,9 @@ function fakeDebugger(
     failDisposal: fail,
     setAvailable: (value): void => {
       available = value
+    },
+    setOutdated: (value): void => {
+      isOutdated = value
     },
   }
 }
@@ -596,4 +604,28 @@ test('presenting another recorded stop hands the debugger that stop’s own mask
     { path: 'page', mode: 'value', display: "'page=3'" },
   ])
   assert.notEqual(received[1], received[0])
+})
+
+// protects=a learner whose first replay opened beside their own running server: the open after that server ended gets a debugger that looks at the editor again; fails_when=only a stopped debugger is replaced, or one that began alone loses its session at every open
+test('an open replaces a recorded debugger that is outdated, and keeps one that is not', async () => {
+  // Arrange
+  const log: string[] = []
+  const first = fakeDebugger('first', log),
+    second = fakeDebugger('second', log)
+  const { slot } = slotOver([first, second])
+  slot.ensure()
+  await slot.replaceUnavailable()
+  const keptOwner = slot.current
+  first.setOutdated(true)
+
+  // Act
+  const needsReplacement = slot.needsReplacement
+  await slot.replaceUnavailable()
+
+  // Assert
+  assert.equal(keptOwner, first.view)
+  assert.equal(needsReplacement, true)
+  assert.deepEqual(first.disposals, ['first'])
+  assert.equal(slot.current, undefined)
+  assert.equal(slot.ensure(), second.view)
 })

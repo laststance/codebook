@@ -1,5 +1,7 @@
 import type * as vscode from 'vscode'
 
+import { SET_CONTEXT_COMMAND, SHOW_OBSERVED_MOMENTS_COMMAND } from './constants'
+import type { SavedStudyProfile } from './nodeHistoryRepository'
 import {
   CLEAR_SEARCH_DESCRIPTION,
   itemsForQuery,
@@ -11,6 +13,16 @@ import { showPlainNotice } from './utils/showPlainNotice'
 
 /** The command id of the Keyboard shortcuts list; the keybinding, the title controls and the palette entry name it. */
 export const SHOW_KEYBOARD_SHORTCUTS_COMMAND = 'codebook.showKeyboardShortcuts'
+/** The command id of Escape in a list that gives the keyboard back itself; its keybinding holds only while {@link LIST_RETURNS_KEYBOARD_CONTEXT} is set. */
+export const CLOSE_KEYBOARD_SHORTCUTS_COMMAND =
+  'codebook.closeKeyboardShortcuts'
+/** The editor's context key that is set while such a list is open. */
+const LIST_RETURNS_KEYBOARD_CONTEXT = 'codebook.shortcutListReturnsKeyboard'
+/** The focus commands of the two views whose **?** opens this list. The editor gives the keyboard back to an editor's page and to its own views, but not to the page of a view (VS Code 1.151.1): there it goes to the active editor. */
+export const SHORTCUT_LIST_VIEWS = {
+  strip: SHOW_OBSERVED_MOMENTS_COMMAND,
+  summary: 'codebook.learningSummary.focus',
+} as const
 /** The placeholder of the list's search box. */
 const SEARCH_PLACEHOLDER = 'Search shortcuts'
 /** The tooltip of the title button that closes the list. */
@@ -51,8 +63,30 @@ export interface KeyboardShortcutsEditor {
   ThemeIcon: new (id: string) => vscode.ThemeIcon
 }
 
-/** The list that is open now, so a second call shows it again instead of making another. */
-let openList: KeyboardShortcutsQuickPick | undefined
+/** The list that is open now, so a second call shows it again instead of making another, with the learner's way to close it. */
+let openList:
+  | {
+      pick: KeyboardShortcutsQuickPick
+      returnsKeyboard: boolean
+      closeByLearner: () => void
+    }
+  | undefined
+
+/**
+ * Closes the open list as its close button does; the command {@link CLOSE_KEYBOARD_SHORTCUTS_COMMAND} runs it for Escape.
+ * Why not the editor's own Escape: the editor tells an extension that a list was hidden and not why, and a learner who closed it with a click elsewhere keeps the keyboard there.
+ * @example registerCommand(CLOSE_KEYBOARD_SHORTCUTS_COMMAND, closeKeyboardShortcuts)
+ */
+export function closeKeyboardShortcuts(): void {
+  openList?.closeByLearner()
+}
+
+/** Reads the view that gets the keyboard back from the arguments of the list's command: the editor's own menus pass others. @example keyboardReturnOf('codebook.observedMoments.focus') // => 'codebook.observedMoments.focus' */
+function keyboardReturnOf(argument: unknown): string | undefined {
+  return Object.values(SHORTCUT_LIST_VIEWS).find(
+    (command) => command === argument,
+  )
+}
 
 /**
  * Turns the list's items into the editor's, each kept on screen by Codebook's own filter.
@@ -87,27 +121,32 @@ function toQuickPickItems(
 }
 
 /**
- * Opens the native Keyboard shortcuts list that Codebook's views, title controls and Command Palette entry share.
+ * Opens the native Keyboard shortcuts list that Codebook's views, title controls, Command Palette entry and the panes without a list of their own ({@link answerShortcutListRequest}) share.
  *
  * Triggered by the command {@link SHOW_KEYBOARD_SHORTCUTS_COMMAND}, which {@link activate} registers. The list never runs a command of its own shortcuts; accepting an item closes it.
  *
  * @param editor - The editor API (the real `vscode` or a stand-in).
  * @param platform - The host's `process.platform`, for the key notation.
+ * @param openReplay - The profile of the replay that is open; the list then names its keys and those of Codebook's views alone.
+ * @param openedBy - One of {@link SHORTCUT_LIST_VIEWS} when the page of that view asked for the list: closing it in the list then gives that view the keyboard. Anything else is left out of account.
  * @example
  * ```ts
- * registerCommand(SHOW_KEYBOARD_SHORTCUTS_COMMAND, () => showKeyboardShortcuts(vscode, process.platform))
+ * registerCommand(SHOW_KEYBOARD_SHORTCUTS_COMMAND, (openedBy) => showKeyboardShortcuts(vscode, process.platform, reader?.openReplayProfile(), openedBy))
  * ```
  */
 export function showKeyboardShortcuts(
   editor: KeyboardShortcutsEditor,
   platform: NodeJS.Platform,
+  openReplay?: SavedStudyProfile,
+  openedBy?: unknown,
 ): void {
   // One list at a time: show the open one again.
   if (openList) {
-    openList.show()
+    openList.pick.show()
     return
   }
-  const allItems = keyboardShortcutItems(platform)
+  const keyboardReturn = keyboardReturnOf(openedBy)
+  const allItems = keyboardShortcutItems(platform, openReplay)
   const closeButton = {
     iconPath: new editor.ThemeIcon('close'),
     tooltip: CLOSE_BUTTON_TOOLTIP,
@@ -117,10 +156,21 @@ export function showKeyboardShortcuts(
     tooltip: CURRENT_BINDINGS_BUTTON_TOOLTIP,
   }
   const list = editor.window.createQuickPick()
+  /** Runs an editor command nobody waits for; one that fails leaves the keyboard where the editor put it. */
+  const run = (command: string, ...args: unknown[]): void => {
+    void Promise.resolve(
+      editor.commands.executeCommand(command, ...args),
+    ).catch(() => undefined)
+  }
+  let isClosedByLearner = false
   // Closing paths release the module's open list first, so a call right after a close makes a new list.
   const closeList = (): void => {
-    if (openList === list) openList = undefined
+    if (openList?.pick === list) openList = undefined
     list.hide()
+  }
+  const closeByLearner = (): void => {
+    isClosedByLearner = true
+    closeList()
   }
   list.title = KEYBOARD_SHORTCUTS_TITLE
   list.placeholder = SEARCH_PLACEHOLDER
@@ -137,11 +187,11 @@ export function showKeyboardShortcuts(
       showQuery('')
       return
     }
-    closeList()
+    closeByLearner()
   })
   list.onDidTriggerButton(async (button) => {
+    if (button !== bindingsButton) return closeByLearner()
     closeList()
-    if (button !== bindingsButton) return
     try {
       await editor.commands.executeCommand(
         OPEN_KEYBINDINGS_COMMAND,
@@ -158,9 +208,25 @@ export function showKeyboardShortcuts(
   })
   list.onDidHide(() => {
     // A late hide of a closed list must not clear a newer list.
-    if (openList === list) openList = undefined
+    if (openList?.pick === list) openList = undefined
     list.dispose()
+    if (!keyboardReturn) return
+    // A list opened since then keeps its own Escape and the keyboard.
+    const isListOpen = openList !== undefined
+    run(
+      SET_CONTEXT_COMMAND,
+      LIST_RETURNS_KEYBOARD_CONTEXT,
+      openList?.returnsKeyboard ?? false,
+    )
+    // The editor has given the keyboard to the active editor by now.
+    if (isClosedByLearner && !isListOpen) run(keyboardReturn)
   })
+  if (keyboardReturn)
+    run(SET_CONTEXT_COMMAND, LIST_RETURNS_KEYBOARD_CONTEXT, true)
   list.show()
-  openList = list
+  openList = {
+    pick: list,
+    returnsKeyboard: keyboardReturn !== undefined,
+    closeByLearner,
+  }
 }

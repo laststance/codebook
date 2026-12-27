@@ -658,7 +658,7 @@ test('the node-server help leads a question about headers, variables, a second r
     // Assert
     assert.ok(Buffer.byteLength(page.text) <= 8_192)
     for (const phrase of [
-      'declare request.headers, env or additionalRequests (API 1.70)',
+      'declare request.headers, env or additionalRequests (API 1.70; an id 1.72)',
       'read codebook://help/node-server/requests first',
       'declare hold: \\"record\\" on it (API 1.72): see codebook://help/node-server/recordedStops',
       '"recordedStops":"a stop inside work that has a time limit"',

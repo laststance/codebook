@@ -3,6 +3,7 @@ import type { StudyWorkspace } from '../studyWorkspace'
 import type { LearningSummaryPlace } from './learningSummaryPlace'
 import type { ManualApplicationLayout } from './manualApplicationLayout'
 import type { NodeReplayMoments } from './nodeReplayMoments'
+import type { ReplayOpening } from './replayOpening'
 import type { SavedStudyRemoval } from './savedStudyRemoval'
 
 /**
@@ -20,6 +21,7 @@ export interface ReaderControlsHost {
   readonly renderSelection: StudyWorkspace['renderSelection']
   readonly shownReplayFigures: StudyWorkspace['shownReplayFigures']
   readonly heldExplanation: StudyWorkspace['heldExplanation']
+  readonly showHeldValues: ReplayOpening['showHeldValues']
   readonly renewReceiptOfReturnedSource: ManualApplicationLayout['renewReceiptOfReturnedSource']
   readonly focusApplication: StudyWorkspace['focusApplication']
   readonly readStudyPane: StudyWorkspace['readStudyPane']
@@ -121,6 +123,8 @@ export function createReaderControlsHost(
     get heldExplanation() {
       return workspace['heldExplanation']
     },
+    showHeldValues: (): Promise<void> =>
+      workspace['replayOpening'].showHeldValues(),
     get controls() {
       return workspace['controls']
     },

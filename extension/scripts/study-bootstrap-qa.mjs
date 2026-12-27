@@ -6,8 +6,11 @@ import { createServer } from 'node:http'
 import { resolve } from 'node:path'
 
 import { projectReplayFigures } from '../dist/replayFigures/projectReplayFigures.js'
+import { viewportHtml } from '../dist/runtimeSupport/utils/viewportHtml.js'
 import { projectStudy } from '../dist/studyModel.js'
 import { createConfiguredStudy } from '../dist/tests/utils/createConfiguredStudy.js'
+import { EDITOR_THEMES, wearTheme } from '../dist/tests/utils/editorThemes.js'
+import { readPageContrast } from '../dist/tests/utils/readPageContrast.js'
 import { studyHtml } from '../dist/ui/studyHtml.js'
 import { capturedAppHtml } from '../dist/utils/capturedAppHtml.js'
 import { decodeLearnerProgress } from '../dist/utils/decodeLearnerProgress.js'
@@ -648,6 +651,7 @@ async function check(page, options, collected) {
     await publish({
       ...options.message,
       contentTab: 'recording',
+      replayMoment: 'Recorded state · stop 1 of 2',
       recording: {
         revision: revisionAt(1),
         mode: 'paused',
@@ -675,7 +679,7 @@ async function check(page, options, collected) {
     const transportAfterRecording = await transportHeld()
     // Assert: one case a region, each with the transport it stands in.
     const firstTexts = [
-      'Paused · finalized · Recorded application is covered by another tab',
+      'Recorded state · stop 1 of 2 · Recorded application is covered by another tab',
       'Bring the Recorded application tab to the front to show this moment again.',
       'Recorded values for this moment are not loaded yet. Show Variables opens Run and Debug and expands them; if the first scope stays closed, expand it. If Call Stack lists several sessions, select “Codebook · Recorded learning” first.',
     ]
@@ -735,6 +739,7 @@ async function check(page, options, collected) {
           elapsedMs,
           at: '2026-09-27T00:00:00.000Z',
         })),
+        replayMoment: 'Not recorded at this moment',
         recording: {
           revision: revisionAt(6),
           mode: 'paused',
@@ -765,13 +770,15 @@ async function check(page, options, collected) {
           (await page
             .locator('#history-coverage')
             .getAttribute('aria-label')) ===
-            '3 source/debugger history gaps: 0.00 s–1.00 s, 2.00 s–4.00 s, 5.00 s–8.00 s; 2 recorded stops: 1.00 s, 4.00 s' &&
-          (
-            await page.locator('#history-coverage-label').textContent()
-          ).includes('Striped: source/debugger not recorded') &&
-          (await page.locator('#recording-status').textContent()).includes(
+            '3 unrecorded intervals: 0.00 s–1.00 s, 2.00 s–4.00 s, 5.00 s–8.00 s; 2 recorded stops: 1.00 s, 4.00 s' &&
+          (await page.locator('#history-coverage-label').textContent()) ===
+            'Unrecorded interval' &&
+          (await page
+            .locator('#history-coverage-label')
+            .getAttribute('data-tooltip')) ===
+            'Source and debugger are not recorded in the striped part. Ticks mark recorded stops.' &&
+          (await page.locator('#recording-status').textContent()) ===
             'Not recorded at this moment',
-          ),
       })
       await page.screenshot({ path: `${options.output}/history-coverage.png` })
       // Golden DOM (PR-B2, AC14): the browser transport's time slider with its gap and stop marks renders the markup it rendered before its drawing was shared with test replays.
@@ -813,7 +820,7 @@ async function check(page, options, collected) {
         passed:
           (await page.locator('#history-coverage').isHidden()) &&
           (await page.locator('#history-coverage-label').textContent()) ===
-            'Historical source/debugger coverage unknown',
+            'Unrecorded intervals not known',
       })
       await publish({ ...replay, playbackPanelVisible: true })
       cases.push({
@@ -853,7 +860,7 @@ async function check(page, options, collected) {
             JSON.stringify({
               status: {
                 ...emptyRegion('recording-status'),
-                text: 'Paused · finalized · Not recorded at this moment',
+                text: 'Not recorded at this moment',
               },
               landmarkName: 'Recorded playback',
             }),
@@ -874,7 +881,7 @@ async function check(page, options, collected) {
         passed:
           (await page.getByRole('tooltip').isVisible()) &&
           (await page.getByRole('tooltip').textContent()).includes(
-            'Keyboard shortcuts — ?',
+            'Keyboard shortcuts ?',
           ),
       })
       await help.press('?')
@@ -1203,7 +1210,8 @@ async function check(page, options, collected) {
           fromStart.length === 1 &&
           fromStart[0].action === 'seek' &&
           fromStart[0].positionMs === 0 &&
-          readoutAtStart === 'Presented 0.00 s / 8.00 s',
+          // A replay shorter than ten seconds shows tenths.
+          readoutAtStart === '0:00.0 / 0:08.0',
       })
       // Value: protects=a browser replay's Pause sends pause, and the toggle then reads Play once the host presents it paused; fails_when=the toggle sends play or nothing while the recording plays, or keeps reading Pause after the host paused (Cycle 0052 task 22, the state cell browser replay × Pause); why_new=Pause was covered for test replays only; seam=none; no_claim=the host's pause (studyWorkspace tests)
       await publish({
@@ -2026,11 +2034,13 @@ async function check(page, options, collected) {
           nodePlayheadAfterStep.value === '198630' &&
           nodePlayheadAfterStep.valueText === '198.63 s of recorded test time',
       })
-      // Value: protects=while the selection is going to a moment that has not committed (F388), the transport's time readout and the slider's spoken time end with the catalog's loading words beside the requested time, and the commit takes them away; fails_when=the readout names the requested time with no loading cue while the native views still show the left moment, or the words stay after the commit; why_new=F388 (native frames paired Recorded test time · 120.64 s with the left stop's Call Stack and CodeLens for about 230 ms); seam=none; no_claim=the host's timing of the commit (studyWorkspace tests) (stand-ins: the Study messages the host posts)
+      // Value: protects=while the selection is going to a moment that has not committed (F388), the transport's name of the moment and the slider's spoken time say loading beside the requested time, and the commit takes that away; fails_when=the transport names the requested time with no loading cue while the native views still show the left moment, or the words stay after the commit; why_new=F388 (native frames paired Recorded test time · 120.64 s with the left stop's Call Stack and CodeLens for about 230 ms); seam=none; no_claim=the host's timing of the commit (studyWorkspace tests) (stand-ins: the Study messages the host posts)
       // Arrange
       const loadingReadout = () =>
         page.evaluate(() => ({
           readout: document.querySelector('#playback-position')?.textContent,
+          exact: document.querySelector('#playback-position')?.dataset.tooltip,
+          moment: document.querySelector('#recorded-moment')?.textContent,
           spoken: document
             .querySelector('#playhead')
             ?.getAttribute('aria-valuetext'),
@@ -2038,6 +2048,7 @@ async function check(page, options, collected) {
       // Act
       await publish({
         ...nodeTimeline,
+        replayMoment: 'Loading stop 2 of 4…',
         nodeHistoryPlayback: {
           ...nodeTimeline.nodeHistoryPlayback,
           positionMs: 120640,
@@ -2047,6 +2058,7 @@ async function check(page, options, collected) {
       const readoutWhilePending = await loadingReadout()
       await publish({
         ...nodeTimeline,
+        replayMoment: 'Recorded state · stop 2 of 4',
         nodeHistoryPlayback: {
           ...nodeTimeline.nodeHistoryPlayback,
           positionMs: 120640,
@@ -2055,14 +2067,17 @@ async function check(page, options, collected) {
       const readoutCommitted = await loadingReadout()
       // Assert
       cases.push({
-        name: 'the test time readout and its spoken time say loading beside the requested time until the moment commits',
+        name: 'the moment’s name and the spoken test time say loading beside the requested time until the moment commits, and the time keeps its width',
         actual: { readoutWhilePending, readoutCommitted },
         passed:
           // The shared transport's readout names the selected and the last test time (Cycle 0051, DS-C).
-          readoutWhilePending.readout === '120.64 s / 400.00 s · loading…' &&
+          readoutWhilePending.readout === '2:00 / 6:40' &&
+          readoutWhilePending.exact === '120.64 s of 400.00 s' &&
+          readoutWhilePending.moment === 'Loading stop 2 of 4…' &&
           readoutWhilePending.spoken ===
             '120.64 s of recorded test time · loading…' &&
-          readoutCommitted.readout === '120.64 s / 400.00 s' &&
+          readoutCommitted.readout === '2:00 / 6:40' &&
+          readoutCommitted.moment === 'Recorded state · stop 2 of 4' &&
           readoutCommitted.spoken === '120.64 s of recorded test time',
       })
       // Arrange: the thumb of the Node playhead is moved and the host has not answered yet (SD-5).
@@ -2558,7 +2573,7 @@ async function check(page, options, collected) {
       const oneEventCoverage = await readCoverage()
       // Assert
       cases.push({
-        name: 'the test replay’s first output shows its gap mark and a tick at the verified stop under the catalog legend, and a history without a span shows no mark',
+        name: 'the test replay’s first output shows its gap mark and a tick at the verified stop under the name of the unrecorded interval, and a history without a span shows no mark',
         actual: { firstOutputCoverage, oneEventCoverage },
         passed:
           JSON.stringify({ firstOutputCoverage, oneEventCoverage }) ===
@@ -2569,9 +2584,8 @@ async function check(page, options, collected) {
               stops: 1,
               gapWidth: '100%',
               stopLeft: '40%',
-              legend:
-                'Ticks mark recorded stops; source and debugger are not recorded between them.',
-              name: '1 source/debugger history gap: 0.10 s–0.90 s; 1 recorded stop: 0.42 s',
+              legend: 'Unrecorded interval',
+              name: '1 unrecorded interval: 0.10 s–0.90 s; 1 recorded stop: 0.42 s',
               insideTrack: true,
               height: 6,
             },
@@ -2582,7 +2596,7 @@ async function check(page, options, collected) {
               gapWidth: '',
               stopLeft: '',
               legend: '',
-              name: 'Historical source and debugger coverage unknown',
+              name: 'Unrecorded intervals not known',
               insideTrack: true,
               height: 0,
             },
@@ -3864,9 +3878,9 @@ async function check(page, options, collected) {
             valueText: element('playhead').getAttribute('aria-valuetext'),
             readout: element('playback-position').textContent,
             playhead: element('playhead').value,
-            shortcutContext: element('playhead').title.includes(
-              'Focused server replay timeline',
-            ),
+            // By this mark the shortcut list and the slider's tooltip name the keys as a server replay's.
+            shortcutContext:
+              element('playhead').dataset.replayProfile === 'node-server',
             events: Array.from(
               document.querySelectorAll('#node-history-events h3'),
               (heading) => heading.textContent,
@@ -4020,7 +4034,7 @@ async function check(page, options, collected) {
               transportStatus: 'Server replay paused',
               playLabel: 'Play server replay',
               valueText: '0.05 s of recorded server time',
-              readout: '0.05 s / 0.09 s',
+              readout: '0:00.0 / 0:00.0',
               shortcutContext: true,
               events: [
                 'Request · 0.01 s',
@@ -5302,7 +5316,11 @@ async function check(page, options, collected) {
       const learning = {
         ...replay,
         revision: revisionAt(7),
-        recording: { ...replay.recording, learningSummary },
+        recording: {
+          ...replay.recording,
+          learningSummary,
+          shownStepId: '__proto__',
+        },
         model: {
           ...replay.model,
           observation: {
@@ -5982,10 +6000,10 @@ async function check(page, options, collected) {
           whileCovered.lineRole === null &&
           whileCovered.selectedShown &&
           whileCovered.transportStatus ===
-            'Paused · finalized · Not recorded at this moment · Recorded application is covered by another tab' &&
+            'Not recorded at this moment · Recorded application is covered by another tab' &&
           !afterReturnToFront.lineShown &&
           afterReturnToFront.transportStatus ===
-            'Paused · finalized · Not recorded at this moment' &&
+            'Not recorded at this moment' &&
           // The remedy is announced from a status region that is rendered and empty before the cover begins.
           remedyBeforeCovered.role === 'status/polite' &&
           remedyBeforeCovered.text === '' &&
@@ -6210,7 +6228,6 @@ async function check(page, options, collected) {
           showVariablesHeight: height('playback-show-variables'),
           showVariablesMinHeight: style('playback-show-variables').minHeight,
           showVariablesFontSize: style('playback-show-variables').fontSize,
-          // The transport's buttons share the 32 px rule; their 16 px text makes them two pixels taller.
           playHeight: height('playback-toggle'),
           playMinHeight: style('playback-toggle').minHeight,
           hintFontSize: style('playback-hint').fontSize,
@@ -6229,14 +6246,14 @@ async function check(page, options, collected) {
       await publish(withoutValues)
       // Assert
       cases.push({
-        name: 'Show Variables in the replay footer keeps the pane’s 44 px height and 16 px text, and Play keeps the transport’s 32 px rule',
+        name: 'Show Variables and Play are 28 px high in the low rows of the replay footer, and Show Variables beside the event list keeps the pane’s 44 px',
         actual: { ...footerButton, nodeShowVariablesHeight },
         passed:
-          footerButton.showVariablesHeight === 44 &&
-          footerButton.showVariablesMinHeight === '44px' &&
-          footerButton.showVariablesFontSize === '16px' &&
-          footerButton.playMinHeight === '32px' &&
-          footerButton.playHeight === 34 &&
+          footerButton.showVariablesHeight === 28 &&
+          footerButton.showVariablesMinHeight === '28px' &&
+          footerButton.showVariablesFontSize === '12px' &&
+          footerButton.playMinHeight === '28px' &&
+          footerButton.playHeight === 28 &&
           footerButton.hintFontSize === '12px' &&
           nodeShowVariablesHeight === 44,
       })
@@ -6433,17 +6450,23 @@ async function check(page, options, collected) {
             const text = document.createRange()
             text.selectNodeContents(element)
             return Math.round(text.getClientRects()[0].top)
-          }
+          },
+          // The label stands on the status line while the details are closed; opened, they take the line below it.
+          details = document.getElementById('playback-options')
+        details.open = false
+        const [labelTop, statusTop] = [
+          textTop(document.querySelector('#playback-options > summary')),
+          textTop(document.getElementById('recording-status')),
+        ]
+        details.open = true
         return {
           playbackDetails: summaryHeight('playback-options'),
           recordingErrorDetails: summaryHeight('playback-diagnostics'),
           summaryMinHeight: getComputedStyle(
             document.querySelector('#playback-options > summary'),
           ).minHeight,
-          labelTop: textTop(
-            document.querySelector('#playback-options > summary'),
-          ),
-          statusTop: textTop(document.getElementById('recording-status')),
+          labelTop,
+          statusTop,
           marker: getComputedStyle(
             document.querySelector('#playback-options > summary'),
           ).display,
@@ -6451,13 +6474,14 @@ async function check(page, options, collected) {
       })
       // Assert
       cases.push({
-        name: 'Playback details and Recording error details are targets 44 px high like the other controls of the pane, with their label on the line of the transport’s status',
+        name: 'Playback details is a target of 28 px in the low rows of the replay footer, with its label on the line of the status, and Recording error details inside it one of 44 px',
         actual: disclosureTargets,
         passed:
-          disclosureTargets.playbackDetails === 44 &&
+          disclosureTargets.playbackDetails === 28 &&
           disclosureTargets.recordingErrorDetails === 44 &&
-          disclosureTargets.summaryMinHeight === '44px' &&
-          disclosureTargets.labelTop === disclosureTargets.statusTop &&
+          disclosureTargets.summaryMinHeight === '28px' &&
+          Math.abs(disclosureTargets.labelTop - disclosureTargets.statusTop) <=
+            1 &&
           // The summary keeps its disclosure triangle.
           disclosureTargets.marker === 'list-item',
       })
@@ -6992,6 +7016,7 @@ async function check(page, options, collected) {
         revision: revisionAt(7),
         contentTab: 'recording',
         playbackPanelVisible: true,
+        replayMoment: 'Recorded state · stop 1 of 2',
         recording: {
           revision: revisionAt(6),
           mode: 'paused',
@@ -7024,7 +7049,8 @@ async function check(page, options, collected) {
         actual: { panelTopsBefore, panelTopsWithHint, panelHintBelowControls },
         passed: panelTopsBefore === panelTopsWithHint && panelHintBelowControls,
       })
-      // Act: the hint and its button are measured against the panel, which is 180 px high here.
+      // Act: the hint and its button are measured against the page of a panel 180 px high, which is 145 px high under the editor's own row.
+      await page.setViewportSize({ width: 1200, height: 145 })
       const panelHint = await page.evaluate(() => {
         const hint = document
             .getElementById('playback-hint')
@@ -7037,25 +7063,23 @@ async function check(page, options, collected) {
           buttonHeight: Math.round(control.height),
           buttonBottom: Math.round(control.bottom),
           hintBottom: Math.round(hint.bottom),
-          buttonRightOfHint: control.left >= hint.right,
-          buttonBesideHint:
-            control.top < hint.bottom && control.bottom > hint.top,
+          buttonAboveHint: control.bottom <= hint.top,
         }
       })
       await page.screenshot({
         path: `${options.output}/bottom-panel-values-hint.png`,
       })
+      await page.setViewportSize({ width: 1200, height: 180 })
       // Assert
       cases.push({
-        name: 'in a bottom panel 180 px high the values hint and its 44 px Show Variables button stand side by side under the controls, both inside the panel',
+        name: 'in a bottom panel 180 px high Show Variables stands among the controls and the values hint under them, both inside the panel',
         actual: panelHint,
         passed:
-          panelHint.panelHeight === 180 &&
-          panelHint.buttonHeight === 44 &&
-          panelHint.buttonBottom <= 180 &&
-          panelHint.hintBottom <= 180 &&
-          panelHint.buttonRightOfHint &&
-          panelHint.buttonBesideHint,
+          panelHint.panelHeight === 145 &&
+          panelHint.buttonHeight === 28 &&
+          panelHint.buttonBottom <= 145 &&
+          panelHint.hintBottom <= 145 &&
+          panelHint.buttonAboveHint,
       })
 
       // Arrange: the bottom panel alone shows the replay (the summary is collapsed), and its transport has no line above the moment (rows 26 and 60, DR-3, ND-2).
@@ -7114,7 +7138,7 @@ async function check(page, options, collected) {
           panelBeforeCovered.display !== 'none' &&
           panelBeforeCovered.height === 0 &&
           panelWhileCovered.status ===
-            'Paused · finalized · Recorded application is covered by another tab' &&
+            'Recorded state · stop 1 of 2 · Recorded application is covered by another tab' &&
           panelWhileCovered.text ===
             'Bring the Recorded application tab to the front to show this moment again.' &&
           panelWhileCovered.height === 18 &&
@@ -7142,6 +7166,337 @@ async function check(page, options, collected) {
         actual: panelTransportBound,
         passed: panelTransportBound === 'none',
       })
+
+      // Arrange: the low strip (Cycle 0213) at the widths of an ordinary editor, a narrow one and a side by side pair, as high as the host makes it from the 258 px VS Code opens the panel's page at.
+      const stripRecording = {
+        ...panelReplay,
+        replayFamily: 'browser',
+        replayMoment: 'Recorded state · Before database insert',
+        recording: {
+          ...panelReplay.recording,
+          studyId: 'strip',
+          presentedMs: 18_400,
+          range: { startMs: 0, endMs: 196_020, endKnown: true },
+          historyTimeline: {
+            status: 'mapped',
+            gaps: [{ startMs: 30_000, endMs: 196_020 }],
+            recordedPoints: [18_000],
+          },
+        },
+      }
+      const stripTest = {
+        ...options.message,
+        revision: revisionAt(7),
+        replayFamily: 'test',
+        playbackPanelVisible: true,
+        replayMoment: 'Recorded state · stop 2 of 4',
+        nodeHistory: {
+          header: { studyId: 'strip-test' },
+          entries: [],
+          status: 'complete',
+        },
+        nodeHistoryEventCount: 6,
+        nodeHistoryPlayback: {
+          mode: 'paused',
+          sequence: 3,
+          positionMs: 420,
+          startMs: 0,
+          endMs: 900,
+          loading: false,
+          firstSequence: 1,
+          lastSequence: 6,
+        },
+        nodeHistorySection: {
+          status: '',
+          pointer: '',
+          applicationClosed: false,
+          sameMomentStepIds: [],
+          stepActions: {},
+          events: 'Events (6)',
+          verdict: '',
+          previousStop: true,
+          nextStop: true,
+          timeline: {
+            startMs: 0,
+            endMs: 900,
+            gaps: [{ startMs: 0, endMs: 900 }],
+            recordedPoints: [420, 700],
+          },
+        },
+        nodeHistoryCatalog: [],
+      }
+      const quickOperations = Array.from({ length: 9 }, (_, index) => ({
+        index: index + 1,
+        total: 9,
+        kind: 'click',
+        title: `Press ${index + 1}`,
+        state: index === 2 ? 'failed' : 'done',
+        atMs: 60_000 + index * 500,
+      }))
+      /** Publishes a replay into a page of this size and reads which of its controls a learner can see and press without scrolling, and what the page tells the host of its size. */
+      const stripAt = async (width, height, message) => {
+        await page.setViewportSize({ width, height })
+        await page.evaluate(() => {
+          window.sent = []
+        })
+        await publish(message)
+        return page.evaluate(() => {
+          const controls = [
+            ...document.querySelectorAll(
+              '#recording-transport :is(button,input,summary)',
+            ),
+          ].filter((control) => control.checkVisibility())
+          const boxes = controls.map((control) =>
+            control.getBoundingClientRect(),
+          )
+          /** Says whether a press in the middle of a control reaches it, which no other control and no edge of the panel then covers. */
+          const isReached = (control, box) =>
+            control.contains(
+              document.elementFromPoint(
+                (box.left + box.right) / 2,
+                (box.top + box.bottom) / 2,
+              ),
+            )
+          return {
+            controls: controls.length,
+            outOfReach: controls
+              .filter(
+                (control, index) =>
+                  boxes[index].bottom > innerHeight ||
+                  boxes[index].right > innerWidth ||
+                  Math.min(boxes[index].width, boxes[index].height) < 24 ||
+                  !isReached(control, boxes[index]),
+              )
+              .map((control) => control.id || control.textContent),
+            isWider: document.documentElement.scrollWidth > innerWidth,
+            markLines: new Set(
+              [...document.querySelectorAll('.operation-mark')].map(
+                (mark) => mark.getBoundingClientRect().top,
+              ),
+            ).size,
+            reported: window.sent.findLast(({ type }) => type === 'strip-size'),
+          }
+        })
+      }
+      // protects=a learner has to scroll the low panel for a control, or cannot press one because another covers it; fails_when=a control falls below the page of the height the host gives it, is under 24 px, or the rows run out of the page; no_claim=that the host sets that height (replayPanelHeight.test.ts) and the fonts of an editor.
+      for (const [kind, message, heights] of [
+        // At 540 px the controls need a third row: more than the 111 px a panel of Cursor is fitted to in a wide window, and no more than one step above it.
+        [
+          'a page’s replay',
+          stripRecording,
+          { 1300: 138, 720: 138, 540: 171, 420: 138 },
+        ],
+        [
+          'a page’s replay with nine quick operations',
+          {
+            ...stripRecording,
+            recording: {
+              ...stripRecording.recording,
+              operations: quickOperations,
+            },
+          },
+          { 1300: 198, 720: 198, 420: 198 },
+        ],
+        [
+          'a page’s replay whose values are not loaded and whose first run was not seen',
+          {
+            ...stripRecording,
+            recording: {
+              ...stripRecording.recording,
+              nativeValuesUninspected: true,
+              firstExecutionNote: true,
+            },
+          },
+          { 1300: 138, 720: 138, 420: 198 },
+        ],
+        ['a test’s replay', stripTest, { 1300: 138, 720: 138, 420: 138 }],
+      ])
+        for (const [width, height] of Object.entries(heights)) {
+          // Act
+          const strip = await stripAt(Number(width), height, message)
+          if (width !== '720')
+            await page.screenshot({
+              path: `${options.output}/strip-${width}-${kind.replace(/\W+/g, '-')}.png`,
+            })
+          // Assert
+          cases.push({
+            name: `in a bottom panel ${width} px wide every control of ${kind} is seen and can be pressed without scrolling, at a height of ${height} px`,
+            actual: strip,
+            passed:
+              strip.controls >= 7 &&
+              strip.outOfReach.length === 0 &&
+              !strip.isWider &&
+              strip.markLines === (kind.includes('operations') ? 2 : 0) &&
+              strip.reported?.heightPx === height &&
+              strip.reported.widthPx === Number(width) &&
+              (width !== '540' || strip.reported.replay?.neededPx > 111) &&
+              strip.reported.replay?.neededPx <= height &&
+              strip.reported.replay.limitPx ===
+                (kind.includes('operations') ? 205 : 145),
+          })
+        }
+      // protects=the strip says how a recording is stored instead of which moment is shown, or a learner cannot find the exact time; fails_when=the moment's name, the clock, its exact seconds or the name of the striped part is missing, or an earlier word is back; no_claim=the host's choice of the name (describeReplayMoment.test.ts).
+      const stripWords = async (message) => {
+        await stripAt(1300, 138, message)
+        return page.evaluate(() => ({
+          words: document
+            .getElementById('recording-transport')
+            .innerText.split('\n')
+            .map((line) => line.trim())
+            .filter(Boolean),
+          exact: document.getElementById('playback-position').dataset.tooltip,
+          spoken: document
+            .getElementById('playhead')
+            .getAttribute('aria-valuetext'),
+        }))
+      }
+      const wordsOfPage = await stripWords(stripRecording),
+        wordsOfTest = await stripWords({
+          ...stripTest,
+          nodeHistoryRefusal: 'There is no next stop in this test replay.',
+        })
+      cases.push({
+        name: 'the strip names the moment, the time as a clock and the unrecorded interval, keeps the exact seconds in the tooltip and the spoken value, and tells a refused move below',
+        actual: { wordsOfPage, wordsOfTest },
+        passed:
+          JSON.stringify(wordsOfPage) ===
+            JSON.stringify({
+              words: [
+                '?',
+                '↤',
+                '◀|',
+                'Play',
+                '|▶',
+                'Recorded position',
+                '0:18 / 3:16',
+                'Recorded state · Before database insert',
+                'Unrecorded interval',
+                'Playback details',
+                'Learning summary',
+              ],
+              exact: '18.40 s of 196.02 s',
+              spoken: '18.40 s of 196.02 s',
+            }) &&
+          JSON.stringify(wordsOfTest) ===
+            JSON.stringify({
+              words: [
+                '?',
+                '↤',
+                '◀|',
+                'Play',
+                '|▶',
+                'Recorded position',
+                '0:00.4 / 0:00.9',
+                'Previous event',
+                'Next event',
+                'Recorded state · stop 2 of 4',
+                'Test replay paused · There is no next stop in this test replay.',
+                'Unrecorded interval',
+                'Learning summary',
+              ],
+              exact: '0.42 s of 0.90 s',
+              spoken: '0.42 s of recorded test time',
+            }),
+      })
+      // protects=a learner in a narrow panel cannot read the name of the moment to its end, or reads it twice; fails_when=a name that is cut has no tooltip, or one that is seen whole has one; no_claim=the look of the tooltip (shortcutTooltip.test.ts).
+      const longMoment =
+        `Recorded state · ${'The server action checks the amount '.repeat(6)}`.trim()
+      const momentTooltips = []
+      for (const message of [
+        { ...stripTest, replayMoment: longMoment },
+        { ...stripRecording, replayMoment: longMoment },
+        stripTest,
+      ]) {
+        await stripAt(720, 138, message)
+        momentTooltips.push(
+          await page.evaluate(() =>
+            ['recorded-moment', 'recording-status'].map(
+              (id) => document.getElementById(id).dataset.tooltip ?? '',
+            ),
+          ),
+        )
+      }
+      cases.push({
+        name: 'the strip tells the name of a moment whole in a tooltip where it is cut, and only there',
+        actual: momentTooltips,
+        passed:
+          JSON.stringify(momentTooltips) ===
+          JSON.stringify([
+            [longMoment, ''],
+            ['', longMoment],
+            ['', ''],
+          ]),
+      })
+      // protects=a learner who points at the slider of a low strip sees neither the slider nor the buttons beside it; fails_when=the tooltip with the six keys covers the row it belongs to, or leaves the panel; no_claim=the wording of the keys (shortcutTooltip.test.ts) and the fonts of an editor.
+      const stripTooltips = []
+      for (const [width, height, message] of [
+        [1300, 138, stripRecording],
+        [810, 111, stripRecording],
+        [810, 111, stripTest],
+        [720, 138, stripTest],
+        [420, 138, stripRecording],
+      ]) {
+        await stripAt(width, height, message)
+        await page.locator('#playhead').hover()
+        stripTooltips.push(
+          await page.evaluate(() => {
+            const tooltip = document
+                .getElementById('shortcut-tooltip')
+                .getBoundingClientRect(),
+              slider = document
+                .getElementById('playhead')
+                .getBoundingClientRect()
+            return {
+              width: innerWidth,
+              isInside:
+                tooltip.top >= 0 &&
+                tooltip.bottom <= innerHeight &&
+                tooltip.left >= 0 &&
+                tooltip.right <= innerWidth,
+              // The slider's thumb runs along its middle.
+              leavesThumb: tooltip.top > (slider.top + slider.bottom) / 2 + 6,
+              coveredButtons: [
+                ...document.querySelectorAll('.playback-row button'),
+              ].filter(
+                (button) =>
+                  button.checkVisibility() &&
+                  button.getBoundingClientRect().bottom > tooltip.top,
+              ).length,
+            }
+          }),
+        )
+        await page.mouse.move(0, 0)
+      }
+      cases.push({
+        name: 'the tooltip of the strip’s slider stands inside the panel, below the slider and the buttons of its row, also in the lowest panel',
+        actual: stripTooltips,
+        passed:
+          stripTooltips.length === 5 &&
+          stripTooltips.every(
+            ({ isInside, leavesThumb, coveredButtons }) =>
+              isInside && leavesThumb && coveredButtons === 0,
+          ),
+      })
+      // protects=a learner in a narrow panel gets buttons a screen reader cannot name; fails_when=the sign that stands for the words is read, or the words are gone; no_claim=how a screen reader speaks.
+      await stripAt(420, 138, stripTest)
+      const narrowNames = await page
+        .getByRole('button', { name: 'Next event', exact: true })
+        .evaluateAll((controls) =>
+          controls.map((control) => ({
+            sign: getComputedStyle(control, '::before').content,
+            width: Math.round(control.getBoundingClientRect().width),
+          })),
+        )
+      cases.push({
+        name: 'in a narrow bottom panel the event buttons show a sign and keep their names',
+        actual: narrowNames,
+        passed:
+          narrowNames.length === 1 &&
+          narrowNames[0].sign.includes('›') &&
+          narrowNames[0].width < 40,
+      })
+      await page.setViewportSize({ width: 1200, height: 180 })
+      await publish(panelReplay)
 
       // Arrange: the bottom panel during a replay; it has no pane controls, so a presentation's status is the Study pane's to report (row 74).
       await publish(panelReplay)
@@ -8447,7 +8802,7 @@ async function check(page, options, collected) {
     button: {
       role: 'button',
       name: 'Keyboard shortcuts',
-      description: 'Keyboard shortcuts — ? (Codebook, outside text inputs)',
+      description: 'Keyboard shortcuts ?',
     },
     describedBy,
     dialog: { role: 'dialog', name: 'Keyboard shortcuts' },
@@ -11759,6 +12114,10 @@ async function check(page, options, collected) {
         ...message.recording,
         studyId: 'revenue-recording',
         presentedMs: stepId === 'rows' ? 5000 : 3000,
+        // The host names the step of the shown moment; a moment without a recorded step has none.
+        ...(cited.some(({ id }) => id === stepId)
+          ? { shownStepId: stepId }
+          : {}),
         learningSummary: {
           content: {
             ...content,
@@ -11879,7 +12238,12 @@ async function check(page, options, collected) {
             'browser',
             'learning-steps',
             revenueRecordingAt('rows'),
-            { type: 'playback', action: 'seek', positionMs: 3000 },
+            {
+              type: 'playback',
+              action: 'seek',
+              positionMs: 3000,
+              stepId: 'call',
+            },
             'false,true,',
           ],
           [
@@ -13173,10 +13537,12 @@ async function check(page, options, collected) {
           keys: document
             .getElementById('playhead')
             .getAttribute('aria-keyshortcuts'),
-          titleNamesRecording: document
-            .getElementById('playhead')
-            .title.includes('Focused recording timeline'),
         }))
+        await page.locator('#playhead').hover()
+        browserSlider.tooltipNamesRecording = (
+          await page.getByRole('tooltip').textContent()
+        ).startsWith('5.00 s of 20.00 s Seek backward one second ← ↓')
+        await page.mouse.move(0, 0)
         cases.push({
           name: 'the shared transport redraws for each family: a test replay after a browser replay shows its event steps and test wording, and the browser replay after it its own',
           actual: { testReplaySlider, browserSlider },
@@ -13191,10 +13557,10 @@ async function check(page, options, collected) {
             JSON.stringify(browserSlider) ===
               JSON.stringify({
                 family: '',
-                spoken: '5.00 s presented',
+                spoken: '5.00 s of 20.00 s',
                 eventSteps: false,
                 keys: null,
-                titleNamesRecording: true,
+                tooltipNamesRecording: true,
               }),
         })
       },
@@ -14908,6 +15274,7 @@ async function check(page, options, collected) {
             },
             positions: [{ stepId: 'rows', elapsedMs: 5000 }],
           }
+          message.recording.shownStepId = 'rows'
           message.recording.laterInterpretations = [
             { text: 'Six rows came back.', availableMs: null },
           ]
@@ -15235,6 +15602,190 @@ async function check(page, options, collected) {
               reduced: { moving: 0, isButtonShown: false },
               stopped: 0,
               byWay: [{ type: 'node-history-event', sequence: 4 }],
+            }),
+        })
+      },
+    )
+    // Value: protects=the learner who works in any of the four supported editor themes, also one whose system wears the other scheme: every text of a replay's panes, of the shortcut list, of the tooltip and of every kind of figure is read at 4.5:1 or better, the keyboard's place is ringed at 3:1, the marks of the operations and the numbers of the present steps keep their shape at 3:1, the present step and the pressed choice are marked by form too, and nothing moves under reduced motion, the system's or the editor's; fails_when=a page takes a color no theme pairs with its ground (as the terminal's red on the output, or a placeholder of the browser's), fades a text, marks by color alone, or draws the browser's own controls in the system's scheme; why_new=Issue 512, criterion 9: the last look at all four themes was on 2026-10-29, at one view; seam=the themes' color sets, resolved from VS Code's own files; no_claim=the Learning Library, which the editor draws, a theme of the learner's own, and the editors themselves
+    await regionTwoCase(
+      'every pane, list, tooltip and figure of a replay can be read in the four editor themes',
+      async () => {
+        await page.emulateMedia({
+          reducedMotion: 'reduce',
+          colorScheme: 'dark',
+        })
+        const figuresAt = (sequence, views, extra = {}) =>
+          regionTwoAt(sequence, { replayFigures: views[sequence], ...extra })
+        const press = (name) => () =>
+          page.getByRole('button', { name }).first().click()
+        /** Every place, with its document, the message it shows and what a learner does there first. */
+        const places = [
+          ['a test replay’s summary at a stop', 'context', regionTwoAt(2)],
+          ['at an output line', 'context', regionTwoAt(3)],
+          ['a page’s replay', 'context', browserReplayAt()],
+          ['no study', 'context', options.noStudyMessage],
+          ['a live study', 'context', options.message],
+          [
+            'the shortcut list',
+            'context',
+            regionTwoAt(2),
+            () => page.locator('.learning-header [data-shortcut-help]').click(),
+          ],
+          [
+            'the tooltip',
+            'context',
+            regionTwoAt(2),
+            () => page.locator('.learning-header [data-shortcut-help]').hover(),
+          ],
+          [
+            'the strip',
+            'moments',
+            regionTwoAt(2, { playbackPanelVisible: true }),
+          ],
+          [
+            'the marks of a page’s operations',
+            'context',
+            browserReplayAt({
+              recording: {
+                ...browserReplayAt().recording,
+                studyId: 'marks',
+                operations: ['done', 'failed', 'pending'].map(
+                  (state, index) => ({
+                    index: index + 1,
+                    total: 3,
+                    kind: 'click',
+                    title: `Press ${index + 1}`,
+                    state,
+                    atMs: 4_000 + index * 4_000,
+                  }),
+                ),
+              },
+            }),
+          ],
+          [
+            'a table and a carry',
+            'context',
+            figuresAt(2, options.replayFigures),
+          ],
+          ['both in a gap', 'context', figuresAt(3, options.replayFigures)],
+          ['a state machine', 'context', figuresAt(4, options.stateMachine)],
+          ['an open question', 'context', figuresAt(2, options.placeYourBets)],
+          [
+            'an answered question',
+            'context',
+            figuresAt(4, options.placeYourBets),
+            () => page.locator('.figure-choices button').nth(0).click(),
+          ],
+          [
+            'an explanation that waits',
+            'context',
+            figuresAt(2, options.placeYourBets, { explanationHeld: true }),
+          ],
+          [
+            'a scenario switch',
+            'context',
+            figuresAt(2, options.scenarioSwitch),
+          ],
+          [
+            'operations and states',
+            'context',
+            figuresAt(4, options.operationStateChain),
+          ],
+          ['flow dots', 'context', figuresAt(4, options.flowDots)],
+          [
+            'a figure of a newer Codebook',
+            'context',
+            figuresAt(2, options.figureNotice),
+          ],
+          ['a test’s output', 'applicationAtResult'],
+          ['a server’s output', 'serverApplication'],
+          ['an extension’s picture', 'extensionApplication'],
+          ['a running page', 'livePage'],
+          ['a recorded page', 'recordedPage'],
+        ]
+        const defects = []
+        const schemes = {}
+        let textCount = 0,
+          markCount = 0
+        for (const [place, kind, message, act] of places) {
+          await page.setViewportSize({ width: 420, height: 1600 })
+          await page.goto(options.url)
+          await page.evaluate(() => {
+            window.sent = []
+            window.acquireVsCodeApi = () => ({
+              getState: () => undefined,
+              setState() {},
+              postMessage: (message) => window.sent.push(message),
+            })
+          })
+          await page.setContent(options.html[kind])
+          if (message) await publish(message)
+          await act?.()
+          for (const [theme, wear] of Object.entries(options.themes)) {
+            await page.evaluate(wear)
+            const seen = await page.evaluate(options.readPageContrast)
+            textCount += seen.textCount
+            markCount += await page.locator('.operation-mark').count()
+            for (const [defect, names] of Object.entries({
+              'too faint to read': seen.faintTexts,
+              'no ring that is seen': seen.faintRings,
+              'no shape that is seen': seen.faintShapes,
+              'marked by color alone': seen.colorOnlyMarks,
+              moving: seen.moving ? [String(seen.moving)] : [],
+              empty: seen.textCount ? [] : ['no text'],
+            }))
+              for (const name of names)
+                defects.push(`${place}, ${theme}: ${defect}: ${name}`)
+            // What the browser draws itself, as a check box, wears the editor's scheme, not the system's, which is dark here.
+            if (kind === 'moments')
+              schemes[theme] = await page.evaluate(
+                () => getComputedStyle(document.documentElement).colorScheme,
+              )
+          }
+        }
+        // The editor's own setting reaches the page as a class, whatever the system says.
+        await freshPane('context', { width: 420, height: 1600 })
+        await page.emulateMedia({ reducedMotion: 'no-preference' })
+        await publish(figuresAt(4, options.flowDots))
+        await press('Let it flow')()
+        const movingDots = () =>
+          page.evaluate(
+            () =>
+              document
+                .getAnimations()
+                .filter(({ playState }) => playState === 'running').length,
+          )
+        const flowing = await movingDots()
+        await page.evaluate(() =>
+          document.body.classList.add('vscode-reduce-motion'),
+        )
+        const underReduceMotion = await movingDots()
+        await page.emulateMedia({ reducedMotion: null, colorScheme: null })
+        const actual = {
+          defects,
+          isEnoughRead: textCount > 1_000,
+          areMarksDrawn: markCount >= 12,
+          doesFlow: flowing > 0,
+          underReduceMotion,
+          schemes,
+        }
+        cases.push({
+          name: 'in Dark Modern, Light Modern, Dark High Contrast and Light High Contrast every text of a replay’s panes, of the shortcut list, the tooltip and every kind of figure is read at 4.5:1 or better, every control’s ring and every mark’s shape at 3:1, every present step is marked by form too, and nothing moves under reduced motion',
+          actual: { ...actual, textCount },
+          passed:
+            JSON.stringify(actual) ===
+            JSON.stringify({
+              defects: [],
+              isEnoughRead: true,
+              areMarksDrawn: true,
+              doesFlow: true,
+              underReduceMotion: 0,
+              schemes: {
+                'Dark Modern': 'dark',
+                'Light Modern': 'light',
+                'Dark High Contrast': 'dark',
+                'Light High Contrast': 'light',
+              },
             }),
         })
       },
@@ -15694,6 +16245,14 @@ const flowDotsViews = viewsAtEachEvent({
     },
   ].map((way) => ({ ...momentAt(4), ...way })),
 })
+/** What stands in the place of a figure that only a newer Codebook draws. */
+const figureNoticeViews = viewsAtEachEvent({
+  kind: 'notice',
+  id: 'newer',
+  title: 'How the rows are sorted',
+  point: 'The newest month comes first.',
+  notice: 'This figure needs a newer Codebook.',
+})
 /** The carry figure in a browser recording, whose stops stand at 1.00 s and 4.00 s. */
 const browserFigure = {
   ...replayFigures[1],
@@ -15759,6 +16318,8 @@ try {
           ...message,
           nodeHistoryApplication: extensionReplayView,
         }),
+        livePage: viewportHtml(),
+        recordedPage: viewportHtml('recording'),
       },
       testReplayViews,
       serverReplayViews,
@@ -15770,6 +16331,11 @@ try {
       scenarioSwitch: scenarioSwitchViews,
       operationStateChain: operationStateChainViews,
       flowDots: flowDotsViews,
+      figureNotice: figureNoticeViews,
+      themes: Object.fromEntries(
+        Object.keys(EDITOR_THEMES).map((name) => [name, wearTheme(name)]),
+      ),
+      readPageContrast: `(${readPageContrast.toString()})()`,
       // With LF line endings, as the publisher writes a page and a browser hashes its script, also from a checkout that holds the shell with CRLF.
       wikiShell: wikiShellPage(
         (
