@@ -13,6 +13,7 @@ import {
   REVERSE_PROXY_PROBE_PROFILE_REMOVE_RETRY_DELAY_MS,
   type ReverseProxyRefusalReason,
 } from '../constants'
+import type { CdpSessionId } from '../domainTypes'
 import { connectFlatCdp } from '../runtimeSupport/flatCdpConnection'
 import { ownedChromeArguments } from '../runtimeSupport/utils/ownedChromeArguments'
 import { readDevToolsActivePort } from '../runtimeSupport/utils/readDevToolsActivePort'
@@ -505,7 +506,7 @@ function firstPageTarget(
  */
 function interceptProbeRequests(
   cdp: FlatCdpConnection,
-  sessionId: string,
+  sessionId: CdpSessionId,
   url: string,
   mark: ProbeClock['mark'],
 ): () => void {

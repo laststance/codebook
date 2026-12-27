@@ -1,3 +1,5 @@
+import type { OneBasedLine } from '../domainTypes'
+
 import {
   headOf,
   lineOfToken,
@@ -8,8 +10,9 @@ import { tokenTextOf } from './sourceTokens'
 
 /** Lines a path can reach after a statement that ends its function, counted from 1: a `catch` or `finally` of a `try` around it, or what follows one that catches. */
 export type SourceHandler = {
-  firstLine: number
-  lastLine: number
+  firstLine: OneBasedLine
+  /** `Infinity` for "to the end of the file". */
+  lastLine: OneBasedLine
   /** Where the function goes on once these lines ran, never in the `try` that was left; empty behind a `finally`, where the statement ends it all the same. A `catch` that itself ends the function leads only to its own lines and a `finally`. */
   goesOn: readonly SourceHandler[]
   /** Whether the `try` can begin again, in a loop, so that every line can follow. */
@@ -18,8 +21,8 @@ export type SourceHandler = {
 /** A clause behind a `try`, with the lines it covers, whether it starts the `try` again, whether a word in it can lead out of it, and whether it ends the function on every path. */
 type Clause = {
   kind: 'catch' | 'finally' | 'else'
-  firstLine: number
-  lastLine: number
+  firstLine: OneBasedLine
+  lastLine: OneBasedLine
   repeats: boolean
   jumps: boolean
   leaves: boolean

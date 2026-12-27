@@ -5,6 +5,7 @@ import {
   CHAT_OPEN_WAITS_MESSAGE,
   OPEN_REPLAY_ACTION,
 } from '../constants'
+import type { StudyId } from '../domainTypes'
 import { StudyError } from '../errors'
 import { editorLayoutGroupCount } from '../utils/editorLayoutGroupCount'
 import { showPlainNotice } from '../utils/showPlainNotice'
@@ -59,7 +60,7 @@ async function newPlaceTakesKeyboard(
 /** Says whether an editor shows the recorded source of a study, which then needs no group made ready for it. @example isSourceShown(host, studyId) // => false while another replay stands */
 function isSourceShown(
   { sourceView }: Pick<ChatOpenPlaceHost, 'sourceView'>,
-  studyId: string,
+  studyId: StudyId,
 ): boolean {
   return (
     sourceView?.studyId === studyId &&
@@ -82,7 +83,7 @@ function isSourceShown(
 async function standingPlaceTakesKeyboard(
   host: ChatOpenPlaceHost,
   open: ChatOpen,
-  studyId: string,
+  studyId: StudyId,
   signal: AbortSignal,
 ): Promise<boolean> {
   if (isSourceShown(host, studyId)) return false
@@ -112,7 +113,7 @@ async function standingPlaceTakesKeyboard(
 export async function letLearnerPlaceReplay(
   host: ChatOpenPlaceHost,
   open: ChatOpen,
-  studyId: string,
+  studyId: StudyId,
   signal: AbortSignal,
 ): Promise<boolean> {
   if (open.isKeyboardAllowed) return false

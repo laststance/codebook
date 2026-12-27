@@ -6,6 +6,7 @@ import {
   RUST_TEST_RUN_TIMEOUT_MS,
   RUST_TEST_VERDICT_OUTPUT_MAX_BYTES,
 } from './constants'
+import type { OutputChannel, RunId } from './domainTypes'
 import type {
   OutputTerminalEditor,
   PrepareOutputTerminalPlace,
@@ -15,6 +16,7 @@ import type { RustTestConfiguration } from './rustTestConfigSchemas'
 import type { RustTestTargetFacts } from './rustTestHistorySchemas'
 import type { RustTestHistorySink } from './rustTestHistorySink'
 import type {
+  CargoTargetKind,
   RustTestRuntime,
   RustTestState,
   RustTestView,
@@ -47,7 +49,7 @@ import type { RustTestDebugger } from './vscodeRustLldbDebugger'
 
 /** Dependencies injectable into {@link OwnedRustTestRun} for full offline unit testing. */
 export type OwnedRustTestRunDependencies = {
-  runId: string
+  runId: RunId
   workspace: string
   configuration: RustTestConfiguration
   citedSources: ConfiguredDescriptor['sources']
@@ -74,7 +76,7 @@ export class OwnedRustTestRun
   implements RustTestRuntime
 {
   private packageName?: string
-  private target?: { kind: 'lib' | 'bin' | 'test'; name: string }
+  private target?: { kind: CargoTargetKind; name: string }
   private verdict?: RustLibtestVerdict
   private stdoutRemainder = ''
   private readonly stdoutLines: string[] = []
@@ -255,13 +257,13 @@ export class OwnedRustTestRun
     return live.filter(({ tree }) => !tree.isTreeGone())
   }
 
-  protected handleRawOutput(text: string, channel: 'stdout' | 'stderr'): void {
+  protected handleRawOutput(text: string, channel: OutputChannel): void {
     if (this.isTerminal() || !text) return
     this.keepVerdictInput(text, channel)
     this.showOutput(this.redactors[channel].write(text), channel)
   }
 
-  private keepVerdictInput(text: string, channel: 'stdout' | 'stderr'): void {
+  private keepVerdictInput(text: string, channel: OutputChannel): void {
     if (this.outputTruncated) return
     const bytes = Buffer.byteLength(text, 'utf8')
     if (this.outputBytes + bytes > RUST_TEST_VERDICT_OUTPUT_MAX_BYTES) {

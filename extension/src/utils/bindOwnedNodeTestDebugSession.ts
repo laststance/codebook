@@ -2,10 +2,20 @@ import type * as vscode from 'vscode'
 import { z } from 'zod'
 
 import { DEBUG_PROXY_ANSWER_TIMEOUT_MS, TCP_PORT_MAX } from '../constants'
+import type { DebugSessionId, RunId, RuntimeId } from '../domainTypes'
 import { Cdp } from '../runtimeSupport/cdp'
 import { awaitResponse } from '../runtimeSupport/utils/awaitResponse'
 
 import { verifyNodeTestInspectorOwnership } from './verifyNodeTestInspectorOwnership'
+
+/**
+ * A debug session proven to be this run's: the editor's session, a protocol connection of Codebook's own to the same process, and that process's identity.
+ * Made by {@link bindOwnedNodeTestDebugSession}; whoever keeps it closes `cdp`.
+ * @example bound.session.id // the debug session of the process that runs the test
+ */
+export type BoundNodeTestSession = Awaited<
+  ReturnType<typeof bindOwnedNodeTestDebugSession>
+>
 
 const proxySchema = z.strictObject({
   host: z.enum(['127.0.0.1', 'localhost', '::1']),
@@ -81,11 +91,11 @@ async function nextDebugProxyAnswer(
  */
 export async function bindOwnedNodeTestDebugSession(
   session: vscode.DebugSession,
-  runId: string,
+  runId: RunId | RuntimeId,
   workingDirectory: string,
   processGroup: number,
   signal: AbortSignal,
-  assertActive: (sessionId: string) => void,
+  assertActive: (sessionId: DebugSessionId) => void,
   sessionName = `codebook node test ${runId}`,
 ): Promise<{
   session: vscode.DebugSession

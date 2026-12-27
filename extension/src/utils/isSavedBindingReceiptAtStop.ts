@@ -1,4 +1,5 @@
 import type { ConfiguredObservation } from '../configuredStudySchemas'
+import type { OneBasedLine } from '../domainTypes'
 
 /** The run's saved receipt that its binding rule held for a stop, as the study's schema holds it: the declared line, the requested line when the breakpoint was requested after an unmapped declared line, and the bound line, with nothing that could run between the requested (or declared) and the bound line: no mapped line, or, once the run had read the debugger's break locations, no line whose break location lies in the generated module between the place the breakpoint was requested at and the place it was bound at (when either generated place was not known, no line with a break location at all). `mappedLinesBetween` is always 0 and stays in the format for studies already saved; since 0.2.30 it is also written when mapped lines the debugger cannot pause on lie between, and when a line between has its break location elsewhere in the generated module. */
 type BindingReceipt = NonNullable<ConfiguredObservation['source']['binding']>
@@ -31,8 +32,8 @@ function isRequestedAfterDeclared(receipt: BindingReceipt): boolean {
  */
 function isReceiptOfStop(
   receipt: BindingReceipt,
-  source: { line: number },
-  declaredLine: number,
+  source: { line: OneBasedLine },
+  declaredLine: OneBasedLine,
 ): boolean {
   return (
     receipt.declaredLine === declaredLine &&
@@ -60,8 +61,8 @@ function isReceiptOfStop(
  * isSavedBindingReceiptAtStop({ line: 23 }, 22, false) // => true: a study saved by 0.2.27
  */
 export function isSavedBindingReceiptAtStop(
-  source: { line: number; binding?: BindingReceipt },
-  declaredLine: number,
+  source: { line: OneBasedLine; binding?: BindingReceipt },
+  declaredLine: OneBasedLine,
   studyHasBindingReceipts: boolean,
 ): boolean {
   const receipt = source.binding

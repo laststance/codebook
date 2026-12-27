@@ -1,11 +1,13 @@
-import type { z } from 'zod'
-
-import { editorLayoutSchema } from './isProportionalEditorLayout'
-
-type LayoutGroups = z.infer<typeof editorLayoutSchema>['groups']
+import {
+  type EditorLayout,
+  editorLayoutSchema,
+} from './isProportionalEditorLayout'
 
 /** Says whether any groups of a split stand one above the other; a nested split runs across the one around it. @example hasStackedGroups([{ size: 1 }, { size: 1 }], true) // => true */
-const hasStackedGroups = (groups: LayoutGroups, isStacked: boolean): boolean =>
+const hasStackedGroups = (
+  groups: EditorLayout['groups'],
+  isStacked: boolean,
+): boolean =>
   (isStacked && groups.length > 1) ||
   groups.some(({ groups: nested }) =>
     Boolean(nested && hasStackedGroups(nested, !isStacked)),

@@ -1,3 +1,4 @@
+import type { OutputChannel, RunId } from './domainTypes'
 import type { StudyError } from './errors'
 import type { ConfirmedLldbRunState } from './lldbRunTypes'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
@@ -30,7 +31,7 @@ export type RustBinOutcome = {
 
 /** Question shown to the learner in the native confirmation dialog before `cargo build` or binary launch. */
 export type RustBinRunQuestion = {
-  runId: string
+  runId: RunId
   packageName: string
   /** Whether {@link RustBinRunQuestion.binName} is a binary or an example. */
   kind: 'bin' | 'example'
@@ -95,7 +96,7 @@ export type RustBinEnd =
  * Implemented by `RustBinHistorySinkImpl`; created lazily via `onConfirmed` so declined or timed-out confirmations never touch learning storage on disk.
  */
 export interface RustBinHistorySink {
-  output(elapsedMs: number, channel: 'stdout' | 'stderr', text: string): void
+  output(elapsedMs: number, channel: OutputChannel, text: string): void
   target(elapsedMs: number, facts: RustBinTargetFacts): void
   stop(
     elapsedMs: number,

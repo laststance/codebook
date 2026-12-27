@@ -1,3 +1,5 @@
+import type { OneBasedLine } from '../domainTypes'
+
 import { declarationStatementEndLine } from './declarationStatementEndLine'
 import { declaredInspectionBindings } from './declaredInspectionBindings'
 import {
@@ -31,7 +33,7 @@ interface FoundDeclaration {
  */
 export function selfDeclaredInspectionHint(
   source: string,
-  line: number,
+  line: OneBasedLine,
   inspectionPath: string,
   citationEndLine = line,
   declaredLine = line,
@@ -71,7 +73,7 @@ export function selfDeclaredInspectionHint(
  */
 function hintSentence(
   lines: readonly string[],
-  line: number,
+  line: OneBasedLine,
   declaration: FoundDeclaration,
   citationEndLine: number,
 ): string {
@@ -94,7 +96,7 @@ function hintSentence(
  * beforeDeclarationSentence(20, { declaringLine: 21, binding: 'state' }) // => ' Line 21 declares state, after line 20 where the debugger paused, …'
  */
 function beforeDeclarationSentence(
-  line: number,
+  line: OneBasedLine,
   { declaringLine, binding }: FoundDeclaration,
 ): string {
   const advice = `a stop that requires ${binding} must be on a line after line ${declaringLine}, so declare it on a later line within a citation that covers that line, or require a value that already exists before line ${line}.`
@@ -110,7 +112,7 @@ function beforeDeclarationSentence(
  * // => ' Line 21 declares total in a statement that ends on line 23, and the debugger paused on line 22 inside it, so total has no value yet there; a stop that requires total must be on a line after line 23, so declare it on a later line within a citation that covers that line, or require a value that already exists before line 21.'
  */
 function insideStatementSentence(
-  line: number,
+  line: OneBasedLine,
   { declaringLine, binding }: FoundDeclaration,
   statementEnd: number,
 ): string {

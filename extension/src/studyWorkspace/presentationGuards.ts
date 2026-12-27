@@ -9,6 +9,7 @@ import {
   REPOSITORY_SOURCE_SCHEME,
   UNMAXIMIZE_FOCUS_SETTLE_MS,
 } from '../constants'
+import type { DebugSessionId } from '../domainTypes'
 import { StudyError } from '../errors'
 import { type PlaybackBundle } from '../playbackController'
 import {
@@ -57,6 +58,15 @@ import {
   tellKeyboardNoticeOnce,
   STUDY_PANE_KINDS,
 } from './support'
+
+/**
+ * Gives the keyboard back to the tab or the chat that had it before Codebook moved it, and answers whether it ran a focus command; `undefined` when no such place had the keyboard.
+ * Made by {@link PresentationGuards.retainForeignTabFocus} right before an arrangement; the caller runs it once the arrangement is done.
+ * @example await giveKeyboardBackToChat?.() // => true once the chat's own focus command ran
+ */
+export type ForeignTabFocusReturn = ReturnType<
+  PresentationGuards['retainForeignTabFocus']
+>
 
 /** The place outside the text editors and the Study panes that had the keyboard before an arrangement, and what tells later whether only Codebook moved it since; {@link PresentationGuards.retainForeignTabFocus} captures it. */
 interface HeldForeignFocus {
@@ -874,7 +884,7 @@ export class PresentationGuards {
    */
   private async returnForeignFocusAfterFailure(
     focusedPane: ReturnType<StudyWorkspace['trackFocusedStudyPane']>,
-    returnForeignFocus: ReturnType<StudyWorkspace['retainForeignTabFocus']>,
+    returnForeignFocus: ForeignTabFocusReturn,
     lifetime: number,
     borrowsBefore: number,
   ): Promise<void> {
@@ -1928,7 +1938,10 @@ export class PresentationGuards {
    * @param message - The message as the tracker receives it.
    * @example onDidSendMessage: (message) => this.readAdaptersMessage(session.id, message)
    */
-  private readAdaptersMessage(sessionId: string, message: unknown): void {
+  private readAdaptersMessage(
+    sessionId: DebugSessionId,
+    message: unknown,
+  ): void {
     this.host.stopHandOver.readAdaptersMessage(sessionId, message)
     this.storedStops.readAdaptersMessage(sessionId, message)
     const stop = debugStopOf(message)
@@ -1958,7 +1971,7 @@ export class PresentationGuards {
    * @param sessionId - The session that goes on.
    * @example if (isDebugResumeMessage(message)) this.noteSessionWentOn(session.id)
    */
-  private noteSessionWentOn(sessionId: string): void {
+  private noteSessionWentOn(sessionId: DebugSessionId): void {
     this.host.sessionsWentOnAtMs.set(sessionId, performance.now())
     this.host.settleStopPreviews(sessionId)
     this.doubtStopOf(sessionId)
@@ -1972,7 +1985,7 @@ export class PresentationGuards {
    * @param sessionId - The session that ended.
    * @example onWillStopSession: () => this.forgetSession(session.id)
    */
-  private forgetSession(sessionId: string): void {
+  private forgetSession(sessionId: DebugSessionId): void {
     // Asked before the ledger forgets the session.
     this.host.settleStopPreviews(sessionId)
     this.host.followedSessions.delete(sessionId)
@@ -1993,7 +2006,7 @@ export class PresentationGuards {
    * @example this.noteStopOf(session.id, { reason: 'step', keepsFocus: false })
    */
   private noteStopOf(
-    sessionId: string,
+    sessionId: DebugSessionId,
     stop: NonNullable<ReturnType<typeof debugStopOf>>,
   ): void {
     this.host.announcedStops.set(sessionId, {
@@ -2017,7 +2030,9 @@ export class PresentationGuards {
    * @returns The id of the session of the active stack item while that item is a frame of another session; `undefined` for a frame of the same session, for a thread and without an item.
    * @example this.sessionOfFrameShownBeside('live-next-server') // => 'live-next-browser' while the browser session's frame is shown
    */
-  private sessionOfFrameShownBeside(sessionId: string): string | undefined {
+  private sessionOfFrameShownBeside(
+    sessionId: DebugSessionId,
+  ): string | undefined {
     const item = vscode.debug.activeStackItem
     return isStackFrameItem(item) && item.session.id !== sessionId
       ? item.session.id
@@ -2030,7 +2045,7 @@ export class PresentationGuards {
    * @param sessionId - The session that goes on.
    * @example this.doubtStopOf(sessionId)
    */
-  private doubtStopOf(sessionId: string): void {
+  private doubtStopOf(sessionId: DebugSessionId): void {
     const note = this.host.announcedStops.get(sessionId)
     if (note) note.isDoubtful = true
   }
@@ -2055,7 +2070,7 @@ export class PresentationGuards {
    * @returns `true` when that session's adapter reported a stop since its last frame and the editor's own handling of that stop brought the frame ({@link wasShownByItsStop}), and for a session that started before this reader, whose adapter it does not hear: every frame of such a session counts as a stop, as nothing tells them apart. `false` for a frame without a stop (the learner selected it) and for a frame of a stop the editor brought to the front later and without the keyboard.
    * @example this.frameCameWithStop = this.cameWithStop(item.session.id)
    */
-  private cameWithStop(sessionId: string): boolean {
+  private cameWithStop(sessionId: DebugSessionId): boolean {
     if (!this.host.followedSessions.has(sessionId)) return true
     const note = this.host.announcedStops.get(sessionId)
     this.host.announcedStops.delete(sessionId)

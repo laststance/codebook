@@ -1,5 +1,11 @@
 import { EXPLAIN_STOP_BEFORE_CONTINUING } from '../constants'
 import type {
+  InstanceId,
+  LearningItemId,
+  RunId,
+  StopIndex,
+} from '../domainTypes'
+import type {
   RustTestCapture,
   RustTestHeldPause,
   RustTestPause,
@@ -30,10 +36,10 @@ type RustProjectionCommonView<TState extends string> = {
 
 /** Shared input to {@link projectRustCommonState}. */
 type RustProjectionCommonInput<TState extends string> = {
-  instanceId: string
-  runId: string
+  instanceId: InstanceId
+  runId: RunId
   view: RustProjectionCommonView<TState> | undefined
-  itemId: string | undefined
+  itemId: LearningItemId | undefined
   controllable: boolean
   stopped: boolean
   ending: boolean
@@ -283,7 +289,7 @@ function projectRustPauseAndCaptures(
 export function describeRustCommonViewStatus<TState extends string>(
   view: {
     state: TState
-    pause?: { stopIndex: number }
+    pause?: { stopIndex: StopIndex }
     stops: readonly unknown[]
     runFailure?: { code: string }
     buildState?: string

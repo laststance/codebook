@@ -11,6 +11,7 @@ import {
   EXTENSION_STEP_REQUEST_TIMEOUT_MS,
   REPOSITORY_RUN_TIMEOUT_MS,
 } from './constants'
+import type { CdpSessionId } from './domainTypes'
 import { StudyError } from './errors'
 import { frameDocumentOf } from './utils/frameDocumentOf'
 import {
@@ -75,7 +76,7 @@ export interface ChromeExtensionActionExecutor {
 export type ExtensionExecutorInput = {
   cdp: FlatCdpConnection
   /** The flat session of the surface target; every step and dialog event is bound to it. */
-  surfaceSessionId: string
+  surfaceSessionId: CdpSessionId
   extensionId: string
   /** Allowed origin of the surface (`chrome-extension://<id>` by default, or `http://127.0.0.1:<port>` / `http://localhost:<port>` on a `content-script` surface). */
   surfaceOrigin?: string

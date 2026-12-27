@@ -14,6 +14,7 @@ import {
   SIGN_IN_REMOVE_RETRY_DELAY_MS,
   OWNED_BROWSER_MARKER_FILE,
 } from '../constants'
+import type { RunId, RuntimeId } from '../domainTypes'
 import { atomicPrivateBytes } from '../utils/atomicPrivateBytes'
 import { currentStorageOwner } from '../utils/currentStorageOwner'
 import { isStaleStorageLock } from '../utils/isStaleStorageLock'
@@ -130,7 +131,7 @@ type HeldLock = {
 /** The in-memory view of a hold by this window, for `whenReleased`. */
 type WindowHold = {
   holder: SignInLockPurpose
-  runId?: string
+  runId?: RunId | RuntimeId
   released: Promise<void>
   markReleased: () => void
 }
@@ -337,7 +338,7 @@ export class SavedSessionStore implements SavedSessionManagerPort {
   private async takeLock(
     target: SessionTarget,
     purpose: SignInLockPurpose,
-    runId?: string,
+    runId?: RunId | RuntimeId,
   ): Promise<{ held: HeldLock } | { conflict: SignInLockConflict }> {
     await this.retryUnreleased(target)
     await mkdir(this.root, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
@@ -383,7 +384,7 @@ export class SavedSessionStore implements SavedSessionManagerPort {
   private async lockOrThrow(
     target: SessionTarget,
     purpose: SignInLockPurpose,
-    runId?: string,
+    runId?: RunId | RuntimeId,
   ): Promise<HeldLock> {
     const taken = await this.takeLock(target, purpose, runId)
     if ('conflict' in taken)
@@ -395,7 +396,7 @@ export class SavedSessionStore implements SavedSessionManagerPort {
   private registerHold(
     hash: string,
     holder: SignInLockPurpose,
-    runId?: string,
+    runId?: RunId | RuntimeId,
   ): void {
     let markReleased = (): void => undefined
     const released = new Promise<void>((resolve) => {

@@ -5,6 +5,7 @@ import {
   VITE_LIBRARY_WALK_DEADLINE_MS,
   VITE_RAW_JS_EXTENSIONS,
 } from '../constants'
+import type { OneBasedLine } from '../domainTypes'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { ViteLibraryBuildUnmappedCause } from '../viteLibraryRefusals'
 
@@ -36,7 +37,7 @@ type ViteLibraryStopFile = Readonly<{
   /** The checked-out file's text. */
   text: string
   /** The one-based declared stop line. */
-  line: number
+  line: OneBasedLine
   /** The one-based last line of the stop's citation. */
   citationEndLine: number
 }>

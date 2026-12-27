@@ -12,6 +12,7 @@ import {
   CHROME_EXTENSION_PROFILE,
   NODE_SERVER_HISTORY_SEAL_BOUND_MS,
 } from './constants'
+import type { StudyId } from './domainTypes'
 import type { NodeScriptHistoryRecorder } from './nodeScriptHistoryRecorder'
 import type {
   NodeScriptHistorySummary,
@@ -238,7 +239,7 @@ export class ChromeExtensionLearningSave extends ProfileLearningSave<
    */
   protected async readSaved(
     record: StudyRecord,
-    studyId: string,
+    studyId: StudyId,
   ): Promise<void> {
     const history = this.kind.stateOf(record)?.history
     if (history?.status === 'failed') {
@@ -269,7 +270,7 @@ export class ChromeExtensionLearningSave extends ProfileLearningSave<
    * @returns The verified summary, `{ nothing }` when the history holds no entry, or the cause Save shows.
    */
   private async verifiedSummary(
-    studyId: string,
+    studyId: StudyId,
     sealTimeSummary:
       | ExtensionHistorySummary
       | NodeScriptHistorySummary
@@ -339,7 +340,7 @@ export class ChromeExtensionLearningSave extends ProfileLearningSave<
   /** Where the run's learning replay stands, for the item's words. */
   private statusOf(
     record: StudyRecord,
-    studyId: string,
+    studyId: StudyId,
   ): ExtensionLearningStatus {
     const state = this.kind.stateOf(record)
     const history = state?.history

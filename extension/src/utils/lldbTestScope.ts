@@ -8,6 +8,7 @@ import {
   MILLISECONDS_PER_SECOND,
   RUST_LLDB_INSPECTION_TIMEOUT_MS,
 } from '../constants'
+import type { DebugThreadId, StopIndex } from '../domainTypes'
 
 import {
   LldbBreakpointTables,
@@ -41,9 +42,9 @@ type LldbTestScopePort = {
   /** The program reached the test's body; `functionName` is the body's name in the debugger. */
   onEntered(functionName: string): void
   /** A declared stop was hit on a thread that does not hold the test's body, while another thread does. */
-  onUnattributedHit(stopIndex: number): void
+  onUnattributedHit(stopIndex: StopIndex): void
   /** Whether the learner has a breakpoint of their own on a stop's line: a pause there is theirs, and it is never withdrawn. */
-  hasLearnerBreakpoint(stopIndex: number): boolean
+  hasLearnerBreakpoint(stopIndex: StopIndex): boolean
   /** The session cannot be followed any more. */
   fail(reason: string): void
   /** How long `lldb-dap` may take to answer one of the scope's requests. */
@@ -52,7 +53,7 @@ type LldbTestScopePort = {
 
 /** A `stopped` event as the scope reads it. */
 type BreakpointStop = {
-  threadId: number
+  threadId: DebugThreadId
   /** The launch's stop of each breakpoint hit; `undefined` for one that is no stop. */
   stops: ReadonlyArray<number | undefined>
 }
@@ -320,7 +321,7 @@ export class LldbTestScope {
   }
 
   /** The program is at the test's first statement: its function is the test's body, and the declared stops are armed. */
-  private async enter(threadId: number): Promise<void> {
+  private async enter(threadId: DebugThreadId): Promise<void> {
     const [top] = await this.stackOf(threadId, 1)
     if (!top) throw new Error('lldb-dap gave no frame at the test')
     this.body = { name: top.name, path: top.source?.path }
@@ -353,7 +354,7 @@ export class LldbTestScope {
     return false
   }
 
-  private async isBodyOn(threadId: number): Promise<boolean> {
+  private async isBodyOn(threadId: DebugThreadId): Promise<boolean> {
     const frames = await this.stackOf(threadId, LLDB_TEST_SCOPE_STACK_LEVELS)
     return frames.some(
       ({ name, source }) =>
@@ -362,7 +363,7 @@ export class LldbTestScope {
   }
 
   private async stackOf(
-    threadId: number,
+    threadId: DebugThreadId,
     levels: number,
   ): Promise<DebugProtocol.StackFrame[]> {
     const { body } = await this.request('stackTrace', () => ({

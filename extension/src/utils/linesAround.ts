@@ -1,10 +1,12 @@
+import type { ZeroBasedLine } from '../domainTypes'
+
 import { indentationOf, type DeclarationSource } from './definitionLinesOf'
 
 /** Goes from a line upwards through the lines beside it and beside each block around it, and through the parameters of those blocks when each stands on a line of its own. Called by {@link lexicalPlaceOf} and {@link ownMemberLinesOf}. */
 export function* linesAround(
   { codeLines, lines }: DeclarationSource,
   useLine: number,
-): Generator<{ line: number; isHead: boolean; isInList: boolean }> {
+): Generator<{ line: ZeroBasedLine; isHead: boolean; isInList: boolean }> {
   let level = indentationOf(lines[useLine]!)
   // Whether the deeper lines above are the parameters of a block around the use, whose head ends with `}) {`.
   let isInList = false

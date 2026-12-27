@@ -1,5 +1,6 @@
 import type { ExtensionHistoryEntryOf } from '../chromeExtensionHistorySchemas'
 import { EXTENSION_WORKER_CONTEXT } from '../constants'
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
 import type { HistoryEntryBase } from '../historyStorageDescriptor'
 import type {
   NodeServerSourceEntry,
@@ -30,8 +31,8 @@ export type RecordedStop = {
   /** When that event happened, in milliseconds of the run. */
   elapsedMs: number
   path: string
-  line: number
-  column: number
+  line: OneBasedLine
+  column: OneBasedColumn
   /** The executed text of the stopped file, where the recording holds it. */
   sourceText?: string
   /** The page, content script or worker an extension's stop ran in, told apart from the same one loaded or started again; absent for a run of one program. */

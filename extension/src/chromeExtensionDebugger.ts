@@ -5,6 +5,12 @@ import type {
   ResolvedExtensionRun,
   WorkerStart,
 } from './chromeExtensionContracts'
+import type {
+  DebugSessionId,
+  DebugThreadId,
+  RunId,
+  StopNumber,
+} from './domainTypes'
 import type { StudyError } from './errors'
 import type { CdpTargetInfo } from './runtimeSupport/utils/cdpFieldReaders'
 import type { CauseRoots } from './utils/sanitizeCause'
@@ -12,8 +18,8 @@ import type { CauseRoots } from './utils/sanitizeCause'
 /** The arguments the chat copies from the run resource to continue one extension pause (DXR5); a pause of a replaced worker or an earlier hold never matches again. */
 export type ExtensionContinueArguments = {
   participant: 'extension'
-  sessionId: string
-  threadId: number
+  sessionId: DebugSessionId
+  threadId: DebugThreadId
   generation: number
 }
 
@@ -25,15 +31,15 @@ type ExtensionPauseStatus =
 export type ExtensionPauseView = {
   /** Identifies this pause until it ends; also the `generation` of its continue arguments. */
   generation: number
-  sessionId: string
-  threadId: number
+  sessionId: DebugSessionId
+  threadId: DebugThreadId
   context: ExtensionStopContext
   /** The adapter's stopped reason, such as `breakpoint`, `pause` or `exception`. */
   reason: string
   /** `declared` for the hit of a declared stop Codebook captures; `learner` for a pause that stays the learner's (ER13). */
   kind: 'declared' | 'learner'
   /** 1-based index of the declared stop; only for a declared pause. */
-  stopIndex?: number
+  stopIndex?: StopNumber
   status: ExtensionPauseStatus
   captured?: CapturedExtensionStop
   /** Why the capture failed. */
@@ -117,7 +123,7 @@ export interface ChromeExtensionDebugger {
 
 /** The pieces a debugger factory is given. */
 export type ExtensionDebuggerInput = {
-  runId: string
+  runId: RunId
   /** The opened repository's folder, the workspace folder of the attach. */
   workspace: string
   run: Pick<

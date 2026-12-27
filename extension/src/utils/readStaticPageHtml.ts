@@ -1,5 +1,7 @@
 import type * as Parse5 from 'parse5' with { 'resolution-mode': 'import' }
 
+import type { ZeroBasedColumn, ZeroBasedLine } from '../domainTypes'
+
 // Node24 can load this ESM package synchronously; the VSIX build bundles it as CJS.
 const { parse }: typeof Parse5 = require('parse5')
 
@@ -8,11 +10,11 @@ type StaticPageInlineScript = Readonly<{
   /** The script's text as a browser executes it (line breaks normalized). */
   text: string
   /** The zero-based line of the file where the text starts. */
-  startLine: number
+  startLine: ZeroBasedLine
   /** The zero-based column of that line where the text starts. */
-  startColumn: number
+  startColumn: ZeroBasedColumn
   /** The zero-based line of the file where the text ends. */
-  endLine: number
+  endLine: ZeroBasedLine
   /** Whether the script is a module (`type="module"`). */
   isModule: boolean
 }>

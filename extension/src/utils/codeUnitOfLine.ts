@@ -2,6 +2,7 @@ import {
   WIKI_CONTEXT_LINE_LIMIT,
   WIKI_CONTEXT_UNIT_LINE_LIMIT,
 } from '../constants'
+import type { ZeroBasedLine } from '../domainTypes'
 
 import {
   resolveComponentScriptBlocks,
@@ -26,8 +27,12 @@ const DECLARED_NAME =
 /** What a declaration scan reports when the block is still open at {@link WIKI_CONTEXT_UNIT_LINE_LIMIT} lines: the declaration is too long for a whole unit, as opposed to a block that was left by a dedent or a signature that never ends. Cycle 0123 (F3). */
 const DECLARATION_TOO_LONG = 'too-long'
 
-/** Zero-based first and last lines of a run of source lines, both included. */
-export interface LineRange {
+/**
+ * The first and the last line of a part of a source, both included and both counted from 0.
+ * Made by {@link enclosingLongDeclarationOf} and the scans of this file, whose lines are the indexes of an array.
+ * @example { first: 11, last: 29 } // the lines an editor shows as 12 to 30
+ */
+export interface ZeroBasedLineRange {
   first: number
   last: number
 }
@@ -144,8 +149,8 @@ function skipDecoratorsUp(lines: readonly string[], start: number): number {
 function lineCommentRunAround(
   lines: readonly string[],
   index: number,
-): LineRange {
-  const isLineComment = (line: number): boolean =>
+): ZeroBasedLineRange {
+  const isLineComment = (line: ZeroBasedLine): boolean =>
     Math.abs(line - index) <= WIKI_CONTEXT_LINE_LIMIT &&
     Boolean(lines[line]?.trim().startsWith('//'))
   let first = index
@@ -167,7 +172,7 @@ function lineCommentRunAround(
 function blockCommentAround(
   lines: readonly string[],
   index: number,
-): LineRange | undefined {
+): ZeroBasedLineRange | undefined {
   let first = index
   // Walk up through the comment's `*` lines to the line that opens it.
   for (;;) {
@@ -202,7 +207,7 @@ function blockCommentAround(
 function commentAround(
   lines: readonly string[],
   index: number,
-): LineRange | undefined {
+): ZeroBasedLineRange | undefined {
   const text = lines[index]!.trim()
   if (text.startsWith('//')) return lineCommentRunAround(lines, index)
   if (text.startsWith('/*') || text.startsWith('*'))
@@ -221,7 +226,7 @@ function commentAround(
 function commentAbove(
   lines: readonly string[],
   declarationLine: number,
-): LineRange | undefined {
+): ZeroBasedLineRange | undefined {
   // Decorators and Rust outer attributes stand between a declaration and its comment.
   const above = skipDecoratorsUp(lines, declarationLine - 1)
   if (above < 0) return undefined
@@ -330,7 +335,7 @@ function declarationRange(
   lines: readonly string[],
   declarationLine: number,
   maxLines: number = WIKI_CONTEXT_UNIT_LINE_LIMIT,
-): LineRange | typeof DECLARATION_TOO_LONG | undefined {
+): ZeroBasedLineRange | typeof DECLARATION_TOO_LONG | undefined {
   const indentation = indentationOf(lines[declarationLine]!)
   const limit = Math.min(lines.length, declarationLine + maxLines)
   for (let index = declarationLine; index < limit; index++) {
@@ -366,7 +371,7 @@ function declarationRange(
 function declarationLineOf(
   lines: readonly string[],
   anchor: number,
-  comment: LineRange | undefined,
+  comment: ZeroBasedLineRange | undefined,
 ): number | undefined {
   if (!comment) {
     const line = lines[anchor]!
@@ -571,7 +576,7 @@ function longDeclarationLastLine(
  */
 function signatureLineAbove(
   lines: readonly string[],
-  line: number,
+  line: ZeroBasedLine,
   indentation: number,
 ): number | undefined {
   for (let above = line - 1; above >= 0; above--) {
@@ -636,7 +641,7 @@ export function enclosingLongDeclarationOf(
   lines: readonly string[],
   anchor: number,
   componentScope?: ComponentScriptScope,
-): LineRange | undefined {
+): ZeroBasedLineRange | undefined {
   const scoped = mapComponentBlocks(
     lines,
     anchor,

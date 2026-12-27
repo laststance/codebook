@@ -6,7 +6,7 @@ import {
 } from '../constants'
 
 import { sourceTokensOf, tokenTextOf, type SourceTokens } from './sourceTokens'
-import { textRegionsOf, type TextRegion } from './textRegionsOf'
+import { textRegionsOf, type NonCodeRegion } from './textRegionsOf'
 
 /** A part of a source text, from its first character to the one after its last. */
 export type TextRange = { start: number; end: number }
@@ -30,7 +30,7 @@ export type MaskedSource = {
   isPython: boolean
   isPhp: boolean
   /** The comments, texts and, in markup, the words between tags: what is written there is no code. */
-  written: readonly TextRegion[]
+  written: readonly NonCodeRegion[]
   tokens: SourceTokens
   /** For each place in the token list how many tokens before it could be a value themselves, or stand where no expression has them. */
   unclear: Uint32Array
@@ -95,8 +95,8 @@ export function lineStartsOf(text: string): number[] {
 /** Adds the words between the tags of markup to the comments and texts of a source, in order. Called by {@link maskedSourceOf} and {@link writtenRegionsOf}. */
 function withWordsBetweenTags(
   text: string,
-  regions: readonly TextRegion[],
-): TextRegion[] {
+  regions: readonly NonCodeRegion[],
+): NonCodeRegion[] {
   const words = Array.from(text.matchAll(WORDS_BETWEEN_TAGS), (match) => ({
     start: match.index + match[0].length - match[1]!.length,
     end: match.index + match[0].length,
@@ -115,7 +115,7 @@ function withWordsBetweenTags(
  * @returns The parts in order.
  * @example writtenRegionsOf("<p>Hi</p>", 'a.tsx') // => [{ start: 3, end: 5, kind: 'comment' }]
  */
-export function writtenRegionsOf(text: string, path: string): TextRegion[] {
+export function writtenRegionsOf(text: string, path: string): NonCodeRegion[] {
   const regions = textRegionsOf(text, path)
   return MARKUP_EXTENSION.test(extname(path).toLowerCase())
     ? withWordsBetweenTags(text, regions)

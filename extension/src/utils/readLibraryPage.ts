@@ -1,4 +1,5 @@
 import { SAVED_LIBRARY_PAGE_SIZE, SAVED_REPLAY_ROUTE } from '../constants'
+import type { InstanceId, StudyId } from '../domainTypes'
 import { StudyError } from '../errors'
 import { LearningLibrary } from '../learningLibrary'
 import type { RecordingCatalogEntry } from '../recordingSchemas'
@@ -9,7 +10,7 @@ import { nameOfBrowserStudy } from './nameOfBrowserStudy'
 import { savedReplayLabel } from './savedReplayLabel'
 
 /** The place of a saved recording in the library: when it was saved, and its study id for two of one moment. */
-type LibraryPlace = { studyId: string; savedAtMs: number }
+type LibraryPlace = { studyId: StudyId; savedAtMs: number }
 
 /** One saved study or interrupted recording before its title is read: at least one of the two is there. */
 type LibraryRow = LibraryPlace & {
@@ -117,7 +118,7 @@ async function titleOf(
  */
 export async function readLibraryPage(
   store: RecordingStore,
-  instanceId: string,
+  instanceId: InstanceId,
   pageAddress?: string,
 ): Promise<object> {
   const pageBefore =

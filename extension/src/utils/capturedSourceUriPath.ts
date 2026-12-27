@@ -1,6 +1,7 @@
 import { posix } from 'node:path'
 
 import { CAPTURED_SOURCE_NAME_PREFIX } from '../constants'
+import type { LearningItemId } from '../domainTypes'
 
 /**
  * Builds the path of a captured-source document's URI for the Study reader's source render: the owner, the learning item, the source hash, then the declared file's own folders and its name behind {@link CAPTURED_SOURCE_NAME_PREFIX}.
@@ -15,7 +16,7 @@ import { CAPTURED_SOURCE_NAME_PREFIX } from '../constants'
  */
 export function capturedSourceUriPath(location: {
   owner: string
-  itemId: string
+  itemId: LearningItemId
   hash: string
   declaredPath: string | undefined
   fallbackName: string

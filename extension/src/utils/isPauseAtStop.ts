@@ -1,17 +1,19 @@
 import type { Protocol } from 'devtools-protocol'
 
-import type { createBundleVerifier } from './createBundleVerifier'
+import type { OneBasedLine } from '../domainTypes'
+
+import type { BundleVerifier } from './createBundleVerifier'
 
 /** What a pause is compared with: a declared stop's module once the runtime announced it, its declared line, the sealed map's line reader and, once known, where the debugger bound it. */
 export interface PauseStopTarget {
   /** The stop's module as the runtime announced it; absent until that script is parsed. */
   script?: Pick<Protocol.Debugger.ScriptParsedEvent, 'scriptId'>
-  source: { line: number }
-  verifier: Pick<ReturnType<typeof createBundleVerifier>, 'originalLine'>
+  source: { line: OneBasedLine }
+  verifier: Pick<BundleVerifier, 'originalLine'>
   /** The line the debugger verified the stop's breakpoint on, once that binding is known; it may be a later line than declared. */
-  bound?: { line: number }
+  bound?: { line: OneBasedLine }
   /** Tells whether a line other than the declared one may be the stop's binding; asked only while the binding is not known yet. */
-  acceptsBoundLine: (line: number) => boolean
+  acceptsBoundLine: (line: OneBasedLine) => boolean
 }
 
 /**
@@ -48,7 +50,7 @@ function isLocationAtStop(
 }
 
 /** Tells {@link isLocationAtStop} whether a source line is where a stop's breakpoint sits: the bound line once known, otherwise the declared line or a line the binding may move to. @example isLineOfStop(24, { source: { line: 23 }, bound: { line: 24 }, verifier, acceptsBoundLine }) // true */
-function isLineOfStop(line: number, stop: PauseStopTarget): boolean {
+function isLineOfStop(line: OneBasedLine, stop: PauseStopTarget): boolean {
   // A known binding is exact: the breakpoint sits on that line and no other.
   if (stop.bound) return line === stop.bound.line
   return line === stop.source.line || stop.acceptsBoundLine(line)

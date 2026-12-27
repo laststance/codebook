@@ -5,6 +5,7 @@ import {
   realpath,
 } from 'node:fs/promises'
 
+import type { OneBasedLine } from '../domainTypes'
 import { StudyError } from '../errors'
 import type { SwiftTestConfiguration } from '../swiftTestConfigSchemas'
 
@@ -25,9 +26,9 @@ export type SwiftTestPlan = {
     declaredPath: string
     realPath: string
     hash: string
-    line: number
+    line: OneBasedLine
     /** The last line that is the same moment of the test, for a first statement the compiler left no code for ({@link lastLineBeforeNextSwiftBlock}). */
-    lastLine: number | undefined
+    lastLine: OneBasedLine | undefined
   }
   stops: CheckedRustStop[]
 }

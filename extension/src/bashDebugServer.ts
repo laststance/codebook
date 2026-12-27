@@ -19,6 +19,7 @@ import { BashStopValues } from './bashStopValues'
 import { BashVariableTree } from './bashVariableTree'
 import { BASH_NO_CONTACT_EXIT_CODE, BASH_QUESTION_WAIT_MS } from './constants'
 import type { DebuggedProcess, DebuggedProcessEnd } from './debuggedProcess'
+import type { OneBasedLine } from './domainTypes'
 import {
   OwnDebugServer,
   type OwnLaunchArguments,
@@ -383,8 +384,13 @@ export class BashDebugServer extends OwnDebugServer<PausedBash> {
     report: BashStopReport,
   ): BashHit | undefined {
     const judged = breakpoints.judge(report)
-    const placeOf = ({ path, line }: { path: string; line: number }): string =>
-      `${path}:${line}`
+    const placeOf = ({
+      path,
+      line,
+    }: {
+      path: string
+      line: OneBasedLine
+    }): string => `${path}:${line}`
     if (Array.isArray(judged)) {
       for (const decline of judged) this.declined.set(placeOf(decline), decline)
       return undefined

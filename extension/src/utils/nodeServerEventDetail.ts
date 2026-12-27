@@ -10,12 +10,11 @@ import {
 import { cutTextToFit } from './cutTextToFit'
 import {
   boundedText,
+  type EventFields,
   integerField,
   sanitizedEventFields,
 } from './eventFieldReaders'
 import { redactSecretText } from './redactSecretText'
-
-type EventFields = Record<string, unknown>
 
 /** The HTTP methods a declared request may use. */
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']

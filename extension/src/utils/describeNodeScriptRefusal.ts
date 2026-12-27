@@ -1,3 +1,4 @@
+import type { StopIndex } from '../domainTypes'
 import { StudyError } from '../errors'
 
 import { isInsideFolder } from './isInsideFolder'
@@ -104,7 +105,7 @@ export function assertNodeScriptStopsInPackage(
   workspace: string,
   launch: Pick<ResolvedNodeServerLaunch, 'packageRoot'>,
   stops: ReadonlyArray<{
-    declaredStopIndex: number
+    declaredStopIndex: StopIndex
     path: string
     file: string
   }>,

@@ -16,6 +16,7 @@ import {
 } from './describeExtensionReplay'
 import { formatEventSeconds } from './formatEventSeconds'
 import { labelLearningStepActions } from './labelLearningStepActions'
+import type { ReplayStepDirection } from './nodeHistoryStepTarget'
 import type { NodeHistoryTimeline } from './projectNodeHistoryTimeline'
 import {
   projectNodeLearningSummary,
@@ -505,7 +506,7 @@ function projectExtensionSection(
 export function extensionStepTarget(
   entries: readonly NodeTestHistoryIndex['entries'][number][],
   current: number | undefined,
-  direction: 'previous' | 'next',
+  direction: ReplayStepDirection,
   unit: 'event' | 'stop',
 ): number | undefined {
   const at = entries.findIndex((entry) => entry.sequence === current)

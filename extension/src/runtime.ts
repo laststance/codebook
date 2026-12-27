@@ -45,6 +45,18 @@ import type {
   PHP_TEST_PROFILE,
 } from './constants'
 import type { DevelopmentServerAdapterName } from './developmentServerAdapter'
+import type {
+  DebugSessionId,
+  DebugThreadId,
+  OneBasedLine,
+  OperationNumber,
+  OperationSideEffects,
+  Participant,
+  RunId,
+  RuntimeId,
+  StopIndex,
+  StopNumber,
+} from './domainTypes'
 import type { ErrorCode, StudyError } from './errors'
 import type { NodeScriptConfiguration } from './nodeScriptConfigSchemas'
 import type { NodeScriptHistorySink } from './nodeScriptHistorySink'
@@ -96,6 +108,7 @@ import type {
   SwiftTestRuntime,
   SwiftToolchainStatus,
 } from './swiftTestRuntimeTypes'
+import type { LoopbackHost } from './utils/acceptsLoopbackConnection'
 import type { StateChangingRequestQuestion } from './utils/askToSendStateChangingRequest'
 import type { CarriedKind } from './utils/carriedValues'
 import type { BunTestReadiness } from './utils/createBunTestReadinessCheck'
@@ -103,6 +116,7 @@ import type { DeclaredRequestSummary } from './utils/describeDeclaredRequest'
 import type { RepositoryPackageManagerStatus } from './utils/describeRepositoryPackageManager'
 import type { WxtProjectReport } from './utils/discoverWxtProjects'
 import type { CarriedValue } from './utils/fillCarriedValues'
+import type { NextRouterName } from './utils/findNextRouteFolder'
 import type {
   RetryVitestListingRelease,
   VitestListingReleaseFailure,
@@ -123,7 +137,7 @@ import type { CauseRoots } from './utils/sanitizeCause'
 import type { NodeTestVitestSearch } from './utils/searchRepositoryVitest'
 
 export interface NodeTestRuntime {
-  readonly id: string
+  readonly id: RuntimeId
   /** The sentence the run's test report refused the cited test with, once a result check at the run's end could not confirm that exactly the cited test ran, or, before a Bun run's report is read, once a declared stop paused after Bun had entered a second test, or, whatever the report says, once a Bun run's declared stop paused with its test window unread; {@link StudyService.sealNodeHistory} attributes a Bun test history's stops to no test with it (F3). Absent while nothing refused the run. */
   readonly reportRefusal?: string
   prepare(): Promise<NodeTestSourceStop>
@@ -162,26 +176,26 @@ export type NodeServerState =
 
 /** One declared stop of a node-server run as armed: index 0 is the configuration's `source`, then its `additionalStops` in order. */
 export type NodeServerStop = {
-  declaredStopIndex: number
+  declaredStopIndex: StopIndex
   path: string
-  declaredLine: number
+  declaredLine: OneBasedLine
   /** The line the debugger bound the stop to, once it verified the breakpoint; another one than declared is a later line of the same statement, unless `heldBecause` says otherwise. */
-  boundLine?: number
+  boundLine?: OneBasedLine
   /** Why a hit there holds and is not recorded: the debugger put the stop in another statement than the declared one. */
   heldBecause?: string
 }
 
 /** What one hit of a declared stop inside the request window captured, already redacted; kept in memory for the run's lifetime in a shape the next cycle's durable server journal can serialize. */
 export type NodeServerCapture = {
-  declaredStopIndex: number
+  declaredStopIndex: StopIndex
   /** One-based: `declaredStopIndex + 1`. */
-  stopNumber: number
+  stopNumber: StopNumber
   pauseGeneration: number
   path: string
   /** The line the stop stood on. */
-  line: number
+  line: OneBasedLine
   /** The line it was declared on, present only when the debugger moved it to a later line of the same statement. */
-  declaredLine?: number
+  declaredLine?: OneBasedLine
   /** SHA-256 of the executed source file's text at the hit. */
   sourceHash: string
   /** The declared inspections' values by `<mode>:<path>` (`value:user.id`, `type:user.id`), redacted ({@link redactInspectedValue}). */
@@ -224,8 +238,8 @@ export type NodeServerStopCause = Pick<
 
 /** The current pause at a declared stop inside the request window, with the identity a continuation copies; `generation` is the run-wide pause generation. */
 export type NodeServerPause = PauseIdentity & {
-  declaredStopIndex: number
-  stopNumber: number
+  declaredStopIndex: StopIndex
+  stopNumber: StopNumber
   /** Index into {@link NodeServerView.captures} of this pause's capture. */
   captureIndex: number
   /** Why a stop that goes on by itself (`hold: "record"`) stands here all the same, or why nothing is recorded of a stop the debugger put elsewhere. */
@@ -237,10 +251,10 @@ export type NodeServerHeldPause = {
   kind: 'learner' | 'unattributed'
   /** The debug adapter's stopped reason, such as `breakpoint`, `exception` or `pause`. */
   reason: string
-  sessionId: string
-  threadId: number
+  sessionId: DebugSessionId
+  threadId: DebugThreadId
   path?: string
-  line?: number
+  line?: OneBasedLine
 }
 
 /** The declared request as it was sent. */
@@ -334,7 +348,7 @@ export type NodeServerView = {
   /** The launched server's pid (also its process group). */
   pid?: number
   /** The loopback endpoint readiness selected (`127.0.0.1` when both accept). */
-  address?: { host: '127.0.0.1' | '::1'; port: number }
+  address?: { host: LoopbackHost; port: number }
   stops: NodeServerStop[]
   /** Zero-based indices of declared stops hit during preparation, before readiness: the request may not reach those lines. */
   stopsHitAtStart: number[]
@@ -379,7 +393,7 @@ export type NodeServerView = {
  * Created by {@link StudyEnvironment.createNodeServerRun}; the service reads {@link NodeServerRuntime.view} for state and answers, and owns receipts, keys and the confirmation of a state-changing request.
  */
 export interface NodeServerRuntime {
-  readonly id: string
+  readonly id: RunId
   /** Launches, attaches, arms every declared stop, releases, waits for readiness and verifies the listener; resolves when the run is `ready`, rejects with the run's typed {@link StudyError}. */
   prepare(): Promise<void>
   view(): NodeServerView
@@ -508,7 +522,7 @@ export type ChromeExtensionView = {
  * Created by {@link StudyEnvironment.createChromeExtensionRun}; the service owns keys, receipts (DXR3), the run resource and the save/explain refusal (SR13).
  */
 export interface ChromeExtensionRuntime {
-  readonly id: string
+  readonly id: RunId
   /** Runs `starting` through `ready` and reads the observation baseline; resolves at `ready`, rejects with the run's typed {@link StudyError} after its cleanup. */
   prepare(): Promise<void>
   view(): ChromeExtensionView
@@ -528,7 +542,7 @@ export interface ChromeExtensionRuntime {
 /** What {@link StudyEnvironment.createChromeExtensionRun} is given. */
 export type ChromeExtensionRunInput = {
   /** The service's run id, named in the debug session and the journal. */
-  runId: string
+  runId: RunId
   /** The strictly parsed declaration. */
   configuration: ChromeExtensionConfiguration
   /** `codebook_start`'s `acknowledgedPermissions`, matched exactly against the manifest's permissions that reach outside the test profile (ER5). */
@@ -565,7 +579,7 @@ export type ConfiguredRuntimeSnapshot = Omit<
   /** Set only when `execution` is `api-route`: the Pages API route handler's request method, its route pattern from the file path and the request's masked pathname. */
   apiRoute?: { method: string; route: string; path: string }
   /** The position of the stop in the declared stop list. */
-  declaredIndex?: number
+  declaredIndex?: StopIndex
   /** The order in which the run paused its stops (0-based). */
   executionIndex?: number
   /** Server-render pauses only: why the pause is attributed to the entry route's render; `preparation` is a pause in a request Codebook itself made while preparing the run (its readiness request or a saved-session warm load), see {@link ConfiguredRuntimeSnapshot.preparationRequest}. */
@@ -575,7 +589,7 @@ export type ConfiguredRuntimeSnapshot = Omit<
   /** With `preparation`: which of Codebook's own requests evaluated the module; a live field only, never saved in a study. */
   preparationRequest?: 'readiness' | 'warm-load'
   /** With `after-operation`: the operation (k >= 1) after which the render was observed. */
-  operationIndex?: number
+  operationIndex?: OperationNumber
 }
 export type RuntimeSnapshot = ConfiguredRuntimeSnapshot
 export type RuntimeAction =
@@ -602,7 +616,7 @@ export type OperationRecord = {
 }
 /** The operation a version 3 run refused before anything reached the page and can still take (API 1.68): the run stays `ready` for it, so a wrong selector costs no new run. */
 export type OperationRefused = {
-  operationIndex: number
+  operationIndex: OperationNumber
   code: string
   reason?: string
   /** The configuration path that was refused, such as `operations[1].selector`. */
@@ -615,7 +629,7 @@ export type OperationRefused = {
 /** A declared stop of a version 3 run that its operation did not reach in time (API 1.68): the page went on without pausing there, which says nothing about later runs of the line. */
 export type StopNotReached = {
   /** The stop's position in the declared stop list. */
-  declaredIndex: number
+  declaredIndex: StopIndex
   /** The operation (1-based) the stop was declared after. */
   afterOperation: number
   /** `<path>:<line>` as declared. */
@@ -628,11 +642,11 @@ export type StopNotReached = {
 /** The first failure of an operation of a version 3 run, with the fields that decide a retry (DX-5); the service adds the run's address. */
 export type OperationFailure = {
   code: string
-  operationIndex: number
+  operationIndex: OperationNumber
   /** The configuration path the fix is made at, such as `operations[2].selector`. */
   path?: string
   sent: 'not-sent' | 'sent'
-  sideEffects: 'none' | 'unknown'
+  sideEffects: OperationSideEffects
   /** `<runId>#<operationIndex>`: the id of the structured Output > Codebook line that records the failure. */
   logId: string
   /** Set only for `SIGN_IN_REQUIRED`: why the page asked for sign-in. */
@@ -685,14 +699,20 @@ type EntryLoadFailure = {
   router?: 'pages'
 }
 export type RuntimeDefinition = ConfiguredDefinition
+/**
+ * How serious a line in Output > Codebook is.
+ * Made by whoever writes the line: `error` for a failure or a refused run, `info` for everything else, an operation that was refused before it was sent included.
+ * @example 'info' // an operation was sent
+ */
+export type RunLogLevel = 'info' | 'error'
 export type RuntimeControl = Readonly<{
   signal: AbortSignal
   deadlineAt: number
   preparationDeadlineAt: number
   /** The service's id of the run, which an operation's log id (`<runId>#<operationIndex>`) and Output > Codebook lines name; the run's own id when absent. */
-  runId?: string
+  runId?: RunId
   /** Receives one plain Output > Codebook line per operation event of a version 3 run (dispatch, receipt, effect, refusal); the lines never hold a secret. */
-  outputLog?: (line: { level: 'info' | 'error'; text: string }) => void
+  outputLog?: (line: { level: RunLogLevel; text: string }) => void
   /** Reads, read-only, the secrets the learner typed in any run of the service as they stand at each read (the service's {@link StudyService.learnerSecretsOfRuns}), so the run's request facts cut a kept path at a secret of an earlier run too; absent for a run no service started, which then knows only its own. */
   learnerSecretsOfRuns?: () => ReadonlySet<string>
   /** Awaits exclusive secret registration on {@link StudyService}'s {@link SecretWriteGate} before a secret enters the page or response output. */
@@ -719,17 +739,23 @@ export type RuntimeSource = {
   /** The size limits the run's adapter sealed under; the source resource bounds the JavaScript and map it returns by them. Absent means today's shared limits. */
   limits?: SourceMapLimits
 }
-export type Participant = 'server' | 'browser'
+export type { Participant } from './domainTypes'
 export type RuntimeParticipant = {
-  sessionId?: string
+  sessionId?: DebugSessionId
   pause: PauseIdentity | undefined
   phase: PauseGate['phase']
   snapshot: ConfiguredRuntimeSnapshot | undefined
   continued?: PauseIdentity
   conflict: boolean
 }
+/**
+ * Which profile a page's run started its browser with: the learner's `saved` sign-in, or a `fresh` one that knows nobody.
+ * Made by {@link ConfiguredBrowserRun} when it plans the run, from what the learner saved and what the configuration asks for.
+ * @example 'saved' // the app opens signed in
+ */
+export type BrowserSessionStart = 'fresh' | 'saved'
 export type ConfiguredRuntimeView = {
-  runId: string
+  runId: RuntimeId
   /** The origin the owned app listens on (the project's own port), once it is ready. */
   applicationOrigin?: string
   /** Where the app's port was declared (D67): the `dev` script's own `-p`/`--port`, a `PORT=` that the script assigns (also in a script it delegates to), or Next's default 3000; the text also says when 3000 was taken because the script has a form Codebook does not read. `.env*` files are not read. */
@@ -755,7 +781,7 @@ export type ConfiguredRuntimeView = {
   /** Set while a library run waits for the learner (`confirming`) or builds (`building`); absent once the server starts. */
   libraryPhase?: 'confirming' | 'building'
   /** The route a Next run in a workspace with a Pages folder resolved its entry path to, once known: the router that serves it, the manifest key, and for a Pages route its workspace-relative source. Absent for a Vite run and a Next run in a workspace without a Pages folder. */
-  nextRoute?: { router: 'app' | 'pages'; route: string; source?: string }
+  nextRoute?: { router: NextRouterName; route: string; source?: string }
   /** The `next` package version of a Pages run that declares server stops, once read. */
   nextVersion?: string
   /** What happened to the hits of a Pages run's server stops: the pauses taken (by evidence), the pauses published `unconfirmed` and the hits resumed (by reason). Present for a Pages run that declares a server stop. */
@@ -847,7 +873,7 @@ export type ConfiguredRuntimeView = {
   /** The first failure of an operation of a version 3 run; absent otherwise. */
   operationFailure?: OperationFailure
   /** Which profile a version 3 run used: the learner's saved session or a fresh one; absent for versions 1 and 2 and until the run planned it. */
-  session?: 'saved' | 'fresh'
+  session?: BrowserSessionStart
   /** `kept` for a run that started with the saved session: the app data the profile already had stays (such a run never writes `initialStorage`: a configuration that declares it is refused). */
   appState?: 'kept'
   /** `package-root` for a run that declared a `packageRoot` other than "." and so never loaded the repository's saved session; the run resource serves it as `savedSessionSkipped`. */
@@ -868,7 +894,7 @@ export type ConfiguredRuntimeView = {
 export type RuntimeView = ConfiguredRuntimeView
 /** Shares owned repository runtime control with the service and recording pipeline. @example const runtime = await environment.createRuntime(directory, definition) */
 export interface StudyRuntime {
-  readonly id: string
+  readonly id: RunId | RuntimeId
   readonly evidence: Pick<
     Evidence,
     | 'save'
@@ -906,7 +932,7 @@ export interface StudyRuntime {
     key: string,
     action: RuntimeAction,
     options?: { learnerSecret?: string; correctedSelector?: string },
-  ): { id: string; operationIndex?: number }
+  ): { id: string; operationIndex?: OperationNumber }
   continue(participant: Participant, pause: PauseIdentity): Promise<void>
   stop(): Promise<void>
   fail(reason: string): void
@@ -928,6 +954,14 @@ export type NodeTestPreparationControl = {
     retryRelease: RetryVitestListingRelease,
   ) => void
 }
+/**
+ * What this window can run: whether it is ready as a whole, what is missing, and the same for each profile.
+ * Made by {@link StudyEnvironment.prerequisites}; `codebook_status` shows it, and a start waits on the part of its profile.
+ * @example { ready: false, missing: ['Trust this folder.'], profiles: { 'bash-script': { ready: true, missing: [] } } }
+ */
+export type RunPrerequisites = Awaited<
+  ReturnType<StudyEnvironment['prerequisites']>
+>
 export interface StudyEnvironment {
   readonly workspace: string
   readonly host: HostConfiguration
@@ -1079,7 +1113,7 @@ export interface StudyEnvironment {
     configuration: NodeServerConfiguration,
     record: (type: string, detail?: unknown) => unknown,
     citedSources: ConfiguredDescriptor['sources'],
-    runId: string,
+    runId: RunId,
     history?: NodeServerHistorySink,
     privateRoots?: CauseRoots,
     registerLearnerSecrets?: (values: Iterable<string>) => Promise<number>,
@@ -1099,7 +1133,7 @@ export interface StudyEnvironment {
     configuration: NodeScriptConfiguration,
     record: (type: string, detail?: unknown) => unknown,
     citedSources: ConfiguredDescriptor['sources'],
-    runId: string,
+    runId: RunId,
     history?: NodeScriptHistorySink,
     privateRoots?: CauseRoots,
     traceUri?: string,
@@ -1184,7 +1218,7 @@ export interface StudyEnvironment {
    */
   askLearnerSecret?(
     question: {
-      runId: string
+      runId: RunId
       repository: string
       title: string
       minChars?: number

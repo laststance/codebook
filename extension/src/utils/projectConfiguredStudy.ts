@@ -1,3 +1,4 @@
+import type { LearningItemId } from '../domainTypes'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import type {
   CitationSourceStates,
@@ -167,7 +168,7 @@ function resumablePauseOf(live: StudyProjectionInput['live']) {
  * @example pausedItemTitleOf(selectedItem.id, undefined, selectedItem) // => selectedItem.title
  */
 function pausedItemTitleOf(
-  itemId: string | undefined,
+  itemId: LearningItemId | undefined,
   liveItems: StudyDescriptor['items'] | undefined,
   selectedItem: LearningItem,
 ): string | undefined {

@@ -1,13 +1,14 @@
 import { WIKI_HIDDEN_CODE_VALUE_MIN_CHARS } from '../constants'
+import type { OneBasedLine } from '../domainTypes'
 
 import { giverOf, type Giver } from './giverOf'
 import { isWordIn } from './isWordIn'
 import { knownSecretRangesOf } from './knownSecretRangesOf'
 import { languageOf, lineStartsOf, type TextRange } from './maskedSource'
-import { rangesByLine, type LineRange } from './rangesByLine'
+import { rangesByLine, type PartOfLine } from './rangesByLine'
 import { secretNamesIn } from './secretNamesIn'
 import { lineAt } from './sourcePlaces'
-import { textRegionsOf, type TextRegion } from './textRegionsOf'
+import { textRegionsOf, type NonCodeRegion } from './textRegionsOf'
 import { valueReachOf, type ValueReach } from './valueReachOf'
 import { withoutOrdinaryWords } from './withoutOrdinaryWords'
 
@@ -16,7 +17,7 @@ export type HiddenValue = {
   /** As the source writes it, with its punctuation and without the quote marks around it. */
   written: string
   /** The number of the line it begins on. */
-  line: number
+  line: OneBasedLine
   /** Where no figure may show it. */
   reach: ValueReach
 }
@@ -56,8 +57,8 @@ const LIKE_KEY = /^(?=\S*\p{N})(?=\S*[^\d\s.,:/%+-]|\S*\d{6})\S{5,}$/u
 
 /** Reads the values of one source. Called by {@link hiddenValuesOf}. */
 class HiddenValueReader {
-  private readonly regions: readonly TextRegion[]
-  private readonly regionEnds: ReadonlyMap<number, TextRegion>
+  private readonly regions: readonly NonCodeRegion[]
+  private readonly regionEnds: ReadonlyMap<number, NonCodeRegion>
   private readonly names: readonly TextRange[]
   private readonly language: ReturnType<typeof languageOf>
   readonly candidates: Candidate[] = []
@@ -65,7 +66,7 @@ class HiddenValueReader {
   constructor(
     private readonly text: string,
     private readonly path: string,
-    private readonly hidden: readonly LineRange[],
+    private readonly hidden: readonly PartOfLine[],
   ) {
     this.regions = textRegionsOf(text, path)
     this.regionEnds = new Map(
@@ -122,7 +123,7 @@ class HiddenValueReader {
       : 'other'
   }
 
-  private regionAt(place: number): TextRegion | undefined {
+  private regionAt(place: number): NonCodeRegion | undefined {
     return this.regions.find(({ start, end }) => place >= start && place < end)
   }
 
@@ -150,7 +151,7 @@ class HiddenValueReader {
   }
 
   /** Reads one hidden part by itself: quote marks a comment or an unknown language pairs in its own way, numbers, and values without quote marks. */
-  private readLine(part: LineRange): void {
+  private readLine(part: PartOfLine): void {
     const { start, end } = part
     const written = this.text.slice(start, end)
     // With the sign before it, which tells an opening quote mark from a closing one.
@@ -167,7 +168,7 @@ class HiddenValueReader {
   }
 
   /** Reads what stands behind the names of secrets of a hidden part without quote marks. */
-  private readBare(part: LineRange): void {
+  private readBare(part: PartOfLine): void {
     const lineStart = this.text.lastIndexOf('\n', part.start - 1) + 1
     const from = this.beginOfRun(part.start)
     const names = this.names.filter(
@@ -261,7 +262,7 @@ class HiddenValueReader {
 export function hiddenValuesOf(
   text: string,
   path: string,
-  hidden: readonly LineRange[],
+  hidden: readonly PartOfLine[],
   shown: readonly string[],
 ): HiddenValue[] {
   // Most sources hide nothing.

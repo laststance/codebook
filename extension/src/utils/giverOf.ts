@@ -1,5 +1,5 @@
 import { isSecretName } from './isSecretName'
-import type { TextRegion } from './textRegionsOf'
+import type { NonCodeRegion } from './textRegionsOf'
 
 /**
  * What the names around a value say of it:
@@ -52,7 +52,7 @@ class GiverReader {
   constructor(
     private readonly text: string,
     private at: number,
-    private readonly regionEndingAt: (end: number) => TextRegion | undefined,
+    private readonly regionEndingAt: (end: number) => NonCodeRegion | undefined,
   ) {}
 
   read(): Giver {
@@ -161,5 +161,5 @@ class GiverReader {
 export const giverOf = (
   text: string,
   start: number,
-  regionEndingAt: (end: number) => TextRegion | undefined,
+  regionEndingAt: (end: number) => NonCodeRegion | undefined,
 ): Giver => new GiverReader(text, start, regionEndingAt).read()

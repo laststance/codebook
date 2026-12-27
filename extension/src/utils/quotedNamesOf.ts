@@ -1,6 +1,7 @@
 import { extname } from 'node:path'
 
 import { WIKI_CODE_EXTENSIONS, WIKI_QUOTED_NAME_LIMIT } from '../constants'
+import type { ZeroBasedLine } from '../domainTypes'
 
 import { codeOnlyLines } from './codeOnlyLines'
 import { matchesRouteIdentifier } from './matchesRouteIdentifier'
@@ -23,7 +24,7 @@ export type QuotedName<Source extends QuotedSource> = {
   owner?: string
   source: Source
   /** The first quoted line that uses the name. */
-  line: number
+  line: ZeroBasedLine
   /** Whether a line that holds the name also holds a word of the question or a name the model named. */
   isOnMatchingLine: boolean
 }

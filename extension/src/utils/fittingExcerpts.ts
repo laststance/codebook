@@ -3,6 +3,7 @@ import {
   WIKI_CONTEXT_LINE_MIN_CHARS,
   WIKI_EXCERPTS_LIMIT_BYTES,
 } from '../constants'
+import type { ZeroBasedLine } from '../domainTypes'
 
 import { excerptLineOf } from './excerptLineOf'
 
@@ -78,7 +79,7 @@ function withFewerLines<Source extends ExcerptSource>(
   count: number,
 ): Source {
   const words = [...terms, ...(source.identifiers ?? [])]
-  const holdsWord = (line: number): boolean => {
+  const holdsWord = (line: ZeroBasedLine): boolean => {
     const text = source.lines[line]!.toLowerCase()
     return words.some((word) => text.includes(word))
   }

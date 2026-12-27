@@ -7,11 +7,13 @@ import {
   STUDY_PRESENTATIONS,
   STUDY_SOURCE_SCHEME,
 } from '../constants'
+import type { LearningStepId, StudyId } from '../domainTypes'
 import { ReplayDebuggerStartError } from '../errors'
 import type { NodeHistoryProfile } from '../nodeHistoryRepository'
 import type {
   NodeTestHistoryEntry,
   NodeTestHistoryIndex,
+  NodeTestHistoryStop,
 } from '../nodeTestHistorySchemas'
 import type { NodeHistoryMomentInput } from '../replayDebuggerSlot'
 import {
@@ -33,12 +35,6 @@ import type { SlotDeadline } from '../utils/slotDeadline'
 
 import type { NodeReplayMomentsHost } from './nodeReplayMomentsHost'
 import { plainMarkdownText } from './support'
-
-/** A saved test stop, the only journal entry with captured source and a debugger snapshot. */
-export type NodeTestHistoryStop = Extract<
-  NodeTestHistoryEntry,
-  { type: 'stop' }
->
 
 /** How {@link StudyWorkspace}'s return to a test replay's committed moment ended: the slot shows that moment again, a newer selection took over, or the slot could not show it (its row says why). */
 export type NodeMomentReturn = 'returned' | 'superseded' | 'not-shown'
@@ -91,7 +87,7 @@ export type NodeHistorySelectionOptions = {
   requireDebugger?: boolean
   publish?: boolean
   alignPlayback?: boolean
-  stepChoice?: { stepId: string | undefined }
+  stepChoice?: { stepId: LearningStepId | undefined }
   /** Says whether the caller still wants this selection (Play's and a seek's step ask the playback controller, whose newer seek abandons the step); a presentation that ends when it says no commits nothing. */
   isCurrent?: () => boolean
   /** The open's landing selection: a debugger that cannot start goes to the replay-debugger row and the moment still commits. */
@@ -333,7 +329,7 @@ export class NodeReplayMoments {
   nextStepIdAtMoment(
     history: NodeTestHistoryIndex,
     sequence: number,
-    stepChoice: { stepId: string | undefined } | undefined,
+    stepChoice: { stepId: LearningStepId | undefined } | undefined,
   ): string | undefined {
     const stopOf = (at: number): number | undefined =>
       this.host.extensionStopEntryAt(history, at)?.sequence
@@ -446,7 +442,7 @@ export class NodeReplayMoments {
 
   /** Reports a reader-position write error only when the workspace is still open on the same selected profile and replay. */
   reportNodeHistoryPositionError(
-    studyId: string,
+    studyId: StudyId,
     profile: NodeHistoryProfile | undefined,
     error: unknown,
   ): void {
@@ -459,7 +455,7 @@ export class NodeReplayMoments {
 
   /** Flushes queued reader-position writes for one replay until none remain. */
   async flushNodeHistoryPositionWrites(
-    studyId: string,
+    studyId: StudyId,
     writer: NodeHistoryPositionWriter,
   ): Promise<void> {
     while (writer.latest) {
@@ -497,7 +493,7 @@ export class NodeReplayMoments {
    */
   private runNodeHistoryPositionWrites(
     key: string,
-    studyId: string,
+    studyId: StudyId,
     writer: NodeHistoryPositionWriter,
   ): void {
     writer.running = this.host
@@ -833,7 +829,7 @@ export class NodeReplayMoments {
    * @example this.reportNodeSourceSlotFailure(studyId, stop, error)
    */
   reportNodeSourceSlotFailure(
-    studyId: string,
+    studyId: StudyId,
     verifiedStop: NodeTestHistoryStop | undefined,
     error: unknown,
   ): void {
@@ -862,7 +858,7 @@ export class NodeReplayMoments {
    */
   private logNodeSourceSlotFailure(
     surface: 'open:recorded-source' | 'close:recorded-source',
-    studyId: string,
+    studyId: StudyId,
     error: unknown,
   ): string {
     const roots = this.host.privateRoots()
@@ -888,7 +884,7 @@ export class NodeReplayMoments {
    * @param error - The failure or the deadline's timeout.
    * @example this.reportNodeSourceSlotCloseFailure(studyId, new Error('The editor kept an earlier recorded source tab.'))
    */
-  reportNodeSourceSlotCloseFailure(studyId: string, error: unknown): void {
+  reportNodeSourceSlotCloseFailure(studyId: StudyId, error: unknown): void {
     const cause = this.logNodeSourceSlotFailure(
       'close:recorded-source',
       studyId,
@@ -1011,7 +1007,7 @@ export class NodeReplayMoments {
    * @returns The slot's URI.
    * @example this.nodeSourceSlotUri(studyId, 'src/jobs/scheduler.ts') // => Uri codebook-source://<workspaceKey>/node-history-slot/<studyId>/<12 hex>/Captured-scheduler.ts
    */
-  nodeSourceSlotUri(studyId: string, sourcePath: string): vscode.Uri {
+  nodeSourceSlotUri(studyId: StudyId, sourcePath: string): vscode.Uri {
     return vscode.Uri.from({
       scheme: STUDY_SOURCE_SCHEME,
       authority: this.host.library!.workspaceKey,

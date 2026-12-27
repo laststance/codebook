@@ -818,6 +818,7 @@ test('the Windows job runs its test files on windows-latest, one at a time, and 
     'extension/scripts/utils/packageConstants.mjs',
     'extension/scripts/utils/readVsixBytes.mjs',
     'extension/src/devinWindowSentences.ts',
+    'extension/src/domainTypes.ts',
     'extension/src/runtimeSupport/utils/linuxCommandLineArguments.ts',
     'extension/src/runtimeSupport/utils/listProcesses.ts',
     'extension/src/runtimeSupport/utils/ownedBrowserMarker.ts',

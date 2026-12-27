@@ -1,11 +1,12 @@
 import { z } from 'zod'
 
 import { PLAYBACK_SEEK_STOP_SNAP_MS, RECORDING_VERSION } from './constants'
+import type { StudyId } from './domainTypes'
 import { studyIdSchema } from './legacyStudySchemas'
 import { recordingHashSchema } from './recordingSchemas'
 
 /** What the playback controller runs: every control names its study and the revision it was decided on. */
-export type PlaybackCommand = { studyId: string; expectedRevision: number } & (
+export type PlaybackCommand = { studyId: StudyId; expectedRevision: number } & (
   { action: 'open' | 'play' | 'pause' } | { action: 'seek'; positionMs: number }
 )
 

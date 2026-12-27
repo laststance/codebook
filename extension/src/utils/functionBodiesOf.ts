@@ -1,5 +1,7 @@
 import { extname } from 'node:path'
 
+import type { OneBasedLine } from '../domainTypes'
+
 import { lineAt } from './sourcePlaces'
 import { tokenTextOf, type SourceTokens } from './sourceTokens'
 
@@ -10,7 +12,10 @@ export type TokenizedSource = {
   lineStarts: readonly number[]
 }
 /** A function of a source: the line it begins on, counted from 1, and its name where it has one. */
-export type SourceFunction = { firstLine: number; name: string | undefined }
+export type SourceFunction = {
+  firstLine: OneBasedLine
+  name: string | undefined
+}
 /** A function with the token that gives its name where it is declared; `undefined` where its own head holds none. */
 export type DeclaredFunction = SourceFunction & {
   nameToken: number | undefined
@@ -310,7 +315,11 @@ function functionOfHead(
     words,
     head,
     firstLine,
-  }: { words: readonly string[]; head: readonly number[]; firstLine: number },
+  }: {
+    words: readonly string[]
+    head: readonly number[]
+    firstLine: OneBasedLine
+  },
   path: string,
   around: BraceMeaning,
 ): DeclaredFunction | undefined {

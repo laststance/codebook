@@ -18,6 +18,7 @@ import { retainEditorReadingPosition } from '../utils/retainEditorReadingPositio
 
 import type { PreparationKeyboard } from './preparationKeyboard'
 import type { PresentationChangeHost } from './presentationChangeHost'
+import type { ForeignTabFocusReturn } from './presentationGuards'
 import { NO_SOURCE_SHOW_ECHO, type SourceShowEchoGuard } from './sourceShowEcho'
 import { FIRST_REPLAY_POSITION_WARNING } from './support'
 
@@ -31,9 +32,7 @@ interface PresentationChangeRequest {
   readonly restoreFocus:
     ReturnType<StudyWorkspace['capturePresentationFocus']> | undefined
   /** Gives the keyboard back to a tab outside the Study that had it. */
-  readonly returnForeignFocus: ReturnType<
-    StudyWorkspace['retainForeignTabFocus']
-  >
+  readonly returnForeignFocus: ForeignTabFocusReturn
   readonly requester: PresentationRequester
 }
 

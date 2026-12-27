@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import { BOOK_ID_LIMIT_CHARS } from './constants'
+import type { LearningItemId } from './domainTypes'
 
 // Stable repository identities are shared by authoring, runtime descriptors and learner history.
 export const bookIdSchema = z
@@ -17,4 +18,5 @@ export const repositoryItemSchema = z.string().refine((value) => {
     bookIdSchema.safeParse(nodeId).success
   )
 }, 'Use repository/<bookId>/<nodeId> with stable book and node IDs.')
-export const learningItemSchema = repositoryItemSchema
+export const learningItemSchema: z.ZodType<LearningItemId, string> =
+  repositoryItemSchema

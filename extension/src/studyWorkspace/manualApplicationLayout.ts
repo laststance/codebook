@@ -4,12 +4,15 @@ import type { PresentationIntent } from '../presentationSchemas'
 import type { StudyWorkspace } from '../studyWorkspace'
 import { editorLayoutGroupCount } from '../utils/editorLayoutGroupCount'
 import { hasGroupAtMinimumSize } from '../utils/hasGroupAtMinimumSize'
+import type { StudyLayoutMode } from '../utils/isBalancedEditorLayout'
 import { isCollapsedEditorLayout } from '../utils/isCollapsedEditorLayout'
 import { isProportionalEditorLayout } from '../utils/isProportionalEditorLayout'
 import { spaceGroupsAtOneSize } from '../utils/spaceGroupsAtOneSize'
 
 import { isKeyboardWithheld } from './chatOpenKeyboard'
+import type { MainEditorGrid } from './mainEditorMeasurement'
 import type { ManualApplicationLayoutHost } from './manualApplicationLayoutHost'
+import type { StudyPanePositions } from './presentationState'
 import type { RecordedSourceReturn } from './support'
 
 /**
@@ -122,8 +125,7 @@ export class ManualApplicationLayout {
   }
 
   /** Returns Study pane positions when Application is open and occupies a distinct editor group from source; otherwise `undefined`. */
-  private separateApplicationAndSourcePanes():
-    ReturnType<StudyWorkspace['studyPanePositions']> | undefined {
+  private separateApplicationAndSourcePanes(): StudyPanePositions | undefined {
     const panes = this.host.studyPanePositions()
     if (panes.appColumn === undefined) return undefined
     if (
@@ -137,7 +139,7 @@ export class ManualApplicationLayout {
   /** Checks whether the measured main grid keeps the expected owned group count without collapsing any leaf; used by {@link preservableManualLayoutPanes}. */
   private matchesPreservableManualGrid(
     owned: NonNullable<StudyWorkspace['applicationGroup']>,
-    grid: Awaited<ReturnType<StudyWorkspace['readMainEditorGrid']>>,
+    grid: MainEditorGrid,
     retainedGroups: readonly vscode.TabGroup[],
   ): boolean {
     return (
@@ -150,10 +152,10 @@ export class ManualApplicationLayout {
   /** Returns the current Study pane positions when the measured grid matches `owned.count`, is not collapsed, and keeps Application separate from source; otherwise `undefined`. */
   private preservableManualLayoutPanes(
     owned: NonNullable<StudyWorkspace['applicationGroup']>,
-    grid: Awaited<ReturnType<StudyWorkspace['readMainEditorGrid']>>,
+    grid: MainEditorGrid,
     retainedGroups: readonly vscode.TabGroup[],
     groupCount: number,
-  ): ReturnType<StudyWorkspace['studyPanePositions']> | undefined {
+  ): StudyPanePositions | undefined {
     if (
       !this.matchesPreservableManualGrid(owned, grid, retainedGroups) ||
       !grid.preservesOtherParts(groupCount)
@@ -182,7 +184,7 @@ export class ManualApplicationLayout {
       group: vscode.TabGroup
       column: vscode.ViewColumn
     }[],
-    panes: ReturnType<StudyWorkspace['studyPanePositions']>,
+    panes: StudyPanePositions,
   ): boolean {
     return (
       this.host.applicationGroup === owned &&
@@ -195,7 +197,7 @@ export class ManualApplicationLayout {
   async spaceSqueezedManualLayout(
     owned: NonNullable<StudyWorkspace['applicationGroup']>,
     gridLayout: unknown,
-    panes: ReturnType<StudyWorkspace['studyPanePositions']>,
+    panes: StudyPanePositions,
     assertCurrent: () => void,
   ): Promise<'preserved' | 'refused' | 'fallthrough'> {
     const spaced = spaceGroupsAtOneSize(gridLayout)
@@ -235,7 +237,7 @@ export class ManualApplicationLayout {
   private reconcilableManualLayoutTarget(layout: unknown):
     | {
         owned: NonNullable<StudyWorkspace['applicationGroup']>
-        panes: ReturnType<StudyWorkspace['studyPanePositions']>
+        panes: StudyPanePositions
       }
     | undefined {
     const owned = this.host.reusableOwnedApplicationGroup()
@@ -249,7 +251,7 @@ export class ManualApplicationLayout {
   private async applyRetainedManualLayout(
     target: {
       owned: NonNullable<StudyWorkspace['applicationGroup']>
-      panes: ReturnType<StudyWorkspace['studyPanePositions']>
+      panes: StudyPanePositions
     },
     layout: unknown,
     assertCurrent: () => void,
@@ -299,13 +301,13 @@ export class ManualApplicationLayout {
 
   /** Resolves the reusable Application group and Study pane positions eligible for manual-layout preservation; used by {@link tryPreserveManualApplicationLayout}. */
   private preservableManualTarget(
-    grid: Awaited<ReturnType<StudyWorkspace['readMainEditorGrid']>>,
+    grid: MainEditorGrid,
     retainedGroups: readonly vscode.TabGroup[],
     groupCount: number,
   ):
     | {
         owned: NonNullable<StudyWorkspace['applicationGroup']>
-        panes: ReturnType<StudyWorkspace['studyPanePositions']>
+        panes: StudyPanePositions
       }
     | undefined {
     const owned = this.host.reusableOwnedApplicationGroup()
@@ -330,7 +332,7 @@ export class ManualApplicationLayout {
    * @example if ((await this.tryPreserveManualApplicationLayout(grid, retainedGroups, groupCount, assertCurrent)) !== 'fallthrough') return
    */
   private async tryPreserveManualApplicationLayout(
-    grid: Awaited<ReturnType<StudyWorkspace['readMainEditorGrid']>>,
+    grid: MainEditorGrid,
     retainedGroups: readonly vscode.TabGroup[],
     groupCount: number,
     assertCurrent: () => void,
@@ -371,7 +373,7 @@ export class ManualApplicationLayout {
 
   /** Reports whether `mode` and `receipt` represent a retained Study entry whose native groups and pane columns still match. */
   private isRetainedStudyReceipt(
-    mode: 'study' | 'repository',
+    mode: StudyLayoutMode,
     receipt: StudyWorkspace['layoutReceipt'],
   ): boolean {
     if (mode !== 'study' || !receipt || receipt.mode !== 'study') return false
@@ -380,7 +382,7 @@ export class ManualApplicationLayout {
 
   /** Reconciles a manual layout change on a retained Study receipt when explicit entry opts in and no Enlarge/Read state owns the sizes; called by {@link StudyArrangement.settlesOwnedLayout}. */
   async maybeReconcileRetainedStudyEntry(
-    mode: 'study' | 'repository',
+    mode: StudyLayoutMode,
     preserveManualLayout: boolean,
     receipt: StudyWorkspace['layoutReceipt'],
     assertCurrent: () => void,
@@ -396,7 +398,7 @@ export class ManualApplicationLayout {
 
   /** Reports whether `arrange()` is eligible to preserve a manual Study layout on this pass. */
   private canPreserveManualStudyLayout(
-    mode: 'study' | 'repository',
+    mode: StudyLayoutMode,
     preserveManualLayout: boolean,
     canRetireContext: boolean,
   ): boolean {
@@ -405,10 +407,10 @@ export class ManualApplicationLayout {
 
   /** Preserves an active manual Study layout before {@link StudyWorkspace.arrange} writes a fresh layout when eligible and no Enlarge/Read state owns the sizes. */
   async maybePreserveManualStudyLayout(
-    mode: 'study' | 'repository',
+    mode: StudyLayoutMode,
     preserveManualLayout: boolean,
     canRetireContext: boolean,
-    grid: Awaited<ReturnType<StudyWorkspace['readMainEditorGrid']>>,
+    grid: MainEditorGrid,
     retainedGroups: readonly vscode.TabGroup[],
     groupCount: number,
     assertCurrent: () => void,

@@ -1,7 +1,11 @@
 import { SWIFT_TEST_PROFILE } from '../constants'
+import type { RepositoryBookStore } from '../repositoryBook'
 import type { SwiftTestConfiguration } from '../swiftTestConfigSchemas'
 
-import { prepareNodeServerStudy } from './prepareNodeServerStudy'
+import {
+  prepareNodeServerStudy,
+  type StudyPreparationControl,
+} from './prepareNodeServerStudy'
 
 /**
  * Pins a `swift-test` run's declared stops to the retained article before anything of the project runs.
@@ -15,8 +19,8 @@ import { prepareNodeServerStudy } from './prepareNodeServerStudy'
  */
 export function prepareSwiftTestStudy(
   configuration: SwiftTestConfiguration,
-  books: Parameters<typeof prepareNodeServerStudy>[1],
-  control: Parameters<typeof prepareNodeServerStudy>[2],
+  books: RepositoryBookStore,
+  control: StudyPreparationControl,
   now = Date.now,
 ) {
   return prepareNodeServerStudy(

@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.2.203.0] - 2026-12-28 (development candidate)
+
+Cycle 0225 ([Issue #539](https://github.com/laststance/codebook/issues/539)), a maintenance cycle on the types of the code. Nothing changes in the extension you install.
+
+### For contributors
+
+- An id, a line, a column and a stop's number now say in their type what they name and what they count from. The compiler refuses a run's id where a saved study's id belongs, and a line counted from 0 where one counted from 1 belongs. The types stand in `extension/src/domainTypes.ts`; a plain `string` or `number` is still accepted, so no value needs a cast.
+- The linter asks for these types where a new annotation has one of their names.
+- Shapes that stood written out in many files have one name and one home.
+
 ## [0.2.202.0] - 2026-12-28 (development candidate)
 
 Cycle 0224, part one ([Issue #511](https://github.com/laststance/codebook/issues/511)), a feature cycle. **PHP is a language of Codebook: ask how PHP code works, and your chat runs one PHPUnit test of the repository, pauses it in the editor's debugger, explains the values it really had, and saves the run as a replay. MCP API `1.73`, bundled skill `1.1.18`. Every earlier saved study, history and Wiki stays readable.** The PHP server behind a page of a Laravel application is the next part.

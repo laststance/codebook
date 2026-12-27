@@ -1,3 +1,4 @@
+import type { LearningStepId, StudyId } from '../domainTypes'
 import type {
   StepUnderstandingDecision,
   StepUnderstandingFile,
@@ -11,10 +12,10 @@ import {
 /** The two operations a replay family's store offers the per-step understanding check; {@link LearningLibrary} and {@link NodeHistoryStore} both have them. */
 export interface StepDecisionStore {
   readStepUnderstanding(
-    studyId: string,
+    studyId: StudyId,
   ): Promise<StepUnderstandingFile | undefined>
   saveStepUnderstanding(
-    studyId: string,
+    studyId: StudyId,
     change: StepUnderstandingDecision,
     currentSteps: readonly CurrentStepHash[],
   ): Promise<StepUnderstandingFile>
@@ -22,7 +23,7 @@ export interface StepDecisionStore {
 
 /** The replay the Study pane shows now, as the Study workspace's message sees it. */
 export type ShownReplaySteps = {
-  studyId: string
+  studyId: StudyId
   /** The family's store; `undefined` when the window has none, which shows no check. */
   store: StepDecisionStore | undefined
   /** Every step of the saved material with its hash, in material order. */
@@ -33,7 +34,7 @@ export type ShownReplaySteps = {
 
 /** One step's entry in the Study message: the learner's decision on its current content, plus what is happening to its save. */
 type StepUnderstandingStepView = StepUnderstandingState & {
-  stepId: string
+  stepId: LearningStepId
   /** The hash of the step as this message shows it; the page sends it back with a press so the extension can refuse a press of a step that changed since. */
   stepHash: string
   saving: boolean
@@ -49,7 +50,7 @@ type StepUnderstandingStepView = StepUnderstandingState & {
  * @example stepChangedSince({ studyId, stepId: 'a', stepHash: oldHash }, shown) // => true after step "a" was revised
  */
 export function stepChangedSince(
-  press: { studyId: string; stepId: string; stepHash: string },
+  press: { studyId: StudyId; stepId: LearningStepId; stepHash: string },
   shown: ShownReplaySteps | undefined,
 ): boolean {
   if (shown?.studyId !== press.studyId) return false
@@ -59,7 +60,7 @@ export function stepChangedSince(
 
 /** What the Study message carries for the per-step checks of the shown replay. */
 export type StepUnderstandingView = {
-  studyId: string
+  studyId: StudyId
   /** `unknown` until the decisions were read, `unreadable` when the file could not be read, else `ready`. */
   status: 'unknown' | 'ready' | 'unreadable'
   steps: StepUnderstandingStepView[]
@@ -68,12 +69,12 @@ export type StepUnderstandingView = {
 }
 
 type Session = {
-  studyId: string
+  studyId: StudyId
   store: StepDecisionStore
   status: 'unknown' | 'ready' | 'unreadable'
   file: StepUnderstandingFile | undefined
   /** Per step: `saving`, or the text of the last failed save. Dropped with the session. */
-  entries: Map<string, { saving: true } | { failure: string }>
+  entries: Map<LearningStepId, { saving: true } | { failure: string }>
   /** Reads and writes of this replay's file run one after the other in this chain; it outlives the session, so a replacement session queues behind the dead one's operations. */
   chain: { tail: Promise<void> }
   readWaiting: boolean
@@ -158,7 +159,7 @@ export class StepUnderstandingSessions {
    * @example await sessions.save({ studyId, stepId: 'a', understood: true }, shown, new Date())
    */
   async save(
-    request: { studyId: string; stepId: string; understood: boolean },
+    request: { studyId: StudyId; stepId: LearningStepId; understood: boolean },
     shown: ShownReplaySteps | undefined,
     now: Date,
   ): Promise<void> {
@@ -209,7 +210,7 @@ export class StepUnderstandingSessions {
    * @example const { session, step } = this.pressedStep(request, shown)
    */
   private pressedStep(
-    request: { studyId: string; stepId: string },
+    request: { studyId: StudyId; stepId: LearningStepId },
     shown: ShownReplaySteps | undefined,
   ): {
     session: Session
@@ -248,7 +249,7 @@ export class StepUnderstandingSessions {
    * @returns `true` while the step's entry is `saving`.
    * @example this.isSaving(session, 'a') // => false
    */
-  private isSaving(session: Session, stepId: string): boolean {
+  private isSaving(session: Session, stepId: LearningStepId): boolean {
     const entry = session.entries.get(stepId)
     return entry !== undefined && 'saving' in entry
   }
@@ -271,7 +272,7 @@ export class StepUnderstandingSessions {
    * @returns `true` when the shown replay's session has that step and holds the sentence now; `false` otherwise (nothing changed).
    * @example sessions.refuse(studyId, 'a', 'The displayed study changed.')
    */
-  refuse(studyId: string, stepId: string, failure: string): boolean {
+  refuse(studyId: StudyId, stepId: LearningStepId, failure: string): boolean {
     const session = this.session
     if (!session || session.dead || session.studyId !== studyId) return false
     if (session.entries.get(stepId) && 'saving' in session.entries.get(stepId)!)
@@ -334,7 +335,7 @@ export class StepUnderstandingSessions {
 
   private chainOf(
     store: StepDecisionStore,
-    studyId: string,
+    studyId: StudyId,
   ): { tail: Promise<void> } {
     let byStudy = this.chains.get(store)
     if (!byStudy) {

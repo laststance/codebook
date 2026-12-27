@@ -4,6 +4,7 @@ import {
   NODE_SERVER_STOP_DEADLINE_MS,
   RUST_TEST_FAILED_RUN_TERMINAL_CLOSE_MS,
 } from './constants'
+import type { OneBasedLine, OutputChannel, RunId } from './domainTypes'
 import { StudyError } from './errors'
 import type {
   LldbRunCapture,
@@ -49,7 +50,7 @@ import type {
 
 /** What the run tells every history sink, whatever its profile. */
 export type BaseLldbHistorySink = {
-  output(elapsedMs: number, channel: 'stdout' | 'stderr', text: string): void
+  output(elapsedMs: number, channel: OutputChannel, text: string): void
   stop(
     elapsedMs: number,
     generation: number,
@@ -69,11 +70,11 @@ export type BaseLldbHistorySink = {
 
 /** The constructor inputs every `codebook-lldb` run shares. */
 export type SharedLldbRunInput = {
-  runId: string
+  runId: RunId
   workspace: string
   configuration: {
-    source: { path: string; line: number }
-    additionalStops?: ReadonlyArray<{ path: string; line: number }>
+    source: { path: string; line: OneBasedLine }
+    additionalStops?: ReadonlyArray<{ path: string; line: OneBasedLine }>
   }
   citedSources: ConfiguredDescriptor['sources']
   debugger: RustTestDebugger
@@ -106,7 +107,7 @@ export abstract class OwnedLldbRunBase<
   TState extends string,
   THistory extends BaseLldbHistorySink,
 > {
-  readonly id: string
+  readonly id: RunId
   protected readonly listeners = new RunChangeListeners()
   protected readonly terminalSlot = new ProcessOutputTerminalSlot()
   protected readonly runAbort = new AbortController()
@@ -120,7 +121,7 @@ export abstract class OwnedLldbRunBase<
   protected readonly stopsReached: number[] = []
   protected readonly captures: LldbRunCapture[] = []
   protected readonly redactors: Record<
-    'stdout' | 'stderr',
+    OutputChannel,
     ReturnType<typeof createOutputRedactor>
   >
   protected isLimitHeld = false
@@ -178,10 +179,7 @@ export abstract class OwnedLldbRunBase<
   protected abstract currentHistory(): THistory | undefined
   protected abstract runStages(): Promise<void>
   protected abstract isPreparationAborted(): boolean
-  protected abstract handleRawOutput(
-    text: string,
-    channel: 'stdout' | 'stderr',
-  ): void
+  protected abstract handleRawOutput(text: string, channel: OutputChannel): void
   protected abstract handleEnded(exitCode: number | null): void
   protected abstract checkExtraFailureCleanup(): Promise<{
     allTreesGone: boolean
@@ -549,7 +547,7 @@ export abstract class OwnedLldbRunBase<
     this.runningLimit.hold()
   }
 
-  protected showOutput(masked: string, channel: 'stdout' | 'stderr'): void {
+  protected showOutput(masked: string, channel: OutputChannel): void {
     if (!masked) return
     this.outputTail.push(masked, channel)
     this.terminalSlot.writeText(masked)

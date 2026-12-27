@@ -2,6 +2,7 @@ import {
   PLAYBACK_FRAME_READ_BOUND_MS,
   PLAYBACK_TICK_INTERVAL_MS,
 } from './constants'
+import type { StudyId } from './domainTypes'
 import type { PlaybackCommand } from './playbackSchemas'
 import type { RecordingContext, RecordingIndex } from './recordingSchemas'
 import type { SavedFigure } from './replayFigures/resolveExplainer'
@@ -30,7 +31,7 @@ export interface PlaybackData {
   isOwnOpening?: boolean
 }
 export interface PlaybackBundle {
-  studyId: string
+  studyId: StudyId
   contextHash?: string
   context?: RecordingContext
   figures?: PlaybackData['figures']
@@ -43,14 +44,14 @@ export interface PlaybackAdmission {
    * Says whether the open that is sent now waits: a chat's does, the learner's own never.
    * @param studyId - The study it names.
    */
-  isNeeded(studyId: string): boolean
+  isNeeded(studyId: StudyId): boolean
   /**
    * Waits until the open may begin.
    * @param studyId - The study it names.
    * @param signal - Aborts once something newer took over.
    * @throws Why the open is refused, which {@link PlaybackController.state} tells its sender.
    */
-  wait(studyId: string, signal: AbortSignal): Promise<void>
+  wait(studyId: StudyId, signal: AbortSignal): Promise<void>
 }
 export interface PlaybackDependencies {
   /**
@@ -60,13 +61,13 @@ export interface PlaybackDependencies {
    * @param restartsHiddenLoad - `true` when this read starts a load again that a visibility change (a hidden Application pane) cancelled before any moment committed, so the reader keeps the origin of the open that started it (agent, Wiki or learner) instead of treating the restart as a new open; omitted for every open.
    */
   load(
-    studyId: string,
+    studyId: StudyId,
     signal: AbortSignal,
     restartsHiddenLoad?: boolean,
   ): Promise<PlaybackData>
   /** What an open waits for before it takes the place of the replay that stands; without it every open begins at once. */
   admission?: PlaybackAdmission
-  frame(studyId: string, hash: string, signal: AbortSignal): Promise<Buffer>
+  frame(studyId: StudyId, hash: string, signal: AbortSignal): Promise<Buffer>
   present(bundle: PlaybackBundle, signal: AbortSignal): Promise<void>
   /** Retires the displayed moment's native state. `keepPixels` is true only when the same recording is reloaded, when Play leaves a stop for no stop with a recorded frame on both sides (the end of the stop's pause), or when Pause finds no frame in flight: the frame on screen stays until the next moment paints, instead of a blank pane. */
   invalidate(
@@ -114,7 +115,7 @@ interface PlaybackFramePreview {
 }
 interface PresentationRequest {
   revision: number
-  studyId: string
+  studyId: StudyId
   positionMs?: number
   restore?: PlaybackBundle
   save: boolean
@@ -177,7 +178,7 @@ function boundariesOf({ context }: PlaybackData): number[] {
 export class PlaybackController {
   private controlRevision = 0
   private presentationRevision = 0
-  private studyId?: string
+  private studyId?: StudyId
   private data?: PlaybackData
   private presented?: PlaybackBundle
   private requestedMs?: number
@@ -201,15 +202,15 @@ export class PlaybackController {
   private disposed = false
   private saves: Promise<void> = Promise.resolve()
   /** The position of the bundle {@link remember} last queued for saving, per study; an open of that study prefers it to a stored preference that the queued save may not have written yet, also after another recording was opened in between. It deliberately survives {@link leave}. */
-  private readonly rememberedPositionMsByStudy = new Map<string, number>()
+  private readonly rememberedPositionMsByStudy = new Map<StudyId, number>()
   /** Whether the shown moment is where Codebook opened the recording itself ({@link noteWhoChose}). */
   private standsAtOwnOpening = false
   /** The open that waits for its {@link PlaybackDependencies.admission}: until then the player holds, shows and moves the replay that stands, as if nobody had asked for another one. */
-  private waitingOpen?: { studyId: string; abort: AbortController }
+  private waitingOpen?: { studyId: StudyId; abort: AbortController }
   /** Settles with that wait, and with the begin of the open that follows it. */
   private admitting?: Promise<void>
   /** The open that {@link withdrawOpen} ended last, for whoever sent it; `reason` when it was refused, none when something newer took over. */
-  private withdrawnOpen?: { studyId: string; reason?: string }
+  private withdrawnOpen?: { studyId: StudyId; reason?: string }
 
   constructor(private readonly dependencies: PlaybackDependencies) {
     this.clock = dependencies.now ?? (() => performance.now())
@@ -238,7 +239,7 @@ export class PlaybackController {
    * @param studyId - The study whose recording opens.
    * @example this.open(studyId) // loads the recording, paused at the position the learner left it
    */
-  private open(studyId: string): void {
+  private open(studyId: StudyId): void {
     const { admission } = this.dependencies,
       isWaited = admission?.isNeeded(studyId) ?? false
     // The same open of a chat, sent twice, waits once.
@@ -262,7 +263,7 @@ export class PlaybackController {
    * @param admission - What it waits for.
    * @example this.admit(studyId, admission)
    */
-  private admit(studyId: string, admission: PlaybackAdmission): void {
+  private admit(studyId: StudyId, admission: PlaybackAdmission): void {
     const waiting = { studyId, abort: new AbortController() }
     this.waitingOpen = waiting
     const admitting = admission
@@ -296,7 +297,7 @@ export class PlaybackController {
    * @param studyId - The study whose recording opens.
    * @example this.begin(studyId)
    */
-  private begin(studyId: string): void {
+  private begin(studyId: StudyId): void {
     this.remember()
     // A reload of the recording that is on screen keeps its frame until the reloaded moment is presented.
     const reloadsDisplayedRecording =
@@ -333,7 +334,7 @@ export class PlaybackController {
    * @returns `true` while its recording is still loading, and once it is ready with its reader open and its historical debugger usable; a committed moment without them needs the full reload.
    * @example this.keepsOpen(otherStudyId) // => false
    */
-  private keepsOpen(studyId: string): boolean {
+  private keepsOpen(studyId: StudyId): boolean {
     if (this.studyId !== studyId) return false
     if (this.readiness === 'ready')
       return this.dependencies.presentable?.() ?? true
@@ -360,7 +361,7 @@ export class PlaybackController {
    * @param studyId - The open study.
    * @example this.pause(studyId) // the mode reads 'paused' and the last painted moment stays
    */
-  private pause(studyId: string): void {
+  private pause(studyId: StudyId): void {
     // With no frame in flight the pane shows exactly the confirmed moment, so its pixels stay while it is restored.
     const showsCommittedOnly = !this.running && !this.request
     if (this.mode === 'paused' && showsCommittedOnly) return
@@ -416,7 +417,7 @@ export class PlaybackController {
    * @throws When {@link movableRecording} throws, or the time lies outside the recording.
    * @example this.seek(studyId, 500)
    */
-  private seek(studyId: string, positionMs: number): void {
+  private seek(studyId: StudyId, positionMs: number): void {
     const { data, range } = this.movableRecording()
     if (positionMs < range.startMs || positionMs > range.endMs)
       throw new Error('Seek lies outside the returned recording range.')
@@ -505,7 +506,7 @@ export class PlaybackController {
    * @example this.subject().readiness // => 'loading' while the learner is asked, and no other recording stands
    */
   private subject(): {
-    studyId: string | undefined
+    studyId: StudyId | undefined
     readiness: 'idle' | 'loading' | 'ready' | 'failed'
     reason: string | undefined
   } {
@@ -587,7 +588,7 @@ export class PlaybackController {
    * @example this.visibilityStudyId(false) // => undefined while the recording is failed
    * @example this.visibilityStudyId(true) // => the study ID while the recording is failed, with or without a committed moment
    */
-  private visibilityStudyId(retriesFailure: boolean): string | undefined {
+  private visibilityStudyId(retriesFailure: boolean): StudyId | undefined {
     if (this.disposed || this.readiness === 'loading') return undefined
     // A failed request waits for an explicit replay control; only a learner's entry is one.
     if (this.readiness === 'failed' && !retriesFailure) return undefined
@@ -867,7 +868,7 @@ export class PlaybackController {
    * @returns The position of the moment this controller last confirmed for the study, which outranks storage: its save may still be queued, and a failed save must not move the learner back. Else the stored one, else the start; always inside the recording.
    * @example this.firstPositionMs(studyId, { index }) // => index.header.startedMs for a first open
    */
-  private firstPositionMs(studyId: string, data: PlaybackData): number {
+  private firstPositionMs(studyId: StudyId, data: PlaybackData): number {
     const { startMs, endMs } = rangeOf(data)
     const preferredMs =
       this.rememberedPositionMsByStudy.get(studyId) ??

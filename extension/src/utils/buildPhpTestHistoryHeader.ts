@@ -1,3 +1,4 @@
+import type { InstanceId, RunId, WorkspaceKey } from '../domainTypes'
 import type { PhpTestConfiguration } from '../phpTestConfigSchemas'
 import type { PhpTestHistoryHeader } from '../phpTestHistorySchemas'
 import type { PhpTestHistoryHeaderDraft } from '../phpTestHistoryTypes'
@@ -10,9 +11,9 @@ import {
 
 /** What {@link buildPhpTestHistoryHeader} builds from. */
 export type PhpTestHistoryHeaderInput = {
-  workspaceKey: string
-  instanceId: string
-  runId: string
+  workspaceKey: WorkspaceKey
+  instanceId: InstanceId
+  runId: RunId
   createdAtMs: number
   question?: string
   configuration: PhpTestConfiguration

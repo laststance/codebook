@@ -24,6 +24,7 @@ import {
   SECRET_FRAME_DRAIN_TIMEOUT_MS,
   SIGN_IN_PROFILE_DISK_CACHE_BYTES,
 } from '../constants'
+import type { RuntimeId } from '../domainTypes'
 import { currentStorageOwner } from '../utils/currentStorageOwner'
 import { currentUserName } from '../utils/currentUserName'
 import type { EditorHost } from '../utils/editorHost'
@@ -238,7 +239,7 @@ export class HostBrowser {
    */
   constructor(
     private readonly host: HostConfiguration,
-    private readonly runId: string,
+    private readonly runId: RuntimeId,
     private readonly url: string,
     private readonly record: RecordEvent,
     private readonly scenario: Scenario,

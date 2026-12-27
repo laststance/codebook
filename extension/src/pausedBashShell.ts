@@ -4,6 +4,7 @@ import {
   BASH_DEBUG_CONNECTION_LIMIT_BYTES,
   BASH_FUNCTION_NAME_MAX_CHARS,
 } from './constants'
+import type { OneBasedLine } from './domainTypes'
 import { isSecretName } from './utils/isSecretName'
 import { readBashLocals } from './utils/readBashLocals'
 
@@ -11,7 +12,7 @@ import { readBashLocals } from './utils/readBashLocals'
 type BashReportedFrame = {
   name: string | undefined
   source: string
-  line: number
+  line: OneBasedLine
 }
 
 /** How the learner goes on from a pause: into the next command that runs, over the functions it calls, or out of the running function or file. */
@@ -36,7 +37,7 @@ export type BashStopReport = {
   /** `$?` before the line. */
   status: string
   /** `LINENO`; 0 when the script unset it, whatever it keeps in it now. */
-  line: number
+  line: OneBasedLine
   /** The command about to run, as Bash prints it; empty, which is no line's command, for one above the bound. */
   command: string
   /** `PIPESTATUS` before the line. */

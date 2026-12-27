@@ -3,6 +3,7 @@ import {
   type ExtensionHistoryBegun,
 } from '../chromeExtensionHistoryRecorder'
 import type { ExtensionHistoryIdentity } from '../chromeExtensionHistorySink'
+import type { InstanceId, RunId } from '../domainTypes'
 import type { NodeHistoryRepository } from '../nodeHistoryRepository'
 
 import { buildExtensionHistoryHeader } from './buildExtensionHistoryHeader'
@@ -13,8 +14,8 @@ type StartChromeExtensionHistoryInput = {
   /** The workspace's history repository; `undefined` when learning storage is unavailable in this editor. */
   repository: NodeHistoryRepository | undefined
   workspace: string
-  instanceId: string
-  runId: string
+  instanceId: InstanceId
+  runId: RunId
   createdAtMs: number
   identity: ExtensionHistoryIdentity
   /** Words a failure for the learner; names a full store with its own message. */

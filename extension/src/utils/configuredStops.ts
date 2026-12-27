@@ -1,6 +1,13 @@
 import { OPERATIONS_CONFIG_VERSION } from '../constants'
 import type { RetainedRepositoryConfiguration } from '../repositoryConfigSchemas'
 
+/**
+ * One declared stop of a page's run, whatever version its configuration has.
+ * Made by {@link configuredStops}: the configuration's own `source` first, then its `additionalStops`.
+ * @example { participant: 'server', anchorIndex: 0, source: { path: 'app/page.tsx', hash: '9f86d081…', line: 12, column: 9 }, inspections: [], afterOperation: 1 }
+ */
+export type ConfiguredStop = ReturnType<typeof configuredStops>[number]
+
 /** Expands frozen stop intent for runtime and history validators without changing old configuration hashes. @example configuredStops(configuration)[0]?.source.line // original selected line */
 export function configuredStops(
   configuration: RetainedRepositoryConfiguration,

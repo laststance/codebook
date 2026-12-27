@@ -1,3 +1,4 @@
+import type { RunId } from './domainTypes'
 import type { RepositoryOperation } from './repositoryConfigSchemas'
 
 /**
@@ -21,7 +22,7 @@ export type SavedSessionOperationLine = {
 
 /** The question the saved-session confirmation dialog asks once per run, before operation 1. */
 export type SavedSessionOperationsQuestion = {
-  runId: string
+  runId: RunId
   repository: string
   entryPath: string
   operations: readonly SavedSessionOperationLine[]
@@ -29,7 +30,7 @@ export type SavedSessionOperationsQuestion = {
 
 /** The notice the editor shows after the dialog was declined, timed out, answered too late, or confirmed through Review again. */
 export type OperationsConfirmationNotice = {
-  runId: string
+  runId: RunId
   repository: string
   kind: 'declined' | 'timed-out' | 'expired-answer' | 'confirmed'
 }

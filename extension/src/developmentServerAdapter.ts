@@ -12,7 +12,7 @@ import type { NextPagesDiscoveryCache } from './utils/createNextPagesDiscoveryCa
 import type { launchDevelopmentServer } from './utils/launchDevelopmentServer'
 import type {
   FrozenLibraryBuild,
-  LibraryPackage,
+  WorkspaceLibrary,
 } from './utils/libraryBuildStop'
 import type { LoadedModuleName } from './utils/moduleLoadedInOtherCase'
 import type { DeclaredDevelopmentPort } from './utils/readDeclaredDevelopmentPort'
@@ -162,7 +162,7 @@ export type DevelopmentBundleRequest = {
 
 /** What the Vite library seal needs besides the stop: the detected library and the generation's module source. */
 type ViteLibraryStopSealInput = {
-  library: LibraryPackage
+  library: WorkspaceLibrary
   /** Set for a stop in the checked-out library of a run that built and packed it: the library's `realFolder` is then the packed copy, and a refusal names the packed build. */
   packed?: ViteLibraryPackedFacts
   /** The launcher's walk and the served modules of this library for the current page generation. */

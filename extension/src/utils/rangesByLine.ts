@@ -1,10 +1,16 @@
+import type { OneBasedLine } from '../domainTypes'
+
 import { lineStartsOf, type TextRange } from './maskedSource'
 import { lineAt } from './sourcePlaces'
 
-/** A part of one line of a source. */
-export type LineRange = TextRange & {
+/**
+ * A part of one line of a source: its first character and the one after its last, as places in the whole text, and its line.
+ * Made by {@link rangesByLine}.
+ * @example { start: 8, end: 14, line: 2 }
+ */
+export type PartOfLine = TextRange & {
   /** The line's number, counted from 1. */
-  line: number
+  line: OneBasedLine
 }
 
 /**
@@ -18,7 +24,7 @@ export type LineRange = TextRange & {
 export function rangesByLine(
   text: string,
   ranges: readonly TextRange[],
-): LineRange[] {
+): PartOfLine[] {
   const lineStarts = lineStartsOf(text)
   return ranges.flatMap((range) =>
     Array.from(

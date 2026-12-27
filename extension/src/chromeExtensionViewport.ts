@@ -8,6 +8,7 @@ import {
   EXTENSION_SCREENCAST_STOP_TIMEOUT_MS,
   EXTENSION_VIEW_PROVENANCE,
 } from './constants'
+import type { CdpSessionId } from './domainTypes'
 import type {
   BrowserViewport,
   ScreencastCdp,
@@ -41,7 +42,7 @@ interface ChromeExtensionViewportOptions {
  */
 function flatSessionScreencast(
   flat: FlatCdpConnection,
-  sessionId: string,
+  sessionId: CdpSessionId,
 ): { cdp: ScreencastCdp; dispose: () => void } {
   const unsubscribers: (() => void)[] = []
   const cdp: ScreencastCdp = {
@@ -85,7 +86,7 @@ export class ChromeExtensionViewportView implements ChromeExtensionViewport {
   private closed = false
   private flatSession?: {
     flat: FlatCdpConnection
-    sessionId: string
+    sessionId: CdpSessionId
     dispose: () => void
   }
   private readonly aborted = new AbortController()
@@ -113,7 +114,7 @@ export class ChromeExtensionViewportView implements ChromeExtensionViewport {
 
   async attachSurface(
     cdp: FlatCdpConnection,
-    sessionId: string,
+    sessionId: CdpSessionId,
   ): Promise<void> {
     // Never the owned blank tab: only the surface's own flat session is shown.
     const adapter = flatSessionScreencast(cdp, sessionId)

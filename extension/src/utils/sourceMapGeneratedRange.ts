@@ -1,3 +1,4 @@
+import type { OneBasedLine } from '../domainTypes'
 import {
   DEFAULT_SOURCE_MAP_LIMITS,
   type SourceMapLimits,
@@ -31,7 +32,7 @@ import {
 export function sourceMapGeneratedRange(
   mappings: string,
   selectedSourceIndex: number,
-  line: number,
+  line: OneBasedLine,
   limits: SourceMapLimits = DEFAULT_SOURCE_MAP_LIMITS,
 ): {
   range?: { start: GeneratedPosition; end: GeneratedPosition }
@@ -103,7 +104,7 @@ function openSpanEnd(
 function isMappingOfLine(
   original: SourceMapSegment['original'],
   selectedSourceIndex: number,
-  line: number,
+  line: OneBasedLine,
 ): boolean {
   return (
     original?.sourceIndex === selectedSourceIndex && original.line + 1 === line

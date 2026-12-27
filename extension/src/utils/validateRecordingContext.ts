@@ -1,4 +1,5 @@
 import { CROSS_RUNTIME_RECORDING_VERSION } from '../constants'
+import type { WorkspaceKey } from '../domainTypes'
 import {
   retainedRecordingContextSchema,
   type RecordingContext,
@@ -22,7 +23,7 @@ type RecordedPhase = RecordingContext['phases'][number]
  */
 function assertContextOfStudy(
   context: RecordingContext,
-  workspaceKey: string,
+  workspaceKey: WorkspaceKey,
 ): void {
   const { study } = context
   if (
@@ -207,7 +208,7 @@ function assertCitedResultFrames(context: RecordingContext): void {
 /** Rejects mismatched identities, source hashes and impossible availability before recording context reaches playback. @example validateRecordingContext(value, key).studyId */
 export function validateRecordingContext(
   value: unknown,
-  workspaceKey: string,
+  workspaceKey: WorkspaceKey,
 ): RecordingContext {
   const context = retainedRecordingContextSchema.parse(value)
   validateConfiguredStudyEvidence(context.study, workspaceKey)

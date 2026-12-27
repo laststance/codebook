@@ -2,12 +2,13 @@ import {
   EXTENSION_BUILD_OUTPUT_LINES,
   EXTENSION_BUILD_OUTPUT_TAIL_CHARS,
 } from '../constants'
+import type { OutputChannel } from '../domainTypes'
 
 import { createOutputRedactor } from './createOutputRedactor'
 
 /** Collects a build's output, masked, and answers with its last lines. */
 type BuildOutputTail = {
-  push(text: string, channel: 'stdout' | 'stderr'): void
+  push(text: string, channel: OutputChannel): void
   /** Releases what the redactors hold and returns the last {@link EXTENSION_BUILD_OUTPUT_LINES} non-empty lines. */
   finish(): string[]
 }

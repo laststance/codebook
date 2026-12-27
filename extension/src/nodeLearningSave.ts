@@ -3,6 +3,7 @@ import {
   OPEN_LEARNING_REPLAY_COMMAND,
   SAVE_LEARNING_REPLAY_COMMAND,
 } from './constants'
+import type { StudyId } from './domainTypes'
 import type { NodeTestHistoryStore } from './nodeTestHistoryStore'
 import type { NodeTestHistorySummary } from './nodeTestHistoryTypes'
 import type { StudyRecord, StudyService } from './service'
@@ -18,6 +19,7 @@ import { offerOpenReplay } from './utils/offerOpenReplay'
 import { sanitizeCause } from './utils/sanitizeCause'
 import { sanitizedStack } from './utils/sanitizedStack'
 import { SaveSerializer } from './utils/SaveSerializer'
+import type { NoticeSeverity } from './utils/showPlainNotice'
 
 /** What the Save of a test run needs from the editor and the extension, so it is tested without the Study workspace. */
 export type NodeLearningSaveHost = {
@@ -30,14 +32,14 @@ export type NodeLearningSaveHost = {
   ask: (text: string, actions: readonly string[]) => Promise<string | undefined>
   /** Shows a notification; resolves to the action chosen, or `undefined`. */
   notify: (
-    severity: 'information' | 'warning' | 'error',
+    severity: NoticeSeverity,
     text: string,
     actions: readonly string[],
   ) => Promise<string | undefined>
   /** The material revision the store holds for a test history, from the summary projection the library lists (not this window's cache, which only this window's saves move); `undefined` while the history is not listed. */
-  materialRevision: (studyId: string) => number | undefined
+  materialRevision: (studyId: StudyId) => number | undefined
   /** Opens a test replay (Open replay, Open retained history). */
-  open: (studyId: string) => Promise<void>
+  open: (studyId: StudyId) => Promise<void>
   /** Reports one unexpected failure to the Output › Codebook channel. */
   log: (entry: CodebookDiagnostic) => void
   /** Called after every change of a Save's state, so the status item is drawn again. */
@@ -83,8 +85,8 @@ const NOTHING_RECORDED =
  * await save.save(record)
  */
 export class NodeLearningSave {
-  private readonly states = new Map<string, SaveState>()
-  private readonly removed = new Set<string>()
+  private readonly states = new Map<StudyId, SaveState>()
+  private readonly removed = new Set<StudyId>()
   private readonly saves = new SaveSerializer()
 
   constructor(private readonly host: NodeLearningSaveHost) {}
@@ -97,7 +99,7 @@ export class NodeLearningSave {
    */
   // Called through StudyWorkspace's profileSaves table by profile key, which static member analysis cannot trace to this class.
   // fallow-ignore-next-line unused-class-member
-  invalidate(studyId: string): void {
+  invalidate(studyId: StudyId): void {
     this.states.delete(studyId)
     this.removed.add(studyId)
     this.host.changed()
@@ -185,7 +187,7 @@ export class NodeLearningSave {
    */
   private async confirmStopBeforeResult(
     record: StudyRecord,
-    studyId: string,
+    studyId: StudyId,
   ): Promise<boolean> {
     const question = describeNodeLearningSave({
       kind: 'question',
@@ -209,7 +211,7 @@ export class NodeLearningSave {
   private async saveOnce(
     service: NonNullable<ReturnType<NodeLearningSaveHost['service']>>,
     record: StudyRecord,
-    studyId: string,
+    studyId: StudyId,
   ): Promise<void> {
     // Before the result, Save ends a test run that could still reach it: the learner confirms it.
     if (
@@ -247,7 +249,10 @@ export class NodeLearningSave {
    * @param studyId - Its study id.
    * @example await this.readSaved(record, studyId)
    */
-  private async readSaved(record: StudyRecord, studyId: string): Promise<void> {
+  private async readSaved(
+    record: StudyRecord,
+    studyId: StudyId,
+  ): Promise<void> {
     let summary: NodeTestHistorySummary
     try {
       summary = await this.verifiedSummaryOf(studyId)
@@ -281,7 +286,7 @@ export class NodeLearningSave {
    * @example (await this.verifiedSummaryOf(studyId)).verdict // => 'Test passed · exit code 0'
    */
   private async verifiedSummaryOf(
-    studyId: string,
+    studyId: StudyId,
   ): Promise<NodeTestHistorySummary> {
     const summary = await this.host.store()?.summarize(studyId)
     if (summary?.verification === 'verified') return summary
@@ -299,7 +304,7 @@ export class NodeLearningSave {
    * @example this.fail(studyId, 'save:read-failed', 'read-failed', error)
    */
   private fail(
-    studyId: string,
+    studyId: StudyId,
     surface: string,
     stage: 'stop-rejected' | 'read-failed',
     error: unknown,
@@ -317,7 +322,11 @@ export class NodeLearningSave {
    * @returns The sanitized cause.
    * @example this.logFailure(studyId, 'save:open-replay', error)
    */
-  private logFailure(studyId: string, surface: string, error: unknown): string {
+  private logFailure(
+    studyId: StudyId,
+    surface: string,
+    error: unknown,
+  ): string {
     const roots = this.host.service()?.causeRoots ?? { storage: [] }
     const cause = sanitizeCause(error, roots)
     const stack = sanitizedStack(error, roots)
@@ -339,7 +348,7 @@ export class NodeLearningSave {
    * @example this.currentState(studyId, record)
    */
   private currentState(
-    studyId: string,
+    studyId: StudyId,
     record: StudyRecord,
   ): SaveState | undefined {
     const state = this.states.get(studyId)
@@ -362,7 +371,7 @@ export class NodeLearningSave {
    * @param state - The new state.
    * @example this.setState(studyId, { stage: 'saving' })
    */
-  private setState(studyId: string, state: SaveState): void {
+  private setState(studyId: StudyId, state: SaveState): void {
     this.states.set(studyId, state)
     this.host.changed()
   }
@@ -374,7 +383,10 @@ export class NodeLearningSave {
    * @returns The status item.
    * @example this.itemOfState(studyId, { stage: 'saving' }).command // => undefined
    */
-  private itemOfState(studyId: string, state: SaveState): NodeLearningSaveItem {
+  private itemOfState(
+    studyId: StudyId,
+    state: SaveState,
+  ): NodeLearningSaveItem {
     switch (state.stage) {
       case 'saving':
         return this.itemOf(describeNodeLearningSave({ kind: 'saving' }))

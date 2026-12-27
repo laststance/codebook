@@ -31,6 +31,7 @@ import {
   MANAGED_PROFILE_REMOVAL_RETRIES,
   MANAGED_PROFILE_REMOVAL_RETRY_DELAY_MS,
 } from '../constants'
+import type { CdpSessionId } from '../domainTypes'
 import { StudyError } from '../errors'
 import type { StorageOwnerIdentity } from '../utils/readRecordedOwner'
 import { removeWithoutFollowing } from '../utils/removeWithoutFollowing'
@@ -243,7 +244,7 @@ async function extensionCommand(
   chromeVersion: string,
   method: string,
   params: Record<string, unknown>,
-  sessionId?: string,
+  sessionId?: CdpSessionId,
   timeoutMs?: number,
 ): Promise<Record<string, unknown>> {
   try {
@@ -272,7 +273,7 @@ function requestWithin(
   budget: PollBudget,
   method: string,
   params: Record<string, unknown>,
-  sessionId?: string,
+  sessionId?: CdpSessionId,
 ): Promise<Record<string, unknown>> {
   return budget.measure(() =>
     cdp.request(
@@ -362,7 +363,7 @@ async function startWorkerUntil(
   const within = async (
     method: string,
     params: Record<string, unknown>,
-    sessionId?: string,
+    sessionId?: CdpSessionId,
   ): Promise<Record<string, unknown> | undefined> => {
     try {
       // A Stop ends a command that never answers at once, not at the wake bound.
@@ -435,7 +436,7 @@ type Session = {
   cdp: FlatCdpConnection
   chromeVersion: string
   extensionId: string
-  controlSessionId: string
+  controlSessionId: CdpSessionId
   /** Whether the extension declares a service worker (`background.service_worker`); a popup-only extension has none to start or wait for. */
   hasWorker: boolean
   /** Counts how many times `stopExtensionWorkers` ran during this launch so the run discloses `stop-all-workers` truthfully. */
@@ -657,7 +658,7 @@ async function stopExtensionWorkers(
 /** Opens `chrome-extension://<id>/manifest.json`, the page on which the storage commands answer (TZ2), and attaches to it. */
 async function openStorageHostPage(
   session: Session,
-): Promise<{ targetId: string; sessionId: string }> {
+): Promise<{ targetId: string; sessionId: CdpSessionId }> {
   const created = await session.cdp.request('Target.createTarget', {
     url: `chrome-extension://${session.extensionId}/manifest.json`,
   })

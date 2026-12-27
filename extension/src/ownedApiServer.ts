@@ -9,6 +9,7 @@ import {
   OWNED_API_SERVER_OUTPUT_SETTLE_MS,
   PROCESS_OUTPUT_EVENT_LIMIT_CHARS,
 } from './constants'
+import type { Named } from './domainTypes'
 import { StudyError } from './errors'
 import {
   withDefaultNodeLoader,
@@ -16,6 +17,7 @@ import {
 } from './nodeServerConfigSchemas'
 import type { Cdp } from './runtimeSupport/cdp'
 import { waitUntil } from './runtimeSupport/utils/waitUntil'
+import type { LoopbackHost } from './utils/acceptsLoopbackConnection'
 import { assertNodeServerPortFree } from './utils/assertNodeServerPortFree'
 import type { ProcessOutputEvent } from './utils/captureProcessOutput'
 import {
@@ -108,6 +110,13 @@ export type OwnedApiServerExit = NodeServerExit & {
   outputTail: string
 }
 
+/**
+ * Node's own number of a JavaScript thread (`worker_threads.threadId`), 0 for the main thread; the debug protocol knows nothing of it.
+ * Made by Node; {@link readInspectorThreadIdentity} reads it in the launched process.
+ * @example 0
+ */
+type WorkerThreadId = Named<number, 'WorkerThreadId'>
+
 /** What {@link OwnedApiServer.verifyInspector} proves: the inspected JavaScript thread is the launched process's main thread, in its folder and group. */
 type OwnedApiServerIdentity = {
   pid: number
@@ -115,11 +124,11 @@ type OwnedApiServerIdentity = {
   /** The API's real package root. */
   workspace: string
   isMainThread: boolean
-  threadId: number
+  threadId: WorkerThreadId
 }
 
 /** The loopback endpoint the API accepts on, with its listener verified as the launched process's. */
-type OwnedApiServerListener = { host: '127.0.0.1' | '::1'; port: number }
+type OwnedApiServerListener = { host: LoopbackHost; port: number }
 
 /**
  * Builds the live mask of the launcher: every member reads the learner's secrets at call time, so a value typed after the launch is masked from then on.

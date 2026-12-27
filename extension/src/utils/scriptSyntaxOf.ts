@@ -1,3 +1,5 @@
+import type { OneBasedLine } from '../domainTypes'
+
 import {
   extractComponentScriptBlocks,
   type ComponentScriptBlock,
@@ -29,7 +31,7 @@ export type ScriptDeclaration = {
   /** Its one name; `undefined` for a function without a name, and for `const { a, b } = …`, whose names stand in {@link names}. */
   name: string | undefined
   /** Each name it gives, with the line the name stands on, and where in the value it is taken from. */
-  names: readonly { name: string; line: number; taken?: TakenFrom }[]
+  names: readonly { name: string; line: OneBasedLine; taken?: TakenFrom }[]
   /** Whether its names are parts of the value and not the value itself: `const { a, b } = …`. */
   isPattern: boolean
   /** `method` is a function of a class or an object, `property` any other member of one, `signature` a head without a body. */
@@ -44,8 +46,8 @@ export type ScriptDeclaration = {
     | 'namespace'
     | 'signature'
   /** Its first line, `export` and `const` included, and its last one, both counted from 1. */
-  firstLine: number
-  endLine: number
+  firstLine: OneBasedLine
+  endLine: OneBasedLine
   /** The declaration it stands in; `undefined` at the top of the file. */
   within: ScriptDeclaration | undefined
   /** Where its value comes from: the type it is said to have, the class or the function that makes it, or the class it extends. */
@@ -120,24 +122,24 @@ type ScriptOrigin = ScriptReference & {
 export type ScriptCall = ScriptReference & {
   how: 'call' | 'new' | 'optional' | 'template' | 'apply'
   /** The line its last word stands on. */
-  line: number
+  line: OneBasedLine
   within: ScriptDeclaration | undefined
 }
 /** An element of JSX; one of the page itself (`div`) has a name without a capital and no binding. */
 type ScriptElement = ScriptReference & {
-  line: number
-  endLine: number
+  line: OneBasedLine
+  endLine: OneBasedLine
   within: ScriptDeclaration | undefined
   /** The element it stands in; one it is given to in an attribute counts too. */
   around: ScriptElement | undefined
   /** The names given to it, each with its line. */
-  given: { name: string; line: number }[]
+  given: { name: string; line: OneBasedLine }[]
   /** Whether it is given more in `{...props}`. */
   hasSpread: boolean
 }
 /** A name that is read as a value. */
 export type ScriptUse = ScriptReference & {
-  line: number
+  line: OneBasedLine
   within: ScriptDeclaration | undefined
   /** Whether the thing itself goes on from here: as an argument, an attribute, a part of an object or a list, or what a function returns. False for `n < load` and `load + 1`. */
   isHandedOn: boolean
@@ -157,7 +159,7 @@ export type ScriptWrite = ScriptReference & {
 /** A module a script loads, with the line that names it. */
 type ScriptImport = {
   specifier: string
-  line: number
+  line: OneBasedLine
   /** `type` is `import('./a').Row` in a type. */
   how: 'import' | 'export' | 'require' | 'dynamic' | 'type'
   isTypeOnly: boolean
@@ -168,7 +170,7 @@ type ScriptImport = {
 /** A name a script gives to others: `default`, `*` for all of another module, `=` for `module.exports = …`. */
 type ScriptExport = {
   exported: string
-  line: number
+  line: OneBasedLine
   /** What stands behind it in this file. */
   declaration: ScriptDeclaration | undefined
   local: ScriptReference | undefined
@@ -203,7 +205,7 @@ type Place = {
 }
 type Kind = ScriptDeclaration['kind']
 /** A name a pattern binds. */
-type BoundName = { name: string; line: number; taken: TakenFrom }
+type BoundName = { name: string; line: OneBasedLine; taken: TakenFrom }
 
 const setOf = (words: string): ReadonlySet<string> => new Set(words.split(' '))
 const FUNCTIONS = setOf('FunctionExpression ArrowFunctionExpression')
@@ -693,7 +695,7 @@ class ScriptReader {
   private keyOf(
     member: SyntaxNode,
     place: Place,
-  ): { name: string; line: number }[] {
+  ): { name: string; line: OneBasedLine }[] {
     const key = partOf(member, 'key')
     const name = keyNameOf(member)
     if (key && name !== undefined) return [{ name, line: firstLineOf(key) }]
@@ -1551,7 +1553,7 @@ export function scriptSyntaxOf(
  */
 export function declarationAt(
   { declarations }: Pick<ScriptSyntax, 'declarations'>,
-  line: number,
+  line: OneBasedLine,
   name: string,
 ): ScriptDeclaration | undefined {
   const declared = declarations.filter(({ names }) =>

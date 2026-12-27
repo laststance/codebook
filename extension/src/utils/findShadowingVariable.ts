@@ -2,6 +2,8 @@ import { basename } from 'node:path'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
+import type { OneBasedLine } from '../domainTypes'
+
 import { plainLldbName } from './plainLldbName'
 
 /**
@@ -19,7 +21,7 @@ import { plainLldbName } from './plainLldbName'
 export function findShadowingVariable(
   variables: readonly DebugProtocol.Variable[],
   name: string,
-  { line: stopLine, path }: { line: number; path: string },
+  { line: stopLine, path }: { line: OneBasedLine; path: string },
 ): number {
   const candidates = variables.flatMap((variable, index) => {
     const listed = plainLldbName(variable.name)

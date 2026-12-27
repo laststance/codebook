@@ -8,6 +8,7 @@ import {
   NODE_SERVER_REQUEST_WALL_LIMIT_MS,
   NODE_SERVER_STOP_DEADLINE_MS,
 } from './constants'
+import type { RunId, StopIndex } from './domainTypes'
 import { StudyError } from './errors'
 import {
   NodeProcessRun,
@@ -37,6 +38,7 @@ import type {
   NodeServerView,
 } from './runtime'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
+import type { LoopbackHost } from './utils/acceptsLoopbackConnection'
 import { buildSignInBody } from './utils/buildSignInBody'
 import type {
   KnownValueMask,
@@ -104,7 +106,7 @@ type MaskCache = { forms: ReadonlySet<string>; longestChars: number }
 
 /** The server and the loopback endpoint a request that passed the run's state checks goes to. */
 type ReadyForRequest = {
-  host: '127.0.0.1' | '::1'
+  host: LoopbackHost
   port: number
   server: OwnedNodeProcess
 }
@@ -260,7 +262,7 @@ function stopPlace({
 }
 
 /** The loopback endpoint readiness selected. */
-type ServerAddress = { host: '127.0.0.1' | '::1'; port: number }
+type ServerAddress = { host: LoopbackHost; port: number }
 
 /** What a run needs from outside, injected so the whole state machine runs against fakes: the process core's dependencies ({@link NodeProcessRunDependencies}) and the utilities of the request and listener parts. */
 export type NodeServerRunDependencies = NodeProcessRunDependencies & {
@@ -273,10 +275,10 @@ export type NodeServerRunDependencies = NodeProcessRunDependencies & {
     port: number
     hasTimeLeft: () => boolean
     signal: AbortSignal
-  }): Promise<{ host: '127.0.0.1' | '::1'; bothAccept: boolean } | undefined>
+  }): Promise<{ host: LoopbackHost; bothAccept: boolean } | undefined>
   verifyListener(input: {
     port: number
-    selectedHost: '127.0.0.1' | '::1'
+    selectedHost: LoopbackHost
     ownerPid: number
     processGroup: number
     acceptedWithoutListener?: boolean
@@ -312,7 +314,7 @@ type NodeServerRunInput = {
   /** The article's text of every source the selected node cites (the debugger refuses a start while the editor holds other text). */
   citedSources: ConfiguredDescriptor['sources']
   /** The service's run id: sent as `x-codebook-run` and, with each request's role, as `x-codebook-request`; named in the debug session and the orphan record. */
-  runId: string
+  runId: RunId
   /** Where the run reports what a saved server replay records; absent when no history started. It is told synchronously and never awaited, and nothing it does reaches the run. */
   history?: NodeServerHistorySink
   /** The private roots the service hides everywhere (storage, learning directory, workspace, home), frozen for this run: used for the server's output and the response body, so both read the same placeholders as the history, which hides with the same snapshot; absent in tests, where the workspace and the home directory are used. */
@@ -332,7 +334,7 @@ type NodeServerRunInput = {
  * The process, its pauses and its stop belong to the composition core ({@link NodeProcessRun}); this class keeps the declared port, readiness, listener verification and the request.
  */
 class OwnedNodeServerRun implements NodeServerRuntime {
-  readonly id: string
+  readonly id: RunId
   private readonly listeners = new RunChangeListeners()
   private readonly clock: RunClock
   private readonly readiness: RunningTimeLimit
@@ -1118,7 +1120,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   private async awaitAcceptance(
     server: OwnedNodeProcess,
     port: number,
-  ): Promise<{ host: '127.0.0.1' | '::1'; bothAccept: boolean }> {
+  ): Promise<{ host: LoopbackHost; bothAccept: boolean }> {
     const exited = server.whenExited()
     const outcome = await Promise.race([
       this.dependencies.waitForReadiness({
@@ -1190,7 +1192,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
    * @example this.passesStop(1, { attribution: 'request', requestNumber: 1 }) // => true for a stop with afterRequest 2
    */
   private passesStop(
-    declaredStopIndex: number,
+    declaredStopIndex: StopIndex,
     cause: NodeServerStopCause,
   ): boolean {
     const { source, additionalStops } = this.input.configuration

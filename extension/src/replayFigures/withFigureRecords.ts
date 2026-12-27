@@ -1,3 +1,4 @@
+import type { StudyId } from '../domainTypes'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import type { NodeTestHistoryTypes } from '../nodeTestHistoryTypes'
 
@@ -15,7 +16,7 @@ import { FIGURES_UNREADABLE_NOTE, type SavedRecord } from './savedExplainers'
  */
 export async function withFigureRecords<Material extends { revision: number }>(
   store: Pick<NodeHistoryStore<NodeTestHistoryTypes>, 'readSavedExplainers'>,
-  studyId: string,
+  studyId: StudyId,
   readMaterial: () => Promise<Material | undefined>,
 ): Promise<
   | (Material & {

@@ -1,3 +1,4 @@
+import type { LearningStepId, OutputChannel, StopIndex } from '../domainTypes'
 import { StudyError } from '../errors'
 
 import type { CitableEvent } from './recordingJournalScan'
@@ -8,8 +9,8 @@ export type CitationReference = {
   sequence: number
   sourceHash?: string
   /** The declared stop a server stop citation names; when given, the cited stop must be a hit of it. */
-  declaredStopIndex?: number
-  channel?: 'stdout' | 'stderr'
+  declaredStopIndex?: StopIndex
+  channel?: OutputChannel
   /** The context an extension stop or pause citation names (`page`, `service-worker`); when given, the cited event must have been recorded in it. */
   context?: string
   /** The target URL an extension stop or pause citation names; when given, the cited event must carry it. */
@@ -25,7 +26,7 @@ type CitingContent = {
 
 /** A saved learning step whose cited stop the history's seal, or before the seal a later stop's journaled withdrawal, attributes to no test, as the learning-material resource names it (F3): the step matched the journal when it was saved, while the run recorded, and now counts as no explanation. */
 export type WithdrawnStopCitation = {
-  stepId: string
+  stepId: LearningStepId
   sequence: number
   /** The sentence a read that refuses the step gives: the stop, why Codebook could not attribute it to the cited test (the report's sentence or the run's own), and what the step can cite instead. */
   reason: string
@@ -66,7 +67,7 @@ function describeEventKind(
  * @returns The start of the sentence.
  * @example neutralStepLead('s1') // => 'Saved learning step s1'
  */
-function neutralStepLead(stepId: string): string {
+function neutralStepLead(stepId: LearningStepId): string {
   return `Saved learning step ${stepId}`
 }
 
@@ -76,7 +77,7 @@ function neutralStepLead(stepId: string): string {
  * @returns The start of the sentence.
  * @example saveStepLead('s1') // => 'codebook_explain_node_history refused step s1'
  */
-export function saveStepLead(stepId: string): string {
+export function saveStepLead(stepId: LearningStepId): string {
   return `codebook_explain_node_history refused step ${stepId}`
 }
 
@@ -277,7 +278,7 @@ export function assertNodeLearningCitations(
   content: CitingContent,
   citable: ReadonlyMap<number, CitableEvent>,
   options: {
-    lead?: (stepId: string) => string
+    lead?: (stepId: LearningStepId) => string
     withNearest?: boolean
   } = {},
 ): void {

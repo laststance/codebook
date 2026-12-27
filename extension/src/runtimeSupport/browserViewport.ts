@@ -6,6 +6,7 @@ import { clearTimeout, setTimeout } from 'node:timers'
 import * as vscode from 'vscode'
 
 import { MILLISECONDS_PER_SECOND } from '../constants'
+import type { RunId, RuntimeId, StudyId } from '../domainTypes'
 import { settledWithin } from '../utils/settledWithin'
 
 import {
@@ -119,11 +120,12 @@ export interface ViewportLease {
 }
 /**
  * Prepares an owned App viewport before {@link HostBrowser.launch} starts its debugger; asynchronous factories retain the run's cancellation signal.
+ * The product hands it the id the run has for itself, which the viewport shows cut in its tab's title; the service's id serves as well.
  * @returns The ready viewport, directly or after native preparation completes.
  * @example const viewport = await createViewport(runId, record, fail, 'normal', signal)
  */
 export type BrowserViewportFactory = (
-  runId: string,
+  runId: RunId | RuntimeId,
   record: (type: string, detail?: unknown) => unknown,
   fail: (reason: string) => void,
   scenario: Scenario,
@@ -275,7 +277,7 @@ export class BrowserViewport {
   }
 
   constructor(
-    runId: string,
+    runId: RunId | RuntimeId | StudyId,
     private readonly record: (type: string, detail?: unknown) => unknown,
     private readonly fail: (reason: string) => void,
     private readonly scenario: Scenario,

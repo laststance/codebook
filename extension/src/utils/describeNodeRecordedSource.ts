@@ -1,6 +1,7 @@
 import { basename } from 'node:path'
 
 import { CAPTURED_SOURCE_NAME_PREFIX } from '../constants'
+import type { OneBasedLine } from '../domainTypes'
 
 import { formatEventSeconds } from './formatEventSeconds'
 import { stripTerminalControls } from './stripTerminalControls'
@@ -46,7 +47,7 @@ export type NodeRecordedSourceMessage =
       /** The end-of-line label at a verified stop's stopped line. */
       kind: 'label'
       path: string
-      line: number
+      line: OneBasedLine
       elapsedMs: number
     }
   | {
@@ -54,7 +55,7 @@ export type NodeRecordedSourceMessage =
       kind: 'thread'
       stop: number
       path: string
-      line: number
+      line: OneBasedLine
       /** For a server replay: the hit's number and whether the stop was hit more than once; the thread then names a server stop and its hit. */
       server?: { hit: number; repeated: boolean }
       /** For a script replay: the same, and the thread then names a script stop and its hit. */

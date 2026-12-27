@@ -1,3 +1,4 @@
+import type { OneBasedLine } from '../domainTypes'
 import type { PhpTestEndEntry } from '../phpTestHistorySchemas'
 import type { PhpPassedStop } from '../phpTestRuntimeTypes'
 
@@ -52,7 +53,7 @@ export function describePhpStopsPassed({
 }: {
   stopsPassed?: readonly PhpPassedStop[]
   stopsReached: readonly number[]
-  stops?: ReadonlyArray<{ path: string; line: number }>
+  stops?: ReadonlyArray<{ path: string; line: OneBasedLine }>
 }): string | undefined {
   if (stopsPassed.length === 0) return undefined
   const reached = new Set(stopsReached)

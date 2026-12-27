@@ -1,3 +1,4 @@
+import type { Participant } from './domainTypes'
 import { StudyError } from './errors'
 
 /** The sentence every refusal here carries: the checks run before any process starts. */
@@ -43,7 +44,7 @@ export function apiFolderNestingRefusal(apiPackageRoot: string): StudyError {
  * apiStopParticipantFolderRefusal({ participant: 'server', file: 'apps/web/src/a.ts' }).details?.participant // => 'server'
  */
 export function apiStopParticipantFolderRefusal(stop: {
-  participant: 'browser' | 'server'
+  participant: Participant
   file: string
 }): StudyError {
   const { participant, file } = stop

@@ -5,6 +5,7 @@ import type { Protocol } from 'devtools-protocol'
 import type * as vscode from 'vscode'
 import type { z } from 'zod'
 
+import type { CdpScriptId, OneBasedColumn, OneBasedLine } from '../domainTypes'
 import type { Participant } from '../runtime'
 
 import { boundColumnOfInstance } from './boundColumnOfInstance'
@@ -56,7 +57,7 @@ import {
  */
 export function breakLocationsOnTheWayTo(
   stop: PreparedStop,
-  bound: { line: number; column: number },
+  bound: { line: OneBasedLine; column: OneBasedColumn },
   places: MappedBreakLocation[],
   pausedThere: GeneratedPosition | undefined,
   module: StopModule = stop,
@@ -83,7 +84,7 @@ export function breakLocationsOnTheWayTo(
 export function boundColumnIn(
   stop: PreparedStop,
   module: StopModule,
-): { line: number; column: number } | undefined {
+): { line: OneBasedLine; column: OneBasedColumn } | undefined {
   const { bound } = stop
   if (!bound || module === stop) return bound
   // Any module but the stop itself is an accepted instance ({@link moduleOf}).
@@ -136,7 +137,7 @@ export function armsInsideDeclarationUnasked(stop: PreparedStop): boolean {
 export function isStillRefusedAt(
   stop: PreparedStop,
   session: vscode.DebugSession,
-  place: { line: number; column: number },
+  place: { line: OneBasedLine; column: OneBasedColumn },
 ): boolean {
   const refusedNow = stop.breakpoint!.refusedPlace(session)
   return refusedNow?.line === place.line && refusedNow.column === place.column
@@ -155,7 +156,7 @@ export function isStillRefusedAt(
  */
 export function isBoundAtHeldColumn(
   stop: PreparedStop,
-  binding: { line: number; column: number } | undefined,
+  binding: { line: OneBasedLine; column: OneBasedColumn } | undefined,
   location: Protocol.Debugger.Location,
 ): boolean {
   return (
@@ -177,8 +178,8 @@ export function isBoundAtHeldColumn(
  */
 export function keepsMapRuleUnasked(
   stop: PreparedStop,
-  line: number,
-  citation: { endLine: number },
+  line: OneBasedLine,
+  citation: { endLine: OneBasedLine },
 ): boolean {
   // Only a later line within the citation (and within the declared SFC script block) is refused for what lies between it and the requested line, and only a parsed module can be asked.
   return (
@@ -284,7 +285,7 @@ export function isDeclaredElsewhereInFile(
  * hasLaterCodeLine(stop, 95) // false for a stop declared above nothing but comments
  * ```
  */
-function hasLaterCodeLine(stop: PreparedStop, endLine: number): boolean {
+function hasLaterCodeLine(stop: PreparedStop, endLine: OneBasedLine): boolean {
   const limit = effectiveSfcCitationEndLine(endLine, stop.sfcRegion)
   for (let line = stop.source.line + 1; line <= limit; line++)
     if (!isStopLineBlankOrComment(stop, line)) return true
@@ -339,7 +340,7 @@ export function hasPausableColumn(
  */
 export function isBoundAt(
   candidate: PreparedStop,
-  place: { line: number; column: number },
+  place: { line: OneBasedLine; column: OneBasedColumn },
 ): boolean {
   return (
     candidate.bound?.line === place.line &&
@@ -349,9 +350,9 @@ export function isBoundAt(
 
 /** Gives a place only when it lies after a line, for the two checks of a server acknowledgement against the line its stop was requested on ({@link acknowledgedOnRequestedLine}, {@link secondServerAcknowledgement}). @example placeAfterLine({ line: 23, column: 5 }, 22) // { line: 23, column: 5 } */
 export function placeAfterLine(
-  place: { line: number; column: number } | undefined,
-  line: number,
-): { line: number; column: number } | undefined {
+  place: { line: OneBasedLine; column: OneBasedColumn } | undefined,
+  line: OneBasedLine,
+): { line: OneBasedLine; column: OneBasedColumn } | undefined {
   return place && place.line > line ? place : undefined
 }
 
@@ -405,14 +406,17 @@ export function requestedAt(stop: PreparedStop): string {
 }
 
 /** Names a moved place for the two deadline texts. @example boundAt({ line: 23, column: 5 }) // '(bound at 23:5)' */
-export function boundAt(place: { line: number; column: number }): string {
+export function boundAt(place: {
+  line: OneBasedLine
+  column: OneBasedColumn
+}): string {
   return `(bound at ${place.line}:${place.column})`
 }
 
 /** Says whether a line the debugger bound a browser stop on is refused by the stop's rule and no second request can help, for each look of {@link verifiedBrowserBinding}: a refused line up to the requested one (a line before the declared line). @example isRefusedBeforeRequest(stop, 21) // true for a stop declared and requested on line 22 */
 export function isRefusedBeforeRequest(
   stop: PreparedStop,
-  line: number,
+  line: OneBasedLine,
 ): boolean {
   return !stop.acceptsBoundLine(line) && line <= stop.armed.line
 }
@@ -420,7 +424,7 @@ export function isRefusedBeforeRequest(
 /** Gives {@link isRefusalJudged} the judgement a stop's rule was last built for when it was this binding's line and column. @example judgementOf(stop, { line: 7, column: 3 }) // { line: 7, column: 3, generated: { lineNumber: 6, columnNumber: 2 } } */
 function judgementOf(
   stop: PreparedStop,
-  bound: { line: number; column: number },
+  bound: { line: OneBasedLine; column: OneBasedColumn },
 ): PreparedStop['judgedBinding'] {
   const judged = stop.judgedBinding
   return judged?.line === bound.line && judged.column === bound.column
@@ -439,7 +443,7 @@ export function isSealedAsAnotherScript(
 /** Tells whether a script id names the sealed script of a stop's module or an accepted instance of it for another webpack layer. @example isScriptOfModule(stop, '1904') // true for the accepted (middleware) instance */
 export function isScriptOfModule(
   stop: PreparedStop,
-  scriptId: string,
+  scriptId: CdpScriptId,
 ): boolean {
   return scriptId === stop.script?.scriptId || stop.instances.has(scriptId)
 }
@@ -471,7 +475,7 @@ export function receiptStatus(
 export function isFrameAtOwnedPlace(
   session: vscode.DebugSession,
   stop: PreparedStop,
-  frame: { line: number; column: number },
+  frame: { line: OneBasedLine; column: OneBasedColumn },
 ): boolean {
   const place =
     stop.bound ?? stop.breakpoint?.verifiedPlace(session) ?? stop.armed
@@ -535,7 +539,10 @@ export function isCoexistingModule(
  * moduleOf(stop, '1904').verifier // the map of the (middleware) instance
  * ```
  */
-export function moduleOf(stop: PreparedStop, scriptId?: string): StopModule {
+export function moduleOf(
+  stop: PreparedStop,
+  scriptId?: CdpScriptId,
+): StopModule {
   return (
     (scriptId === undefined ? undefined : stop.instances.get(scriptId)) ?? stop
   )
@@ -589,7 +596,9 @@ export function isScriptOfRouteHandlerStop(
 export function translateLibraryFrame(
   stop: PreparedStop,
   frame: DebugProtocol.StackFrame,
-): { name: string; path: string; line: number; column: number } | undefined {
+):
+  | { name: string; path: string; line: OneBasedLine; column: OneBasedColumn }
+  | undefined {
   const { library } = stop
   if (
     !library ||
@@ -647,7 +656,10 @@ export function isLibraryModuleIn(
  * canLaterLineBind(stop, 95) // true for a stop declared on `return (` above `<form>`
  * ```
  */
-export function canLaterLineBind(stop: PreparedStop, endLine: number): boolean {
+export function canLaterLineBind(
+  stop: PreparedStop,
+  endLine: OneBasedLine,
+): boolean {
   if (stop.scan.positions.some((position) => position.line > stop.source.line))
     return true
   if (stop.scan.complete) return false
@@ -668,7 +680,7 @@ export function canLaterLineBind(stop: PreparedStop, endLine: number): boolean {
  */
 export function isRuleBuiltForPlace(
   stop: PreparedStop,
-  line: number,
+  line: OneBasedLine,
   pausedThere: GeneratedPosition,
 ): boolean {
   const judged = stop.judgedBinding
@@ -691,7 +703,7 @@ export function isRuleBuiltForPlace(
  */
 export function isRefusalJudged(
   stop: PreparedStop,
-  bound: { line: number; column: number },
+  bound: { line: OneBasedLine; column: OneBasedColumn },
   pausedThere: GeneratedPosition | undefined,
   module: StopModule = stop,
 ): boolean {
@@ -717,13 +729,13 @@ export function isRefusalJudged(
 export function frameAttributionOf(
   stop: PreparedStop,
   frame: DebugProtocol.StackFrame | undefined,
-  bound: { line: number; column: number },
+  bound: { line: OneBasedLine; column: OneBasedColumn },
 ):
   | {
       entry:
         | 'breakpoint.frame-column-attributed'
         | 'breakpoint.frame-place-attributed'
-      place: { line: number; column: number }
+      place: { line: OneBasedLine; column: OneBasedColumn }
     }
   | undefined {
   // Kept apart: a failed predicate narrows `frame` to never.

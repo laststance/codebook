@@ -32,6 +32,16 @@ import {
   NODE_TEST_STACK_LEVELS,
   REDACTION_MASK,
 } from './constants'
+import type {
+  DebugFrameId,
+  DebugSessionId,
+  DebugThreadId,
+  OneBasedColumn,
+  OneBasedLine,
+  RuntimeId,
+  StopIndex,
+  StopNumber,
+} from './domainTypes'
 import {
   NODE_TEST_BUN_FAILED_RECOVERY,
   NODE_TEST_VITEST_FAILED_RECOVERY,
@@ -81,7 +91,10 @@ import { CdpRequestTimeoutError } from './runtimeSupport/utils/cdpRequestTimeout
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { waitUntil } from './runtimeSupport/utils/waitUntil'
 import { assertConfiguredSourceDocuments } from './utils/assertConfiguredSourceDocuments'
-import { bindOwnedNodeTestDebugSession } from './utils/bindOwnedNodeTestDebugSession'
+import {
+  bindOwnedNodeTestDebugSession,
+  type BoundNodeTestSession,
+} from './utils/bindOwnedNodeTestDebugSession'
 import { boundElsewhereRefusalText } from './utils/boundElsewhereRefusalText'
 import { bunTestAttachOptions } from './utils/bunTestAttachOptions'
 import { bunTestCallbackApartText } from './utils/bunTestCallbackApartText'
@@ -160,7 +173,10 @@ import { titlesEqual } from './utils/titlesEqual'
 import { unboundBunStopText } from './utils/unboundBunStopText'
 import { unconfirmedBunTestWindowText } from './utils/unconfirmedBunTestWindowText'
 import { verifyBunTestResult } from './utils/verifyBunTestResult'
-import { verifyNodeNativeTestResult } from './utils/verifyNodeNativeTestResult'
+import {
+  type SingleTestResult,
+  verifyNodeNativeTestResult,
+} from './utils/verifyNodeNativeTestResult'
 import {
   NodeTestInspectorFolderError,
   verifyNodeTestInspectorOwnership,
@@ -182,12 +198,12 @@ import { VITEST_WORKER_CALL_RELEASE_EXPRESSION } from './utils/vitestWorkerCallD
 import { withoutBunTestBootstrapFrames } from './utils/withoutBunTestBootstrapFrames'
 
 /** The place of one source breakpoint the learner set: its file as the editor names it, resolved (compared with the declared source in one path form, {@link canonicalFsPath}), and the one-based line. */
-type LearnerBreakpointPlace = { file: string; line: number }
+type LearnerBreakpointPlace = { file: string; line: OneBasedLine }
 
 /** One DAP `stopped` event observed on an owned session, in arrival order; `hitBreakpointIds` names the breakpoints the adapter says caused it. */
 type NativePause = {
-  sessionId: string
-  threadId: number
+  sessionId: DebugSessionId
+  threadId: DebugThreadId
   reason: string
   afterClientResume: boolean
   hitBreakpointIds?: number[]
@@ -209,7 +225,7 @@ type StopCandidate = {
 /** A declared stop the debugger could not place, so the test ran on without it (API 1.68); the run resource lists it as a browser run lists its own. */
 export type NodeTestStopNotReached = {
   /** The stop's position in the declared stop list. */
-  declaredIndex: number
+  declaredIndex: StopIndex
   /** `<path>:<line>` as declared. */
   stop: string
   /** What the debugger answered, with the position it would take. */
@@ -218,11 +234,11 @@ export type NodeTestStopNotReached = {
 
 export type NodeTestSourceStop = {
   index: number
-  runId: string
-  sessionId: string
-  threadId: number
+  runId: RuntimeId
+  sessionId: DebugSessionId
+  threadId: DebugThreadId
   elapsedMs: number
-  worker: Awaited<ReturnType<typeof bindOwnedNodeTestDebugSession>>['identity']
+  worker: BoundNodeTestSession['identity']
   source: NodeTestConfiguration['source']
   frame: DebugProtocol.StackFrame
   variables: DebugProtocol.Variable[]
@@ -655,7 +671,7 @@ function bunTestEntriesFileOf(
  */
 function earlyExitSentence(
   exit: { exitCode: number | null; signal: NodeJS.Signals | null },
-  stopNumber: number,
+  stopNumber: StopNumber,
 ): string {
   return `Owned Node test exited with ${exit.signal ? `signal ${exit.signal}` : `code ${exit.exitCode}`} before declared stop ${stopNumber}.`
 }
@@ -666,7 +682,7 @@ function earlyExitSentence(
  * @returns The clause, without its full stop.
  * @example stopReachClause(1) // => 'The first declared stop is reached only when the test runs its line'
  */
-function stopReachClause(stopNumber: number): string {
+function stopReachClause(stopNumber: StopNumber): string {
   return stopNumber === 1
     ? 'The first declared stop is reached only when the test runs its line'
     : 'A declared stop is reached only when the test runs its line after the previous stop'
@@ -674,22 +690,22 @@ function stopReachClause(stopNumber: number): string {
 
 /** Owns a checked repository test process (Vitest on Node, or Bun's test runner for an `adapter: "bun-test"` plan) and ordered native source pauses until explicit release. Called by the Node profile runtime after citation checks. @example const run = new OwnedNodeTestRun(workspace, config, node, record, descriptor.sources, plan, service.causeRoots); await run.prepare(); while (run.hasNextStop()) await run.advance(); await run.complete(); await run.stop() */
 export class OwnedNodeTestRun {
-  readonly id = randomUUID()
+  readonly id: RuntimeId = randomUUID()
   private readonly abort = new AbortController()
-  private readonly active = new Map<string, vscode.DebugSession>()
+  private readonly active = new Map<DebugSessionId, vscode.DebugSession>()
   private readonly stops: NativePause[] = []
   /** The owned sessions paused now, with the time each spent paused; a pause ends at a `continued` event or once the adapter accepts a resume or step, and a Bun test's wait for its hold counts only the time between pauses. */
   private readonly pausedSessions = new PausedSessions()
   /** Sessions whose client sent a resume or step request after their latest `stopped` event. */
-  private readonly clientResumes = new Set<string>()
+  private readonly clientResumes = new Set<DebugSessionId>()
   /** Each owned session's newest resume or step request that the adapter accepted: its sequence number, and whether it was the learner's step ({@link NativePause.afterLearnerStep}); a request the adapter refused, and the answer to an older request than this one, change nothing ({@link settleRunOnRequest}), and a step older than this one that still waits for its answer no longer counts ({@link followsLearnerStep}). */
   private readonly acceptedRunOnRequests = new Map<
-    string,
+    DebugSessionId,
     { seq: number; isLearnerStep: boolean }
   >()
   /** Each owned session's resume and step requests that wait for the adapter's answer, by sequence number, each with whether it is the learner's step: {@link settleRunOnRequest} applies an accepted one to {@link acceptedRunOnRequests}, and a pause that arrives while a step newer than the session's newest accepted request waits follows that step ({@link followsLearnerStep}); an older step no longer counts, since that newer request ran the test on. */
   private readonly unansweredRunOnRequests = new Map<
-    string,
+    DebugSessionId,
     Map<number, boolean>
   >()
   private readonly name = `codebook node test ${this.id}`
@@ -703,7 +719,7 @@ export class OwnedNodeTestRun {
   ) => Promise<void>
   /** Leaves {@link outputTerminal} to the window at the run's end, when it shows the test's output. */
   private leaveOutputToWindow?: () => boolean
-  private bound?: Awaited<ReturnType<typeof bindOwnedNodeTestDebugSession>>
+  private bound?: BoundNodeTestSession
   private preparation?: Promise<NodeTestSourceStop>
   /** The release under way ({@link release}); a failed one is dropped, so the next call runs it again. */
   private cleanup?: Promise<void>
@@ -1010,7 +1026,7 @@ export class OwnedNodeTestRun {
    * @example this.noteRunOnRequest('owned-bun-session', { seq: 90, command: 'next' }) // the learner's Step Over, waiting for its answer
    */
   private noteRunOnRequest(
-    sessionId: string,
+    sessionId: DebugSessionId,
     request: Pick<DebugProtocol.Request, 'seq' | 'command'>,
   ): void {
     const unanswered =
@@ -1031,7 +1047,7 @@ export class OwnedNodeTestRun {
    * this.settleRunOnRequest('owned-bun-session', { request_seq: 90, success: true }) // the late answer to a step older than the accepted Continue 91: changes nothing
    */
   private settleRunOnRequest(
-    sessionId: string,
+    sessionId: DebugSessionId,
     response: Pick<DebugProtocol.Response, 'request_seq' | 'success'>,
   ): void {
     const unanswered = this.unansweredRunOnRequests.get(sessionId)
@@ -1060,7 +1076,7 @@ export class OwnedNodeTestRun {
    * this.followsLearnerStep('owned-bun-session') // => true after the learner's accepted Step Over, though a Continue sent while it ran was refused, or an older Continue was accepted after it
    * this.followsLearnerStep('owned-bun-session') // => false once the adapter accepted the learner's Continue 91 while their Step Over 90 still waits for its answer
    */
-  private followsLearnerStep(sessionId: string): boolean {
+  private followsLearnerStep(sessionId: DebugSessionId): boolean {
     const newest = this.acceptedRunOnRequests.get(sessionId)
     // An accepted step makes every later pause follow it until the adapter accepts a newer request.
     if (newest?.isLearnerStep === true) return true
@@ -1569,7 +1585,7 @@ export class OwnedNodeTestRun {
    */
   private async readVitestOwnTimeout(
     index: number,
-    frameId: number,
+    frameId: DebugFrameId,
   ): Promise<void> {
     if (this.tracksTestWindow || index > 0) return
     let answer: unknown
@@ -1764,9 +1780,7 @@ export class OwnedNodeTestRun {
     launch: PreparedOwnedTestLaunch,
     workingDirectory: string,
     signal: AbortSignal,
-  ): Promise<
-    Awaited<ReturnType<typeof bindOwnedNodeTestDebugSession>> | undefined
-  > {
+  ): Promise<BoundNodeTestSession | undefined> {
     let folderRefusal: Error | undefined
     for (const session of this.active.values()) {
       // A session without a parent is taken as js-debug's target-less attach root and never asked (its requestCDPProxy never answers).
@@ -2089,7 +2103,7 @@ export class OwnedNodeTestRun {
    * @example await this.reportLoadPause(sessionId, reported) // records { index: 0, path: 'packages/app/src/lower.ts', line: 2, column: 3, reason: 'breakpoint' }
    */
   private async reportLoadPause(
-    sessionId: string,
+    sessionId: DebugSessionId,
     reported: Set<NativePause>,
   ): Promise<void> {
     const latest = this.stops
@@ -2112,7 +2126,7 @@ export class OwnedNodeTestRun {
    * @example await this.ownHoldPause(sessionId, examined) // => the pause at slug.ts:3:3 that the run's own breakpoint made while the tests were held
    */
   private async ownHoldPause(
-    sessionId: string,
+    sessionId: DebugSessionId,
     examined: Map<NativePause, boolean>,
   ): Promise<NativePause | undefined> {
     const latest = this.stops.findLast((stop) => stop.sessionId === sessionId)
@@ -2443,7 +2457,7 @@ export class OwnedNodeTestRun {
    * ```
    */
   private async registeredAsDeclared(
-    declared: { line: number; column: number },
+    declared: { line: OneBasedLine; column: OneBasedColumn },
     signal: AbortSignal,
   ): Promise<Awaited<ReturnType<OwnedRepositoryBreakpoint['registered']>>> {
     try {
@@ -2469,8 +2483,8 @@ export class OwnedNodeTestRun {
    * ```
    */
   private assertNotMovedByNews(declared: {
-    line: number
-    column: number
+    line: OneBasedLine
+    column: OneBasedColumn
   }): void {
     const place = this.breakpoint?.refusedPlace(this.bound!.session)
     if (place)
@@ -2489,7 +2503,10 @@ export class OwnedNodeTestRun {
    */
   private checkFrameAtBoundColumn(
     frames: DebugProtocol.StackFrame[],
-    selected: { file: string; source: { line: number; column: number } },
+    selected: {
+      file: string
+      source: { line: OneBasedLine; column: OneBasedColumn }
+    },
     pause: Pick<
       NativePause,
       'reason' | 'hitBreakpointIds' | 'learnerBreakpoints'
@@ -2556,7 +2573,7 @@ export class OwnedNodeTestRun {
   private isAtBoundPlace(
     file: string,
     observedColumn: number,
-    line: number,
+    line: OneBasedLine,
     pause: Pick<NativePause, 'learnerBreakpoints'>,
   ): boolean {
     const bound = this.breakpoint?.boundPlace(this.bound!.session)
@@ -3240,7 +3257,7 @@ export class OwnedNodeTestRun {
    * @example await this.readVitestTestWindowOnFrame(1)
    */
   private async readVitestTestWindowOnFrame(
-    frameId: number,
+    frameId: DebugFrameId,
   ): Promise<VitestTestWindow | undefined> {
     this.abort.signal.throwIfAborted()
     const session = this.bound?.session
@@ -3294,7 +3311,7 @@ export class OwnedNodeTestRun {
    */
   private async readVitestTestWindow(
     index: number,
-    frameId: number,
+    frameId: DebugFrameId,
     stop: NativePause,
   ): Promise<Exclude<VitestTestWindow, { kind: 'absent' }> | undefined> {
     this.windowAbsenceReason = undefined
@@ -3474,7 +3491,7 @@ export class OwnedNodeTestRun {
   private async handleOutsideTestPause(
     index: number,
     candidate: StopCandidate,
-    stop: { file: string; source: { line: number } },
+    stop: { file: string; source: { line: OneBasedLine } },
     testsEntered: number,
     phase?: NodeNativeTestWindowPhase,
     reason?: string,
@@ -3790,7 +3807,7 @@ export class OwnedNodeTestRun {
    */
   private isOwnedBreakpointPauseAlone(
     pause: NativePause,
-    selected: { file: string; source: { line: number } },
+    selected: { file: string; source: { line: OneBasedLine } },
   ): boolean {
     // The adapter names the breakpoint that a step lands on, so the learner's step shows only in the request before the pause.
     if (pause.reason !== 'breakpoint' || pause.afterLearnerStep) return false
@@ -3820,7 +3837,7 @@ export class OwnedNodeTestRun {
   private learnerHeldBreakpointAt(
     pause: Pick<NativePause, 'learnerBreakpoints'>,
     file: string,
-    line: number,
+    line: OneBasedLine,
   ): boolean {
     const declaredFile = canonicalFsPath(file)
     // Only a breakpoint on the line is resolved: the line is compared first.
@@ -3986,7 +4003,7 @@ export class OwnedNodeTestRun {
    */
   private requireFinalCompletionState(): {
     stop: NodeTestSourceStop
-    bound: Awaited<ReturnType<typeof bindOwnedNodeTestDebugSession>>
+    bound: BoundNodeTestSession
     owned: Awaited<ReturnType<typeof launchNodeTest>>
     launch: PreparedOwnedTestLaunch
   } {
@@ -4021,7 +4038,7 @@ export class OwnedNodeTestRun {
   private resolveCompletionReportStatus(
     launch: PreparedOwnedTestLaunch,
     result: { exitCode: number | null; signal: NodeJS.Signals | null },
-    report: { status?: 'passed' | 'failed'; failure?: string },
+    report: { status?: SingleTestResult; failure?: string },
   ): 'failed' | undefined {
     const exitPassed = result.exitCode === 0 && result.signal === null
     if (exitPassed && report.failure !== undefined)
@@ -4133,7 +4150,7 @@ export class OwnedNodeTestRun {
   private async resumeToEnd(
     session: vscode.DebugSession,
     owned: Awaited<ReturnType<typeof launchNodeTest>>,
-    threadId: number,
+    threadId: DebugThreadId,
   ): Promise<void> {
     try {
       await awaitResponse(
@@ -4177,7 +4194,7 @@ export class OwnedNodeTestRun {
   private async verifyRunnerReport(
     launch: PreparedOwnedTestLaunch,
     output: string,
-  ): Promise<'passed' | 'failed'> {
+  ): Promise<SingleTestResult> {
     if (launch.runner === 'bun-test') {
       const status = await verifyBunTestResult({
         reportFile: launch.report.file,
@@ -4211,7 +4228,7 @@ export class OwnedNodeTestRun {
     launch: PreparedOwnedTestLaunch,
     output: string,
     resultElapsedMs?: number,
-  ): Promise<'passed' | 'failed'> {
+  ): Promise<SingleTestResult> {
     const refusalBefore = this.refusedByReport
     try {
       return await this.verifyRunnerReport(launch, output)
@@ -4326,7 +4343,7 @@ export class OwnedNodeTestRun {
    */
   private earlyExitMessageFor(
     exit: { exitCode: number | null; signal: NodeJS.Signals | null },
-    stopNumber: number,
+    stopNumber: StopNumber,
   ): Promise<string> {
     if (this.runsOnBun)
       return this.reportedEarlyExitText(
@@ -4365,7 +4382,7 @@ export class OwnedNodeTestRun {
 
   private async explainEarlyExit(
     error: unknown,
-    stopNumber: number,
+    stopNumber: StopNumber,
   ): Promise<unknown> {
     if (this.abort.signal.aborted || !this.owned) return error
     // A still-attached session means the process is alive, so this failure has another cause.
@@ -4400,7 +4417,7 @@ export class OwnedNodeTestRun {
    */
   private async reportedEarlyExitText(
     exit: { exitCode: number | null; signal: NodeJS.Signals | null },
-    stopNumber: number,
+    stopNumber: StopNumber,
     outsideStopText: string,
     unreachedStopText: string,
   ): Promise<string> {
@@ -4427,7 +4444,7 @@ export class OwnedNodeTestRun {
     return isDebugSessionOfRun(session, this.name)
   }
 
-  private assertActive(sessionId: string): void {
+  private assertActive(sessionId: DebugSessionId): void {
     if (this.abort.signal.aborted || !this.active.has(sessionId))
       throw new Error(
         'Owned Node debugger session terminated or was cancelled.',

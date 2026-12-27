@@ -1,3 +1,4 @@
+import type { OneBasedLine } from '../domainTypes'
 import type { BundleSource } from '../repositoryBundle'
 
 import type { NextPagesDiscoveryCache } from './createNextPagesDiscoveryCache'
@@ -23,7 +24,7 @@ type NextServerOnlyRequest = {
   /** The stop's source, repository-relative as a book cites it, e.g. `examples/app/src/pages/index.tsx` (`src/pages/index.tsx` for the root app). */
   path: string
   /** The declared one-based line. */
-  line: number
+  line: OneBasedLine
   /** The Pages folder Next reads ({@link findNextPagesSource}). */
   folder: NextRouteFolder<'pages'>
   /** The route's compiled page, e.g. `pages/index.js`; its server compile is `.next/dev/server/<compiledPath>`. */

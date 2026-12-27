@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { REPOSITORY_RUN_TIMEOUT_MS } from '../constants'
+import type { ZeroBasedLine } from '../domainTypes'
 
 import type { OwnTimeoutFact } from './ownTimeoutFact'
 import { readRegularFileWithinLimit } from './readRegularFileWithinLimit'
@@ -11,7 +12,7 @@ import { readRegularFileWithinLimit } from './readRegularFileWithinLimit'
 /** A breakpoint that never pauses: its condition changes the paused function's variables and answers `false`. */
 type OwnTimeoutPlace = {
   url: string
-  lineNumber: number
+  lineNumber: ZeroBasedLine
   condition: string
 }
 

@@ -3,6 +3,7 @@ import {
   BOOK_REVISION_LIMIT_BYTES,
   BOOK_SCHEMA_VERSION_V2,
 } from '../constants'
+import type { WorkspaceKey } from '../domainTypes'
 import {
   repositoryBookSchema,
   repositoryBookV2Schema,
@@ -167,7 +168,7 @@ function assertNothingUnlinked(revision: BookRevision): void {
 /** Verifies every retained revision before reads or replacement, preventing fallback and rebinding through edited JSON. @example validateRepositoryBook(value, workspaceKey, bookId) */
 export function validateRepositoryBook(
   value: unknown,
-  workspaceKey: string,
+  workspaceKey: WorkspaceKey,
   bookId: string,
 ): RepositoryBook {
   const schema =

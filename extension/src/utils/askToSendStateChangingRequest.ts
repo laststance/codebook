@@ -2,6 +2,7 @@ import {
   NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS,
   NODE_SERVER_MODAL_RUN_ID_CHARS,
 } from '../constants'
+import type { RunId } from '../domainTypes'
 import type { NodeServerRequestDeclaration } from '../nodeServerRequestSchemas'
 
 import { describeHeaders } from './describeDeclaredRequest'
@@ -20,7 +21,7 @@ export type ShowModalQuestion = (
 
 /** The request a modal asks about: the run that declared it and its whole declaration, so a shared modal answers exactly this request of this run. */
 export type StateChangingRequestQuestion = {
-  runId: string
+  runId: RunId
   method: string
   path: string
   contentType?: string

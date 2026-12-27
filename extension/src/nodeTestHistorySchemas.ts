@@ -281,6 +281,15 @@ export const nodeTestLearningMaterialSchema = z.strictObject({
 export type NodeTestHistorySeal = z.infer<typeof nodeTestHistorySealSchema>
 export type NodeTestHistoryHeader = z.infer<typeof nodeTestHistoryHeaderSchema>
 export type NodeTestHistoryEntry = z.infer<typeof nodeTestHistoryEntrySchema>
+/**
+ * A recorded stop of a test's history, the only entry that holds captured source and the debugger's state.
+ * Made by the history's writer when the test pauses at a declared stop.
+ * @example { type: 'stop', sequence: 4, source: { path: 'src/cart.ts', line: 12, … }, … }
+ */
+export type NodeTestHistoryStop = Extract<
+  NodeTestHistoryEntry,
+  { type: 'stop' }
+>
 export type NodeTestHistoryIndex = z.infer<typeof nodeTestHistoryIndexSchema>
 export type NodeTestHistoryReaderPosition = z.infer<
   typeof nodeTestHistoryReaderPositionSchema

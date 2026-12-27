@@ -10,6 +10,7 @@ import {
   REPLAY_DEBUG_THREAD_ID,
   STUDY_SOURCE_SCHEME,
 } from './constants'
+import type { DebugFrameId, DebugThreadId } from './domainTypes'
 import {
   replayDebugSnapshotSchema,
   type ReplayDebugSnapshot,
@@ -77,7 +78,7 @@ type RequestHandler = (requested: unknown, respond: Respond) => void
 export class ReplayDebugAdapter {
   private sequence = 0
   private nextHandle = 0
-  private threadId: number = REPLAY_DEBUG_THREAD_ID
+  private threadId: DebugThreadId = REPLAY_DEBUG_THREAD_ID
   private sourceDocument?: ReplaySourceDocument
   private snapshot?: ReplayDebugSnapshot
   private label = 'Not recorded at this moment'
@@ -333,7 +334,10 @@ export class ReplayDebugAdapter {
    * @param frame - The recorded frame; without text and without a recorded location nothing is registered and the frame answers no source.
    * @example this.registerFrameSource(7, { ...frame, source: undefined, recordedLocation: { name: 'a.ts' } }) // serves 'Not recorded at this moment: ...\nRecorded location: a.ts:42'
    */
-  private registerFrameSource(frameId: number, frame: RecordedFrame): void {
+  private registerFrameSource(
+    frameId: DebugFrameId,
+    frame: RecordedFrame,
+  ): void {
     if (frame.source) {
       const sourceId = ++this.nextHandle
       this.sources.set(sourceId, frame.source)
@@ -557,7 +561,7 @@ export class ReplayDebugAdapter {
    * @example this.frameSourceField(7, { ...frame, source: undefined, recordedLocation: undefined }) // => {}
    */
   private frameSourceField(
-    frameId: number,
+    frameId: DebugFrameId,
     frame: RecordedFrame,
   ): Pick<DebugProtocol.StackFrame, 'source'> {
     if (frame.source)
@@ -721,7 +725,7 @@ export class ReplayDebugAdapter {
    * @example this.buildFrameScopes(7, snapshot.frames[0], snapshot, []) // => [{ name: 'Locals', … }]
    */
   private buildFrameScopes(
-    frameId: number,
+    frameId: DebugFrameId,
     frame: RecordedFrame,
     snapshot: ReplayDebugSnapshot,
     inspections: readonly ReplayRecordedInspection[],

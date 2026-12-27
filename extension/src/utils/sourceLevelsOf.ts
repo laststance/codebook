@@ -1,3 +1,5 @@
+import type { OneBasedLine } from '../domainTypes'
+
 import {
   FUNCTION_WORDS,
   functionBodiesOf,
@@ -127,7 +129,7 @@ type LeveledBrace = {
 /** The text of a line, counted from 1. Called by {@link declaredAbove}. */
 const lineTextOf = (
   { text, lineStarts }: TokenizedSource,
-  line: number,
+  line: OneBasedLine,
 ): string =>
   text.slice(lineStarts[line - 1], (lineStarts[line] ?? text.length + 1) - 1)
 /** Finds the declaration of a brace some lines above it, where its line only ends one. Called by {@link braceOf}. @returns `undefined` for every other brace, and where no declaration leads to it. */
@@ -453,7 +455,7 @@ function wordLevelsOf(
 }
 /** The level of a line of a script. Called by {@link sourceLevelsOf}. */
 function scriptLevelOf(
-  line: number,
+  line: OneBasedLine,
   {
     named,
     called,

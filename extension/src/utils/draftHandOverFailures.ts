@@ -1,6 +1,7 @@
 import { cutChatCause } from './cutChatCause'
 import type {
   BoundedCommandOutcome,
+  EditorCommandFailureState,
   PanelWikiHandOver,
 } from './runBoundedEditorCommand'
 import { secondsText } from './secondsText'
@@ -12,7 +13,7 @@ import type { WikiRunKind } from './wikiUpdateRun'
 /** How a command that did not do its work ended. */
 type FailedCommand = Extract<
   BoundedCommandOutcome,
-  { state: 'timed-out' | 'threw' }
+  { state: EditorCommandFailureState }
 >
 
 /**

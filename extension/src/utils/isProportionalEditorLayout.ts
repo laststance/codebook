@@ -13,6 +13,20 @@ export const editorLayoutSchema = z.strictObject({
   groups: z.array(groupSchema).min(1),
 })
 
+/**
+ * The layout of the editor's groups: whether the outermost groups stand side by side (0) or above one another (1), and their sizes.
+ * Made by the editor (`vscode.getEditorLayout`, in pixels) or by a layout Codebook sets, and parsed by {@link editorLayoutSchema}.
+ * @example { orientation: 0, groups: [{ size: 600 }, { size: 600 }] } // two even columns
+ */
+export type EditorLayout = z.infer<typeof editorLayoutSchema>
+
+/**
+ * One group of an {@link EditorLayout}, or a split with the groups it holds, which stand across the direction of the split around it.
+ * Made with the layout it is a part of.
+ * @example { size: 600, groups: [{ size: 300 }, { size: 500 }] } // one column split into two rows
+ */
+export type EditorLayoutGroup = EditorLayout['groups'][number]
+
 /** Certifies host-resized splits after {@link StudyWorkspace} applies a saved grid; ownership checks still require exact receipts. @example isProportionalEditorLayout({ orientation: 0, groups: [{ size: 326 }, { size: 326 }] }, { orientation: 0, groups: [{ size: 330 }, { size: 330 }] }) // true */
 export function isProportionalEditorLayout(
   expected: unknown,

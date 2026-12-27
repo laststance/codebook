@@ -1,3 +1,5 @@
+import type { StopNumber } from '../domainTypes'
+
 /**
  * Words why a Bun run's stops are attributed to no test once a declared stop paused after Bun had entered a second test, before Bun's report is read: the run-time variant of the report's several-tests refusal ({@link BUN_REPORT_REFUSAL}).
  *
@@ -17,7 +19,7 @@
 export function severalBunTestsEnteredText(
   testsEntered: number | string,
   testFile: string,
-  stopNumber: number | string,
+  stopNumber: StopNumber | string,
 ): string {
   return `Bun had entered ${testsEntered} tests of ${testFile} when declared stop ${stopNumber} paused (another test whose titles join like the cited test's, or the cited test again through its retry or repeats option), so before Bun's report no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test.`
 }

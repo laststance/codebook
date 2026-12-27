@@ -1,3 +1,4 @@
+import type { StopIndex } from '../domainTypes'
 import {
   citedSequencesOf,
   summarizeRunEvidence,
@@ -34,7 +35,11 @@ type ConfirmedRunSummaryInput<Header, Entry> = {
  */
 export function summarizeConfirmedRun<
   Header,
-  Entry extends { type: string; sequence: number; declaredStopIndex?: number },
+  Entry extends {
+    type: string
+    sequence: number
+    declaredStopIndex?: StopIndex
+  },
 >(
   input: ConfirmedRunSummaryInput<Header, Entry>,
   evaluate: (

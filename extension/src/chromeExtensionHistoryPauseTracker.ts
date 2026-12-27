@@ -3,6 +3,7 @@ import type {
   ChromeExtensionHistorySink,
   ExtensionHistoryPause,
 } from './chromeExtensionHistorySink'
+import type { RunId } from './domainTypes'
 
 /**
  * Turns the debugger's changing list of open pauses into the history's events: a declared pause opened, finished its capture, or ended (continued, or its worker went away).
@@ -23,7 +24,7 @@ export class ExtensionHistoryPauseTracker {
   }[] = []
 
   constructor(
-    private readonly runId: string,
+    private readonly runId: RunId,
     private readonly surfaceUrl: string,
     private readonly workerUrl: string,
   ) {}

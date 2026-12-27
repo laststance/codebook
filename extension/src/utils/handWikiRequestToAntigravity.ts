@@ -13,6 +13,7 @@ import {
   type PanelCommandsCheckOptions,
   type PanelHandOverOptions,
   type PanelWikiHandOver,
+  type EditorCommandFailureState,
 } from './runBoundedEditorCommand'
 import { secondsText } from './secondsText'
 import { thrownMessage } from './thrownMessage'
@@ -85,7 +86,7 @@ export function describeAntigravityWikiHandOver(runKind: WikiRunKind): string {
 /** Words a failure that occurred before `antigravity.triggerSend` was ever invoked, so nothing was sent to the Agent panel. */
 function failureBeforeSend(
   stepLabel: string,
-  outcome: Extract<BoundedCommandOutcome, { state: 'timed-out' | 'threw' }>,
+  outcome: Extract<BoundedCommandOutcome, { state: EditorCommandFailureState }>,
   timeoutMs: number,
   runKind: WikiRunKind,
 ): PanelWikiHandOver {
@@ -103,7 +104,7 @@ function failureBeforeSend(
 
 /** Words a failure after `antigravity.triggerSend` was already invoked, when the Agent panel may still hold or run the request. */
 function failureAtSend(
-  outcome: Extract<BoundedCommandOutcome, { state: 'timed-out' | 'threw' }>,
+  outcome: Extract<BoundedCommandOutcome, { state: EditorCommandFailureState }>,
   timeoutMs: number,
   runKind: WikiRunKind,
 ): PanelWikiHandOver {

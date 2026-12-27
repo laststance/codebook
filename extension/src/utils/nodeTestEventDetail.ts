@@ -4,10 +4,12 @@ import {
 } from '../constants'
 import type { NodeNativeTestWindowPhase } from '../nodeTestNativeConstants'
 
-import { boundedText, integerField } from './eventFieldReaders'
+import {
+  boundedText,
+  type EventFields,
+  integerField,
+} from './eventFieldReaders'
 import { testStopNotesOf } from './testStopNotesOf'
-
-type EventFields = Record<string, unknown>
 
 /** The most characters of one output entry a test run keeps, in its events and in its history. */
 const OUTPUT_TEXT_LIMIT_CHARS = 4_096

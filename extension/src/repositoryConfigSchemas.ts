@@ -39,6 +39,7 @@ import {
   TYPING_PACE_MIN_MS,
 } from './constants'
 import { devServerDeclarationSchema } from './devServerDeclarationSchema'
+import type { Participant } from './domainTypes'
 import { bookIdSchema } from './identitySchemas'
 import { libraryDeclarationSchema } from './libraryDeclarationSchema'
 import {
@@ -901,7 +902,7 @@ function validateOperations(
 function describeOmittedOperationsRefusal(
   value: number,
   field: string,
-  participant: 'browser' | 'server',
+  participant: Participant,
 ): string {
   const advice =
     participant === 'server'
@@ -922,7 +923,7 @@ function describeEntryStopRefusals(
   declared: readonly {
     path: (string | number)[]
     value: number
-    participant: 'browser' | 'server'
+    participant: Participant
   }[],
   adapter: string,
 ): (string | undefined)[] {

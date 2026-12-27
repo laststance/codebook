@@ -1,3 +1,5 @@
+import type { OneBasedLine } from '../domainTypes'
+
 /** What `lldb-dap` adds to the name of a variable that a frame lists twice: where it was declared, or, without that, where it is stored. */
 const DECLARED_AT = /^(.+?) @ (?:(.*):(\d+)|.*)$/s
 
@@ -27,7 +29,7 @@ export function recordedLocalNames(
 type LldbName = {
   name: string
   file?: string
-  line?: number
+  line?: OneBasedLine
 }
 
 /**

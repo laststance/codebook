@@ -3,6 +3,7 @@
 // Uses `export =` so both `tsc` (`module: Node16`) and `esbuild --format=cjs` emit `module.exports = nodeNativeTestReporter`, which Node 24's `--test-reporter=<fileUrl>` loads directly as an async generator function.
 import { fileURLToPath } from 'node:url'
 
+import type { OneBasedColumn, OneBasedLine } from './domainTypes'
 import {
   NODE_NATIVE_TEST_CALLSITE_SYMBOL,
   NODE_NATIVE_TEST_TITLE_PATH_LIMIT,
@@ -23,8 +24,8 @@ type TrackedNode = {
   hasChildren: boolean
   titlePath: string[]
   file: string | null
-  line: number | null
-  column: number | null
+  line: OneBasedLine | null
+  column: OneBasedColumn | null
 }
 
 type ReporterState = {
@@ -241,7 +242,11 @@ function resolveLocation(
   titlePath: readonly string[],
   registry: NodeNativeCallSiteRegistry | undefined,
   isHookFailure: boolean,
-): { file: string | null; line: number | null; column: number | null } {
+): {
+  file: string | null
+  line: OneBasedLine | null
+  column: OneBasedColumn | null
+} {
   const rawFile = normalizeEventFile(data.file)
   const recovered = recoverBootstrapCallSite(
     rawFile,

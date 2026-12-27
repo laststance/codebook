@@ -6,15 +6,16 @@ import {
   REPOSITORY_PAUSE_FUNCTION_NAME_LIMIT_CHARS,
   REPOSITORY_PAUSE_URL_LIMIT_CHARS,
 } from '../constants'
+import type { CdpScriptId, OneBasedColumn, OneBasedLine } from '../domainTypes'
 
 /** Where a CDP pause is, in the generated script: what the run journal keeps about a pause the run may not own. */
 export interface CdpPausePlace {
   /** The top frame's script URL, cut to {@link REPOSITORY_PAUSE_URL_LIMIT_CHARS}; `''` when that script was never announced. */
   url: string
   /** 1-based generated line of the top frame; absent for an empty stack. */
-  line?: number
+  line?: OneBasedLine
   /** 1-based generated column of the top frame; absent for an empty stack. */
-  column?: number
+  column?: OneBasedColumn
   /** The top frame's function name, cut to {@link REPOSITORY_PAUSE_FUNCTION_NAME_LIMIT_CHARS}. */
   functionName?: string
   /** The debugger's own ids of the breakpoints that were hit, bounded in count and length. */
@@ -44,7 +45,7 @@ function boundedBreakpointIds(event: Protocol.Debugger.PausedEvent): string[] {
  */
 export function describeCdpPause(
   event: Protocol.Debugger.PausedEvent,
-  scriptUrls: ReadonlyMap<string, string>,
+  scriptUrls: ReadonlyMap<CdpScriptId, string>,
 ): CdpPausePlace {
   const frame = event.callFrames[0],
     hitBreakpoints = boundedBreakpointIds(event)

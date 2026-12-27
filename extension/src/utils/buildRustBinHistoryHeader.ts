@@ -1,3 +1,4 @@
+import type { InstanceId, RunId, WorkspaceKey } from '../domainTypes'
 import type { RustBinConfiguration } from '../rustBinConfigSchemas'
 import type {
   RustBinHistoryHeader,
@@ -13,9 +14,9 @@ import {
 
 /** Inputs needed to build a `rust-bin` history header (omitting raw positional CLI args on disk). */
 export type RustBinHistoryHeaderInput = {
-  workspaceKey: string
-  instanceId: string
-  runId: string
+  workspaceKey: WorkspaceKey
+  instanceId: InstanceId
+  runId: RunId
   createdAtMs: number
   question?: string
   configuration: RustBinConfiguration

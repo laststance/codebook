@@ -1,8 +1,9 @@
 import type { ConfiguredDescriptor } from '../configuredStudySchemas'
+import type { OneBasedLine, StopIndex } from '../domainTypes'
 import type { RetainedRepositoryConfiguration } from '../repositoryConfigSchemas'
 
 import { configuredStopFields } from './configuredStopFields'
-import { configuredStops } from './configuredStops'
+import { type ConfiguredStop, configuredStops } from './configuredStops'
 
 /**
  * Says whether a citation contains a source line; called by {@link describeCitationMismatch} for the citation a stop selects and by {@link describeStopOutsideCitation} to find the citation that covers the stop instead.
@@ -18,7 +19,7 @@ import { configuredStops } from './configuredStops'
 function isLineInCitation(
   anchor: ConfiguredDescriptor['anchors'][number],
   path: string,
-  line: number,
+  line: OneBasedLine,
 ): boolean {
   return (
     anchor.path === path && line >= anchor.startLine && line <= anchor.endLine
@@ -39,8 +40,8 @@ function isLineInCitation(
 function describeStopOutsideCitation(
   configuration: RetainedRepositoryConfiguration,
   anchors: ConfiguredDescriptor['anchors'],
-  stopIndex: number,
-  stop: ReturnType<typeof configuredStops>[number],
+  stopIndex: StopIndex,
+  stop: ConfiguredStop,
 ): string {
   const { path, line } = stop.source
   const selected = anchors[stop.anchorIndex]

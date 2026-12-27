@@ -1,3 +1,5 @@
+import type { OneBasedLine } from '../domainTypes'
+
 /** Why no command begins on a line: nothing is there for a pause. */
 type NoCommandReason =
   'blank' | 'comment' | 'keyword' | 'function-name' | 'case-pattern'
@@ -7,7 +9,7 @@ export type BashLine =
   | {
       kind: 'command'
       /** The last line of the command that begins here; Bash 3.2 reports a command of several lines there, Bash 5 on its first line. */
-      lastLine: number
+      lastLine: OneBasedLine
     }
   | { kind: 'none'; reason: NoCommandReason }
   | {
@@ -15,7 +17,7 @@ export type BashLine =
       /** What the line belongs to: a command, a here-document, or the commands of a `$( … )` of several lines, which Bash numbers wrongly. */
       part: 'command' | 'here-document' | 'substitution'
       /** The line the enclosing command begins on. */
-      firstLine: number
+      firstLine: OneBasedLine
     }
 
 /** An open construct while a file is read. `group` is a subshell and `case` a case command: commands inside them stand on their own lines. */

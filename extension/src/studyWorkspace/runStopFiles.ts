@@ -6,6 +6,7 @@ import {
   PAUSED_SOURCE_MOVE_ATTEMPTS,
   PRESENTATION_READY_TIMEOUT_MS,
 } from '../constants'
+import type { DebugSessionId } from '../domainTypes'
 import { codebookStopLedger } from '../runtimeSupport/codebookStopLedger'
 import { awaitResponse } from '../runtimeSupport/utils/awaitResponse'
 import { WaitTimeoutError } from '../runtimeSupport/utils/waitTimeoutError'
@@ -16,7 +17,10 @@ import { focusEditorGroupCommand } from '../utils/focusEditorGroupCommand'
 import { holdsEditorTab } from '../utils/holdsEditorTab'
 import { isChatEditorTabInput } from '../utils/isChatEditorTabInput'
 
-import type { ApplicationEditorGroup } from './applicationEditorGroup'
+import type {
+  ApplicationEditorGroup,
+  PreparedApplicationLayout,
+} from './applicationEditorGroup'
 import type { RunStopFilesHost } from './runStopFilesHost'
 
 /** Where a file a paused-file watch left behind the Application pane stands in its skip ({@link StudyWorkspace}'s `refreshLeftBehindFiles`): `until-hidden` while the pane has not yet been seen in front of it, `until-front` while it stays behind the pane. */
@@ -66,7 +70,7 @@ export class RunStopFiles {
    * @param sessionId - The session that stopped.
    * @example this.noteApplicationFrontAtStop('library-tests') // the kept view fronts its group when Vitest stops
    */
-  noteApplicationFrontAtStop(sessionId: string): void {
+  noteApplicationFrontAtStop(sessionId: DebugSessionId): void {
     if (this.host.app && this.host.applicationFrontsItsGroup(this.host.app))
       this.host.sessionsStoppedBehindApplication.add(sessionId)
     else this.host.sessionsStoppedBehindApplication.delete(sessionId)
@@ -112,7 +116,7 @@ export class RunStopFiles {
    * @param sessionId - The session that stopped.
    * @example this.noteTabsAtStop('bash-run')
    */
-  noteTabsAtStop(sessionId: string): void {
+  noteTabsAtStop(sessionId: DebugSessionId): void {
     this.host.runStopPreviews.noteStop(sessionId, vscode.window.tabGroups.all)
   }
 
@@ -134,7 +138,7 @@ export class RunStopFiles {
    * @param sessionId - The session.
    * @example this.settleStopPreviews('bash-run')
    */
-  settleStopPreviews(sessionId: string): void {
+  settleStopPreviews(sessionId: DebugSessionId): void {
     this.host.runStopPreviews.settleStop(
       sessionId,
       codebookStopLedger.isCodebookCausedStop(sessionId),
@@ -873,11 +877,7 @@ export class RunStopFiles {
       | 'chatReturn'
       | 'placesStopFileDestination'
     >,
-  ): Promise<
-    Awaited<
-      ReturnType<ApplicationEditorGroup['prepareApplicationLayout']>
-    >['restoreFocus']
-  > {
+  ): Promise<PreparedApplicationLayout['restoreFocus']> {
     const { assertCurrent } = input
     // Cheap exits first, before any native read.
     if (

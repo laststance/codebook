@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+import type { DebugSessionId, DebugThreadId } from '../domainTypes'
+
 import { RESUME_COMMANDS } from './constants'
 import type { debugStopOf } from './utils/debugStopOf'
 
@@ -35,7 +37,7 @@ const continuedEventSchema = z.object({
 /** The editor's resume or step request that waits for the adapter's answer. */
 interface PendingResume {
   command: string
-  threadId: number | undefined
+  threadId: DebugThreadId | undefined
 }
 
 /**
@@ -53,11 +55,14 @@ interface PendingResume {
  */
 export class StoredDebugStops {
   /** Each session's stored stops in the order the adapter reported them, the latest last, as the editors' `stoppedDetails` hold them. */
-  private readonly stops = new Map<string, DebugStop[]>()
+  private readonly stops = new Map<DebugSessionId, DebugStop[]>()
   /** Each session's pending resume and step requests by sequence number. */
-  private readonly pending = new Map<string, Map<number, PendingResume>>()
+  private readonly pending = new Map<
+    DebugSessionId,
+    Map<number, PendingResume>
+  >()
   /** The sessions whose adapter said that not all threads go on, which the editor remembers for its later `continue` answers. */
-  private readonly notAllThreadsContinue = new Set<string>()
+  private readonly notAllThreadsContinue = new Set<DebugSessionId>()
 
   /**
    * Stores a stop the adapter reported after the stops stored before, as the editors' stop handling adds it to `stoppedDetails`.
@@ -65,7 +70,7 @@ export class StoredDebugStops {
    * @param stop - What the adapter's `stopped` event said.
    * @example stops.noteStop('learner-node', { reason: 'step', keepsFocus: false, threadId: 1 })
    */
-  noteStop(sessionId: string, stop: DebugStop): void {
+  noteStop(sessionId: DebugSessionId, stop: DebugStop): void {
     this.stops.set(sessionId, [...(this.stops.get(sessionId) ?? []), stop])
     // A request answered after a new stop drops nothing: the editors simulate no `continued` for it.
     this.pending.delete(sessionId)
@@ -77,7 +82,7 @@ export class StoredDebugStops {
    * @returns The stop; `undefined` when none is stored.
    * @example stops.lastStopOf('learner-node') // => { reason: 'breakpoint', keepsFocus: true, threadId: 1 }
    */
-  lastStopOf(sessionId: string): DebugStop | undefined {
+  lastStopOf(sessionId: DebugSessionId): DebugStop | undefined {
     return this.stops.get(sessionId)?.at(-1)
   }
 
@@ -91,7 +96,7 @@ export class StoredDebugStops {
    * @example stops.stopHandledAgainOf('learner-node', 'VS Code') // => { reason: 'breakpoint', keepsFocus: false, threadId: 1 } while thread 2's later stop keeps the focus
    */
   stopHandledAgainOf(
-    sessionId: string,
+    sessionId: DebugSessionId,
     editor: DebugStopsEditor,
   ): DebugStop | undefined {
     const stored = this.stops.get(sessionId) ?? []
@@ -112,7 +117,7 @@ export class StoredDebugStops {
    * @param message - The message as the tracker receives it.
    * @example stops.readEditorsMessage('learner-node', { type: 'request', seq: 9, command: 'next', arguments: { threadId: 1 } })
    */
-  readEditorsMessage(sessionId: string, message: unknown): void {
+  readEditorsMessage(sessionId: DebugSessionId, message: unknown): void {
     const request = resumeRequestSchema.safeParse(message)
     if (!request.success || !RESUME_COMMANDS.has(request.data.command)) return
     const requests = this.pending.get(sessionId) ?? new Map()
@@ -129,7 +134,7 @@ export class StoredDebugStops {
    * @param message - The message as the tracker receives it.
    * @example stops.readAdaptersMessage('learner-node', { type: 'response', request_seq: 9, success: true, command: 'next' })
    */
-  readAdaptersMessage(sessionId: string, message: unknown): void {
+  readAdaptersMessage(sessionId: DebugSessionId, message: unknown): void {
     const continued = continuedEventSchema.safeParse(message)
     if (continued.success) {
       const allThreads = continued.data.body.allThreadsContinued !== false
@@ -166,7 +171,7 @@ export class StoredDebugStops {
    * @param sessionId - The session.
    * @example stops.forget('learner-node')
    */
-  forget(sessionId: string): void {
+  forget(sessionId: DebugSessionId): void {
     this.stops.delete(sessionId)
     this.pending.delete(sessionId)
     this.notAllThreadsContinue.delete(sessionId)
@@ -180,9 +185,9 @@ export class StoredDebugStops {
    * @example this.drop('learner-node', false, 2)
    */
   private drop(
-    sessionId: string,
+    sessionId: DebugSessionId,
     allThreads: boolean,
-    threadId: number | undefined,
+    threadId: DebugThreadId | undefined,
   ): void {
     const stored = this.stops.get(sessionId)
     if (!stored) return

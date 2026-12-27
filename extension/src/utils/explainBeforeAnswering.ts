@@ -1,3 +1,5 @@
+import type { StudyId } from '../domainTypes'
+
 /** An entry of a run's history that no saved step cites yet, as its learning coverage lists it. */
 type UnexplainedEvent = {
   type: string
@@ -27,7 +29,7 @@ function eventsOf(sequences: readonly number[]): string {
  * // => { beforeAnswering: 'The learner can replay this run, but nothing explains its stops yet. …', explainArguments: { studyId, expectedRevision: 0, content: { steps: [{ reference: { type: 'stop', sequence: 3 } }, …] } } }
  */
 export function explainBeforeAnswering(input: {
-  studyId: string
+  studyId: StudyId
   materialRevision: number
   coverage: 'none' | 'partial' | 'complete'
   missing: readonly UnexplainedEvent[]

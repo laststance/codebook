@@ -11,6 +11,7 @@ import {
   type PressRefusalReason,
   type SignInRequiredReason,
 } from './constants'
+import type { OperationNumber, OperationSideEffects } from './domainTypes'
 import type { OperationConfirmationFact } from './operationsConfirmationTypes'
 import type { RepositoryOperation } from './repositoryConfigSchemas'
 import type { Cdp } from './runtimeSupport/cdp'
@@ -51,16 +52,13 @@ type OperationRefusalCode =
   | 'SECRET_BECAME_VISIBLE'
   | 'SIGN_IN_REQUIRED'
 
-/** Whether anything of the operation reached the page before the failure, and what a retry may rely on. */
-type OperationSideEffects = 'none' | 'unknown'
-
 /**
  * The failure of one operation of a version 3 run: its code, its words and the fields the agent needs to decide a retry (DX-5).
  * Thrown by {@link prepareOperation} and {@link PreparedOperation.send}; {@link ConfiguredBrowserRun} turns it into the run's coded failure and keeps its fields for the run resource and the error object.
  * @example throw new OperationRefusal('OPTION_NOT_AVAILABLE', 'Operation 1 …', { operationIndex: 1, path: 'operations[0].value', sent: 'not-sent' })
  */
 export class OperationRefusal extends Error {
-  readonly operationIndex: number
+  readonly operationIndex: OperationNumber
   /** The configuration path the fix is made at, such as `operations[2].selector`; absent when no field is to blame. */
   readonly path: string | undefined
   readonly sent: 'not-sent' | 'sent'
@@ -71,7 +69,7 @@ export class OperationRefusal extends Error {
     readonly code: OperationRefusalCode,
     message: string,
     where: {
-      operationIndex: number
+      operationIndex: OperationNumber
       path?: string
       sent?: 'not-sent' | 'sent'
       sideEffects?: OperationSideEffects
@@ -558,7 +556,7 @@ function controlKindName(description: ControlDescription): string {
  */
 export async function waitForSettledPage(
   port: OperationPort,
-  operationIndex: number,
+  operationIndex: OperationNumber,
   boundMs: number = OPERATION_SETTLE_BOUND_MS,
 ): Promise<void> {
   const startedAt = performance.now()

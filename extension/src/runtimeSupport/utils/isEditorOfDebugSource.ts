@@ -1,5 +1,7 @@
 import { posix, win32 } from 'node:path'
 
+import type { DebugSessionId } from '../../domainTypes'
+
 import type { DebugStackFrameOfAnswer } from './stackTraceResponseOf'
 
 /** The parts of a text document's URI that tell which debug source it shows, as `vscode.Uri` has them. */
@@ -30,7 +32,7 @@ const URI_LIKE_PATH = /^[a-zA-Z][a-zA-Z0-9+\-.]+:/
 export function isEditorOfDebugSource(
   uri: DocumentUriParts,
   source: NonNullable<DebugStackFrameOfAnswer['source']>,
-  sessionId: string,
+  sessionId: DebugSessionId,
   platform: NodeJS.Platform,
 ): boolean {
   const sourcePath = source.path || source.name || ''

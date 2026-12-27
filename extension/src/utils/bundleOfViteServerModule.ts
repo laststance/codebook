@@ -6,6 +6,7 @@ import {
   REPOSITORY_JAVASCRIPT_LIMIT_BYTES,
   VITE_MAP_PROOF_FIELD,
 } from '../constants'
+import type { ZeroBasedLine } from '../domainTypes'
 import { mapSchema, type BundleSource } from '../repositoryBundle'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
@@ -27,7 +28,7 @@ interface ViteServerModule {
   /** The declared `source.hash` (SHA-256 of the stop file's text). */
   declaredHash: string
   /** The zero-based line of the script the server is paused on. */
-  pausedLine: number
+  pausedLine: ZeroBasedLine
 }
 
 /** The outcome of {@link bundleOfViteServerModule}. */

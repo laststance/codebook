@@ -1,3 +1,5 @@
+import type { StudyId } from '../domainTypes'
+
 /**
  * Says whether a parsed playback position file remembers the given saved study; called by {@link LearningLibrary.removeStudy} to decide whether that file moves with the study.
  * The check reads only the study identity, so a preference of another shape that still names the study moves with it.
@@ -10,7 +12,7 @@
  */
 export function playbackPreferenceNamesStudy(
   preference: unknown,
-  studyId: string,
+  studyId: StudyId,
 ): boolean {
   return (
     typeof preference === 'object' &&

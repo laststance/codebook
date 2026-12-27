@@ -7,6 +7,7 @@ import {
   RUST_TEST_MANIFEST_MAX_BYTES,
   RUST_TEST_MAX_AVAILABLE_PACKAGES,
 } from '../constants'
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
 import { StudyError } from '../errors'
 import {
   type CargoFeatureSelection,
@@ -17,6 +18,7 @@ import {
   type RustTargetSelector,
   type RustTestConfiguration,
 } from '../rustTestConfigSchemas'
+import type { CargoTargetKind } from '../rustTestRuntimeTypes'
 
 import {
   assertOneStopPerLine,
@@ -70,8 +72,8 @@ export type CheckedRustStop = {
   /** Canonical filesystem realpath verified inside the opened workspace. */
   realPath: string
   hash: string
-  line: number
-  column: number
+  line: OneBasedLine
+  column: OneBasedColumn
   inspections: RustTestConfiguration['inspections']
 }
 
@@ -89,7 +91,7 @@ export type RustTestExecutionPlan = {
   manifestPath: string
   targetDirectory: string
   target: {
-    kind: 'lib' | 'bin' | 'test'
+    kind: CargoTargetKind
     name: string
     srcRealPath: string
   }
@@ -160,7 +162,7 @@ function metadataTimeout(
 /** Canonicalizes a Cargo target's kind array into the supported `'lib' | 'bin' | 'test'` kind, or `undefined` for unsupported kinds (`example`, `bench`, `custom-build`). */
 function supportedTargetKind(
   kinds: readonly string[],
-): 'lib' | 'bin' | 'test' | undefined {
+): CargoTargetKind | undefined {
   if (kinds.includes('test')) return 'test'
   if (kinds.includes('bin')) return 'bin'
   if (
@@ -180,7 +182,7 @@ type ResolvedPackage = RustPackageFolder & {
   /** Its `Cargo.toml` as Cargo names it. */
   manifestPath: string
   targets: Array<{
-    kind: 'lib' | 'bin' | 'test'
+    kind: CargoTargetKind
     name: string
     srcRealPath: string
   }>

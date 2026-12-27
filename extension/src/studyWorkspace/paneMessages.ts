@@ -25,6 +25,13 @@ import type { PaneMessagesHost } from './paneMessagesHost'
 import type { PaneMessageOwner } from './summarySurfaces'
 import { NODE_HISTORY_READER_PAGE_SIZE } from './support'
 
+/**
+ * Which of the reader's two panes a page is built for or a message comes from: `context` explains the study (the Study pane, or the Learning summary), `moments` is the bottom panel with the replay's controls.
+ * Made where the webview is created; each message of that webview carries it on.
+ * @example 'moments'
+ */
+export type StudyPaneKind = 'context' | 'moments'
+
 /** What a pane reports by itself: that its document is there and what it shows. A report changes no study, so it is taken whatever the reader does. */
 type PaneReport = PaneMessageOf<
   | 'ready'
@@ -104,7 +111,7 @@ export class PaneMessages {
    */
   async receive(
     value: unknown,
-    origin: 'context' | 'moments',
+    origin: StudyPaneKind,
     owner?: PaneMessageOwner,
   ): Promise<void> {
     if (this.isMessageOwnerRetired(origin, owner)) {
@@ -137,7 +144,7 @@ export class PaneMessages {
    * @example if (this.isMessageOwnerRetired('context', owner)) return
    */
   private isMessageOwnerRetired(
-    origin: 'context' | 'moments',
+    origin: StudyPaneKind,
     owner?: PaneMessageOwner,
   ): boolean {
     return Boolean(
@@ -224,7 +231,7 @@ export class PaneMessages {
    */
   private takesPageReport(
     message: PaneMessage,
-    origin: 'context' | 'moments',
+    origin: StudyPaneKind,
     owner: PaneMessageOwner | undefined,
   ): message is PageReport {
     switch (message.type) {
@@ -249,7 +256,7 @@ export class PaneMessages {
    * @param origin - The pane family that sent it.
    * @example this.takeReport({ type: 'ready' }, 'context')
    */
-  private takeReport(message: PaneReport, origin: 'context' | 'moments'): void {
+  private takeReport(message: PaneReport, origin: StudyPaneKind): void {
     if (message.type === 'ready') {
       // The page that has just loaded shows the Saved studies list, whose rows start with the names read for the Learning Library.
       this.host.savedReplays.wantNames()

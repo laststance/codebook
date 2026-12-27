@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+import type { DebugThreadId } from '../../domainTypes'
+
 const stackTraceRequestSchema = z.object({
   type: z.literal('request'),
   command: z.literal('stackTrace'),
@@ -23,7 +25,7 @@ const stackTraceRequestSchema = z.object({
  */
 export function stackTraceRequestOf(
   message: unknown,
-): { seq: number; threadId: number; startFrame: number } | undefined {
+): { seq: number; threadId: DebugThreadId; startFrame: number } | undefined {
   const parsed = stackTraceRequestSchema.safeParse(message)
   if (!parsed.success) return undefined
   return {

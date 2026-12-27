@@ -4,6 +4,8 @@ import type {
   ExtensionHistoryHeader,
   ExtensionPauseCloseReason,
 } from '../chromeExtensionHistorySchemas'
+import type { OneBasedLine, StopNumber, StudyId } from '../domainTypes'
+import type { HistorySummaryStatus } from '../historyStorageDescriptor'
 
 import { extensionCaptureHasSource } from './extensionCaptureHasSource'
 
@@ -26,7 +28,7 @@ type ExtensionReplayFrame = {
 export type ExtensionReplayPause = {
   pauseId: string
   /** The declared stop number, counted from 1. */
-  stopIndex: number
+  stopIndex: StopNumber
   context: string
   openSequence: number
   openMs: number
@@ -35,7 +37,7 @@ export type ExtensionReplayPause = {
   closeMs?: number
   /** Where the stop executed: the capture's, else the declared stop's, else a marker for a stop the header does not declare. */
   path: string
-  line: number
+  line: OneBasedLine
   /** The pause's capture, absent when the run never completed it. */
   capture?: ExtensionHistoryEntryOf<'capture'>
   /** The screenshot taken at this pause, when the live run pinned one. */
@@ -79,9 +81,9 @@ export type ExtensionReplayMoment = {
 
 /** An extension history read once into what a replay asks of it. Holds data only: no Chrome, debugger or file handle. */
 export type ExtensionReplayModel = {
-  studyId: string
+  studyId: StudyId
   header: ExtensionHistoryHeader
-  status: 'recording' | 'complete' | 'partial' | 'interrupted'
+  status: HistorySummaryStatus
   reason?: string
   /** The timeline in order: by run-clock time, equal times by journal sequence. */
   events: readonly ExtensionReplayEvent[]

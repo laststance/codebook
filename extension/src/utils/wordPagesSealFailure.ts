@@ -1,6 +1,7 @@
 import { StudyError } from '../errors'
 import { PAGES_STOP_REFUSAL_DETAILS } from '../nextRefusals'
 
+import type { NextRouterName } from './findNextRouteFolder'
 import { thrownMessage } from './thrownMessage'
 
 /**
@@ -19,7 +20,7 @@ import { thrownMessage } from './thrownMessage'
 export async function wordPagesSealFailure<Result>(
   signal: AbortSignal | undefined,
   seal: () => Promise<Result>,
-  router: 'pages' | 'app' = 'pages',
+  router: NextRouterName = 'pages',
 ): Promise<Result> {
   try {
     return await seal()

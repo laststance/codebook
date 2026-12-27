@@ -1,13 +1,14 @@
+import type { InstanceId, LearningItemId, RunId } from '../domainTypes'
 import type { RustTestState, RustTestView } from '../rustTestRuntimeTypes'
 
 import { projectRustCommonState } from './rustProjectionShared'
 
 /** What {@link projectRustTestState} reads of the service's record of the run. */
 type RustTestProjectionInput = {
-  instanceId: string
-  runId: string
+  instanceId: InstanceId
+  runId: RunId
   view: RustTestView | undefined
-  itemId: string | undefined
+  itemId: LearningItemId | undefined
   controllable: boolean
   stopped: boolean
   ending: boolean

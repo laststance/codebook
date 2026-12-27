@@ -1,5 +1,7 @@
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
+
 import { isFrameAtPosition } from './isFrameAtPosition'
 
 /**
@@ -28,9 +30,9 @@ export function isRefreshedFrameAtStop(
 /** The paused stop a refreshed frame is compared with: its source file, its declared line, once known the position the debugger bound, and which lines its binding may be on. */
 interface RefreshedStop {
   sourcePath: string
-  declaredLine: number
-  bound?: { line: number; column: number }
-  acceptsBoundLine: (line: number) => boolean
+  declaredLine: OneBasedLine
+  bound?: { line: OneBasedLine; column: OneBasedColumn }
+  acceptsBoundLine: (line: OneBasedLine) => boolean
   /** A library stop is compared by file and line, not column. */
   lineOnly?: boolean
 }
@@ -39,7 +41,7 @@ interface RefreshedStop {
 function positionBeforeBinding(
   frame: DebugProtocol.StackFrame | undefined,
   stop: RefreshedStop,
-): { line: number; column: number } | undefined {
+): { line: OneBasedLine; column: OneBasedColumn } | undefined {
   if (!frame) return undefined
   const mayBeBound = stop.acceptsBoundLine(frame.line)
   return {

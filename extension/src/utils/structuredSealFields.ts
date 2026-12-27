@@ -1,3 +1,4 @@
+import type { StudyId } from '../domainTypes'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
 import { cutHistoryReason } from './cutHistoryReason'
@@ -31,7 +32,7 @@ export function parseJournalEntries<Entry>(
  */
 export function structuredSealFields<Version extends number>(input: {
   version: Version
-  studyId: string
+  studyId: StudyId
   entryCount: number
   journal: Buffer
   endedAt: string

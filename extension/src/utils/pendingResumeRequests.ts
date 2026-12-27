@@ -1,5 +1,6 @@
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
+import type { DebugSessionId, DebugThreadId } from '../domainTypes'
 import { RESUME_COMMANDS } from '../runtimeSupport/constants'
 
 /** A resume or step request of a run's debug session that waits for the adapter's answer. */
@@ -7,7 +8,7 @@ interface PendingResume {
   /** The request's own sequence number, so a caller can name the request an answer will settle. */
   requestSeq: number
   command: string
-  threadId?: number
+  threadId?: DebugThreadId
   singleThread: boolean
   /** The token of the newest stop that existed when the request was sent. */
   newestStopToken?: number
@@ -32,7 +33,10 @@ export class PendingResumeRequests {
   /** The waiting requests by `<session id>:<request sequence>`. */
   private readonly pending = new Map<string, PendingResume>()
   /** The threads whose last accepted resume was a step that no stop has followed yet, by session; `undefined` stands for a step that named no thread. */
-  private readonly steppedThreads = new Map<string, Set<number | undefined>>()
+  private readonly steppedThreads = new Map<
+    DebugSessionId,
+    Set<number | undefined>
+  >()
 
   /**
    * Remembers a resume or step request of a session; any other request is ignored.
@@ -41,7 +45,7 @@ export class PendingResumeRequests {
    * @param newestStopToken - The token of the newest stop that existed when the request was sent; a debugger that numbers its stops passes it so the answer resumes no later stop.
    */
   noteRequest(
-    sessionId: string,
+    sessionId: DebugSessionId,
     request: DebugProtocol.Request,
     newestStopToken?: number,
   ): void {
@@ -63,7 +67,7 @@ export class PendingResumeRequests {
    * @returns `true` while the request is remembered; call it before {@link takeAnswered}, which forgets the request.
    * @example resumes.isPending('session-1', 7) // => true until takeAnswered('session-1', …) took request 7
    */
-  isPending(sessionId: string, requestSeq: number): boolean {
+  isPending(sessionId: DebugSessionId, requestSeq: number): boolean {
     return this.pending.has(`${sessionId}:${requestSeq}`)
   }
 
@@ -76,8 +80,8 @@ export class PendingResumeRequests {
    * @example resumes.coveringRequestSeqs('session-1', { threadId: 1, token: 4 }) // => [7] while a continue (seq 7) noted at token 4 waits
    */
   coveringRequestSeqs(
-    sessionId: string,
-    stop: { threadId: number; token: number },
+    sessionId: DebugSessionId,
+    stop: { threadId: DebugThreadId; token: number },
   ): number[] {
     const prefix = `${sessionId}:`
     const covering: number[] = []
@@ -102,7 +106,7 @@ export class PendingResumeRequests {
    * @returns `true` for the first stop behind a step; a continue accepted since, or a stop before this one, ends that.
    * @example resumes.takeStepTo('session-1', 2) // => true after an accepted `next` of thread 2, and false for its stop after that
    */
-  takeStepTo(sessionId: string, threadId: number): boolean {
+  takeStepTo(sessionId: DebugSessionId, threadId: DebugThreadId): boolean {
     const stepped = this.steppedThreads.get(sessionId)
     const wasStepped = [threadId, undefined].filter((thread) =>
       stepped?.delete(thread),
@@ -122,7 +126,10 @@ export class PendingResumeRequests {
   }
 
   /** Remembers the thread of an accepted step until its next stop; an accepted continue ends what was remembered of its thread. */
-  private noteAccepted(sessionId: string, request: PendingResume): void {
+  private noteAccepted(
+    sessionId: DebugSessionId,
+    request: PendingResume,
+  ): void {
     const stepped = this.steppedThreads.get(sessionId) ?? new Set()
     this.steppedThreads.set(sessionId, stepped)
     if (isStep(request) && !request.hasLanded) stepped.add(request.threadId)
@@ -135,7 +142,7 @@ export class PendingResumeRequests {
    * @example
    * resumes.forgetSession('session-1')
    */
-  forgetSession(sessionId: string): void {
+  forgetSession(sessionId: DebugSessionId): void {
     const prefix = `${sessionId}:`
     for (const key of this.pending.keys())
       if (key.startsWith(prefix)) this.pending.delete(key)
@@ -155,9 +162,11 @@ export class PendingResumeRequests {
    * resumes.takeAnswered('session-1', { type: 'response', seq: 4, request_seq: 3, command: 'next', success: true }) // => { threadId: undefined }
    */
   takeAnswered(
-    sessionId: string,
+    sessionId: DebugSessionId,
     response: DebugProtocol.Response,
-  ): { threadId: number | undefined; newestStopToken?: number } | undefined {
+  ):
+    | { threadId: DebugThreadId | undefined; newestStopToken?: number }
+    | undefined {
     const key = `${sessionId}:${response.request_seq}`
     const pending = this.pending.get(key)
     if (!pending) return undefined

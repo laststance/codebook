@@ -2,12 +2,12 @@ import {
   NODE_TEST_FACT_PATH_LIMIT_CHARS,
   REPOSITORY_LITERAL_LIMIT_CHARS,
 } from '../constants'
-import type { NodeTestHistoryEntry } from '../nodeTestHistorySchemas'
+import type { NodeTestHistoryStop } from '../nodeTestHistorySchemas'
 
 import { stripTerminalControls } from './stripTerminalControls'
 
 /** A stop's facts as a test history lists them. */
-type TestShapedFacts = Extract<NodeTestHistoryEntry, { type: 'stop' }>['facts']
+type TestShapedFacts = NodeTestHistoryStop['facts']
 
 /**
  * Reads the mode of a server fact key (`value:<path>` or `type:<path>`); called by {@link toTestShapedFacts} for each recorded fact.

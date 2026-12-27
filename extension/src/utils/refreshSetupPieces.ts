@@ -1,3 +1,10 @@
+/**
+ * What a window load did with an editor's earlier setup: `refreshed` when it was brought to this installation, `none` when there was none or the window does not look, as in a remote window.
+ * Made by {@link refreshSetupPieces} when the window loads, or by the editor's own setup where it does not look.
+ * @example 'refreshed' // the launcher points at the updated extension's bridge
+ */
+export type SetupRefreshResult = 'none' | 'refreshed'
+
 /** The three pieces an editor's setup brings to this installation at window load. */
 interface SetupPieces {
   /** Points the launcher at this installation's bridge when a launcher stands; `true` when one stood. */
@@ -21,7 +28,7 @@ interface SetupPieces {
  */
 export async function refreshSetupPieces(
   pieces: SetupPieces,
-): Promise<'none' | 'refreshed'> {
+): Promise<SetupRefreshResult> {
   const failures: unknown[] = []
   const collect = (error: unknown): false => {
     failures.push(error)

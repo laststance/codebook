@@ -5,7 +5,11 @@ import {
   NODE_TEST_HISTORY_STOPS_NOT_REACHED_HEADER_VERSION,
   NODE_TEST_HISTORY_VERSION,
 } from './constants'
-import type { HistoryWriterRules } from './historyStorageDescriptor'
+import type { StopIndex, StudyId } from './domainTypes'
+import type {
+  HistorySealStatus,
+  HistoryWriterRules,
+} from './historyStorageDescriptor'
 import { HistoryJournalWriter } from './nodeHistoryJournalWriter'
 import {
   nodeTestHistoryEntrySchema,
@@ -129,7 +133,7 @@ class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
     return entryCount === 0
   }
 
-  assertSealable(status: 'complete' | 'partial', failed: boolean): void {
+  assertSealable(status: HistorySealStatus, failed: boolean): void {
     // Stops that no test owns are no complete evidence of the cited test, whatever its result.
     if (
       status === 'complete' &&
@@ -144,8 +148,8 @@ class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
   }
 
   buildSeal(input: {
-    studyId: string
-    status: 'complete' | 'partial'
+    studyId: StudyId
+    status: HistorySealStatus
     reason?: string
     journal: Buffer
     entryCount: number
@@ -178,7 +182,7 @@ class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
  */
 function stopsNotReachedOf(observed: {
   stopsNotReached?: readonly NodeTestStopNotReached[]
-}): { stopsNotReached?: { declaredIndex: number; reason: string }[] } {
+}): { stopsNotReached?: { declaredIndex: StopIndex; reason: string }[] } {
   if (!observed.stopsNotReached?.length) return {}
   return {
     stopsNotReached: observed.stopsNotReached.map(

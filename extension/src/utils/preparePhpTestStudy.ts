@@ -1,7 +1,11 @@
 import { PHP_TEST_PROFILE } from '../constants'
 import type { PhpTestConfiguration } from '../phpTestConfigSchemas'
+import type { RepositoryBookStore } from '../repositoryBook'
 
-import { prepareNodeServerStudy } from './prepareNodeServerStudy'
+import {
+  prepareNodeServerStudy,
+  type StudyPreparationControl,
+} from './prepareNodeServerStudy'
 
 /**
  * Pins a `php-test` run's declared stops to the retained article before anything of the project runs.
@@ -15,8 +19,8 @@ import { prepareNodeServerStudy } from './prepareNodeServerStudy'
  */
 export function preparePhpTestStudy(
   configuration: PhpTestConfiguration,
-  books: Parameters<typeof prepareNodeServerStudy>[1],
-  control: Parameters<typeof prepareNodeServerStudy>[2],
+  books: RepositoryBookStore,
+  control: StudyPreparationControl,
   now = Date.now,
 ) {
   return prepareNodeServerStudy(

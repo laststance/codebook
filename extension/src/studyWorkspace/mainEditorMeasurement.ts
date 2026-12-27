@@ -34,7 +34,11 @@ interface MainEditorMeasurementRequest {
   readonly keepKeyboardBeyondMain: boolean
 }
 
-/** The measured main editor: its leaves may take owned grid effects, while the remaining parts keep an unchanged count and content and are never adopted as owned panes. */
+/**
+ * The measured main editor: its leaves may take owned grid effects, while the remaining parts keep an unchanged count and content and are never adopted as owned panes.
+ * Made by {@link StudyWorkspace.readMainEditorGrid}, once per arrangement.
+ * @example grid.groups.length // => 2 for an Application beside its source, whatever Cursor's Agent part holds
+ */
 export interface MainEditorGrid {
   readonly layout: unknown
   readonly groups: vscode.TabGroup[]

@@ -1,3 +1,5 @@
+import type { OneBasedLine } from '../domainTypes'
+
 /** A bracket, a template literal or a template substitution the scan is inside. */
 type Frame = '(' | '[' | '{' | '`' | '${'
 
@@ -225,7 +227,7 @@ function statementGoesOn(
   scan: StatementScan,
   code: string,
   lines: readonly string[],
-  line: number,
+  line: OneBasedLine,
 ): boolean {
   const tail = code.trimEnd(),
     nextDeciding = lines
@@ -251,7 +253,7 @@ function lineVerdict(
   lineScan: LineScan,
   scan: StatementScan,
   lines: readonly string[],
-  line: number,
+  line: OneBasedLine,
 ): LineVerdict {
   const verdict = OUTCOME_VERDICT.get(lineScan.outcome)
   if (verdict) return verdict
@@ -344,8 +346,8 @@ export function sourceLineCode(lineText: string): string {
  */
 function statementTexts(
   lines: readonly string[],
-  startLine: number,
-  endLine: number,
+  startLine: OneBasedLine,
+  endLine: OneBasedLine,
 ): string[] {
   const [first = '', ...rest] = lines.slice(startLine - 1, endLine),
     keyword = /\b(?:const|let)\s/.exec(sourceLineCode(first))
@@ -368,8 +370,8 @@ function statementTexts(
  */
 export function declarationStatementEndLine(
   lines: readonly string[],
-  startLine: number,
-  endLine: number,
+  startLine: OneBasedLine,
+  endLine: OneBasedLine,
 ): number | undefined {
   const scan: StatementScan = { frames: [], inBlockComment: false }
   for (const [offset, text] of statementTexts(

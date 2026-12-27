@@ -1,7 +1,12 @@
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
+import type { OneBasedColumn, OneBasedLine } from './domainTypes'
+
 /** Where a breakpoint stands: the real path of its file and the line the editor asked for. */
-export type BreakpointPlace = { readonly path: string; readonly line: number }
+export type BreakpointPlace = {
+  readonly path: string
+  readonly line: OneBasedLine
+}
 
 /** What became of a breakpoint the editor asked for: it stands on a place, or it was refused with a sentence. */
 type TakenBreakpoint<Place> = { readonly id: number } & (
@@ -13,7 +18,7 @@ type PlacedBreakpoint<Place> = {
   readonly id: number
   readonly place: Place
   /** Set for one inside the line; a line can hold several. */
-  readonly column: number | undefined
+  readonly column: OneBasedColumn | undefined
 }
 
 /**

@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises'
 
 import { REPOSITORY_BROWSER_PROFILE } from '../constants'
-import type { StudyEnvironment } from '../runtime'
+import type { RunPrerequisites } from '../runtime'
 
 import { assertDevelopmentWorkspace } from './assertDevelopmentWorkspace'
 import { declaresDevServer } from './declaresDevServer'
@@ -34,10 +34,6 @@ const EXPO_WEB_READINESS_UNAVAILABLE =
 const STATIC_PAGE_READINESS_UNAVAILABLE =
   "Codebook could not read the static-page adapter's readiness for this window. Call codebook_status again, or reload the window, and retry."
 
-type EnvironmentPrerequisites = Awaited<
-  ReturnType<StudyEnvironment['prerequisites']>
->
-
 /**
  * Picks the prerequisites a repository-browser start waits on from its configured adapter, so a Vite app without Next is not refused by Next's workspace checks.
  *
@@ -55,7 +51,7 @@ type EnvironmentPrerequisites = Awaited<
  * // => { ready: true, missing: [], installed: true, version: '8.3.5', … }
  */
 export function repositoryBrowserStartPrerequisites(
-  prerequisites: EnvironmentPrerequisites,
+  prerequisites: RunPrerequisites,
   profile: string,
   configuration: unknown,
 ): { ready: boolean; missing: string[] } | undefined {
@@ -113,7 +109,7 @@ export function repositoryBrowserStartPrerequisites(
  * // => { ready: true, missing: [] }
  */
 export async function selectedNextPackageStartPrerequisites(
-  prerequisites: EnvironmentPrerequisites,
+  prerequisites: RunPrerequisites,
   profile: string,
   configuration: unknown,
   workspace: string,
@@ -168,7 +164,7 @@ export async function selectedNextPackageStartPrerequisites(
  * // => { ready: true, missing: [] }
  */
 export async function selectedVitePackageStartPrerequisites(
-  prerequisites: EnvironmentPrerequisites,
+  prerequisites: RunPrerequisites,
   profile: string,
   configuration: unknown,
   workspace: string,
@@ -209,7 +205,7 @@ export async function selectedVitePackageStartPrerequisites(
  * @returns The shared gaps; ready without any.
  * @example sharedStartPrerequisites({ ready: false, missing: ['Chrome is missing.'] }) // => { ready: false, missing: ['Chrome is missing.'] }
  */
-function sharedStartPrerequisites(prerequisites: EnvironmentPrerequisites): {
+function sharedStartPrerequisites(prerequisites: RunPrerequisites): {
   ready: boolean
   missing: string[]
 } {
@@ -236,7 +232,7 @@ function sharedStartPrerequisites(prerequisites: EnvironmentPrerequisites): {
  * // => { ready: true, missing: [] }
  */
 export function declaredDevServerStartPrerequisites(
-  prerequisites: EnvironmentPrerequisites,
+  prerequisites: RunPrerequisites,
   profile: string,
   configuration: unknown,
 ): { ready: boolean; missing: string[] } | undefined {
@@ -265,7 +261,7 @@ export function declaredDevServerStartPrerequisites(
  * // => { ready: true, missing: [] }
  */
 export async function rootStaticPageEntryStartPrerequisites(
-  prerequisites: EnvironmentPrerequisites,
+  prerequisites: RunPrerequisites,
   profile: string,
   configuration: unknown,
   workspace: string,

@@ -4,7 +4,9 @@ import {
   NEXT_SETUP_STEPS,
   type NextSetupStep,
 } from './constants'
+import type { OneBasedLine, OperationSideEffects } from './domainTypes'
 import { StudyError, type ErrorCode } from './errors'
+import type { NextRouterName } from './utils/findNextRouteFolder'
 import {
   ROUTE_HANDLER_REFUSAL_RECOVERY,
   type RouteHandlerRefusalReason,
@@ -493,10 +495,10 @@ export function libraryPlaceAmbiguousRefusal(
   packageRoot: string,
   libraryName: string,
   file: string,
-  line: number,
+  line: OneBasedLine,
   why: string,
-  router: 'pages' | 'app' = 'pages',
-  sideEffects: 'none' | 'unknown' = 'unknown',
+  router: NextRouterName = 'pages',
+  sideEffects: OperationSideEffects = 'unknown',
 ): StudyError {
   const message = `The stop at ${file}:${line} in library ${libraryName} could not be tied to one source position (${why}) for packageRoot ${packageRoot}. Declare the stop on a line that holds a single statement.`
   return nextRefusal('NEXT_STOP_NOT_SEALED', message, {
@@ -526,7 +528,7 @@ export function libraryBuildChangedFailure(
   packageRoot: string,
   libraryName: string,
   file: string,
-  router: 'pages' | 'app' = 'pages',
+  router: NextRouterName = 'pages',
 ): StudyError {
   const message = `The build of library ${libraryName} changed while the run was open (a module instance for ${file} carries other built text than the one checked before the start), so Codebook stopped it for packageRoot ${packageRoot}. Finish the rebuild yourself and start again; Codebook never builds.`
   return new StudyError(
@@ -583,7 +585,7 @@ const APP_SERVER_LIBRARY_VARIANT_SUFFIX = ' app rsc'
 /** The `details` a restored library failure text carries: the reason, the router the variant named and `sideEffects: "unknown"`. */
 type LibraryFailureDetails = {
   reason: LibraryRuntimeReason
-  router: 'pages' | 'app'
+  router: NextRouterName
   sideEffects: 'unknown'
 }
 

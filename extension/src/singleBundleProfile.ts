@@ -1,3 +1,4 @@
+import type { OneBasedLine } from './domainTypes'
 import type { StudyError } from './errors'
 import type { SourceMapLimitName, SourceMapLimits } from './sourceMapLimits'
 
@@ -16,7 +17,7 @@ type SingleBundleRefusals = Readonly<{
   /** No mapped position lies on the stop's line or within its citation. */
   unmappedLine: (
     file: string,
-    line: number,
+    line: OneBasedLine,
     citationEndLine: number,
   ) => StudyError
   /** A reading limit was reached; `limit` names it and `limitValue` is the profile's value of it. */

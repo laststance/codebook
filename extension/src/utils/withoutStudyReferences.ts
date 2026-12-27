@@ -1,3 +1,4 @@
+import type { StudyId } from '../domainTypes'
 import type { LearnerProgress } from '../learnerSchemas'
 
 import { withoutStudy } from './withoutStudy'
@@ -5,7 +6,7 @@ import { withoutStudy } from './withoutStudy'
 /** Keeps what the learner was reading and drops only the selection's reference to a removed study. @example selectionWithoutStudy({ studyId: 'a_b', itemId: 'x' }, 'a_b') // => { itemId: 'x' } */
 function selectionWithoutStudy(
   selection: LearnerProgress['selection'],
-  studyId: string,
+  studyId: StudyId,
 ) {
   if (selection?.studyId !== studyId) return selection
   const { studyId: _removedStudyId, ...readingPosition } = selection
@@ -26,7 +27,7 @@ function selectionWithoutStudy(
  */
 export function withoutStudyReferences(
   progress: LearnerProgress,
-  studyId: string,
+  studyId: StudyId,
 ) {
   const selection = selectionWithoutStudy(progress.selection, studyId),
     repositoryReturn = withoutStudy(progress.repositoryReturn, studyId)

@@ -1,6 +1,6 @@
 import type { ConfiguredStudy } from '../configuredStudySchemas'
 
-import type { configuredStops } from './configuredStops'
+import type { ConfiguredStop } from './configuredStops'
 
 /**
  * Finds the declared stop an observation of a saved study belongs to: by its `declaredIndex` in format 8 (a set of server renders pauses in the order the page runs, not the declared one), by its position in format 7 and earlier.
@@ -15,8 +15,8 @@ import type { configuredStops } from './configuredStops'
  */
 export function stopOfObservation(
   observations: ConfiguredStudy['observations'],
-  stops: ReturnType<typeof configuredStops>,
+  stops: ConfiguredStop[],
   position: number,
-): ReturnType<typeof configuredStops>[number] | undefined {
+): ConfiguredStop | undefined {
   return stops[observations[position]?.declaredIndex ?? position]
 }

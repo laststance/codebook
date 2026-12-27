@@ -1,12 +1,11 @@
-import type { z } from 'zod'
-
 import { VERTICAL_EDITOR_ORIENTATION } from '../constants'
 
 import { hasRowAtMinimumHeight } from './hasRowAtMinimumHeight'
-import { editorLayoutSchema } from './isProportionalEditorLayout'
+import {
+  type EditorLayout,
+  editorLayoutSchema,
+} from './isProportionalEditorLayout'
 import { stacksOfRows } from './stacksOfRows'
-
-type EditorLayout = z.infer<typeof editorLayoutSchema>
 
 /**
  * Gives an editor layout in which every stack of rows that has a row at the editor's minimum height beside a higher one ({@link hasRowAtMinimumHeight}) stands at one height, each row the stack's height divided by its count, rounded as {@link toPixelEditorLayout} rounds; every other size and every split stay as they are, so a row split into columns keeps its columns. Asked by {@link StudyWorkspace}'s `stackRowsLeftAtMinimum` for the layout it sets before an activation could expand that row (Cycle 0046 rows 691 and 704).

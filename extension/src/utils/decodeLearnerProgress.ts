@@ -2,6 +2,7 @@ import {
   LEARNING_SCHEMA_VERSION_V3,
   LEARNING_SCHEMA_VERSION_V4,
 } from '../constants'
+import type { WorkspaceKey } from '../domainTypes'
 import {
   progressV3Schema,
   progressV4Schema,
@@ -11,7 +12,7 @@ import {
 /** Validates current repository choices on {@link LearningLibrary} reads without restoring runtime authority. @example decodeLearnerProgress(value, workspaceKey).version // 4 */
 export function decodeLearnerProgress(
   value: unknown,
-  workspaceKey: string,
+  workspaceKey: WorkspaceKey,
 ): LearnerProgress {
   let normalized = value
   if (

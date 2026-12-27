@@ -2,10 +2,11 @@ import type {
   ExtensionHistoryEntry,
   ExtensionHistoryHeader,
 } from '../chromeExtensionHistorySchemas'
+import type { StopNumber } from '../domainTypes'
 
 /** One pause as the rules track it: its declared stop, whether it is still open, and whether it has its capture and its pin. */
 type ExtensionJournalPause = {
-  stopIndex: number
+  stopIndex: StopNumber
   /** The context, target URL and worker generation the pause opened with: what a capture's citation must match. */
   context: string
   targetUrl: string

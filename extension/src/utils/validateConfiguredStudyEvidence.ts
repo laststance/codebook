@@ -12,13 +12,14 @@ import {
   REPOSITORY_CAPTURED_TYPES,
   VITE_SERVER_STUDY_VERSION,
 } from '../constants'
+import type { DebugSessionId, WorkspaceKey } from '../domainTypes'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
 import { afterOperationOf } from './afterOperationOf'
 import { assertConfiguredDescriptor } from './assertConfiguredDescriptor'
 import { assertObservationFormatFields } from './assertObservationFormatFields'
 import { assertTypedCharacters } from './assertTypedCharacters'
-import { configuredStops } from './configuredStops'
+import { type ConfiguredStop, configuredStops } from './configuredStops'
 import { declaredOperationsOf } from './declaredOperationsOf'
 import { declaresDevServer } from './declaresDevServer'
 import { declaresViteServerStop } from './declaresViteServerStop'
@@ -58,7 +59,7 @@ function isValidCapturedTypeValue(
 
 /** Validates one declared stop inspection against its resolved captured/unavailable observation maps. */
 function assertDeclaredInspectionResult(
-  inspection: ReturnType<typeof configuredStops>[number]['inspections'][number],
+  inspection: ConfiguredStop['inspections'][number],
   values: ReadonlyMap<string, ConfiguredObservation['values'][string]>,
   unavailable: ReadonlyMap<string, string>,
   allowFormat28: boolean,
@@ -86,7 +87,7 @@ function assertDeclaredInspectionResult(
 function assertObservationFacts(
   study: Omit<ConfiguredStudy, 'captures'>,
   observation: ConfiguredObservation,
-  stop: ReturnType<typeof configuredStops>[number],
+  stop: ConfiguredStop,
   index: number,
   continuedIndex: number,
 ): Map<string, ConfiguredObservation['values'][string]> {
@@ -125,7 +126,7 @@ function assertObservationFacts(
 /** Validates interpretation identities and cited facts of one observation against its resolved captured values. */
 function assertObservationInterpretations(
   observation: ConfiguredObservation,
-  stop: ReturnType<typeof configuredStops>[number],
+  stop: ConfiguredStop,
   values: ReadonlyMap<string, ConfiguredObservation['values'][string]>,
   allowFormat28: boolean,
   seenInterpretationIds: Set<string>,
@@ -155,7 +156,7 @@ function assertObservationInterpretations(
 function assertObservationFactsAndInterpretations(
   study: Omit<ConfiguredStudy, 'captures'>,
   observation: ConfiguredObservation,
-  stop: ReturnType<typeof configuredStops>[number],
+  stop: ConfiguredStop,
   index: number,
   continuedIndex: number,
   seenInterpretationIds: Set<string>,
@@ -250,9 +251,9 @@ function assertLibraryFacts(study: Omit<ConfiguredStudy, 'captures'>): void {
  * @example new PauseSessions().accept(study.observations[0], undefined) // the first pause is always in order
  */
 class PauseSessions {
-  private readonly owners = new Map<string, string>()
+  private readonly owners = new Map<DebugSessionId, string>()
   private readonly sessionOfParticipant = new Map<string, string>()
-  private readonly generations = new Map<string, number>()
+  private readonly generations = new Map<DebugSessionId, number>()
 
   /**
    * Takes the next pause of the study.
@@ -321,7 +322,7 @@ function assertObservationIdentity(
 function sealedSourceOf(
   descriptor: ConfiguredDescriptor,
   observation: ConfiguredObservation,
-  stop: ReturnType<typeof configuredStops>[number],
+  stop: ConfiguredStop,
 ): ConfiguredDescriptor['sources'][number] {
   const source = descriptor.sources.find(
     ({ path }) => path === stop.source.path,
@@ -405,7 +406,7 @@ function continuedObservationIndexOf(
 function assertObservations(
   study: Omit<ConfiguredStudy, 'captures'>,
   descriptor: ConfiguredDescriptor,
-  stops: ReturnType<typeof configuredStops>,
+  stops: ConfiguredStop[],
 ): void {
   const continuedIndex = continuedObservationIndexOf(study)
   const sessions = new PauseSessions(),
@@ -546,7 +547,7 @@ function assertOperationReceipts(
 /** Validates sealed configured facts for archive and recording readers without requiring current files or granting runtime authority. @example validateConfiguredStudyEvidence(study, workspaceKey) // rejects altered source or pause */
 export function validateConfiguredStudyEvidence(
   study: Omit<ConfiguredStudy, 'captures'>,
-  workspaceKey: string,
+  workspaceKey: WorkspaceKey,
 ): void {
   const { configuration, descriptor } = study
   assertFormatOfDeclaration(study)

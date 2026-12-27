@@ -14,6 +14,7 @@ import type {
 } from './chromeExtensionHistoryTypes'
 import { chromeExtensionStorageDescriptor } from './chromeExtensionStorageDescriptor'
 import { NODE_HISTORY_REMOVAL_DIRECTORY } from './constants'
+import type { StudyId, WorkspaceKey } from './domainTypes'
 import {
   HISTORY_HEADER_FILE,
   HISTORY_HEADER_LIMIT_BYTES,
@@ -160,7 +161,7 @@ export class NodeHistoryRepository {
    */
   constructor(
     private readonly learningDirectory: string,
-    private readonly workspaceKey: string,
+    private readonly workspaceKey: WorkspaceKey,
     capacity: () => number,
     savedArtifactCount: () => Promise<number>,
     writerJudge?: NodeHistoryWriterJudge,
@@ -406,7 +407,7 @@ export class NodeHistoryRepository {
    * @returns The store and its profile; `undefined` for an id that is no history identity or has no folder in either profile.
    * @example repository.resolve(studyId)?.profile // => 'node-server'
    */
-  resolve(studyId: string): ResolvedNodeHistory | undefined {
+  resolve(studyId: StudyId): ResolvedNodeHistory | undefined {
     if (!isNodeHistoryIdentity(studyId)) return undefined
     return this.stores.find(({ store }) => store.holdsHistoryFolder(studyId))
   }
@@ -432,7 +433,7 @@ export class NodeHistoryRepository {
    * @example repository.resolveUnique(studyId) // => { status: 'ambiguous', profiles: ['node-test', 'node-server'] }
    */
   resolveUnique(
-    studyId: string,
+    studyId: StudyId,
   ):
     | { status: 'found'; resolved: ResolvedNodeHistory }
     | { status: 'missing' }
@@ -547,7 +548,7 @@ export class NodeHistoryRepository {
   // The history repository's validated read of one entry, kept for the resources and MCP routes that name an entry by id and sequence.
   // fallow-ignore-next-line unused-class-member
   async entryAt(
-    studyId: string,
+    studyId: StudyId,
     sequence: number,
   ): Promise<{
     profile: NodeHistoryProfile

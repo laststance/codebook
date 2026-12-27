@@ -1,9 +1,10 @@
+import type { InstanceId, RunId } from '../domainTypes'
 import type { ChromeExtensionView } from '../runtime'
 
 /** What {@link projectChromeExtensionState} reads of the service's record of the run. */
 export type ChromeExtensionProjectionInput = {
-  instanceId: string
-  runId: string
+  instanceId: InstanceId
+  runId: RunId
   /** The run's view; `undefined` before the environment created the run. */
   view: ChromeExtensionView | undefined
   /** Whether the service still accepts input for the run: not stopping, not failed, not past its deadline. */

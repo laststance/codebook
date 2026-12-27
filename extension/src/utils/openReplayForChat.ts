@@ -3,6 +3,7 @@ import {
   REPLAY_SAVE_WAIT_MS,
   STUDY_REFRESH_INTERVAL_MS,
 } from '../constants'
+import type { InstanceId, StudyId } from '../domainTypes'
 import { StudyError } from '../errors'
 import { LearningLibrary } from '../learningLibrary'
 import type { PlaybackController } from '../playbackController'
@@ -32,7 +33,7 @@ function goOnAfterTimeout(error: unknown): void {
 }
 
 /** Refuses an open that a newer choice took the place of; the learner's replay stays. @example throw replacedOpen(instanceId) */
-function replacedOpen(instanceId: string): StudyError {
+function replacedOpen(instanceId: InstanceId): StudyError {
   return new StudyError(
     'STALE_PLAYBACK',
     'Another replay was opened, or this one was closed, before it stood on the screen.',
@@ -97,7 +98,7 @@ async function runSaved(
  */
 async function assertReplayStored(
   service: ReplayService,
-  studyId: string,
+  studyId: StudyId,
 ): Promise<void> {
   const { recordings } = service
   if (!recordings) return
@@ -157,7 +158,7 @@ async function prepareReplay(
 /** Whether the player shows this study's replay in its pane; a replay whose pane a file covers, or was closed, stays ready and shows nothing. @example isOnScreen(controller.state(), studyId) // => false while a file covers the Application pane, and while another replay stands */
 function isOnScreen(
   state: ReturnType<PlaybackController['state']>,
-  studyId: string,
+  studyId: StudyId,
 ): boolean {
   return (
     state.studyId === studyId && state.readiness === 'ready' && !state.cleared
@@ -176,7 +177,7 @@ function isOnScreen(
  */
 function endOfOpen(
   state: ReturnType<PlaybackController['state']>,
-  studyId: string,
+  studyId: StudyId,
 ): { reason: string } | 'replaced' | undefined {
   const { waitingOpen, withdrawnOpen } = state
   if (waitingOpen?.studyId === studyId) return undefined
@@ -191,7 +192,7 @@ function endOfOpen(
 }
 
 /** Whether an open of `studyId` came to its end: its replay stands, or it came to nothing ({@link endOfOpen}). A load that the editor cancelled for a covered pane begins again by itself, so it is no end. @example isSettled(service, studyId) // => false while the recording loads */
-function isSettled(service: ReplayService, studyId: string): boolean {
+function isSettled(service: ReplayService, studyId: StudyId): boolean {
   const state = service.playbackController?.state()
   return (
     !state ||

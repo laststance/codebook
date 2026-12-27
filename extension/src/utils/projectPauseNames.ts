@@ -4,6 +4,7 @@ import {
   PAGE_REQUESTS_NOT_RECORDED_SENTENCE,
   PAGE_REQUESTS_STUDY_VERSION,
 } from '../constants'
+import type { OneBasedLine } from '../domainTypes'
 
 import {
   describePauseName,
@@ -33,7 +34,7 @@ type PauseFields = {
 /** A declared stop as the study's configuration lists it. */
 type ConfiguredStopPlace = {
   participant?: string
-  source: { path: string; line: number }
+  source: { path: string; line: OneBasedLine }
 }
 
 /** One observation of a saved study with the name of its pause. */

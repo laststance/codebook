@@ -1,4 +1,5 @@
 import type { SignInRequiredReason } from '../constants'
+import type { RunId, RuntimeId } from '../domainTypes'
 
 export type { SignInRequiredReason }
 
@@ -39,8 +40,8 @@ export type SavedSessionUnusableReason =
  */
 export type SavedSessionRunRequest = {
   repositoryRoot: string
-  /** The service's run id (`RuntimeControl.runId`), never the run object's own id. */
-  runId: string
+  /** The service's run id; the run object's own id for a run without a `control`. */
+  runId: RunId | RuntimeId
   /** How the run may use the saved session: `fresh` when its configuration declared `session: "fresh"`, which never uses it. */
   mode: 'saved-if-available' | 'fresh'
   /** The version text of the run's Chrome; its major is compared with the recorded one by `chromeMajorOf`. */
@@ -100,7 +101,7 @@ export interface SavedSessionStorePort {
 export interface SavedSessionRunPort {
   readonly repositoryName: string
   acquire(
-    runId: string,
+    runId: RunId | RuntimeId,
     mode: SavedSessionRunRequest['mode'],
     chromeVersion: string,
     signal: AbortSignal,

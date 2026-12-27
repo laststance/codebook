@@ -8,6 +8,7 @@ import {
   PAGE_REQUEST_JOURNAL_LIMIT,
   PAGE_REQUESTS_REASON_LIMIT_CHARS,
 } from '../constants'
+import type { OperationNumber } from '../domainTypes'
 
 import { describePageRequests } from './describePageRequests'
 import { isKeepableRequestMethod } from './isKeepableRequestMethod'
@@ -167,7 +168,7 @@ export class PageRequestLog {
    * @param wallTimeMs - The wall clock in epoch milliseconds, read before the input is sent.
    * @example log.noteDispatch(1, 1_700_000_000_000)
    */
-  noteDispatch(operationIndex: number, wallTimeMs: number): void {
+  noteDispatch(operationIndex: OperationNumber, wallTimeMs: number): void {
     this.dispatchedAtMs[operationIndex - 1] = wallTimeMs
   }
 

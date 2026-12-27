@@ -1,5 +1,7 @@
 import { posix } from 'node:path'
 
+import type { OneBasedLine } from '../domainTypes'
+
 import { escapeRegExp } from './escapeRegExp'
 
 /** What a line of a manifest or of a container's file says of one part of a project. */
@@ -14,7 +16,7 @@ export type ListedPart = {
 /** A line as the readers below take it: the lines up to it, its text, and the place of the cited piece in it. */
 type CitedLine = {
   lines: readonly string[]
-  line: number
+  line: OneBasedLine
   text: string
   place: number
 }
@@ -97,14 +99,14 @@ function inJson({ lines, line, text, place }: CitedLine): Found | undefined {
 }
 
 /** The nearest line above that begins a part of a TOML file. Called by {@link inToml}. @example sectionAbove(['[dependencies]', 'a = "1"'], 2) // => '[dependencies]' */
-const sectionAbove = (lines: readonly string[], line: number): string =>
+const sectionAbove = (lines: readonly string[], line: OneBasedLine): string =>
   lines
     .slice(0, line)
     .findLast((text) => /^\s*\[\[?[A-Za-z][^[\]]*\]/.test(text)) ?? ''
 /** Whether a line of a TOML file stands in a list of what only development needs: a section, or a list inside one (`dev-dependencies = [`). Called by {@link inToml}. */
 function isTomlForDevelopment(
   lines: readonly string[],
-  line: number,
+  line: OneBasedLine,
   section: string,
 ): boolean {
   const list = lines
@@ -306,7 +308,7 @@ const READERS: readonly [
 export function listedPartOf(
   lines: readonly string[],
   path: string,
-  { line, has }: { line: number; has: string },
+  { line, has }: { line: OneBasedLine; has: string },
 ): ListedPart | undefined {
   const text = lines[line - 1] ?? ''
   const read = READERS.find(([name]) => name.test(path))?.[1]

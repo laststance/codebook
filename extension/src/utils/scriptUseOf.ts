@@ -1,3 +1,5 @@
+import type { OneBasedLine } from '../domainTypes'
+
 import { createRunCheck, type CodeRun } from './createRunCheck'
 import type { MarkupElement } from './markupElementsOf'
 import type {
@@ -19,8 +21,8 @@ export type CodePart = {
   path: string
   /** The name the row gives it, without what stands before its last dot. */
   word: string
-  line: number
-  endLine: number
+  line: OneBasedLine
+  endLine: OneBasedLine
   /** What a script declares there; `undefined` for a whole file and for another language. */
   declaration: ScriptDeclaration | undefined
   isWholeFile: boolean
@@ -36,7 +38,7 @@ export type InnerFunction = {
 }
 /** How one piece of code uses another one. */
 export type CodeUse = {
-  line: number
+  line: OneBasedLine
   how: 'called' | 'drawn' | 'handed on'
   /** Whether the code shows that this very thing is meant; otherwise only its name is the same. */
   isNamed: boolean
@@ -47,7 +49,7 @@ export type CodeUse = {
   /** The name the code uses it by. */
   writtenAs: string
   /** What it is given, each name with its line, over every place that draws it. */
-  given: { name: string; line: number }[]
+  given: { name: string; line: OneBasedLine }[]
   /** Whether it is given more that nobody can list (`{...props}`). */
   hasSpread: boolean
   /** The module a thing of a library comes from, as written. */
@@ -70,7 +72,7 @@ type DrawnElement = Pick<
 /** One place that may use the sought code. */
 type Candidate = {
   how: CodeUse['how']
-  line: number
+  line: OneBasedLine
   reference: ScriptReference
   within: ScriptDeclaration | undefined
   element?: DrawnElement

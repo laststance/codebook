@@ -2,8 +2,12 @@ import {
   publicNodeScriptConfigurationHash,
   type NodeScriptConfiguration,
 } from '../nodeScriptConfigSchemas'
+import type { RepositoryBookStore } from '../repositoryBook'
 
-import { prepareNodeServerStudy } from './prepareNodeServerStudy'
+import {
+  prepareNodeServerStudy,
+  type StudyPreparationControl,
+} from './prepareNodeServerStudy'
 
 /**
  * Pins a node-script run's declared stops to the exact retained article revision before anything is spawned, so a stop whose citation or file changed is refused while nothing runs.
@@ -19,8 +23,8 @@ import { prepareNodeServerStudy } from './prepareNodeServerStudy'
  */
 export async function prepareNodeScriptStudy(
   configuration: NodeScriptConfiguration,
-  books: Parameters<typeof prepareNodeServerStudy>[1],
-  control: Parameters<typeof prepareNodeServerStudy>[2],
+  books: RepositoryBookStore,
+  control: StudyPreparationControl,
   now = Date.now,
 ) {
   const prepared = await prepareNodeServerStudy(

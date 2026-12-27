@@ -8,6 +8,7 @@ import {
   MAX_STUDY_ARCHIVE_BYTES,
   RECORDING_CONTEXT_FILE,
 } from '../constants'
+import type { StudyId, WorkspaceKey } from '../domainTypes'
 import {
   CorruptRecordingContextError,
   RecordingContextWithheldBySecretError,
@@ -163,7 +164,7 @@ async function cleanupStagedStudyFiles(
 /** Writes `priorArchive` to `verified-archive.json` inside `recordingDirectory` when defensively withholding a context while advancing the archive. */
 async function retainVerifiedPriorArchive(
   recordings: RecordingStore,
-  studyId: string,
+  studyId: StudyId,
   recordingDirectory: string,
   priorArchive: RetainedStudy,
 ): Promise<string> {
@@ -234,7 +235,7 @@ async function classifyContextStagingError(options: {
 async function readPriorContextUnderLock(
   recordings: RecordingStore | undefined,
   record: StudyRecord,
-  studyId: string,
+  studyId: StudyId,
 ): Promise<{
   previousContext: { hash: string; context: RecordingContext } | undefined
   priorContextCorruptError: unknown
@@ -313,7 +314,7 @@ async function stageOptionalContext(options: {
 /** Builds the durable commit pointer object linking staged and canonical archive, metadata, and optional context files. */
 function buildCommitPointer(options: {
   learningDirectory: string
-  workspaceKey: string
+  workspaceKey: WorkspaceKey
   archive: RetainedStudy
   checkpointRevision: number
   stagedStudy: StagedStudyCommit

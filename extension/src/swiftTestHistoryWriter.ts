@@ -1,4 +1,5 @@
 import { SWIFT_TEST_HISTORY_SEAL_VERSION } from './constants'
+import type { StopIndex } from './domainTypes'
 import type { NodeRunRuleProfile } from './nodeRunWriterRules'
 import { RustRunHistoryWriterBase } from './rustRunHistoryWriterBase'
 import {
@@ -64,7 +65,7 @@ export class SwiftTestHistoryWriter extends RustRunHistoryWriterBase<
   /** Counts one hit nobody can call the test's; the end names it, whatever ends the run. */
   // Called through the sink's writer port.
   // fallow-ignore-next-line unused-class-member
-  countUnattributedHit(stopIndex: number): void {
+  countUnattributedHit(stopIndex: StopIndex): void {
     this.unattributedHits.add(stopIndex)
   }
 

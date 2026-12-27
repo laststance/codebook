@@ -1,5 +1,7 @@
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
+
 type CheckedNodeFrame =
   | {
       status: 'matched'
@@ -26,8 +28,8 @@ type CheckedNodeFrame =
 export function selectCheckedNodeFrame(
   frames: DebugProtocol.StackFrame[],
   sourcePath: string,
-  line: number,
-  column: number,
+  line: OneBasedLine,
+  column: OneBasedColumn,
   reason: string,
 ): CheckedNodeFrame {
   const pausedFrame = frames[0]

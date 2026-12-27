@@ -1,4 +1,5 @@
 import { PHP_TEST_PROFILE } from '../constants'
+import type { StudyId } from '../domainTypes'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import type { PhpTestHistoryTypes } from '../phpTestHistoryTypes'
 import type { ResourceContent } from '../resources'
@@ -23,7 +24,7 @@ import {
  */
 export function readPhpTestHistoryResource(
   store: NodeHistoryStore<PhpTestHistoryTypes>,
-  studyId: string,
+  studyId: StudyId,
   suffix: string | undefined,
   service?: StudyService,
 ): Promise<ResourceContent> {

@@ -1,4 +1,4 @@
-import type { NodeTestHistoryEntry } from './nodeTestHistorySchemas'
+import type { NodeTestHistoryStop } from './nodeTestHistorySchemas'
 import type { ReplayDebugger } from './replayDebugger'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import {
@@ -8,9 +8,6 @@ import {
 } from './utils/describeNodeRecordedSource'
 import { maskSavedFacts } from './utils/maskSavedFacts'
 import { untilAborted } from './utils/untilAborted'
-
-/** A recorded stop of a test replay, as {@link presentNodeHistoryMoment} presents it. */
-type NodeTestHistoryStop = Extract<NodeTestHistoryEntry, { type: 'stop' }>
 
 /** The facts of a recorded stop, as the history saved them and as {@link maskedFactsOfStop} hands them on. */
 type NodeTestHistoryStopFacts = NodeTestHistoryStop['facts']

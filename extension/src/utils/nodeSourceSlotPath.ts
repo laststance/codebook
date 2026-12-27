@@ -4,6 +4,7 @@ import {
   NODE_SOURCE_SLOT_DIRECTORY_HASH_CHARS,
   NODE_SOURCE_SLOT_PATH_ROOT,
 } from '../constants'
+import type { StudyId } from '../domainTypes'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
 import { describeNodeRecordedSource } from './describeNodeRecordedSource'
@@ -18,7 +19,7 @@ import { describeNodeRecordedSource } from './describeNodeRecordedSource'
  * @example nodeSourceSlotPath('3f1c…', 'src/jobs/scheduler.ts') // => '/node-history-slot/3f1c…/<12 hex>/Captured-scheduler.ts'
  */
 export function nodeSourceSlotPath(
-  studyId: string,
+  studyId: StudyId,
   sourcePath: string,
 ): string {
   const folderHash = sha256(posix.dirname(sourcePath)).slice(

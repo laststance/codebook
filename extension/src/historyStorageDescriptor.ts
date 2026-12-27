@@ -1,3 +1,10 @@
+import type {
+  InstanceId,
+  LearningStepId,
+  RunId,
+  StudyId,
+  WorkspaceKey,
+} from './domainTypes'
 import type { CitationReference } from './utils/assertNodeLearningCitations'
 import type { NodeLearningNeeds } from './utils/listMissingNodeExplanations'
 import type { CitableEvent } from './utils/recordingJournalScan'
@@ -5,10 +12,10 @@ import type { CitableEvent } from './utils/recordingJournalScan'
 /** The fields every history header has, whatever its profile. */
 export type HistoryHeaderBase = {
   profile: string
-  workspaceKey: string
-  studyId: string
-  instanceId: string
-  runId: string
+  workspaceKey: WorkspaceKey
+  studyId: StudyId
+  instanceId: InstanceId
+  runId: RunId
   createdAt: string
 }
 
@@ -19,30 +26,52 @@ export type HistoryEntryBase = {
   elapsedMs: number
 }
 
+/**
+ * How a history was closed: `complete` when it holds everything of its run and the run went well, else `partial`; a failed test is `partial` even with every stop recorded.
+ * Asked for by {@link StudyService} at a run's end. The profile's writer decides: a test's refuses a `complete` its journal does not prove ({@link HistoryWriterRules.assertSealable}), and a server's reads the status from what it recorded.
+ * @example 'partial' // the learner stopped the run
+ */
+export type HistorySealStatus = 'complete' | 'partial'
+
+/**
+ * What a reader finds of a history: its seal's {@link HistorySealStatus} (`partial` for one that cannot be read, whatever its seal says), `recording` while a window still writes it, or `interrupted` when it has no seal and nobody writes it any more.
+ * Made by the store that reads the history's folder.
+ * @example 'interrupted' // the window that recorded it crashed
+ */
+export type HistorySummaryStatus =
+  'recording' | 'complete' | 'partial' | 'interrupted'
+
+/**
+ * Whether a history's files could be read and match their seal; an `unavailable` one stands in the list with its reason and cannot be opened.
+ * Made by the store when it lists its histories.
+ * @example 'verified'
+ */
+export type HistoryVerification = 'verified' | 'unavailable'
+
 /** The fields every seal has, whatever its profile. */
 export type HistorySealBase = {
-  studyId: string
+  studyId: StudyId
   entryCount: number
   journalBytes: number
   journalHash: string
-  status: 'complete' | 'partial'
+  status: HistorySealStatus
   endedAt: string
   reason?: string
 }
 
 /** The fields every summary has, whatever its profile. */
 export type HistorySummaryBase = {
-  studyId: string
+  studyId: StudyId
   createdAt: string
   profile: string
-  status: 'recording' | 'complete' | 'partial' | 'interrupted'
+  status: HistorySummaryStatus
   reason?: string
-  verification: 'verified' | 'unavailable'
+  verification: HistoryVerification
 }
 
 /** The fields every saved learning material has, whatever its profile. */
 type HistoryMaterialBase = {
-  studyId: string
+  studyId: StudyId
   revision: number
   updatedAt: string
   content: { steps: readonly { id: string; reference?: CitationReference }[] }
@@ -68,7 +97,7 @@ export type HistoryIndexOf<Types extends HistoryTypes> = {
   header: Types['Header']
   entries: Types['Entry'][]
   seal?: Types['Seal']
-  status: 'recording' | 'complete' | 'partial' | 'interrupted'
+  status: HistorySummaryStatus
   reason?: string
 }
 
@@ -95,11 +124,11 @@ export type HistoryWriterRules<Types extends HistoryTypes> = {
   /** Whether the journal holds nothing to replay, so the folder is removed at the seal. */
   holdsNothingToReplay(entryCount: number): boolean
   /** Refuses a seal the profile cannot honestly make, before the journal is read. @throws The refusal. */
-  assertSealable(status: 'complete' | 'partial', failed: boolean): void
+  assertSealable(status: HistorySealStatus, failed: boolean): void
   /** Builds and validates the seal from the journal as written. */
   buildSeal(input: {
-    studyId: string
-    status: 'complete' | 'partial'
+    studyId: StudyId
+    status: HistorySealStatus
     reason?: string
     journal: Buffer
     entryCount: number
@@ -140,7 +169,7 @@ export type HistoryLearningMaterialCodec<Types extends HistoryTypes> = {
   parseContent(value: unknown): Types['MaterialContent']
   /** Builds the saved material of a content at its revision. */
   buildMaterial(input: {
-    studyId: string
+    studyId: StudyId
     revision: number
     updatedAt: string
     content: Types['MaterialContent']
@@ -149,7 +178,7 @@ export type HistoryLearningMaterialCodec<Types extends HistoryTypes> = {
   assertCitations(
     content: Types['MaterialContent'],
     citable: ReadonlyMap<number, CitableEvent>,
-    lead?: (stepId: string) => string,
+    lead?: (stepId: LearningStepId) => string,
   ): void
 }
 

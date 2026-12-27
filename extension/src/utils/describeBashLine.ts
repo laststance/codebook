@@ -1,3 +1,5 @@
+import type { OneBasedLine } from '../domainTypes'
+
 import type { BashLine } from './scanBashLines'
 
 /** What to declare instead when no single line can be named. */
@@ -48,7 +50,7 @@ function useInstead(
  * @example describeBashLine(1, [{ kind: 'none', reason: 'comment' }]) // => 'line 1 is a comment. Use a line that holds a command'
  */
 export function describeBashLine(
-  line: number,
+  line: OneBasedLine,
   lines: readonly BashLine[],
 ): string | undefined {
   const scanned = lines[line - 1]

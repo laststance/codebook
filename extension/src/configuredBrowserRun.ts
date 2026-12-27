@@ -126,6 +126,18 @@ import type {
   StaticPageLibraryStopSeal,
 } from './developmentServerAdapter'
 import type { DevServerDeclaration } from './devServerDeclarationSchema'
+import type {
+  CdpScriptId,
+  DebugSessionId,
+  DebugThreadId,
+  Named,
+  OneBasedColumn,
+  OneBasedLine,
+  OperationNumber,
+  RuntimeId,
+  StopIndex,
+  ZeroBasedLine,
+} from './domainTypes'
 import {
   SAVED_SESSION_INITIAL_STORAGE_RECOVERY,
   StudyError,
@@ -207,6 +219,8 @@ import type {
   RuntimeSnapshot,
   StudyRuntime,
   Participant,
+  BrowserSessionStart,
+  RunLogLevel,
 } from './runtime'
 import type { BrowserViewportFactory } from './runtimeSupport/browserViewport'
 import { Cdp } from './runtimeSupport/cdp'
@@ -330,7 +344,7 @@ import { configuredConditionHint } from './utils/configuredConditionHint'
 import { configuredDomExpression } from './utils/configuredDomExpression'
 import { configuredScrollExpression } from './utils/configuredScrollExpression'
 import { configuredStopFields } from './utils/configuredStopFields'
-import { configuredStops } from './utils/configuredStops'
+import { type ConfiguredStop, configuredStops } from './utils/configuredStops'
 import { continuationReceipts } from './utils/continuationReceipts'
 import { createApiServerOutputJournal } from './utils/createApiServerOutputJournal'
 import {
@@ -731,9 +745,16 @@ interface ConfiguredBrowserOptions {
   viteLibrary?: ViteLibraryRouteDependencies
 }
 
+/**
+ * A place in a run's own list of stops, counted from 0. The list follows the pauses as they come, so this is no {@link StopIndex}: a stop's place in the declaration is its `declaredIndex`.
+ * Made by {@link ConfiguredBrowserRun}, which goes on by one with each stop.
+ * @example 2 // the third stop the run pauses at
+ */
+type PauseOrderIndex = Named<number, 'PauseOrderIndex'>
+
 /** A declared stop the run can go on without once its wait is over ({@link StopNotReached}), with what releases it. */
 interface UnreachedStop {
-  declaredIndex: number
+  declaredIndex: StopIndex
   participant: Participant
   /** `<path>:<line>` as declared. */
   place: string
@@ -745,11 +766,11 @@ interface UnreachedStop {
 
 /** Owns one configured browser operation and its exact source/pause receipts through the shared Study lifecycle. @example await new ConfiguredBrowserRun(options).prepare() */
 export class ConfiguredBrowserRun implements StudyRuntime {
-  readonly id = randomUUID()
+  readonly id: RuntimeId = randomUUID()
   readonly evidence: Evidence
   readonly definition: ConfiguredDefinition
-  readonly activeSessions = new Set<string>()
-  private readonly sessions = new Map<string, vscode.DebugSession>()
+  readonly activeSessions = new Set<DebugSessionId>()
+  private readonly sessions = new Map<DebugSessionId, vscode.DebugSession>()
   private readonly participants: Record<Participant, DebugParticipant> = {
     browser: {
       gate: new PauseGate(),
@@ -844,7 +865,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private readonly preparedStates: PreparedTextState[] = []
   private continuation?: Continuation
   private acceptedStop = false
-  private stopIndex = 0
+  /** The stop the run expects next, or is paused at. */
+  private stopIndex: PauseOrderIndex = 0
   /** The entry-load phase of a run that declares entry-render stops (X14); set from the arming of the stops until the entry page loaded after the last continue. */
   private entryLoad?: EntryLoadState
   /** The preparation window, open from before the readiness request until the saved-session warm load ended. */
@@ -894,9 +916,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /** How many resumed hits of each journal event type were seen, for the journal cap. */
   private readonly resumedHitCounts = new Map<string, number>()
   /** The ids each session's adapter gave the preparation window's provisional breakpoints the window retired, by session id: retiring clears a breakpoint's registrations, while the page keeps hitting the breakpoint in its copies of server components and names the old id (C95-N1, {@link rememberRetiredProvisionalIds}). */
-  private readonly retiredProvisionalIds = new Map<string, Set<number>>()
+  private readonly retiredProvisionalIds = new Map<
+    DebugSessionId,
+    Set<number>
+  >()
   /** The ids each server session's adapter gave browser library stops' breakpoints the run has retired, by session id: retiring clears a breakpoint's registrations, while a pause the server copy took before the removal reached the adapter still names the old id ({@link rememberServerCopyId}). */
-  private readonly retiredServerCopyIds = new Map<string, Set<number>>()
+  private readonly retiredServerCopyIds = new Map<DebugSessionId, Set<number>>()
   /** The `stopped` events whose pause kind the run already settled, so a deferred event is handled once ({@link settleServerStop}). */
   private readonly settledStops = new WeakSet<object>()
   /** What the run noted when it first received each adapter event in {@link onEvent}, and each inspector `Debugger.paused`, kept across the event's re-entries ({@link firstReceiptOf}). */
@@ -947,7 +972,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /** The page's latest pause as the runtime reported it, kept only so the journal can name the place of a pause the run judges later ({@link openBrowserPausePlace}); it holds nothing and decides nothing. */
   private lastBrowserPause?: Protocol.Debugger.PausedEvent
   /** How many `continued` events each debug session's adapter sent, by session id ({@link continuedCount}): js-debug sends one for every resume of its thread, also of a pause it resumed by itself, on the channel of its `stopped` events and after the `stopped` of the pause it ends, so a page `stopped` held for a registration answer is over once one more arrives ({@link releaseHeldBrowserStop}). */
-  private readonly continuedEventsBySession = new Map<string, number>()
+  private readonly continuedEventsBySession = new Map<DebugSessionId, number>()
   private transientBrowserPause?: {
     timer: ReturnType<typeof setTimeout>
     event: Protocol.Debugger.PausedEvent
@@ -1052,17 +1077,17 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   )
   /** The text of the Pages renderer by script id, read once and kept; a script announced again is read again. */
   private readonly rendererTexts = new Map<
-    string,
+    CdpScriptId,
     Promise<string | undefined>
   >()
   /** Whether the journal already names a renderer text the patterns do not recognise; it is journaled once per run. */
   private isUnrecognisedRendererJournaled = false
   /** The ids of the Pages renderer's scripts the proxy never announced, found by their text (a script parsed before the debugger attached, as the readiness request's compile does). */
-  private readonly rendererScriptIds = new Set<string>()
+  private readonly rendererScriptIds = new Set<CdpScriptId>()
   /** The ids of the unannounced scripts other than the renderer whose text a Pages hit read, so each is read once per run; a read that failed is not listed and is made again. */
-  private readonly unannouncedScriptsRead = new Set<string>()
+  private readonly unannouncedScriptsRead = new Set<CdpScriptId>()
   /** The addresses of the unannounced scripts other than the renderer, by script id, from the last `sourceURL` comment of their text: a page module parsed before the debugger attached, whose synchronous frame names the page of a hit. */
-  private readonly unannouncedScriptUrls = new Map<string, string>()
+  private readonly unannouncedScriptUrls = new Map<CdpScriptId, string>()
   /** The data function each Pages server pause was found inside, by snapshot id; a live run resource field only. */
   private readonly dataFunctionBySnapshot = new Map<
     string,
@@ -1163,7 +1188,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private readonly armedStops = new Set<PreparedStop>()
   private operationFailure?: OperationFailure
   /** How far the latest text typed key by key got, for the pauses of its operation ({@link typedCharactersAt}). */
-  private typing?: { operationIndex: number; progress: TypingProgress }
+  private typing?: { operationIndex: OperationNumber; progress: TypingProgress }
   /** When the page or the server last went on after a pause, on the clock of `performance.now()`; a typing counts its pace from it. */
   private lastResumeAtMs = Number.NEGATIVE_INFINITY
   /** How many pauses of the page the runtime reported: a key sent around one may have been dropped by the paused page. */
@@ -1171,7 +1196,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /** The next operation while the run refused it unsent and takes it again with another selector ({@link reopenRefusedOperation}). */
   private operationRefused?: OperationRefused
   /** Which profile a version 3 run opened, once admitted ({@link admitSession}): the learner's saved session or a fresh one. */
-  private session?: 'saved' | 'fresh'
+  private session?: BrowserSessionStart
   /** The hold on the saved-session folder, from admission until the browser's exit was confirmed ({@link releaseSessionLease}). */
   private sessionLease?: SavedSessionRunLease
   /** The saved-session status read at admission, served as the run resource's `savedSession`; absent when the run declared a fresh profile. */
@@ -1887,7 +1912,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * if (!(await this.registerViteLibraryStop(stop, vitePackage))) outside.push(stop.source.path)
    */
   private async registerViteLibraryStop(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     vitePackage: ResolvedVitePackage,
   ): Promise<boolean> {
     if (
@@ -1939,7 +1964,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * const request = { ...(await this.viteLibraryRequest(stop, adapter, ownedOrigin)) }
    */
   private viteLibraryRequest(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     adapter: DevelopmentServerAdapter,
     ownedOrigin: string,
     generation = 0,
@@ -2051,9 +2076,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private async stopFilesOutside(
     resolved: ResolvedPackage,
-    isHandled?: (
-      stop: ReturnType<typeof configuredStops>[number],
-    ) => Promise<boolean>,
+    isHandled?: (stop: ConfiguredStop) => Promise<boolean>,
   ): Promise<string[]> {
     const outside: string[] = []
     for (const stop of configuredStops(this.definition.configuration))
@@ -2132,7 +2155,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * if (!(await this.freezeLibraryStop(stop, nextPackage))) outside.push(stop.source.path)
    */
   private async freezeLibraryStop(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     nextPackage: ResolvedNextPackage,
   ): Promise<boolean> {
     // Only a version 3 run freezes a library build, for a stop of either participant.
@@ -3391,7 +3414,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param text - The event.
    * @example this.logRunStart('info', 'web app session: saved')
    */
-  private logRunStart(level: 'info' | 'error', text: string): void {
+  private logRunStart(level: RunLogLevel, text: string): void {
     try {
       this.options.control?.outputLog?.({
         level,
@@ -3755,9 +3778,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @returns `true` for a server stop declared `afterOperation: 0` that is not frozen as a library stop.
    * @example this.isWindowStop(stop) // true for a server stop declared afterOperation 0 in app/db.ts
    */
-  private isWindowStop(
-    stop: ReturnType<typeof configuredStops>[number],
-  ): boolean {
+  private isWindowStop(stop: ConfiguredStop): boolean {
     return (
       stop.participant === 'server' &&
       afterOperationOf(stop) === 0 &&
@@ -3833,7 +3854,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example this.windowRequestedLine(stop, 'const client = postgres(url)\n') // 1 or 2 by the stop's required inspections
    */
   private windowRequestedLine(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     sourceText: string,
   ): number {
     const lines = sourceText.split(/\r\n|\r|\n/)
@@ -4183,7 +4204,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     hit: {
       entry: RouteHandlerStop
       held: NonNullable<DebugParticipant['copyPause' | 'unannouncedPause']>
-      scriptId: string
+      scriptId: CdpScriptId
       scriptUrl: string | undefined
       hitIds: readonly number[]
       heldMs: number
@@ -4442,7 +4463,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         { action: 'publish' }
       >
       hitRequest: { method: string; url: string } | undefined
-      scriptId: string
+      scriptId: CdpScriptId
       scriptUrl: string
       heldMs: number
     },
@@ -4544,7 +4565,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example await this.routeOfHeldPause(1) // '/api/todos'
    */
   private async routeOfHeldPause(
-    threadId: number | undefined,
+    threadId: DebugThreadId | undefined,
   ): Promise<string | undefined> {
     if (threadId === undefined) return undefined
     const rendered = await this.readRenderedRoute(this.participants.server, {
@@ -4645,7 +4666,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       'stop' | 'index' | 'sourcePath' | 'sourceText'
     >,
     breakpoint: OwnedRepositoryBreakpoint,
-    scriptId: string,
+    scriptId: CdpScriptId,
     scriptUrl: string,
     origin: SealedPauseOrigin,
     layer: DevelopmentServerLayer | undefined,
@@ -6013,7 +6034,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private async sendOwnedResume(
     session: vscode.DebugSession,
-    threadId: number | undefined,
+    threadId: DebugThreadId | undefined,
   ): Promise<void> {
     this.participants.server.expectedResumeRequests++
     try {
@@ -6054,7 +6075,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private async classifyRenderHit(
     stop: PreparedStop,
     pause: PauseIdentity,
-    scriptId: string | undefined,
+    scriptId: CdpScriptId | undefined,
   ): Promise<ServerRenderHitVerdict | undefined> {
     const participant = this.participants[stop.participant]
     const scriptUrl =
@@ -6234,7 +6255,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @returns The text; `undefined` when it could not be read.
    * @example await this.scriptTextOf('1477')
    */
-  private scriptTextOf(scriptId: string): Promise<string | undefined> {
+  private scriptTextOf(scriptId: CdpScriptId): Promise<string | undefined> {
     const known = this.rendererTexts.get(scriptId)
     if (known) return known
     const cdp = this.participants.server.cdp
@@ -6280,7 +6301,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param scriptId - The announced renderer script's id.
    * @example this.refreshRendererText('1477')
    */
-  private refreshRendererText(scriptId: string): void {
+  private refreshRendererText(scriptId: CdpScriptId): void {
     this.rendererTexts.delete(scriptId)
     void this.scriptTextOf(scriptId).then((text) => {
       if (text !== undefined) this.noteRendererText(text)
@@ -6939,7 +6960,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example this.appLibraryOverrides('server') // => { '/repo/src/mutation.ts': '/repo/packages/query-core/src/mutation.ts' }
    */
   private appLibraryOverrides(
-    participant: 'browser' | 'server',
+    participant: Participant,
   ): Record<string, string> {
     return libraryMapOverridesFor(this.appLibraryEntries(), participant)
   }
@@ -7110,7 +7131,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private failSignInRequired(
     reason: SignInRequiredReason,
     landedOn: string,
-    operationIndex?: number,
+    operationIndex?: OperationNumber,
   ): void {
     // An operation's page is the operation's refusal, with its own log line; before the first operation the run's start names the line.
     if (operationIndex !== undefined) {
@@ -7137,7 +7158,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private signInRefusal(
     reason: SignInRequiredReason,
     landedOn: string,
-    operationIndex: number,
+    operationIndex: OperationNumber,
   ): OperationRefusal {
     return new OperationRefusal(
       'SIGN_IN_REQUIRED',
@@ -7158,7 +7179,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private announceSignInRequired(
     reason: SignInRequiredReason,
     landedOn: string,
-    operationIndex?: number,
+    operationIndex?: OperationNumber,
   ): string {
     const declaredFresh = this.operationsConfiguration?.session === 'fresh'
     // A run that declared a fresh profile is told to drop the declaration; the editor's setup step would not change its next run.
@@ -7224,7 +7245,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * ```
    */
   private async sealDeclaredStop(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     index: number,
     adapter: DevelopmentServerAdapter,
     ownedOrigin: string,
@@ -7917,7 +7938,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * this.refuseServerOnlyPagesStop(stop, this.pagesRun) // throws for a browser stop in src/pages/api/hello.ts, and for a server stop of a version 2 run
    */
   private refuseServerOnlyPagesStop(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     pagesRun: NextPagesEntry,
   ): void {
     const place = `${stop.source.path}:${stop.source.line}`
@@ -8043,7 +8064,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example await this.routeHandlerStopOf(stop, 0, '/repo') // undefined for a stop in lib/data.ts
    */
   private async routeHandlerStopOf(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     index: number,
     root: string,
     pagesFolder: string | undefined,
@@ -8098,7 +8119,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example this.pagesApiRouteOfStop(stop, 'src/pages') // { route: '/api/data', packageRelative: 'src/pages/api/data.ts' }
    */
   private pagesApiRouteOfStop(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     pagesFolder: string | undefined,
   ): { route: string; packageRelative: string } | undefined {
     if (stop.participant !== 'server' || pagesFolder === undefined)
@@ -8129,7 +8150,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private async finishRouteHandlerStop(
     kind: RouteHandlerKind,
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     index: number,
     root: string,
     file: { route: string; packageRelative: string },
@@ -8383,7 +8404,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example const prepared = this.assemblePreparedStop(stop, 0, acquired, undefined, true)
    */
   private assemblePreparedStop(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     index: number,
     acquired: DevelopmentBundle,
     freeze: LibraryFreeze | undefined,
@@ -8433,7 +8454,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * const { armed } = this.placeSealedStop(stop, 0, acquired, undefined, true)
    */
   private placeSealedStop(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     index: number,
     acquired: DevelopmentBundle,
     freeze: LibraryFreeze | undefined,
@@ -8479,7 +8500,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       ? sealedStop.source
       : this.takeDeclaredPosition(stop, index, isFirstSeal)
     const afterDeclaration: {
-      armed?: { line: number; column: number }
+      armed?: { line: OneBasedLine; column: OneBasedColumn }
       earliestLine: number
     } = library
       ? { earliestLine: library.builtLine }
@@ -8524,7 +8545,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private citationOf(stop: {
     anchorIndex: number
     library?: Pick<LibraryStopState, 'builtLine'>
-  }): { startLine: number; endLine: number } {
+  }): { startLine: OneBasedLine; endLine: OneBasedLine } {
     if (stop.library)
       return {
         startLine: stop.library.builtLine,
@@ -8546,7 +8567,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * this.libraryStateOf(stop, freeze, 'packages/lib/build/modern/core.js') // => { builtLine: 12, … }
    */
   private libraryStateOf(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     freeze: LibraryFreeze,
     builtPath: string,
   ): LibraryStopState {
@@ -8652,8 +8673,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private assertLibraryPlace(
     stop: PreparedStop,
-    place: { line: number; column: number },
-  ): { line: number; column: number } | undefined {
+    place: { line: OneBasedLine; column: OneBasedColumn },
+  ): { line: OneBasedLine; column: OneBasedColumn } | undefined {
     const { library } = stop
     if (!library) return undefined
     const source = library.frozen.toSource(
@@ -8687,10 +8708,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * ```
    */
   private takeDeclaredPosition(
-    stop: ReturnType<typeof configuredStops>[number],
-    stopIndex: number,
+    stop: ConfiguredStop,
+    stopIndex: StopIndex,
     journalDecision: boolean,
-  ): ReturnType<typeof configuredStops>[number]['source'] {
+  ): ConfiguredStop['source'] {
     const taken = takenStopPosition(
       stop.source,
       this.definition.descriptor.sources,
@@ -8722,13 +8743,16 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * ```
    */
   private requestAfterSelfDeclaringLine(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     lines: readonly string[],
     scan: MappedPositionsScan,
     citationEndLine: number,
     journalDecision: boolean,
     sfcRegion?: SfcStopRegion,
-  ): { armed?: { line: number; column: number }; earliestLine: number } {
+  ): {
+    armed?: { line: OneBasedLine; column: OneBasedColumn }
+    earliestLine: number
+  } {
     const scope = declarationScopeForStop(lines, citationEndLine, sfcRegion)
     if (!scope) return { earliestLine: stop.source.line }
     const bindings = requiredBindingsDeclaredOn(stop, lines, sfcRegion)
@@ -8768,7 +8792,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private async assertExecutedModuleSealed(
     stop: PreparedStop,
     phase: string,
-    scriptId?: string,
+    scriptId?: CdpScriptId,
   ): Promise<void> {
     const module = moduleOf(stop, scriptId)
     const executed = await this.participants[stop.participant].cdp!.request(
@@ -9252,7 +9276,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @returns The address when the script is the same library module in another webpack layer; `undefined` for the stop's own module and every other script.
    * @example this.appLibraryCopyUrlOf('3101') // 'webpack-internal:///(ssr)/../../../packages/lib/build/modern/core.js'
    */
-  private appLibraryCopyUrlOf(scriptId: string): string | undefined {
+  private appLibraryCopyUrlOf(scriptId: CdpScriptId): string | undefined {
     const url = this.participants.server.scriptUrls.get(scriptId)
     if (url === undefined) return undefined
     const isCopy = this.stops.some(
@@ -9446,7 +9470,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @returns The script's order among the announced scripts.
    * @example this.announceScript('server', '1904') // 1 for the first script announced
    */
-  private announceScript(name: Participant, scriptId: string): number {
+  private announceScript(name: Participant, scriptId: CdpScriptId): number {
     const key = `${name}:${scriptId}`
     const known = this.scriptAnnouncements.get(key)
     if (known !== undefined) return known
@@ -9461,7 +9485,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param scriptId - The script's id.
    * @example this.releaseScriptAnnouncement('server', '1904')
    */
-  private releaseScriptAnnouncement(name: Participant, scriptId: string): void {
+  private releaseScriptAnnouncement(
+    name: Participant,
+    scriptId: CdpScriptId,
+  ): void {
     const kept = this.stops.some(
       (stop) =>
         stop.participant === name &&
@@ -9488,7 +9515,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     name: Participant,
     url: string,
     order: number,
-    forget: (scriptId: string) => void,
+    forget: (scriptId: CdpScriptId) => void,
     urlOf: (entry: Entry) => string,
   ): void {
     for (const [scriptId, entry] of [...entries]) {
@@ -9516,7 +9543,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * this.holdsPauseInScript('server', '1904') // true while a pause in script 1904 awaits its stop's wait
    * ```
    */
-  private holdsPauseInScript(name: Participant, scriptId: string): boolean {
+  private holdsPauseInScript(
+    name: Participant,
+    scriptId: CdpScriptId,
+  ): boolean {
     const participant = this.participants[name]
     const pending =
       this.pendingCdpStop?.participant === name
@@ -9542,7 +9572,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * const text = await this.instanceTextOf('server', '1904')
    * ```
    */
-  private instanceTextOf(name: Participant, scriptId: string): Promise<string> {
+  private instanceTextOf(
+    name: Participant,
+    scriptId: CdpScriptId,
+  ): Promise<string> {
     const key = `${name}:${scriptId}`
     let read = this.instanceTexts.get(key)
     if (!read) {
@@ -9675,7 +9708,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private readmitHeldPause(
     stop: PreparedStop,
     name: Participant,
-    scriptId: string,
+    scriptId: CdpScriptId,
   ): void {
     const participant = this.participants[name],
       held = participant.unannouncedPause
@@ -10224,9 +10257,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @returns `true` for a server stop when `apiServer` is declared.
    * @example this.isApiServerStop(serverStop) // => true in an apiServer run
    */
-  private isApiServerStop(
-    stop: ReturnType<typeof configuredStops>[number],
-  ): boolean {
+  private isApiServerStop(stop: ConfiguredStop): boolean {
     return (
       stop.participant === 'server' && this.apiServerDeclaration() !== undefined
     )
@@ -10244,7 +10275,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example await this.apiServerStopOf(stop, 0, '/repo', '/repo/apps/api') // { kind: 'node-api', route: 'apps/api/src/rpc/a.ts', … }
    */
   private async apiServerStopOf(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     index: number,
     root: string,
     apiRoot: string | undefined,
@@ -10806,7 +10837,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     hit: {
       entry: RouteHandlerStop
       held: NonNullable<DebugParticipant['copyPause' | 'unannouncedPause']>
-      scriptId: string
+      scriptId: CdpScriptId
       scriptUrl: string | undefined
       heldMs: number
     },
@@ -11063,7 +11094,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     matched: {
       entry: RouteHandlerStop
       apiRequest: ApiRequestFact
-      scriptId: string
+      scriptId: CdpScriptId
       scriptUrl: string
       heldMs: number
     },
@@ -11128,7 +11159,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private executedServerBundleOf(
     entry: Pick<ProvisionalStop, 'stop' | 'sourcePath' | 'sourceText'>,
     scriptUrl: string,
-    script: { text: string; pausedLine: number },
+    script: { text: string; pausedLine: ZeroBasedLine },
     origin: 'api-server' | 'vite-server',
   ): BundleSource {
     const executed = {
@@ -11227,7 +11258,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private async discoverUnannouncedScript(
     name: Participant,
-    scriptId: string,
+    scriptId: CdpScriptId,
   ): Promise<void> {
     const participant = this.participants[name]
     let scriptSource: string
@@ -12279,7 +12310,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     key: string,
     action: RuntimeAction,
     options?: { learnerSecret?: string; correctedSelector?: string },
-  ): { id: string; operationIndex?: number } {
+  ): { id: string; operationIndex?: OperationNumber } {
     if (this.operationsConfiguration)
       return this.reserveOperation(key, action, options ?? {})
     if (this.operation?.key === key && action === REPOSITORY_BROWSER_ACTION)
@@ -12335,7 +12366,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     key: string,
     action: RuntimeAction,
     options: { learnerSecret?: string; correctedSelector?: string },
-  ): { id: string; operationIndex: number } {
+  ): { id: string; operationIndex: OperationNumber } {
     const { learnerSecret, correctedSelector } = options
     const configuration = this.operationsConfiguration!
     const known = this.operationIndexByKey.get(key)
@@ -13387,11 +13418,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param text - The event.
    * @example this.logOperation(1, 'info', 'sending (click)')
    */
-  private logOperation(
-    index: number,
-    level: 'info' | 'error',
-    text: string,
-  ): void {
+  private logOperation(index: number, level: RunLogLevel, text: string): void {
     const total = this.operationsConfiguration
       ? declaredOperationsOf(this.operationsConfiguration).length
       : 0
@@ -13890,7 +13917,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     session: vscode.DebugSession,
     name: Participant,
     pause: PauseIdentity,
-    threadId: number | undefined,
+    threadId: DebugThreadId | undefined,
   ): boolean {
     return (
       !this.continuation &&
@@ -14030,7 +14057,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     name: Participant,
   ): void {
     if (this.recordsIdleContinued(event, name)) return
-    const threadId: number | undefined = event.body?.threadId
+    const threadId: DebugThreadId | undefined = event.body?.threadId
     if (this.notesStackRefresh(session, name, threadId)) return
     const { continuation } = this,
       { gate } = this.participants[name]
@@ -14098,7 +14125,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private notesStackRefresh(
     session: vscode.DebugSession,
     name: Participant,
-    threadId: number | undefined,
+    threadId: DebugThreadId | undefined,
   ): boolean {
     const participant = this.participants[name],
       pause = participant.gate.current
@@ -15311,7 +15338,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private withRequiredReasons(
     stop: PreparedStop,
-    pausedLine: number,
+    pausedLine: OneBasedLine,
     unavailableValues: ConfiguredRuntimeSnapshot['unavailableValues'],
     sideEffectRefused: readonly string[],
     notDefinedInFrame: readonly string[],
@@ -15656,7 +15683,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       .filter((stop) => !this.wentOnWithout(stop))
   }
   /** Says whether the run went on without a declared stop ({@link stopsNotReached}). @example this.wentOnWithout({ declaredIndex: 3 }) // => true once stop 4 could not be placed */
-  private wentOnWithout(stop: { declaredIndex: number }): boolean {
+  private wentOnWithout(stop: { declaredIndex: StopIndex }): boolean {
     return this.stopsNotReached.some(
       ({ declaredIndex }) => declaredIndex === stop.declaredIndex,
     )
@@ -17199,10 +17226,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
   /**
    * Opens the causal window of the participant of a declared stop; called by {@link action} for the input's first stop and by {@link continue} for the continuation's next stop.
-   * @param stopIndex - The index of the declared stop the run expects next; past the last stop, nothing opens.
+   * @param stopIndex - The place of the stop the run expects next in {@link stops}; past the last stop, nothing opens.
    * @example this.openCausalWindowOfStop(this.stopIndex + 1)
    */
-  private openCausalWindowOfStop(stopIndex: number): void {
+  private openCausalWindowOfStop(stopIndex: PauseOrderIndex): void {
     this.openCausalWindow(this.stops[stopIndex]?.participant)
   }
   /**

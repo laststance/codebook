@@ -1,4 +1,5 @@
 import { OPERATION_MOMENT_TOLERANCE_MS } from '../constants'
+import type { LearningStepId } from '../domainTypes'
 import type { StudyViewMessage } from '../ui/studyHtml'
 import {
   describeReplayMoment,
@@ -51,7 +52,7 @@ export function shownStepField(
 /** Gives a step's label; none for a moment without a step. @example labelOf(steps, 'insert') // => 'Before database insert' */
 const labelOf = (
   steps: readonly { id: string; label: string }[] | undefined,
-  stepId: string | undefined,
+  stepId: LearningStepId | undefined,
 ): string | undefined => steps?.find(({ id }) => id === stepId)?.label
 
 /** Names the moment of a page's replay; `undefined` before anything is shown. @example browserMomentOf(recording, false) // => 'Not recorded at this moment' */

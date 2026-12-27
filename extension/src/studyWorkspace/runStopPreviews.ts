@@ -1,5 +1,7 @@
 import type * as vscode from 'vscode'
 
+import type { DebugSessionId } from '../domainTypes'
+
 /** One stop of a session, and what the window showed when it was read, before the editor opened the stop's file. The previews and columns opened for it point here, so they share its verdict and no other stop's. */
 interface NotedStop {
   readonly documents: ReadonlySet<string>
@@ -22,7 +24,7 @@ interface NotedStop {
  */
 export class RunStopPreviews {
   /** Each session's stop that has no verdict yet. */
-  private readonly openStops = new Map<string, NotedStop>()
+  private readonly openStops = new Map<DebugSessionId, NotedStop>()
   /** The previews opened for a stop, by document. */
   private readonly noted = new Map<string, NotedStop>()
   /** The columns the editor added for a stop. */
@@ -43,7 +45,10 @@ export class RunStopPreviews {
    * @param groups - The editor's groups now.
    * @example previews.noteStop(session.id, vscode.window.tabGroups.all)
    */
-  noteStop(sessionId: string, groups: readonly vscode.TabGroup[]): void {
+  noteStop(
+    sessionId: DebugSessionId,
+    groups: readonly vscode.TabGroup[],
+  ): void {
     // A stop whose end was never reported has no verdict: what it opened is the learner's.
     this.settleStop(sessionId, false)
     this.openStops.set(sessionId, {
@@ -61,7 +66,7 @@ export class RunStopPreviews {
    * @example previews.noteFrame(session.id, vscode.window.tabGroups.all, (uri) => handOver.showsPausedFileOf(session.id, uri))
    */
   noteFrame(
-    sessionId: string,
+    sessionId: DebugSessionId,
     groups: readonly vscode.TabGroup[],
     isPausedFile: (uri: vscode.Uri) => boolean,
   ): void {
@@ -87,7 +92,7 @@ export class RunStopPreviews {
    * @param isCodebooks - Whether the stop is Codebook's.
    * @example previews.settleStop(session.id, codebookStopLedger.isCodebookCausedStop(session.id))
    */
-  settleStop(sessionId: string, isCodebooks: boolean): void {
+  settleStop(sessionId: DebugSessionId, isCodebooks: boolean): void {
     const stop = this.openStops.get(sessionId)
     if (!stop) return
     this.openStops.delete(sessionId)

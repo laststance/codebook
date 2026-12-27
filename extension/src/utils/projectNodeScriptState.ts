@@ -1,4 +1,5 @@
 import { EXPLAIN_STOP_BEFORE_CONTINUING } from '../constants'
+import type { InstanceId, LearningItemId, RunId } from '../domainTypes'
 import type { NodeScriptState, NodeScriptView } from '../nodeScriptRuntimeTypes'
 
 import {
@@ -9,12 +10,12 @@ import {
 
 /** What {@link projectNodeScriptState} reads of the service's record of the run. */
 type NodeScriptProjectionInput = {
-  instanceId: string
-  runId: string
+  instanceId: InstanceId
+  runId: RunId
   /** The run's view; `undefined` before the environment created the run. */
   view: NodeScriptView | undefined
   /** The article node's item id, once the preparation pinned it. */
-  itemId: string | undefined
+  itemId: LearningItemId | undefined
   /** Whether the service still accepts input for the run: not stopping, not failed, not past its deadline. */
   controllable: boolean
   stopped: boolean

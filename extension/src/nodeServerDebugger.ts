@@ -1,17 +1,32 @@
 import type { ConfiguredDescriptor } from './configuredStudySchemas'
+import type {
+  DebugSessionId,
+  DebugThreadId,
+  OneBasedColumn,
+  OneBasedLine,
+  RunId,
+  StopIndex,
+} from './domainTypes'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { RepositoryInspection } from './repositoryConfigSchemas'
 import type { NodeTestFact } from './utils/inspectNodeTestVariables'
 
+/**
+ * The program that runs a server or a script; the debugger reads the source maps and scopes of each in its own way.
+ * Made from the `loader` that the run's configuration declares.
+ * @example 'bun' // `loader: "bun"`
+ */
+export type ServerRuntime = 'node' | 'bun'
+
 /** One declared stop of a node-server run as the debugger arms it: index 0 is the configuration's `source`, then its `additionalStops` in order. */
 export type NodeServerStopTarget = {
-  declaredStopIndex: number
+  declaredStopIndex: StopIndex
   /** The declared repository path, as the article and the run's view name it. */
   path: string
   /** The stop's file by real path inside the repository, where the debugger sets the breakpoint. */
   file: string
-  line: number
-  column: number
+  line: OneBasedLine
+  column: OneBasedColumn
   /** SHA-256 of the cited source; a hit captures only while the file still has it. */
   hash: string
   inspections: RepositoryInspection[]
@@ -19,11 +34,11 @@ export type NodeServerStopTarget = {
 
 /** What arming a stop gave: the adapter's breakpoint id and the line it bound the stop to, once verified. */
 export type NodeServerArmedStop = {
-  declaredStopIndex: number
+  declaredStopIndex: StopIndex
   breakpointId?: number
-  boundLine?: number
+  boundLine?: OneBasedLine
   /** Present when the debugger moved the stop to a later line of its own statement ({@link createStatementLineRule}): it is the declared stop there. */
-  movedTo?: { line: number; column?: number }
+  movedTo?: { line: OneBasedLine; column?: OneBasedColumn }
   /** Present when the debugger put the stop elsewhere: why a hit there holds and is not recorded ({@link misplacedStopReason}). */
   heldBecause?: string
 }
@@ -46,16 +61,16 @@ export type NodeServerRequestContext =
 export type NodeServerDebuggerPause = {
   /** Identifies this native pause until it is resumed. */
   token: number
-  sessionId: string
-  threadId: number
+  sessionId: DebugSessionId
+  threadId: DebugThreadId
   /** The debug adapter's stopped reason, such as `breakpoint`, `exception` or `pause`. */
   reason: string
   /** Set for an owned hit: the declared stop the pause is. */
-  declaredStopIndex?: number
+  declaredStopIndex?: StopIndex
   /** Set for an owned hit at a place that is not the declared one ({@link NodeServerArmedStop.heldBecause}): the run holds it and records nothing of it. */
   heldBecause?: string
   /** The top frame, repository-relative when backed by a workspace file, else the file name alone (`synthetic: true` for external or synthetic `sourceURL` frames). */
-  location?: { path: string; line: number; synthetic?: boolean }
+  location?: { path: string; line: OneBasedLine; synthetic?: boolean }
   /**
    * Whether the request-attribution window was open when the adapter's `stopped` arrived. The run takes it as the pause's attribution and never re-derives it from the request state at classification time, so a pause that arrived before the request's bytes (the learner's Pause) is never read as a hit the request caused, on every runtime. Absent when the debugger reports no arrival evidence (a run that does not set {@link NodeServerDebuggerInput.stopsJudgedByArrivalWindow}).
    */
@@ -79,11 +94,11 @@ export type NodeServerStopCapture = {
   /** The declared path of the stop. */
   path: string
   /** The line of the paused top frame. */
-  line: number
+  line: OneBasedLine
   /** SHA-256 of the file the stop executed. */
   sourceHash: string
   /** The column of the paused top frame; a debugger that does not report it leaves the history to read the snapshot's. */
-  column?: number
+  column?: OneBasedColumn
   /** The function name of the paused top frame. */
   frameName?: string
   facts: NodeTestFact[]
@@ -129,7 +144,7 @@ export interface NodeServerDebugger {
     pid: number
     processGroup: number
     signal: AbortSignal
-    runtime?: 'node' | 'bun'
+    runtime?: ServerRuntime
     bunScriptMode?: boolean
   }): Promise<void>
   /** Starts the run's listening; called once after {@link attach}. */
@@ -220,7 +235,7 @@ export interface NodeServerDebugger {
 
 /** The pieces a debugger factory is given. */
 export type NodeServerDebuggerInput = {
-  runId: string
+  runId: RunId
   workspace: string
   /** The article's text of every source the selected node cites. */
   citedSources: ConfiguredDescriptor['sources']

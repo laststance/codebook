@@ -2,6 +2,8 @@ import { resolve } from 'node:path'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
+
 /**
  * Tells whether a native top frame sits in a file at an exact position, for {@link ConfiguredBrowserRun} when it commits a pause and when it re-checks one after a stack refresh.
  * The position is the caller's: at a commit the place the debugger bound, which may differ from the requested column and, by the stop's binding rule, lie on a later line than the declared one; at a refresh before the binding is known, the declared line or a later line the stop accepts, with the frame's own column (see {@link isRefreshedFrameAtStop}).
@@ -18,7 +20,7 @@ import type { DebugProtocol } from '@vscode/debugprotocol'
 export function isFrameAtPosition(
   frame: DebugProtocol.StackFrame | undefined,
   sourcePath: string,
-  position: { line: number; column: number } | undefined,
+  position: { line: OneBasedLine; column: OneBasedColumn } | undefined,
   options: { lineOnly?: boolean } = {},
 ): frame is DebugProtocol.StackFrame {
   if (!frame?.source?.path || !position) return false

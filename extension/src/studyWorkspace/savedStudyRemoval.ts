@@ -9,6 +9,7 @@ import {
   STUDY_REMOVAL_REFUSALS_WITHOUT_TRASH,
   STUDY_REMOVAL_WITHOUT_TRASH_MESSAGE,
 } from '../constants'
+import type { StudyId } from '../domainTypes'
 import type {
   LearningLibrary,
   NamedUnconfirmedWriters,
@@ -47,6 +48,13 @@ import { thrownMessage } from '../utils/thrownMessage'
 import { unconfirmedWritersInLocalTime } from '../utils/unconfirmedWritersInLocalTime'
 
 import type { SavedStudyRemovalHost } from './savedStudyRemovalHost'
+
+/**
+ * Which of the two stores a saved study to delete or to copy stands in: `browser` for a page's recording, `node` for the history of any other run, a Rust or a PHP test's too.
+ * Made by the Study pane for the chosen study ({@link studyClient}), or by {@link SavedStudyRemoval.resolveRemovalTarget} when the caller does not know it.
+ * @example 'node' // the replay of a `rust-test` run
+ */
+export type RemovedStudyKind = 'browser' | 'node'
 
 /** Snapshot of workspace lifecycle and debugger ownership taken before deleting a non-browser replay so post-deletion transitions abort cleanly if the reader closes, moves on, opens a browser Recording, or returns to Live. */
 export type NonBrowserRemovalTransitionGuard = {
@@ -98,7 +106,11 @@ export class SavedStudyRemoval {
   }
 
   /** Lets {@link StudyWorkspace.checkpoint} skip a study before any capture: one on its way to the Trash, or one whose material is already saved unless the checkpoint is forced. @example if (this.skipsCheckpoint(id, signature, force)) return */
-  skipsCheckpoint(studyId: string, signature: string, force: boolean): boolean {
+  skipsCheckpoint(
+    studyId: StudyId,
+    signature: string,
+    force: boolean,
+  ): boolean {
     return (
       this.host.movingStudyId() === studyId ||
       (!force && this.host.archiveSignatures.get(studyId) === signature)
@@ -113,7 +125,7 @@ export class SavedStudyRemoval {
    * @returns `true` only for a receipt of this window that says `saved` for the same signature, with nothing pending.
    * @example if (this.isSavedUnchanged(id, signature)) continue
    */
-  isSavedUnchanged(studyId: string, signature: string): boolean {
+  isSavedUnchanged(studyId: StudyId, signature: string): boolean {
     const receipt = this.host.historyReceipts.get(studyId)
     return (
       receipt?.status === 'saved' &&
@@ -128,7 +140,7 @@ export class SavedStudyRemoval {
    * @returns `true` when neither a pending archive nor a running write of that study exists.
    * @example this.hasNoArchiveWriteOutstanding(studyId) // => false while its archive is being written
    */
-  private hasNoArchiveWriteOutstanding(studyId: string): boolean {
+  private hasNoArchiveWriteOutstanding(studyId: StudyId): boolean {
     return (
       !this.host.pendingArchives.has(studyId) &&
       !this.host.archiveWrites.has(studyId)
@@ -145,7 +157,7 @@ export class SavedStudyRemoval {
    * @example if (await this.dropsCaptureAfterMove(id, record, false)) return
    */
   async dropsCaptureAfterMove(
-    studyId: string,
+    studyId: StudyId,
     record: StudyRecord,
     isAwaitedByRemoval: boolean,
   ): Promise<boolean> {
@@ -196,7 +208,7 @@ export class SavedStudyRemoval {
    * @example await this.releaseOverRunOf(studyId, 'bash-script')
    */
   private async releaseOverRunOf(
-    studyId: string,
+    studyId: StudyId,
     profile: NodeHistoryProfile,
   ): Promise<void> {
     const record = this.recordOfStudy(studyId)
@@ -213,7 +225,7 @@ export class SavedStudyRemoval {
   }
 
   /** Names the saved study of this window's run that has not stopped; that study cannot be removed. @example this.unstoppedStudyId() // => 'instance_run' while a run is live */
-  unstoppedStudyId(): string | undefined {
+  unstoppedStudyId(): StudyId | undefined {
     const unstopped = this.unstoppedRun()
     return unstopped && this.host.service
       ? `${this.host.service.instanceId}_${unstopped.id}`
@@ -267,7 +279,10 @@ export class SavedStudyRemoval {
   }
 
   /** Reports whether the reader currently displays the exact `(profile, studyId)` non-browser replay. */
-  isSelectedNodeHistory(profile: NodeHistoryProfile, studyId: string): boolean {
+  isSelectedNodeHistory(
+    profile: NodeHistoryProfile,
+    studyId: StudyId,
+  ): boolean {
     return (
       this.host.selectedNodeHistory?.header.studyId === studyId &&
       this.host.selectedNodeHistoryProfile() === profile
@@ -282,9 +297,9 @@ export class SavedStudyRemoval {
    * @returns Resolved target, `ambiguous`, or `missing`.
    */
   resolveRemovalTarget(
-    studyId: string,
+    studyId: StudyId,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ):
     | { kind: 'browser'; entry: StudyCatalogEntry }
     | { kind: 'node'; profile: NodeHistoryProfile; summary: NodeHistorySummary }
@@ -305,7 +320,7 @@ export class SavedStudyRemoval {
 
   /** Resolves a removal target when `profile` is omitted, excluding browser studies when `includeBrowser` is `false` (`targetKind: 'node'`), and refusing any `studyId` held by more than one catalog or store. */
   private resolveOmittedProfileTarget(
-    studyId: string,
+    studyId: StudyId,
     includeBrowser: boolean,
   ):
     | { kind: 'browser'; entry: StudyCatalogEntry }
@@ -341,9 +356,9 @@ export class SavedStudyRemoval {
    * @returns The refusal sentence, or `undefined` when the entry can be removed or listed.
    */
   private studyRemovalRefusal(
-    studyId: string,
+    studyId: StudyId,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ): string | undefined {
     const sentences =
       this.host.studyRemovalAvailability() === 'no-trash'
@@ -396,7 +411,7 @@ export class SavedStudyRemoval {
   }
 
   /** Key used in {@link StudyWorkspace.listedStudyFiles} and `message.studyFiles` so non-browser entries never collide with browser studies or other profiles sharing a study id. */
-  studyFilesKey(studyId: string, profile?: NodeHistoryProfile): string {
+  studyFilesKey(studyId: StudyId, profile?: NodeHistoryProfile): string {
     return profile ? `${profile}:${studyId}` : studyId
   }
 
@@ -444,9 +459,9 @@ export class SavedStudyRemoval {
    * @example if (this.refuseStudyRemoval(studyId, profile)) return
    */
   private refuseStudyRemoval(
-    studyId: string,
+    studyId: StudyId,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ): boolean {
     const refusal = this.studyRemovalRefusal(studyId, profile, targetKind)
     if (!refusal) return false
@@ -480,9 +495,9 @@ export class SavedStudyRemoval {
    * @example if (await this.refuseRemovalWithoutTrash(studyId)) return false
    */
   private async refuseRemovalWithoutTrash(
-    studyId: string,
+    studyId: StudyId,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ): Promise<boolean> {
     if (this.host.studyRemovalAvailability() !== 'no-trash') return false
     const target = this.host.resolveRemovalTarget(studyId, profile, targetKind)
@@ -511,7 +526,7 @@ export class SavedStudyRemoval {
    * @returns The study's files, or `undefined` when the listing failed and the refusal is published.
    */
   private async listStudyFilesOrRefuse(
-    studyId: string,
+    studyId: StudyId,
     profile?: NodeHistoryProfile,
   ): Promise<string[] | undefined> {
     try {
@@ -542,10 +557,10 @@ export class SavedStudyRemoval {
    * @param profile - Non-browser profile when copying listed paths for a non-browser replay.
    */
   async copyStudyFiles(
-    studyId: string,
+    studyId: StudyId,
     asking?: Pick<vscode.Webview, 'postMessage'>,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ): Promise<void> {
     const answer = await this.writeStudyFilesToClipboard(
       studyId,
@@ -562,9 +577,9 @@ export class SavedStudyRemoval {
    * @param targetKind - Explicit entry family when sent by the pane.
    */
   private async writeStudyFilesToClipboard(
-    studyId: string,
+    studyId: StudyId,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ): Promise<StudyFilesCopied> {
     const files = this.host.removalFilesOf(studyId, profile, targetKind)
     const identity = { studyId, ...(profile ? { profile } : {}) }
@@ -591,9 +606,9 @@ export class SavedStudyRemoval {
    * @param targetKind - Explicit entry family when sent by the pane.
    */
   removalFilesOf(
-    studyId: string,
+    studyId: StudyId,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ): StudyRemovalView['files'] {
     if (targetKind === 'browser')
       return profile ? undefined : this.host.listedStudyFiles.get(studyId)
@@ -632,7 +647,7 @@ export class SavedStudyRemoval {
    * - Its archive is listed: `false`
    * @example this.hasLeftLibrary(study.id) // => true once the study's files were removed by hand
    */
-  hasLeftLibrary(studyId: string): boolean {
+  hasLeftLibrary(studyId: StudyId): boolean {
     if (!this.host.catalog.some((entry) => entry.id === studyId)) return true
     return (
       this.host.isRestWithoutArchive(studyId) &&
@@ -648,7 +663,7 @@ export class SavedStudyRemoval {
    * @returns `true` for a study whose archive waits to be written or is being written, and for a run of this window whose last archive write did not end as `saved`; `false` for a study of no run of this window without a waiting archive, and for a run whose archive this window had saved.
    * @example this.awaitsArchiveOfThisWindow(studyId) // => true after "History not saved: …" for a stopped run, and for an archive a disposed reader handed over
    */
-  awaitsArchiveOfThisWindow(studyId: string): boolean {
+  awaitsArchiveOfThisWindow(studyId: StudyId): boolean {
     // A waiting archive needs no run in this reader to be awaited.
     if (!this.hasNoArchiveWriteOutstanding(studyId)) return true
     const record = this.recordOfStudy(studyId)
@@ -687,7 +702,7 @@ export class SavedStudyRemoval {
    * @example if (!(await this.askStudyRemoval(entry.id, messages.confirmDetail(identityLine)))) return
    */
   private async askStudyRemoval(
-    studyId: string,
+    studyId: StudyId,
     detail: string,
     profile?: NodeHistoryProfile,
   ): Promise<boolean> {
@@ -720,12 +735,12 @@ export class SavedStudyRemoval {
    * @returns Confirmed target identity, or `undefined` when refused, answered without Trash, or cancelled.
    */
   private async studyRemovalConfirmed(
-    studyId: string,
+    studyId: StudyId,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ): Promise<
-    | { kind: 'browser'; studyId: string }
-    | { kind: 'node'; studyId: string; profile: NodeHistoryProfile }
+    | { kind: 'browser'; studyId: StudyId }
+    | { kind: 'node'; studyId: StudyId; profile: NodeHistoryProfile }
     | undefined
   > {
     if (this.refuseStudyRemoval(studyId, profile, targetKind)) return undefined
@@ -745,11 +760,11 @@ export class SavedStudyRemoval {
 
   /** Builds the native confirmation dialog detail and target kind/profile for a resolved entry. */
   private removalConfirmationPrompt(
-    studyId: string,
+    studyId: StudyId,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ):
-    | { kind: 'browser' | 'node'; detail: string; profile?: NodeHistoryProfile }
+    | { kind: RemovedStudyKind; detail: string; profile?: NodeHistoryProfile }
     | undefined {
     const before = this.host.resolveRemovalTarget(studyId, profile, targetKind)
     const messages = studyRemovalMessages()
@@ -776,13 +791,13 @@ export class SavedStudyRemoval {
 
   /** Re-validates a confirmed removal target against the current state after the modal dialog closes. */
   recheckConfirmedRemoval(
-    studyId: string,
-    expectedKind: 'browser' | 'node',
+    studyId: StudyId,
+    expectedKind: RemovedStudyKind,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ):
-    | { kind: 'browser'; studyId: string }
-    | { kind: 'node'; studyId: string; profile: NodeHistoryProfile }
+    | { kind: 'browser'; studyId: StudyId }
+    | { kind: 'node'; studyId: StudyId; profile: NodeHistoryProfile }
     | undefined {
     if (this.refuseStudyRemoval(studyId, profile, targetKind)) return undefined
     const after = this.host.resolveRemovalTarget(studyId, profile, targetKind)
@@ -822,10 +837,10 @@ export class SavedStudyRemoval {
    * @param profile - Exact non-browser profile when known from the pane.
    */
   async removeSavedStudy(
-    studyId: string,
+    studyId: StudyId,
     removalRequest?: number,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ): Promise<void> {
     // No await while nothing is in front: two requests of one moment must not both pass this line before the first is taken. A waiting request that another one overtook waits for that one.
     while (this.isFilesRequestInFront()) await this.studyRemovalCheck
@@ -840,10 +855,10 @@ export class SavedStudyRemoval {
    * @param targetKind - Explicit entry family when sent by the pane.
    */
   private async takeStudyRemoval(
-    studyId: string,
+    studyId: StudyId,
     removalRequest?: number,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ): Promise<void> {
     // One removal at a time: a second request while this one is checked, while the dialog is open or while files are moving opens no second dialog.
     if (this.studyRemovalTakenOrInProgress()) return
@@ -857,8 +872,8 @@ export class SavedStudyRemoval {
       () => undefined,
     )
     let confirmed:
-      | { kind: 'browser'; studyId: string }
-      | { kind: 'node'; studyId: string; profile: NodeHistoryProfile }
+      | { kind: 'browser'; studyId: StudyId }
+      | { kind: 'node'; studyId: StudyId; profile: NodeHistoryProfile }
       | undefined
     try {
       confirmed = await check
@@ -898,8 +913,8 @@ export class SavedStudyRemoval {
    */
   private async holdStudyAsMoving(
     target:
-      | { kind: 'browser'; studyId: string }
-      | { kind: 'node'; studyId: string; profile: NodeHistoryProfile },
+      | { kind: 'browser'; studyId: StudyId }
+      | { kind: 'node'; studyId: StudyId; profile: NodeHistoryProfile },
   ): Promise<void> {
     const targetProfile = target.kind === 'node' ? target.profile : undefined
     this.studyRemoval = this.withRemovalRequest({
@@ -931,7 +946,7 @@ export class SavedStudyRemoval {
    * @param studyId - The study whose removal just ended.
    * @example this.resumeHeldBackWrite(studyId)
    */
-  private resumeHeldBackWrite(studyId: string): void {
+  private resumeHeldBackWrite(studyId: StudyId): void {
     if (!this.host.pendingArchives.has(studyId)) return
     // The writer reports its own failure; a caller of the removal has nothing to add to it.
     void this.host.persistArchive(studyId).catch(() => undefined)
@@ -943,7 +958,7 @@ export class SavedStudyRemoval {
    * @param studyId - The confirmed entry.
    * @example await this.moveSavedStudy(studyId)
    */
-  private async moveSavedStudy(studyId: string): Promise<void> {
+  private async moveSavedStudy(studyId: StudyId): Promise<void> {
     const messages = studyRemovalMessages()
     // A saved study or Node test history chosen from here on owns the reader; the neighbour gives way to it. Other actions that take a history request number (an item, a return, repository evidence) choose no entry.
     const choiceGeneration = this.host.studyChoices
@@ -1003,7 +1018,10 @@ export class SavedStudyRemoval {
    * @param profile - Exact non-browser profile.
    * @param studyId - Removed replay study id.
    */
-  invalidateNonBrowserSave(profile: NodeHistoryProfile, studyId: string): void {
+  invalidateNonBrowserSave(
+    profile: NodeHistoryProfile,
+    studyId: StudyId,
+  ): void {
     this.excludeRemovedReplay(profile, studyId, 'left-saved-studies')
     this.host.profileSaves.get(profile)?.owner.invalidate(studyId)
     this.host.publishLearningSave()
@@ -1018,7 +1036,7 @@ export class SavedStudyRemoval {
    */
   excludeRemovedReplay(
     profile: NodeHistoryProfile,
-    studyId: string,
+    studyId: StudyId,
     exclusion: 'left-saved-studies' | 'removed-by-learner',
   ): void {
     const record = this.recordOfStudy(studyId)
@@ -1120,7 +1138,7 @@ export class SavedStudyRemoval {
    * @param profile - Exact non-browser profile.
    */
   private async moveNonBrowserReplay(
-    studyId: string,
+    studyId: StudyId,
     profile: NodeHistoryProfile,
   ): Promise<void> {
     const repository = this.host.nodeHistoryRepository
@@ -1187,7 +1205,7 @@ export class SavedStudyRemoval {
 
   /** Awaits any queued or in-flight reader-position writes for a replay about to be removed without dropping the learner's latest position so a refused deletion still preserves saved playhead state. */
   private async drainNodeHistoryPositionWriteFor(
-    studyId: string,
+    studyId: StudyId,
     profile: NodeHistoryProfile,
     store: ReturnType<NodeHistoryRepository['storeFor']>['store'],
   ): Promise<void> {
@@ -1202,7 +1220,7 @@ export class SavedStudyRemoval {
 
   /** Pauses playback, drains position writes, and retires the open non-browser replay only if it is still selected on the same workspace lifecycle and choice generation after settling; keeps Learning summary's live webview document intact when open so neighbour transitions preserve aria-live status and focus return. */
   async retireOpenNonBrowserReplay(
-    studyId: string,
+    studyId: StudyId,
     profile: NodeHistoryProfile,
     store: ReturnType<NodeHistoryRepository['storeFor']>['store'],
     guard: NonBrowserRemovalTransitionGuard,
@@ -1260,7 +1278,7 @@ export class SavedStudyRemoval {
   /** Settles a store-refused non-browser removal and cleans up any retired open replay without overwriting the refusal status line. */
   private async handleRefusedNonBrowserRemoval(
     repository: NodeHistoryRepository,
-    studyId: string,
+    studyId: StudyId,
     profile: NodeHistoryProfile,
     reason: Parameters<typeof nodeReplayRemovalRefusal>[1],
     retiredOpenReplay: boolean,
@@ -1282,7 +1300,7 @@ export class SavedStudyRemoval {
 
   /** Settles an unexpected storage failure (such as a held writer.lock) from `store.removeHistory` into `studyRemoval` and cleanly retires any open replay's summary composition and historical debugger. */
   private async handleFailedNonBrowserRemoval(
-    studyId: string,
+    studyId: StudyId,
     profile: NodeHistoryProfile,
     error: unknown,
     retiredOpenReplay: boolean,
@@ -1374,28 +1392,28 @@ export class SavedStudyRemoval {
    * @returns Ordered neighbour candidates.
    */
   private nonBrowserRemovalNeighbours(
-    studyId: string,
+    studyId: StudyId,
     profile: NodeHistoryProfile,
   ): Array<
-    | { kind: 'browser'; studyId: string; savedAt: string }
+    | { kind: 'browser'; studyId: StudyId; savedAt: string }
     | {
         kind: 'node'
         profile: NodeHistoryProfile
-        studyId: string
+        studyId: StudyId
         savedAt: string
       }
   > {
     const combined: Array<
       | {
           kind: 'browser'
-          studyId: string
+          studyId: StudyId
           savedAt: string
           readable: boolean
         }
       | {
           kind: 'node'
           profile: NodeHistoryProfile
-          studyId: string
+          studyId: StudyId
           savedAt: string
           readable: boolean
         }
@@ -1495,7 +1513,7 @@ export class SavedStudyRemoval {
 
   /** Opens one readable browser-study neighbour after deleting an open non-browser replay, retiring only the removed replay's historical debugger first. */
   private async tryOpenBrowserRemovalNeighbour(
-    studyId: string,
+    studyId: StudyId,
     guard: NonBrowserRemovalTransitionGuard,
   ): Promise<boolean> {
     const archive = await this.host
@@ -1555,7 +1573,7 @@ export class SavedStudyRemoval {
    * @example await this.showAfterCompletedRemoval(studyId, neighbours, choiceGeneration)
    */
   private async showAfterCompletedRemoval(
-    studyId: string,
+    studyId: StudyId,
     neighbours: string[],
     choiceGeneration: number,
   ): Promise<void> {
@@ -1577,7 +1595,7 @@ export class SavedStudyRemoval {
    * @example await this.studyEvidenceToMove(studyId) // => { directory: '/…/agent/<instance>/<run>', isLeftInPlace: false }
    */
   private async studyEvidenceToMove(
-    studyId: string,
+    studyId: StudyId,
   ): Promise<{ directory?: string; isLeftInPlace: boolean }> {
     const directory = studyEvidenceDirectory(
       join(this.host.context.globalStorageUri.fsPath, AGENT_STORAGE_DIRECTORY),
@@ -1599,7 +1617,7 @@ export class SavedStudyRemoval {
    * @example await this.moveStudyFilesWithLearnersChoice(studyId, evidenceDirectory) // => { outcome: 'moved' } after "Move to Trash Anyway"
    */
   private async moveStudyFilesWithLearnersChoice(
-    studyId: string,
+    studyId: StudyId,
     evidenceDirectory?: string,
   ): Promise<StudyRemoval | undefined> {
     const removal = await this.moveStudyFiles(studyId, evidenceDirectory)
@@ -1674,7 +1692,7 @@ export class SavedStudyRemoval {
    * @example await this.moveStudyFiles(studyId, evidenceDirectory) // => { outcome: 'moved' }
    */
   private async moveStudyFiles(
-    studyId: string,
+    studyId: StudyId,
     evidenceDirectory?: string,
     unconfirmedWriterRule: UnconfirmedWriterRule = 'refuse',
   ): Promise<StudyRemoval> {
@@ -1703,7 +1721,7 @@ export class SavedStudyRemoval {
   }
 
   /** Waits for this window's writes of a study that were accepted before its removal was confirmed, so they settle before the first move: a checkpoint write, a Save learning replay and a playback position save. @example await this.settleStudyWrites(studyId) */
-  private async settleStudyWrites(studyId: string): Promise<void> {
+  private async settleStudyWrites(studyId: StudyId): Promise<void> {
     await this.host.archiveWrites.get(studyId)?.catch(() => undefined)
     if (this.host.learningSave?.studyId === studyId)
       await this.host.learningSaveOperation?.catch(() => undefined)
@@ -1711,7 +1729,7 @@ export class SavedStudyRemoval {
   }
 
   /** Finds the run of this window's service that a saved study belongs to; a study of an earlier session or another window has no run here. @example this.recordOfStudy(studyId)?.stopped */
-  recordOfStudy(studyId: string): StudyRecord | undefined {
+  recordOfStudy(studyId: StudyId): StudyRecord | undefined {
     const service = this.host.service
     return (
       service &&
@@ -1722,7 +1740,7 @@ export class SavedStudyRemoval {
   }
 
   /** Says whether this window moved a study to the Trash and no later catalog read lists it again; a study the learner restored from the Trash is saved again without a reload. @example this.isRemovedStudy(studyId) // => false once Retry storage lists the restored study */
-  isRemovedStudy(studyId: string): boolean {
+  isRemovedStudy(studyId: StudyId): boolean {
     return (
       this.host.removedStudyIds.has(studyId) &&
       !this.host.catalog.some((entry) => entry.id === studyId)
@@ -1735,7 +1753,7 @@ export class SavedStudyRemoval {
    * @param exclusion - How it was removed, which decides the sentence an agent reads for the run.
    * @example this.excludeRemovedRun(studyId, 'removed-by-learner')
    */
-  excludeRemovedRun(studyId: string, exclusion: StudyRemovalExclusion): void {
+  excludeRemovedRun(studyId: StudyId, exclusion: StudyRemovalExclusion): void {
     const record = this.recordOfStudy(studyId)
     if (record && !isNodeHistoryProfile(record.profile))
       this.host.service?.excludeHistory(record, exclusion)
@@ -1868,7 +1886,7 @@ export class SavedStudyRemoval {
    * @param isLockLeft - Whether the storage lock could not be released.
    */
   private async settleMovedStudy(
-    studyId: string,
+    studyId: StudyId,
     isEvidenceLeftInPlace: boolean,
     isLockLeft: boolean,
   ): Promise<void> {
@@ -1894,7 +1912,7 @@ export class SavedStudyRemoval {
    * @returns Ids to try in order; empty when no other study can be opened.
    * @example this.removalNeighbours(second.id) // => [third.id, first.id] for a list of first, second, third
    */
-  private removalNeighbours(studyId: string): string[] {
+  private removalNeighbours(studyId: StudyId): string[] {
     const position = this.host.catalog.findIndex(
       (entry) => entry.id === studyId,
     )
@@ -1938,7 +1956,7 @@ export class SavedStudyRemoval {
    * @example if (this.hasReaderMovedOnFrom(removedStudyId, request, choiceGeneration)) return
    */
   hasReaderMovedOnFrom(
-    studyId: string,
+    studyId: StudyId,
     request: number,
     choiceGeneration: number,
   ): boolean {

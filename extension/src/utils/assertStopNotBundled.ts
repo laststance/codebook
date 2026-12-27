@@ -1,4 +1,5 @@
 import { EXTENSION_BUNDLED_LINE_LIMIT_CHARS } from '../constants'
+import type { StopNumber } from '../domainTypes'
 import { StudyError } from '../errors'
 
 /** A `sourceMappingURL` comment, in either comment style and its legacy `@` form. */
@@ -15,7 +16,7 @@ const SOURCE_MAP_COMMENT = /\/[/*][#@]\s*sourceMappingURL\s*=/
  * assertStopNotBundled(1, 'x\n//# sourceMappingURL=a.map\n', 'x') // throws "Stop 1 is in a bundled file; …"
  */
 export function assertStopNotBundled(
-  stopIndex: number,
+  stopIndex: StopNumber,
   source: string,
   stopLine: string,
 ): void {

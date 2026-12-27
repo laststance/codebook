@@ -1,5 +1,6 @@
 import type { BashScriptHistoryTypes } from '../bashScriptHistoryTypes'
 import { BASH_SCRIPT_PROFILE } from '../constants'
+import type { StudyId } from '../domainTypes'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import type { ResourceContent } from '../resources'
 import type { StudyService } from '../service'
@@ -23,7 +24,7 @@ import {
  */
 export function readBashScriptHistoryResource(
   store: NodeHistoryStore<BashScriptHistoryTypes>,
-  studyId: string,
+  studyId: StudyId,
   suffix: string | undefined,
   service?: StudyService,
 ): Promise<ResourceContent> {

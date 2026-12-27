@@ -1,3 +1,5 @@
+import type { OneBasedLine } from '../domainTypes'
+
 import type { ShownWords } from './createShownWords'
 import {
   firstLineOf,
@@ -28,8 +30,8 @@ import {
 type DeclaredType = {
   name: string
   /** The line of its name, and the first line of the declaration. */
-  line: number
-  firstLine: number
+  line: OneBasedLine
+  firstLine: OneBasedLine
   /** The first and the last line of the block it stands in. */
   scope: { first: number; last: number }
   node: SyntaxNode
@@ -409,8 +411,8 @@ function typeOf(own: DeclaredType, all: readonly DeclaredType[]): SourceType {
 /** The types the scripts of a file declare. */
 type ScriptTypes = {
   lines: readonly number[]
-  at: (line: number) => SourceType | undefined
-  named: (name: string, line: number) => SourceType | undefined
+  at: (line: OneBasedLine) => SourceType | undefined
+  named: (name: string, line: OneBasedLine) => SourceType | undefined
 }
 
 /**

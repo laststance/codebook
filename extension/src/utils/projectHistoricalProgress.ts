@@ -8,6 +8,7 @@ import {
   LEARNING_SCHEMA_VERSION_V4,
   MAX_LEARNER_DECISIONS,
 } from '../constants'
+import type { WorkspaceKey } from '../domainTypes'
 import { repositoryItemSchema } from '../identitySchemas'
 import {
   learnerDecisionV3Schema,
@@ -40,7 +41,7 @@ const historicalProgressSchema = progressV4Schema.extend({
 /** Projects repository choices from read-only historical files for {@link LearningLibrary}; retired intent bytes stay untouched. @example projectHistoricalProgress(value, workspaceKey).version // 4 */
 export function projectHistoricalProgress(
   value: unknown,
-  workspaceKey: string,
+  workspaceKey: WorkspaceKey,
 ): LearnerProgress {
   const historical = historicalProgressSchema.parse(value)
   if (historical.workspaceKey !== workspaceKey)

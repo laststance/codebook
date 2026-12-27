@@ -1,4 +1,5 @@
 import { NODE_SERVER_HISTORY_START_BOUND_MS } from './constants'
+import type { StudyId } from './domainTypes'
 import {
   describeNodeServerSealFailure,
   describeNodeServerSealTimeout,
@@ -15,7 +16,7 @@ type NodeRunHistoryStatus = 'recording' | 'sealed' | 'failed'
 
 /** What a recorder needs of its profile's writer. */
 type NodeRunRecorderWriter<End> = {
-  readonly header: { studyId: string }
+  readonly header: { studyId: StudyId }
   readonly appendFailure: Error | undefined
   readonly publishedSealHash: string | undefined
   seal(end: End): Promise<string | undefined>
@@ -36,7 +37,7 @@ export type NodeRunHistoryBeginInput<
   /** The start's bound; {@link NODE_SERVER_HISTORY_START_BOUND_MS} unless a test names its own. */
   startBoundMs?: number
   /** Reads the sealed history's summary for the verdicts; `undefined` when it cannot be read. */
-  summarize: (studyId: string) => Promise<Summary | undefined>
+  summarize: (studyId: StudyId) => Promise<Summary | undefined>
   /** Waits before the one retry of a transient seal failure. */
   retryDelay?: (milliseconds: number) => Promise<void>
 }

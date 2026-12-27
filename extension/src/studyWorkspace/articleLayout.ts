@@ -17,6 +17,8 @@ import { isProportionalEditorLayout } from '../utils/isProportionalEditorLayout'
 import { textEditorFocusState } from '../utils/textEditorFocusState'
 
 import type { ArticleLayoutHost } from './articleLayoutHost'
+import type { MainEditorGrid } from './mainEditorMeasurement'
+import type { StudyPanePositions } from './presentationState'
 import type { ChatKeyboardReturnCause } from './support'
 
 /**
@@ -224,7 +226,7 @@ export class ArticleLayout {
    * @example await this.reserveRepositoryColumns(grid, assertColdCurrent, () => {})
    */
   private async reserveRepositoryColumns(
-    grid: Awaited<ReturnType<StudyWorkspace['readMainEditorGrid']>>,
+    grid: MainEditorGrid,
     assertColdCurrent: () => void,
     noteLayoutApplied: () => void,
   ): Promise<void> {
@@ -586,7 +588,7 @@ export class ArticleLayout {
   private hasApplicationParkingLayout(
     saved: NonNullable<StudyWorkspace['repositoryLayoutOrigin']>,
     receipt: NonNullable<StudyWorkspace['layoutReceipt']>,
-    grid: Awaited<ReturnType<StudyWorkspace['readMainEditorGrid']>>,
+    grid: MainEditorGrid,
   ): boolean {
     return (
       this.isStudyLayoutUnchanged(saved, receipt, {
@@ -620,13 +622,13 @@ export class ArticleLayout {
   async parkApplicationBeforeReturn(
     saved: NonNullable<StudyWorkspace['repositoryLayoutOrigin']>,
     receipt: NonNullable<StudyWorkspace['layoutReceipt']>,
-    grid: Awaited<ReturnType<StudyWorkspace['readMainEditorGrid']>>,
+    grid: MainEditorGrid,
     signal: AbortSignal,
     assertCurrent: () => void,
     retainInput: Parameters<StudyWorkspace['parkApplicationForRepository']>[3],
   ): Promise<{
     receipt: NonNullable<StudyWorkspace['layoutReceipt']>
-    grid: Awaited<ReturnType<StudyWorkspace['readMainEditorGrid']>>
+    grid: MainEditorGrid
   }> {
     // Parking is authorized only by the unchanged measured Study receipt and all preserved outside parts.
     if (
@@ -777,7 +779,7 @@ export class ArticleLayout {
    */
   studyPanesBeforeReturn(
     receipt: NonNullable<StudyWorkspace['layoutReceipt']>,
-  ): ReturnType<StudyWorkspace['studyPanePositions']> {
+  ): StudyPanePositions {
     // Source can still await display after the native grid and App move; retain that verified destination through another Return.
     const before = receipt.pendingPanes ?? this.host.studyPanePositions()
     return receipt.sourceTargetColumn === undefined
@@ -796,7 +798,7 @@ export class ArticleLayout {
   isArticleLayoutRestored(
     saved: NonNullable<StudyWorkspace['repositoryLayoutOrigin']>,
     restoredLayout: unknown,
-    after: ReturnType<StudyWorkspace['studyPanePositions']>,
+    after: StudyPanePositions,
   ): boolean {
     return (
       isProportionalEditorLayout(saved.layout, restoredLayout) &&

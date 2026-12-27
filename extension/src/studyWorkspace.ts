@@ -80,6 +80,15 @@ import {
   OPEN_LEARNING_REPLAY_COMMAND,
   SAVE_LEARNING_REPLAY_COMMAND,
 } from './constants'
+import type {
+  DebugSessionId,
+  LearningStepId,
+  OneBasedLine,
+  RunId,
+  RuntimeId,
+  StudyId,
+  WorkspaceKey,
+} from './domainTypes'
 import { requireWorkspace, type StudyPresentation } from './environment'
 import { StudyError, StudyRemovedWithItsRecordingError } from './errors'
 import type { ExtensionReplayFrameCache } from './extensionReplayFrameCache'
@@ -88,7 +97,7 @@ import {
   repositorySelectionSchema,
   type RepositorySelection,
 } from './learnerSchemas'
-import { LearningLibrary } from './learningLibrary'
+import { LearningLibrary, type SavedCheckpoint } from './learningLibrary'
 import {
   NodeHistoryRepository,
   isNodeHistoryProfile,
@@ -109,6 +118,7 @@ import { NodeServerLearningSave } from './nodeServerLearningSave'
 import {
   type NodeTestHistoryIndex,
   type NodeTestHistoryLearningDecision,
+  type NodeTestHistoryStop,
 } from './nodeTestHistorySchemas'
 import type {
   NodeHistoryStore,
@@ -187,6 +197,7 @@ import {
   type LearnerProgress,
   type SourceBaselines,
   type CitationSourceStates,
+  type LiveStudy,
 } from './studyModel'
 import { itemSchema, type StudyCatalogEntry } from './studySchemas'
 import { ApplicationEditorGroup } from './studyWorkspace/applicationEditorGroup'
@@ -221,12 +232,11 @@ import {
   type AdmittedNodeMoment,
   type NodeMomentReturn,
   type ExtensionMomentPresentation,
-  type NodeTestHistoryStop,
 } from './studyWorkspace/nodeReplayMoments'
 import { createNodeReplayMomentsHost } from './studyWorkspace/nodeReplayMomentsHost'
 import { OutputTerminalColumn } from './studyWorkspace/outputTerminalColumn'
 import { createOutputTerminalColumnHost } from './studyWorkspace/outputTerminalColumnHost'
-import { PaneMessages } from './studyWorkspace/paneMessages'
+import { PaneMessages, type StudyPaneKind } from './studyWorkspace/paneMessages'
 import {
   messageSchema,
   type PaneMessageOf,
@@ -244,15 +254,24 @@ import {
 import { createPreparationKeyboardHost } from './studyWorkspace/preparationKeyboardHost'
 import { PresentationChange } from './studyWorkspace/presentationChange'
 import { createPresentationChangeHost } from './studyWorkspace/presentationChangeHost'
-import { PresentationGuards } from './studyWorkspace/presentationGuards'
+import {
+  type ForeignTabFocusReturn,
+  PresentationGuards,
+} from './studyWorkspace/presentationGuards'
 import { createPresentationGuardsHost } from './studyWorkspace/presentationGuardsHost'
 import { PresentationPlacement } from './studyWorkspace/presentationPlacement'
 import { createPresentationPlacementHost } from './studyWorkspace/presentationPlacementHost'
-import { PresentationReceipts } from './studyWorkspace/presentationState'
+import {
+  PresentationReceipts,
+  type StudyPanePositions,
+} from './studyWorkspace/presentationState'
 import { createPresentationReceiptsHost } from './studyWorkspace/presentationStateHost'
 import { ReaderControls } from './studyWorkspace/readerControls'
 import { createReaderControlsHost } from './studyWorkspace/readerControlsHost'
-import { ReaderEntry } from './studyWorkspace/readerEntry'
+import {
+  ReaderEntry,
+  type StudyEntryOrigin,
+} from './studyWorkspace/readerEntry'
 import { createReaderEntryHost } from './studyWorkspace/readerEntryHost'
 import { ReplayBottomPanel } from './studyWorkspace/replayBottomPanel'
 import { replayInvalidationLabel } from './studyWorkspace/replayInvalidationLabel'
@@ -379,7 +398,10 @@ import type {
 } from './utils/installNodeTestOutput'
 import { isPaneHeightReport } from './utils/installPaneHeightReport'
 import type { isApplicationGroupMarkerProven } from './utils/isApplicationGroupMarkerProven'
-import { isBalancedEditorLayout } from './utils/isBalancedEditorLayout'
+import {
+  isBalancedEditorLayout,
+  type StudyLayoutMode,
+} from './utils/isBalancedEditorLayout'
 import { isChatEditorTabInput } from './utils/isChatEditorTabInput'
 import { isCodebookPaneViewType } from './utils/isCodebookPaneViewType'
 import { isCollapsedEditorGroup } from './utils/isCollapsedEditorGroup'
@@ -522,9 +544,7 @@ interface ClosingReader {
   readonly hadKeyboardInEditors: boolean
   /** One of the reader's own panes or its captured source was the active editor. */
   readonly closesActiveEditor: boolean
-  readonly giveKeyboardBackToChat: ReturnType<
-    StudyWorkspace['retainForeignTabFocus']
-  >
+  readonly giveKeyboardBackToChat: ForeignTabFocusReturn
 }
 // What the reader selects while no saved study is shown: at first start, and after the last study that could be opened was removed.
 const NO_STUDY_SELECTION: RetainedStudySelection = {
@@ -574,9 +594,7 @@ function fileOfTabInput(input: unknown): vscode.Uri | undefined {
 function missingLearningParts(
   archive: RetainedStudy,
   recording: Awaited<ReturnType<RecordingStore['read']>>,
-  recordedStudyOutcome: ReturnType<
-    StudyService['state']
-  >['recordedStudyOutcome'],
+  recordedStudyOutcome: LiveStudy['recordedStudyOutcome'],
 ): string[] {
   const missing: string[] = []
   if (!projectLearningSummary(archive))
@@ -614,7 +632,7 @@ export class StudyWorkspace {
   /** The command and study of the object last assigned to {@link learningSaveItem}'s `command`; {@link publishLearningSave} assigns a new object only when they change, because the host disposes the previous object's internal command at every assignment. */
   private learningSaveCommandKey?: string
   private learningSave?: {
-    studyId: string
+    studyId: StudyId
     status: 'saving' | 'saved' | 'partial' | 'failed'
     detail: string
     signature?: string
@@ -825,7 +843,7 @@ export class StudyWorkspace {
   /** The moment the recorded-source slot and the replay debugger show now: set when a selection commits with its slot, cleared when a selection leaves the moment and when the slot could not show it. The next selection of the committed moment leaves it again when a failed or overtaken selection took the surfaces off it (F191). */
   private nodeSurfacesSequence?: number
   /** The earlier slot tab the editor kept open when the slot last showed its moment, told at the commit ({@link settleNodeSourceSlotRow}). */
-  private nodeSourceSlotCloseFailure?: { studyId: string; cause: unknown }
+  private nodeSourceSlotCloseFailure?: { studyId: StudyId; cause: unknown }
   /** The moment the latest selection is going to, set before its first await and cleared when it commits, fails or is retired; a Next or Previous press moves on from it, so two quick presses add up (F129). */
   private requestedNodeHistorySequence?: number
   /** The moment whose selection has left the shown one but not committed yet ({@link leaveNodeHistoryMoment}): while it equals {@link requestedNodeHistorySequence}, the Study position names that moment with no step or explanation and the Application header reads as loading (D29, F203). */
@@ -879,11 +897,14 @@ export class StudyWorkspace {
   /** The generation of the view the Application pane's document shows, so each change is posted once. */
   private shownNodeHistoryApplicationGeneration?: number
   /** The learner's follow choice and scroll anchor in each test replay's output, by study id (D22): the Application document reports them here, and every document written for the replay (a presentation change, a Retry, a reload) takes them from here and not from state an earlier document left (F120, F138, F151). */
-  private readonly nodeOutputReadings = new Map<string, NodeTestOutputReading>()
+  private readonly nodeOutputReadings = new Map<
+    StudyId,
+    NodeTestOutputReading
+  >()
   private nodeHistoryPlaybackController?: NodeHistoryPlaybackController
   /** The selected test replay's recorded-source slot (DS5): its one Codebook-owned source document, the bytes it serves ({@link provideSource}) and the verified stop whose line and label it shows, `undefined` for the placeholder or its loading text. */
   private nodeSourceSlot?: {
-    studyId: string
+    studyId: StudyId
     uri: vscode.Uri
     text: string
     stop?: NodeTestHistoryStop
@@ -948,7 +969,10 @@ export class StudyWorkspace {
   private citationRevision = 0
   private citationRefreshTimer?: ReturnType<typeof setTimeout>
   private readonly citationWatchers: vscode.Disposable[] = []
-  private repositoryOrigin?: { studyId: string; selection: RepositorySelection }
+  private repositoryOrigin?: {
+    studyId: StudyId
+    selection: RepositorySelection
+  }
   private progress?: LearnerProgress
   private pendingDecision?: LearnerDecision
   private selection: RetainedStudySelection = { ...NO_STUDY_SELECTION }
@@ -967,27 +991,27 @@ export class StudyWorkspace {
     this.savedReplays.noteListed()
   }
   /** Every study a listing of this reader showed and that is not forgotten yet ({@link forgetRemovedStudy}), so Retry storage / refresh still finds one whose files were removed by hand after the Learning Library listed the storage again without it; {@link seenNodeHistoryKeys} does so for the other replays. */
-  private readonly seenStudyIds = new Set<string>()
-  private readonly archiveSignatures = new Map<string, string>()
+  private readonly seenStudyIds = new Set<StudyId>()
+  private readonly archiveSignatures = new Map<StudyId, string>()
   private readonly historyReceipts = new Map<
-    string,
+    StudyId,
     NonNullable<StudyRecord['historyReceipt']>
   >()
   private readonly loadedHistory = new Map<
-    string,
+    StudyId,
     { signature: string; status: 'saved' | 'failed' }
   >()
-  private readonly historyReads = new Map<string, number>()
-  private readonly pendingArchives = new Map<string, UnsavedStudyArchive>()
+  private readonly historyReads = new Map<StudyId, number>()
+  private readonly pendingArchives = new Map<StudyId, UnsavedStudyArchive>()
   /** The archives a disposed reader of this window could not save, as the constructor took them, until {@link initialize} knows this reader's library ({@link queueHandedOverArchives}). What is left afterwards belongs to another workspace's library: it is never written here and is handed on again by {@link releaseUnsavedStudies}. */
   private handedOverArchives: UnsavedStudyArchive[]
-  private readonly archiveWrites = new Map<string, Promise<void>>()
+  private readonly archiveWrites = new Map<StudyId, Promise<void>>()
   /** What the last failed archive write threw, once {@link persistArchive} reported it on the `history-not-saved` line; {@link action} compares a failure with it so that a write failure seen through a forced checkpoint is not reported a second time on the `archive` line. */
   private lastReportedArchiveWriteFailure?: { error: unknown }
   /** The files this reader listed for the removal by hand of saved studies in a window without a Trash, by study. {@link SavedStudyRemoval.studyRemoval} holds one answer at a time, and each pane asks for the entry it has chosen: the lists are kept apart from it, so one pane's request does not take another pane's list away. */
   private readonly listedStudyFiles = new Map<string, string[]>()
   /** Studies this window moved to the system Trash; a position save still queued for one of them writes nothing. */
-  private readonly removedStudyIds = new Set<string>()
+  private readonly removedStudyIds = new Set<StudyId>()
   private readonly errors = new Map<ReaderErrorKind, string>()
   /** Codebook pane tabs an earlier extension host left in this window, as {@link rememberInheritedPanes} saw them, each with the key it is found again by ({@link learnerTabKey}) once Cursor built its object anew. {@link followRebuiltInheritedPanes} keeps them current: a tab that left the tab model drops out, and its successor is noted (Cycle 0046 FX-D1-2). Asked through {@link isInheritedPaneTab}, which follows them first, so a tab of the current tab model, the only kind any reader asks about, is found here alone (Cycle 0046 P2S2). */
   private readonly inheritedPaneKeys = new Map<vscode.Tab, string>()
@@ -995,7 +1019,7 @@ export class StudyWorkspace {
   /** Public provider notifications retain the selected native input while {@link renderSelection} changes live or historical captured bytes. */
   private readonly sourceChanges = new vscode.EventEmitter<vscode.Uri>()
   /** Opaque native display, separate from every canonical captured hash URI; pinned copies stay frozen before a successor is allocated. */
-  private sourceView?: { uri: vscode.Uri; studyId: string }
+  private sourceView?: { uri: vscode.Uri; studyId: StudyId }
   private sourceIdentity?: vscode.TextEditorDecorationType
   private app?: vscode.WebviewPanel
   /** First-group source retained across initial pane registration; preparation uses it only to prove native main-part focus, never to infer keyboard ownership. */
@@ -1066,7 +1090,7 @@ export class StudyWorkspace {
   /** The document URIs of the paused files ended runs left in front of their kept Application pane, each until its tab closes or the next run's attach reads it, so that attach can tell such a run tab from a learner's ({@link RunStopFiles.uncoverApplicationFromLeftoverStopTab}, Cycle 0132 task 8). */
   private readonly leftoverStopTabUris = new Set<string>()
   /** The debug sessions whose stop was read while the kept Application pane stood in front of its group ({@link RunStopFiles.noteApplicationFrontAtStop}), until the first frame of that session is reported ({@link RunStopFiles.noteStopFileCoveringApplication}) or its next stop is read ({@link RunStopFiles.noteApplicationFrontAtStop}); the stop tracker drops the id of a session that ended ({@link PresentationGuards}). */
-  private readonly sessionsStoppedBehindApplication = new Set<string>()
+  private readonly sessionsStoppedBehindApplication = new Set<DebugSessionId>()
   /** The same effects from their issue until the editor answered them, for the placement guards' window of Codebook's own effects ({@link PresentationGuards}, Issue 398 Task 21). */
   private readonly ownEffectAnswers = new OwnEffectAnswers()
   /**
@@ -1107,22 +1131,22 @@ export class StudyWorkspace {
    * The tab outside the text editors and the Study panes that had the keyboard when the editor last showed one (Cursor's Agent chat as a tab of another editor part), kept by {@link sampleKeyboardOutsideEditors} for {@link PauseKeyboard.returnsKeyboardToChatAtPause}: `giveBack` is what {@link retainForeignTabFocus} answered then, and `leftAtMs` the moment a text editor or a Study pane became active afterwards. `pause` is set from a stack frame of the editor's debugger until the next frame or the end of the pause ({@link judgeKeyboardAtPauseBegin}, {@link judgeKeyboardAtPauseEnd}): `openedByDebugger` names the document the debugger had opened with the keyboard when the frame was reported, `undefined` when no text editor was active then, and `state` says whether the reader's one return of that pause is still owed (`'unsettled'`), running (`'settling'`, {@link PauseKeyboard.owedPauseOf}) or done (`'settled'`). The whole record is `undefined` while a text editor or a Study pane is known to have the keyboard, which is also what a side-view chat reads as.
    */
   private keyboardOutsideEditors?: {
-    giveBack: NonNullable<ReturnType<StudyWorkspace['retainForeignTabFocus']>>
+    giveBack: NonNullable<ForeignTabFocusReturn>
     leftAtMs?: number
     pause?: KeyboardPauseOfRecord
   }
   /** The keyboard hand-over of every debug session's current stop: armed by {@link noteStopOf}, done once {@link handOverStopKeyboard} gave the paused file the keyboard, idle when the session goes on. */
   private readonly stopHandOver = new StopKeyboardHandOver()
   /** The debug sessions whose adapter reported a stop ({@link debugStopOf}) that the editor has not reported as a stack frame yet, each with what {@link noteStopOf} noted of that stop; {@link cameWithStop} takes a session out again, and so does {@link forgetSession}. */
-  private readonly announcedStops = new Map<string, StopNote>()
+  private readonly announcedStops = new Map<DebugSessionId, StopNote>()
   private readonly presentationGuards = new PresentationGuards(
     createPresentationGuardsHost(this),
   )
 
   /** The moment each followed debug session was last seen to go on (the editor's resume or step request, or the adapter's `continued` event), kept while it runs: {@link noteSessionWentOn} sets it, the session's next stop and its end take it out. {@link PauseKeyboard.cameBeforeFocusPass} reads from it how soon the editor can pass the focus on from that session. */
-  private readonly sessionsWentOnAtMs = new Map<string, number>()
+  private readonly sessionsWentOnAtMs = new Map<DebugSessionId, number>()
   /** The debug sessions that started while this reader existed and have not ended, whose adapter's messages it therefore sees ({@link followStopsOf}); {@link forgetSession} takes a session out when it ends. A session that started before the reader has none to tell a stop from a selected frame. */
-  private readonly followedSessions = new Set<string>()
+  private readonly followedSessions = new Set<DebugSessionId>()
   /** The preview tabs the editor's debugger opened for the stops of Codebook's runs; {@link closeRunPreviewColumn} takes away the column they stand in alone once a replay shows. */
   private readonly runStopPreviews = new RunStopPreviews(
     (tab) =>
@@ -1203,9 +1227,9 @@ export class StudyWorkspace {
     mode: 'study' | 'repository' | 'study-reentry'
     signature: string
     groups: { group: vscode.TabGroup; column: vscode.ViewColumn }[]
-    panes: ReturnType<StudyWorkspace['studyPanePositions']>
+    panes: StudyPanePositions
     sourceTargetColumn?: vscode.ViewColumn
-    pendingPanes?: ReturnType<StudyWorkspace['studyPanePositions']>
+    pendingPanes?: StudyPanePositions
   }
   /** The main layout Codebook confirmed last: its signature (the layout's JSON), the groups and their columns, and the panes' positions; `undefined` while no layout is confirmed. */
   private get layoutReceipt(): StudyWorkspace['confirmedLayoutReceipt'] {
@@ -1240,8 +1264,8 @@ export class StudyWorkspace {
     signature: string
     studyLayout: unknown
     groups: NonNullable<StudyWorkspace['layoutReceipt']>['groups']
-    before: ReturnType<StudyWorkspace['studyPanePositions']>
-    after: ReturnType<StudyWorkspace['studyPanePositions']>
+    before: StudyPanePositions
+    after: StudyPanePositions
   }
   private readonly editorGroupIdentities = new WeakMap<
     vscode.TabGroup,
@@ -1312,7 +1336,7 @@ export class StudyWorkspace {
     BookObservationBinding,
     'studyId' | 'observationId'
   > & { lifetime: number; selectionRevision: number }
-  private repositoryRecordingOpen?: { studyId: string; revision: number }
+  private repositoryRecordingOpen?: { studyId: StudyId; revision: number }
   private pendingHistory?: number
   /** The request number of a Node test history that is still opening; a removal's neighbour and a delete request give way to it like to {@link pendingHistory}. */
   private pendingNodeHistory?: number
@@ -2224,7 +2248,7 @@ export class StudyWorkspace {
   private async applyTestReplaySqueezedSpacing(
     owned: NonNullable<StudyWorkspace['applicationGroup']>,
     layout: unknown,
-    panes: ReturnType<StudyWorkspace['studyPanePositions']>,
+    panes: StudyPanePositions,
     assertCurrent: () => void,
   ): Promise<boolean> {
     const outcome =
@@ -2426,7 +2450,7 @@ export class StudyWorkspace {
   private sourceIdentityDecoration(
     model: ReturnType<StudyWorkspace['message']>['model'],
     source: ReturnType<StudyWorkspace['message']>['model']['source'],
-    declaredSourcePosition: { path: string; line: number } | undefined,
+    declaredSourcePosition: { path: string; line: OneBasedLine } | undefined,
     position: vscode.Position,
   ): vscode.DecorationOptions {
     const sourceName = declaredSourcePosition?.path ?? model.selection.itemId
@@ -2590,13 +2614,7 @@ export class StudyWorkspace {
     namesEmptyGroupHeldByChat?: Parameters<
       PresentationGuards['retainForeignTabFocus']
     >[3],
-  ):
-    | ((
-        takenByEditor?: boolean,
-        stillCurrent?: () => boolean,
-        toldCause?: ChatKeyboardReturnCause,
-      ) => Promise<boolean>)
-    | undefined {
+  ): ForeignTabFocusReturn {
     return this.presentationGuards.retainForeignTabFocus(
       activatedByClose,
       withoutPanePress,
@@ -2979,7 +2997,7 @@ export class StudyWorkspace {
     input: PresentationIntent,
     transition: NonNullable<StudyWorkspace['presentationTransition']>,
     restoreFocus?: ReturnType<StudyWorkspace['capturePresentationFocus']>,
-    returnForeignFocus?: ReturnType<StudyWorkspace['retainForeignTabFocus']>,
+    returnForeignFocus?: ForeignTabFocusReturn,
     requester: PresentationRequester = 'learner',
   ): Promise<PresentationState> {
     return await new PresentationChange(this.presentationChangeHost, {
@@ -4196,7 +4214,7 @@ export class StudyWorkspace {
   private async readLinkedCheckpoint(
     binding: BookObservationBinding,
     assertCurrent: () => void,
-  ): ReturnType<LearningLibrary['readCheckpoint']> {
+  ): Promise<SavedCheckpoint> {
     const checkpoint = await this.library!.readCheckpoint(binding.studyId)
     assertCurrent()
     const holdsLinkedObservation = checkpoint.study.observations.some(
@@ -4572,7 +4590,7 @@ export class StudyWorkspace {
    * @example workspace.nodeHistoryLearningMaterialSaved(studyId, material, 'node-test')
    */
   nodeHistoryLearningMaterialSaved(
-    studyId: string,
+    studyId: StudyId,
     material: NodeLearningMaterialOfHistory,
     profile?: NodeHistoryProfile,
     figures?: readonly SavedFigure[],
@@ -4598,7 +4616,7 @@ export class StudyWorkspace {
    * @example this.takeSavedExplanation(studyId, material, 'node-test', []) // => true
    */
   private takeSavedExplanation(
-    studyId: string,
+    studyId: StudyId,
     material: NodeLearningMaterialOfHistory,
     profile?: NodeHistoryProfile,
     figures?: readonly SavedFigure[],
@@ -4628,7 +4646,7 @@ export class StudyWorkspace {
   private async measureBeforePanesBesideForeignTab(
     signal: AbortSignal | undefined,
     lifetime: number,
-  ): Promise<ReturnType<StudyWorkspace['retainForeignTabFocus']>> {
+  ): Promise<ForeignTabFocusReturn> {
     const giveBack = this.retainForeignTabFocus(undefined)
     const firstInput = vscode.window.tabGroups.all.find(
       (group) => group.viewColumn === vscode.ViewColumn.One,
@@ -4661,7 +4679,7 @@ export class StudyWorkspace {
    */
   async open(
     signal?: AbortSignal,
-    origin: 'study' | 'repository' | 'presentation' = 'study',
+    origin: StudyEntryOrigin = 'study',
     preserveRecordingKeyboard = false,
     forAgent = false,
   ): Promise<void> {
@@ -4872,7 +4890,7 @@ export class StudyWorkspace {
    */
   private entryPlacesSourceDestination(
     forAgent: boolean,
-    origin: 'study' | 'repository' | 'presentation',
+    origin: StudyEntryOrigin,
   ): boolean {
     if (forAgent && this.liveComposition && origin === 'study') return true
     return !forAgent && this.summaryComposition && this.app === undefined
@@ -5473,7 +5491,7 @@ export class StudyWorkspace {
    */
   private async finishCurrentReturn(
     lifetime: number,
-    returnForeignFocus: ReturnType<StudyWorkspace['retainForeignTabFocus']>,
+    returnForeignFocus: ForeignTabFocusReturn,
     learnersPlace?: ReturnType<StudyWorkspace['learnersKeyboardPlace']>,
     chatCause?: ChatKeyboardReturnCause,
     yieldedToLearner = false,
@@ -5988,7 +6006,7 @@ export class StudyWorkspace {
    * @example const viewport = await this.leaseApplicationViewport({ runId, record, fail, scenario, signal })
    */
   private async leaseApplicationViewport(input: {
-    runId: string
+    runId: RunId | RuntimeId
     record: (type: string, detail?: unknown) => unknown
     fail: (reason: string) => void
     scenario: Scenario
@@ -6161,7 +6179,7 @@ export class StudyWorkspace {
    * @example const movedKeyboardToSideBar = await this.endEnlargementAtClose(giveKeyboardBackToChat)
    */
   private async endEnlargementAtClose(
-    giveKeyboardBackToChat: ReturnType<StudyWorkspace['retainForeignTabFocus']>,
+    giveKeyboardBackToChat: ForeignTabFocusReturn,
   ): Promise<boolean> {
     if (!this.workspaceClosing.hasEnlargementToEndAtClose()) return false
     // Native group creation/removal already ends maximization; its newer layout must not be expanded again or replaced by the old reading sizes.
@@ -6747,7 +6765,7 @@ export class StudyWorkspace {
    * @param studyId - The study an entry may list.
    * @example this.isRestWithoutArchive(study.id) // => true once the study's archive was removed by hand and the list was read again
    */
-  private isRestWithoutArchive(studyId: string): boolean {
+  private isRestWithoutArchive(studyId: StudyId): boolean {
     return this.catalog.some(
       (entry) => entry.id === studyId && entry.format === 'archive-missing',
     )
@@ -6776,7 +6794,7 @@ export class StudyWorkspace {
    * @throws What {@link readSavedArchive} throws when the library's archive cannot be read.
    * @example this.selectedArchive = await this.firstShownArchive(id)
    */
-  private async firstShownArchive(studyId: string): Promise<RetainedStudy> {
+  private async firstShownArchive(studyId: StudyId): Promise<RetainedStudy> {
     return (
       this.pendingArchives.get(studyId)?.archive ??
       (await this.readSavedArchive(studyId))
@@ -6788,7 +6806,7 @@ export class StudyWorkspace {
    * @returns The study the saved selection names, otherwise the newest listed study this Codebook can read, or `undefined` for a library without one.
    * @example const id = this.firstShownStudyId()
    */
-  private firstShownStudyId(): string | undefined {
+  private firstShownStudyId(): StudyId | undefined {
     // A study a newer Codebook saved cannot be read here, and of a study without its archive nothing can be read; the newest entry that is neither is shown first.
     return (
       this.selection.studyId ??
@@ -7386,7 +7404,7 @@ export class StudyWorkspace {
    * @example await this.forgetStudyRemovedWithItsRecording(studyId) // the study is forgotten and no "History not saved" line is left for it
    */
   private async forgetStudyRemovedWithItsRecording(
-    studyId: string,
+    studyId: StudyId,
   ): Promise<void> {
     // {@link forgetRemovedStudy} takes the line before it reads the list, so a failed read of the list reports anew; the line stays while other history is unsaved ({@link hasUnsavedHistory}).
     await this.forgetRemovedStudy(studyId, 'archive-removed')
@@ -7500,7 +7518,7 @@ export class StudyWorkspace {
   private nodeRunSave(
     service: StudyService | undefined,
     record: StudyRecord | undefined,
-    expectedStudyId: string | undefined,
+    expectedStudyId: StudyId | undefined,
   ): Promise<void> | undefined {
     const owner = record && this.profileSaves.get(record.profile)?.owner
     if (!service || !record || !owner) return undefined
@@ -7519,8 +7537,7 @@ export class StudyWorkspace {
    * @returns The run id and repository folder name, or `undefined` when no run waits.
    * @example workspace.awaitingOperationsReview() // => { runId: 'r1', repository: 'shop' }
    */
-  awaitingOperationsReview():
-    { runId: string; repository: string } | undefined {
+  awaitingOperationsReview(): { runId: RunId; repository: string } | undefined {
     return this.service?.awaitingOperationsReview()
   }
 
@@ -7531,7 +7548,7 @@ export class StudyWorkspace {
    * @example await workspace.reviewSavedSessionOperations(runId) // => 'confirmed'
    */
   async reviewSavedSessionOperations(
-    runId?: string,
+    runId?: RunId,
   ): Promise<'confirmed' | 'declined' | 'not-waiting'> {
     return (
       (await this.service?.reviewSavedSessionOperations(runId)) ?? 'not-waiting'
@@ -7549,7 +7566,7 @@ export class StudyWorkspace {
   private async finishLearningSave(
     service: StudyService,
     record: StudyRecord,
-    studyId: string,
+    studyId: StudyId,
   ): Promise<void> {
     await service.stop({ instanceId: service.instanceId, runId: record.id })
     // A removal confirmed while the run was stopping waits for this save; the forced checkpoint would wait for that removal in turn, so the save ends here instead.
@@ -7585,7 +7602,7 @@ export class StudyWorkspace {
   }
 
   /** Finishes the explicitly selected capture and verifies matching durable learning; called by the status-bar command. @example await workspace.saveLearningReplay(studyId) */
-  async saveLearningReplay(expectedStudyId?: string): Promise<void> {
+  async saveLearningReplay(expectedStudyId?: StudyId): Promise<void> {
     const service = this.service,
       record = this.currentRecord()
     // A server or test run's Save belongs to its own class, with the same delayed-click guard as a browser save.
@@ -7731,7 +7748,7 @@ export class StudyWorkspace {
    */
   private drawProfileSaveItem(
     record: ReturnType<StudyWorkspace['currentRecord']>,
-    studyId: string | undefined,
+    studyId: StudyId | undefined,
   ): boolean {
     const save = record && this.profileSaves.get(record.profile)
     if (!record || !save) return false
@@ -7752,7 +7769,7 @@ export class StudyWorkspace {
    */
   private learningSaveOf(
     record: StudyRecord | undefined,
-    studyId: string | undefined,
+    studyId: StudyId | undefined,
   ): StudyWorkspace['learningSave'] {
     const save = this.learningSave
     if (!save || save.studyId !== studyId) return undefined
@@ -7785,7 +7802,7 @@ export class StudyWorkspace {
    */
   private learningSaveCommand(
     status: NonNullable<StudyWorkspace['learningSave']>['status'] | undefined,
-    studyId: string,
+    studyId: StudyId,
   ): vscode.Command | undefined {
     if (status === 'saving') return undefined
     const opensReplay = status === 'saved' || status === 'partial'
@@ -7836,7 +7853,7 @@ export class StudyWorkspace {
     text: string,
     tooltip: string,
     command: vscode.Command | undefined,
-    studyId: string,
+    studyId: StudyId,
   ): void {
     if (!this.learningSaveItem) {
       this.learningSaveItem = vscode.window.createStatusBarItem(
@@ -7873,7 +7890,7 @@ export class StudyWorkspace {
 
   /** Forwards to {@link ReplayOpening.openRecording}, where this member's body moved (Cycle 0094 task 13). */
   openRecording(
-    studyId: string,
+    studyId: StudyId,
     signal?: AbortSignal,
     origin?: 'study' | 'repository',
     resultWaitEndsAtMs?: number,
@@ -7888,7 +7905,7 @@ export class StudyWorkspace {
 
   /** Forwards to {@link ReplayOpening.openLearningReplay}, where this member's body moved (Cycle 0094 task 13). */
   openLearningReplay(
-    studyId: string,
+    studyId: StudyId,
     profile?: SavedStudyProfile,
   ): ReturnType<ReplayOpening['openLearningReplay']> {
     return this.replayOpening.openLearningReplay(studyId, profile)
@@ -7962,7 +7979,7 @@ export class StudyWorkspace {
    * @returns The study id; `undefined` while no replay is shown.
    * @example workspace.shownReplayStudyId() // => 'i1_r2' from the moment the learner opens a test replay
    */
-  shownReplayStudyId(): string | undefined {
+  shownReplayStudyId(): StudyId | undefined {
     if (this.pendingNodeHistoryStudyId !== undefined)
       return this.pendingNodeHistoryStudyId
     return this.recordingActive
@@ -7987,7 +8004,7 @@ export class StudyWorkspace {
 
   /** Forwards to {@link ReplayOpening.openNodeHistoryFromHost}, where this member's body moved (Cycle 0094 task 13). */
   openNodeHistoryFromHost(
-    studyId: string,
+    studyId: StudyId,
     revision?: number,
     profile?: NodeHistoryProfile,
   ): Promise<void> {
@@ -8000,7 +8017,7 @@ export class StudyWorkspace {
 
   /** Forwards to {@link ReplayOpening.enterSummaryCompositionForReplay}, where this member's body moved (Cycle 0094 task 13). */
   private enterSummaryCompositionForReplay(
-    studyId: string,
+    studyId: StudyId,
     entry: number,
     overtaken: AbortSignal,
   ): Promise<void> {
@@ -8046,7 +8063,7 @@ export class StudyWorkspace {
 
   /** Forwards to {@link ReplayOpening.replayOpenDiagnosticIdentity}, where this member's body moved (Cycle 0094 task 13). */
   private replayOpenDiagnosticIdentity(
-    studyId: string,
+    studyId: StudyId,
     profile?: NodeHistoryProfile,
   ): ReplayOpenDiagnosticIdentity {
     return this.replayOpening.replayOpenDiagnosticIdentity(studyId, profile)
@@ -8054,7 +8071,7 @@ export class StudyWorkspace {
 
   /** Forwards to {@link ReplayOpening.openNodeHistory}, where this member's body moved (Cycle 0094 task 13). */
   private openNodeHistory(
-    studyId: string,
+    studyId: StudyId,
     revision: number,
     options?: { profile?: NodeHistoryProfile; countChoice?: boolean },
   ): Promise<
@@ -8080,7 +8097,7 @@ export class StudyWorkspace {
 
   /** Forwards to {@link ReplayOpening.readNodeHistoryOpening}, where this member's body moved (Cycle 0094 task 13). */
   private readNodeHistoryOpening(
-    studyId: string,
+    studyId: StudyId,
     request: number,
     revision: number,
     profile?: NodeHistoryProfile,
@@ -8094,7 +8111,7 @@ export class StudyWorkspace {
   }
 
   /** Forwards to {@link ReplayOpening.markAgentRecordingOpen}, where this member's body moved (Cycle 0094 task 13). */
-  markAgentRecordingOpen(studyId: string): () => void {
+  markAgentRecordingOpen(studyId: StudyId): () => void {
     return this.replayOpening.markAgentRecordingOpen(studyId)
   }
 
@@ -8107,7 +8124,7 @@ export class StudyWorkspace {
    * @example await this.loadPlayback(id, signal)
    */
   private async loadPlayback(
-    studyId: string,
+    studyId: StudyId,
     signal: AbortSignal,
     restartsHiddenLoad?: boolean,
   ): Promise<PlaybackData> {
@@ -8590,7 +8607,7 @@ export class StudyWorkspace {
    * @example await this.savePlaybackPlace(key, bundle, false)
    */
   private savePlaybackPlace(
-    workspaceKey: string,
+    workspaceKey: WorkspaceKey,
     { studyId, contextHash, projection }: PlaybackBundle,
     isOwnOpening: boolean,
   ): Promise<void> {
@@ -8872,7 +8889,7 @@ export class StudyWorkspace {
    * @example this.refuseStalePress(message, shown)
    */
   private refuseStalePress(
-    message: { studyId: string; stepId: string },
+    message: { studyId: StudyId; stepId: LearningStepId },
     shown: ShownReplaySteps | undefined,
   ): void {
     const stale =
@@ -8921,7 +8938,7 @@ export class StudyWorkspace {
    */
   private shownReplaySteps(
     browserReplay: boolean,
-    studyId: string | undefined,
+    studyId: StudyId | undefined,
     learningSummary: ReturnType<typeof projectLearningSummary>,
     nodeLearningSummary: StudyViewMessage['nodeHistoryLearningSummary'],
   ): ShownReplaySteps | undefined {
@@ -8955,7 +8972,7 @@ export class StudyWorkspace {
    * @example this.nodeHistoryStoreOf(studyId)?.saveReaderPosition(studyId, 3)
    */
   private nodeHistoryStoreOf(
-    studyId: string,
+    studyId: StudyId,
     profile?: NodeHistoryProfile,
   ):
     | NodeHistoryStore<NodeTestHistoryTypes>
@@ -9062,7 +9079,7 @@ export class StudyWorkspace {
    * @throws When a browser recording is shown or another replay is selected, in the shown replay's words.
    * @example const history = this.replayForMove(message.studyId)
    */
-  private replayForMove(studyId: string): NodeTestHistoryIndex {
+  private replayForMove(studyId: StudyId): NodeTestHistoryIndex {
     if (this.recordingActive)
       throw new Error(this.replayRefusal('closeBrowserBeforeNavigating'))
     const history = this.selectedNodeHistory
@@ -9949,7 +9966,7 @@ export class StudyWorkspace {
    */
   private sourceViewUri(
     canonicalUri: vscode.Uri,
-    studyId: string,
+    studyId: StudyId,
     preserveFocus: boolean,
   ): vscode.Uri {
     const current = this.sourceView
@@ -9987,7 +10004,7 @@ export class StudyWorkspace {
    */
   private adoptSourceView(
     uri: vscode.Uri,
-    studyId: string | undefined,
+    studyId: StudyId | undefined,
     followsSourceView: boolean,
   ): void {
     if (!followsSourceView || studyId === undefined) return
@@ -10046,7 +10063,7 @@ export class StudyWorkspace {
     preserveFocus: boolean,
     placement: Parameters<StudyWorkspace['renderSelection']>[3],
     currentView: StudyWorkspace['sourceView'],
-    studyId: string | undefined,
+    studyId: StudyId | undefined,
   ): 'off' | 'hidden-only' | 'full' {
     const guardsShownInput =
       this.recordingActive &&
@@ -12420,7 +12437,7 @@ export class StudyWorkspace {
    * Serializes {@link releaseApplicationGroup} and {@link retireEmptyCreatedGroups} inside one retirement queue turn (permitted during `dispose()` too so workspace replacement never leaks empty columns) and restores chat focus if close-time unlocking borrowed it.
    */
   private async releaseAndRetireGroupsAtClose(
-    giveKeyboardBackToChat: ReturnType<StudyWorkspace['retainForeignTabFocus']>,
+    giveKeyboardBackToChat: ForeignTabFocusReturn,
   ): Promise<void> {
     const chatReturnBeforeRetire =
       giveKeyboardBackToChat ??
@@ -12547,7 +12564,7 @@ export class StudyWorkspace {
    */
   private async parkApplicationForRepository(
     saved: NonNullable<StudyWorkspace['repositoryLayoutOrigin']>,
-    grid: Awaited<ReturnType<StudyWorkspace['readMainEditorGrid']>>,
+    grid: MainEditorGrid,
     assertCurrent: () => void,
     retainInput: (
       guard: ReturnType<ArticleLayout['retainArticleReturnInput']>,
@@ -13976,13 +13993,13 @@ export class StudyWorkspace {
    * Lists the canonical paths of the files of every stop the window's runs declared; read by the paused-file watch of a repository run's lease ({@link presentation}).
    * The set is read anew at each call, because a run declares its stops when its configuration resolves, after its lease exists.
    * @param toPath - How each path is written; canonical by default, `(path) => path` to open the files.
-   * @param runId - Limits the read to the run with this id (a lease's own stops); omitted, every run of the window counts.
+   * @param runId - Limits the read to the run whose object has this id (a lease's own stops), so the service's id of a page's run finds none; omitted, every run of the window counts.
    * @returns The stop files; empty when the window has no single workspace folder or no run declared a stop.
    * @example this.declaredRunStopFiles().has(canonicalFsPath(fsPath)) // => true for src/index.tsx of a run that stops there
    */
   private declaredRunStopFiles(
     toPath?: (joinedPath: string) => string,
-    runId?: string,
+    runId?: RunId | RuntimeId,
   ): ReadonlySet<string> {
     let workspaceRoot: string
     try {
@@ -14195,9 +14212,7 @@ export class StudyWorkspace {
   }
 
   /** Forwards to {@link PresentationReceipts.studyPanePositions}, where this member's body moved (Cycle 0094 task 13). */
-  private studyPanePositions(): ReturnType<
-    PresentationReceipts['studyPanePositions']
-  > {
+  private studyPanePositions(): StudyPanePositions {
     return this.presentationReceipts.studyPanePositions()
   }
 
@@ -14219,7 +14234,7 @@ export class StudyWorkspace {
 
   /** Forwards to {@link PresentationReceipts.sameStudyPanePositions}, where this member's body moved (Cycle 0094 task 13). */
   private sameStudyPanePositions(
-    previous: ReturnType<StudyWorkspace['studyPanePositions']>,
+    previous: StudyPanePositions,
     sourceTargetColumn?: vscode.ViewColumn,
   ): boolean {
     return this.presentationReceipts.sameStudyPanePositions(
@@ -14684,8 +14699,8 @@ export class StudyWorkspace {
     saved: NonNullable<StudyWorkspace['repositoryLayoutOrigin']>,
     restoredLayout: unknown,
     studyLayout: unknown,
-    before: ReturnType<StudyWorkspace['studyPanePositions']>,
-    after: ReturnType<StudyWorkspace['studyPanePositions']>,
+    before: StudyPanePositions,
+    after: StudyPanePositions,
   ): void {
     // Native minimum sizes can expand the editor area; certify the saved split proportions, then retain exact returned pixels.
     if (
@@ -14733,7 +14748,7 @@ export class StudyWorkspace {
   private adoptManualApplicationLayout(
     owned: NonNullable<StudyWorkspace['applicationGroup']>,
     layout: unknown,
-    panes: ReturnType<StudyWorkspace['studyPanePositions']>,
+    panes: StudyPanePositions,
   ): void {
     owned.layout = layout
     this.groupSizesBeforeExpand = undefined
@@ -14749,7 +14764,7 @@ export class StudyWorkspace {
    */
   private writeMeasuredReceipt(
     layout: unknown,
-    panes: ReturnType<StudyWorkspace['studyPanePositions']>,
+    panes: StudyPanePositions,
   ): void {
     this.layoutReceipt = {
       mode: 'study',
@@ -14766,7 +14781,7 @@ export class StudyWorkspace {
   /** Switches explicit reader entry between owned layouts without merging groups or replacing manual arrangements. @example await this.arrange(signal, 'repository', true) */
   private async arrange(
     signal?: AbortSignal,
-    mode: 'study' | 'repository' = 'study',
+    mode: StudyLayoutMode = 'study',
     ownedOnly = false,
     focus?: RepositoryLayoutFocus,
     beforeScopeFocus?: (acquire?: RepositoryFocusTarget) => void,
@@ -14893,10 +14908,7 @@ export class StudyWorkspace {
   }
 
   /** Says whether a layout has the proportions {@link arrange} asked for in a mode. @example this.isLayoutOfMode('study', layout) */
-  private isLayoutOfMode(
-    mode: 'study' | 'repository',
-    layout: unknown,
-  ): boolean {
+  private isLayoutOfMode(mode: StudyLayoutMode, layout: unknown): boolean {
     return mode === 'study'
       ? isProportionalEditorLayout(this.studyLayout(), layout)
       : isBalancedEditorLayout(layout, mode)
@@ -14912,7 +14924,7 @@ export class StudyWorkspace {
    * @example await this.rememberLayout('study', lifetime, groups)
    */
   private async rememberLayout(
-    mode: 'study' | 'repository',
+    mode: StudyLayoutMode,
     lifetime: number,
     retainedGroups: readonly vscode.TabGroup[],
   ): Promise<StudyWorkspace['layoutReceipt']> {
@@ -15133,7 +15145,7 @@ export class StudyWorkspace {
    */
   private async receivePaneMessage(
     value: unknown,
-    origin: 'context' | 'moments',
+    origin: StudyPaneKind,
     owner: PaneMessageOwner,
   ): Promise<void> {
     const reply = this.openReplyOwedTo(value, owner)
@@ -15273,7 +15285,7 @@ export class StudyWorkspace {
   /** Forwards to {@link PaneMessages.receive}, which validates and carries out what a pane sends. */
   private receive(
     value: unknown,
-    origin: 'context' | 'moments',
+    origin: StudyPaneKind,
     owner?: PaneMessageOwner,
   ): Promise<void> {
     return this.paneMessages.receive(value, origin, owner)
@@ -15429,7 +15441,7 @@ export class StudyWorkspace {
   }
 
   /** Names the browser study whose files a confirmed removal is moving right now, for browser writers and readers that must leave it alone; scoped strictly to browser removals so a colliding-id non-browser removal never strands browser checkpoints. */
-  private movingStudyId(): string | undefined {
+  private movingStudyId(): StudyId | undefined {
     return this.savedStudyRemoval.studyRemoval?.status === 'moving' &&
       this.savedStudyRemoval.studyRemoval.profile === undefined
       ? this.savedStudyRemoval.studyRemoval.studyId
@@ -15437,7 +15449,7 @@ export class StudyWorkspace {
   }
 
   /** Refuses to open, play or save a study whose files are on their way to the Trash and may be half moved; called by {@link readSavedArchive}, {@link openRecording}, {@link loadPlayback} and {@link saveLearningReplay}. @throws `Study archive is unavailable.` for the moving study. @example this.assertStudyNotMoving(id) */
-  private assertStudyNotMoving(studyId: string): void {
+  private assertStudyNotMoving(studyId: StudyId): void {
     if (this.movingStudyId() === studyId)
       throw new Error(STUDY_REMOVAL_REFUSALS.unavailable)
   }
@@ -15447,7 +15459,7 @@ export class StudyWorkspace {
    * @returns Whether the capture was dropped; its history receipt is forgotten with it.
    * @example if (this.discardsCapture(id, record)) return
    */
-  private discardsCapture(studyId: string, record: StudyRecord): boolean {
+  private discardsCapture(studyId: StudyId, record: StudyRecord): boolean {
     if (this.movingStudyId() !== studyId && !record.historyExcluded)
       return false
     this.historyReceipts.delete(studyId)
@@ -15522,7 +15534,7 @@ export class StudyWorkspace {
    * @param studyId - The study that left the library.
    * @example this.leaveStudyThatLeftLibrary(studyId) // the reader selects no study when it showed that one
    */
-  private leaveStudyThatLeftLibrary(studyId: string): void {
+  private leaveStudyThatLeftLibrary(studyId: StudyId): void {
     this.activeArchive = withoutStudy(this.activeArchive, studyId)
     this.selectedArchive = withoutStudy(this.selectedArchive, studyId)
     if (this.selection.studyId === studyId) this.selectNoStudy()
@@ -15570,7 +15582,7 @@ export class StudyWorkspace {
   /** Invalidates Save receipts, moves the staged history folder to Trash, refreshes combined library usage, publishes the outcome, and transitions cleanly if the removed replay was open. */
   private async finishCompletedNonBrowserRemoval(
     repository: NodeHistoryRepository,
-    studyId: string,
+    studyId: StudyId,
     profile: NodeHistoryProfile,
     stagedDirectory: string,
     retiredOpenReplay: boolean,
@@ -15645,7 +15657,7 @@ export class StudyWorkspace {
   private async tryOpenNodeRemovalNeighbour(
     repository: NodeHistoryRepository,
     profile: NodeHistoryProfile,
-    studyId: string,
+    studyId: StudyId,
     guard: NonBrowserRemovalTransitionGuard,
   ): Promise<boolean> {
     const readable = await repository
@@ -15724,7 +15736,7 @@ export class StudyWorkspace {
    * @example await this.forgetRemovedStudy(studyId, 'archive-removed')
    */
   private async forgetRemovedStudy(
-    studyId: string,
+    studyId: StudyId,
     exclusion: StudyRemovalExclusion,
   ): Promise<void> {
     this.removedStudyIds.add(studyId)
@@ -15756,7 +15768,7 @@ export class StudyWorkspace {
    * @example await this.showAfterRemoval(studyId, neighbours, choiceGeneration)
    */
   private async showAfterRemoval(
-    studyId: string,
+    studyId: StudyId,
     neighbours: string[],
     choiceGeneration: number,
   ): Promise<void> {
@@ -15811,7 +15823,7 @@ export class StudyWorkspace {
    * @example await this.showRemovalNeighbour(removedStudyId, [olderStudyId])
    */
   private async showRemovalNeighbour(
-    studyId: string,
+    studyId: StudyId,
     neighbours: string[],
   ): Promise<void> {
     // The number retires older reads, and a later number says that the learner or an agent acted on the reader while the neighbour was read.
@@ -16711,7 +16723,7 @@ export class StudyWorkspace {
    * @example this.browserReplaySourceTabs('study-1', undefined) // Set { Tab }
    */
   private browserReplaySourceTabs(
-    studyId: string | undefined,
+    studyId: StudyId | undefined,
     viewUri: string | undefined,
   ): ReadonlyMap<vscode.Tab, string> {
     return new Map(
@@ -16793,7 +16805,7 @@ export class StudyWorkspace {
    * @returns Nothing; the write is kept in {@link shownRecordingSelectionSaved}, which the position save of the same shown position waits for, and a storage failure becomes the pane's `progress` line through {@link saveSelection}.
    * @example this.saveShownRecordingSelection(this.playback?.state().studyId)
    */
-  private saveShownRecordingSelection(studyId: string | undefined): void {
+  private saveShownRecordingSelection(studyId: StudyId | undefined): void {
     // A selection that already names another study, or a study on its way to the Trash, is not written.
     if (
       !studyId ||
@@ -16810,7 +16822,7 @@ export class StudyWorkspace {
    * @returns `true` while a confirmed removal moves its files or after {@link SavedStudyRemoval.isRemovedStudy} reports it removed, otherwise `false`.
    * @example if (this.isStudyLeavingLibrary(bundle.studyId)) return
    */
-  private isStudyLeavingLibrary(studyId: string): boolean {
+  private isStudyLeavingLibrary(studyId: StudyId): boolean {
     return (
       this.savedStudyRemoval.isRemovedStudy(studyId) ||
       this.movingStudyId() === studyId
@@ -16859,7 +16871,7 @@ export class StudyWorkspace {
 type ProfileSaveEntry = {
   owner: {
     save(record: StudyRecord): Promise<void>
-    invalidate(studyId: string): void
+    invalidate(studyId: StudyId): void
   }
   /** The item of the profile's current run; `undefined` while the run is not yet created. */
   item(

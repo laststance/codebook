@@ -16,7 +16,7 @@ import {
 } from '../constants'
 
 import { afterOperationOf } from './afterOperationOf'
-import type { configuredStops } from './configuredStops'
+import type { ConfiguredStop } from './configuredStops'
 import { declaresViteServerStop } from './declaresViteServerStop'
 import { isRepositoryPathInFolder } from './isRepositoryPathInFolder'
 import { mayHoldUnmetDeclarations } from './mayHoldUnmetDeclarations'
@@ -57,7 +57,7 @@ const EXECUTION_FIELDS = [
 function assertFormat8Observation(
   observation: Observation,
   position: number,
-  stops: ReturnType<typeof configuredStops>,
+  stops: ConfiguredStop[],
   seenStops: Set<number>,
 ): void {
   const { declaredIndex, executionIndex, execution } = observation
@@ -235,7 +235,7 @@ function assertAttributionFitsGroup(
  */
 function assertApiRequestFacts(
   study: Omit<ConfiguredStudy, 'captures'>,
-  stops: ReturnType<typeof configuredStops>,
+  stops: ConfiguredStop[],
 ): void {
   // A format 21 study keeps the apiRequest rules of the format its configuration takes without the press.
   const rulesVersion = studyRulesVersionOf(study)
@@ -304,7 +304,7 @@ function assertMatchedByTime(fact: RequestFact, format: number): void {
  */
 function assertViteServerObservation(
   observation: Observation,
-  stops: ReturnType<typeof configuredStops>,
+  stops: ConfiguredStop[],
 ): void {
   const { apiRequest } = observation
   if (observation.participant === 'browser') {
@@ -337,7 +337,7 @@ function assertViteServerObservation(
  */
 function assertApiRequestFactShape(
   observation: Observation,
-  stops: ReturnType<typeof configuredStops>,
+  stops: ConfiguredStop[],
   apiServer: { packageRoot: string } | undefined,
   format: number,
 ): NonNullable<Observation['apiRequest']> | undefined {
@@ -381,7 +381,7 @@ function assertApiRequestFactShape(
  */
 function assertFormat19Observation(
   observation: Observation,
-  stops: ReturnType<typeof configuredStops>,
+  stops: ConfiguredStop[],
   apiServer: { packageRoot: string } | undefined,
 ): void {
   const apiRequest = assertApiRequestFactShape(
@@ -413,7 +413,7 @@ function assertFormat19Observation(
  */
 function assertFormat20Observation(
   observation: Observation,
-  stops: ReturnType<typeof configuredStops>,
+  stops: ConfiguredStop[],
   apiServer: { packageRoot: string; proxyPaths?: string[] } | undefined,
 ): void {
   const apiRequest = assertApiRequestFactShape(
@@ -516,7 +516,7 @@ function assertPageDrawnFormat(study: Omit<ConfiguredStudy, 'captures'>): void {
  */
 export function assertObservationFormatFields(
   study: Omit<ConfiguredStudy, 'captures'>,
-  stops: ReturnType<typeof configuredStops>,
+  stops: ConfiguredStop[],
 ): void {
   assertPageRequestsFormat(study)
   assertPageDrawnFormat(study)

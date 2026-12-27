@@ -1,8 +1,5 @@
-import type { NodeTestHistoryEntry } from '../nodeTestHistorySchemas'
+import type { NodeTestHistoryStop } from '../nodeTestHistorySchemas'
 import { sha256 } from '../runtimeSupport/utils/sha256'
-
-/** A saved Node test stop, the only journal entry that carries captured source and a debugger snapshot. */
-type NodeTestHistoryStop = Extract<NodeTestHistoryEntry, { type: 'stop' }>
 
 /** Verdicts per parsed (immutable) journal stop, so every reader publish of the same selected stop hashes its captured text only once. */
 const verdicts = new WeakMap<NodeTestHistoryStop, boolean>()

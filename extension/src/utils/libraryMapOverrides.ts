@@ -1,3 +1,5 @@
+import type { Participant } from '../domainTypes'
+
 /** One library stop's app-resolved paths and the checked-out file they lead to. */
 type LibraryMapEntry = {
   appResolvedPaths: readonly string[]
@@ -61,7 +63,7 @@ export function libraryMapOverrides(
 
 /** One frozen App Router library stop with the participants that declare a stop at its place. */
 type ParticipantLibraryEntry = LibraryMapEntry & {
-  participants: ReadonlySet<'browser' | 'server'>
+  participants: ReadonlySet<Participant>
 }
 
 /**
@@ -77,7 +79,7 @@ type ParticipantLibraryEntry = LibraryMapEntry & {
  */
 export function libraryMapOverridesFor(
   entries: readonly ParticipantLibraryEntry[],
-  participant: 'browser' | 'server',
+  participant: Participant,
 ): Record<string, string> {
   return libraryMapOverrides(
     entries.filter((entry) => entry.participants.has(participant)),

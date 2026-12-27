@@ -1,3 +1,4 @@
+import type { StopNumber } from '../domainTypes'
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
 
 import type {
@@ -169,7 +170,7 @@ export function describeServerResponseState(input: {
  * @example describeServerStop(2, 3, true) // => 'Stop 2 · hit 3'
  */
 export function describeServerStop(
-  stopNumber: number,
+  stopNumber: StopNumber,
   hit: number,
   hitMoreThanOnce: boolean,
 ): string {

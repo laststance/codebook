@@ -1,8 +1,9 @@
-import type { z } from 'zod'
-
 import { HORIZONTAL_EDITOR_ORIENTATION } from '../constants'
 
-import { editorLayoutSchema } from './isProportionalEditorLayout'
+import {
+  type EditorLayout,
+  editorLayoutSchema,
+} from './isProportionalEditorLayout'
 
 /**
  * Adds up the measured sizes of the columns of a grid's top level; called by {@link editorAreaWidthPx} for a layout that is split into columns.
@@ -14,7 +15,7 @@ import { editorLayoutSchema } from './isProportionalEditorLayout'
  * summedColumnSizes([{ size: 363 }, { size: 297 }]) // => 660
  */
 function summedColumnSizes(
-  columns: z.infer<typeof editorLayoutSchema>['groups'],
+  columns: EditorLayout['groups'],
 ): number | undefined {
   let width = 0
   // Every column needs its measured size; a column without one leaves the width unknown.

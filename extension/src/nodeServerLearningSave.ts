@@ -2,6 +2,7 @@ import {
   NODE_SERVER_HISTORY_SEAL_BOUND_MS,
   NODE_SERVER_PROFILE,
 } from './constants'
+import type { StudyId } from './domainTypes'
 import type {
   NodeServerHistorySummary,
   NodeServerHistoryTypes,
@@ -37,7 +38,7 @@ type NodeServerLearningSaveHost = ProfileLearningSaveHost<ServerSaveService> & {
   store: () =>
     Pick<NodeHistoryStore<NodeServerHistoryTypes>, 'summarize'> | undefined
   /** The material revision the store holds for a server history, from the summary projection the library lists; `undefined` while the history is not listed. */
-  materialRevision: (studyId: string) => number | undefined
+  materialRevision: (studyId: StudyId) => number | undefined
   /** How long Save waits for that summary read; {@link NODE_SERVER_HISTORY_SEAL_BOUND_MS} unless a test names its own. */
   summaryReadBoundMs?: number
 }
@@ -83,7 +84,7 @@ export class NodeServerLearningSave extends ProfileLearningSave<
   NodeServerSaveMessage
 > {
   /** The sealed-summary read in flight per study, shared by Saves that overlap it. */
-  private readonly summaryReads = new Map<string, Promise<SummaryRead>>()
+  private readonly summaryReads = new Map<StudyId, Promise<SummaryRead>>()
 
   constructor(protected override readonly host: NodeServerLearningSaveHost) {
     super(host, NODE_SERVER_PROFILE, 'server-run', 'Server')
@@ -162,7 +163,7 @@ export class NodeServerLearningSave extends ProfileLearningSave<
    */
   protected async readSaved(
     record: StudyRecord,
-    studyId: string,
+    studyId: StudyId,
   ): Promise<void> {
     const history = record.nodeServer?.history
     if (history?.status === 'failed') {
@@ -189,7 +190,7 @@ export class NodeServerLearningSave extends ProfileLearningSave<
    * @returns The verified summary, or the cause Save shows: the read's own error, the summary's reason, the missing history, or the bound that passed (Save never waits past it, so another run's Save stays free).
    */
   private async verifiedSummary(
-    studyId: string,
+    studyId: StudyId,
     sealTimeSummary: NodeServerHistorySummary | undefined,
   ): Promise<{ summary: NodeServerHistorySummary } | { cause: string }> {
     const boundMs =
@@ -219,7 +220,7 @@ export class NodeServerLearningSave extends ProfileLearningSave<
   /** Where the run's learning replay stands, for the item's words. */
   private statusOf(
     record: StudyRecord,
-    studyId: string,
+    studyId: StudyId,
   ): NodeServerLearningStatus {
     const history = record.nodeServer?.history
     if (!history && record.nodeServer?.historyUnavailable)
@@ -267,7 +268,7 @@ export class NodeServerLearningSave extends ProfileLearningSave<
    * @returns `{ summary }` (the summary, or `undefined` when the store holds no such history), `{ rejected }` with what a failed read threw, `{ noStore }` when no store is attached, or `undefined` when the read outlived its bound.
    */
   private async readSummaryWithin(
-    studyId: string,
+    studyId: StudyId,
     boundMs: number,
   ): Promise<SummaryRead | undefined> {
     // Saves of one study share the read in flight, so a stalled store holds one pending read, not one per click.

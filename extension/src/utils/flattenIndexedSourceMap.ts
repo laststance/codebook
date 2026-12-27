@@ -9,6 +9,7 @@ import {
   SOURCE_MAP_VLQ_SIGN_DIVISOR,
   SOURCE_MAP_VLQ_VALUE_MASK,
 } from '../constants'
+import type { ZeroBasedColumn, ZeroBasedLine } from '../domainTypes'
 import type { SingleBundleProfile } from '../singleBundleProfile'
 import {
   SOURCE_MAP_LIMIT_FIELD,
@@ -87,8 +88,8 @@ interface FlattenCounters {
 /** Running flat-map encoder state carried continuously across every section. */
 interface FlattenOutputState {
   chunks: string[]
-  generatedLine: number
-  generatedColumn: number
+  generatedLine: ZeroBasedLine
+  generatedColumn: ZeroBasedColumn
   hasSegmentOnLine: boolean
   /** True when the last emitted segment on `generatedLine` carried an original mapping. */
   lineIsMapped: boolean
@@ -96,8 +97,8 @@ interface FlattenOutputState {
   minNextLine: number
   minNextColumn: number
   sourceIndex: number
-  originalLine: number
-  originalColumn: number
+  originalLine: ZeroBasedLine
+  originalColumn: ZeroBasedColumn
   nameIndex: number
   totalOriginalMappings: number
 }
@@ -107,8 +108,8 @@ interface SectionInputState {
   localLine: number
   localColumn: number
   sourceIndex: number
-  originalLine: number
-  originalColumn: number
+  originalLine: ZeroBasedLine
+  originalColumn: ZeroBasedColumn
   nameIndex: number
   /** Whether a segment has already been decoded in this section (used to check local `(0, 0)`). */
   sawFirstSegment: boolean
@@ -349,8 +350,8 @@ function advanceOutputToLine(
 /** Advances the monotonic exclusive overlap watermark to at least `(line, column)`. */
 function advanceMinNextPosition(
   out: FlattenOutputState,
-  line: number,
-  column: number,
+  line: ZeroBasedLine,
+  column: ZeroBasedColumn,
 ): void {
   if (line > out.minNextLine) {
     out.minNextLine = line
@@ -467,8 +468,8 @@ function emitMappedSegment(
   absLine: number,
   absColumn: number,
   globalSourceIndex: number,
-  originalLine: number,
-  originalColumn: number,
+  originalLine: ZeroBasedLine,
+  originalColumn: ZeroBasedColumn,
   globalNameIndex: number | undefined,
   out: FlattenOutputState,
   counters: FlattenCounters,

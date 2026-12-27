@@ -1,3 +1,4 @@
+import type { ProcessTreeSignal } from './buildProcessTypes'
 import type { GroupSignalOutcome } from './sendGroupSignal'
 
 /** What the owner of a spawned process group knows about its id: still watched, seen gone (never touched again), or no longer signalled after a failed probe. */
@@ -28,12 +29,12 @@ type GroupKnowledge = 'watching' | 'probe-failed' | 'gone'
 export function watchBuildTree(options: {
   hasLeaderExited(): boolean
   probe(): boolean
-  deliver(signal: 'SIGTERM' | 'SIGKILL'): GroupSignalOutcome | void
+  deliver(signal: ProcessTreeSignal): GroupSignalOutcome | void
   pollMs: number
 }): {
   treeGone: Promise<void>
   isTreeGone(): boolean
-  signalTree(signal: 'SIGTERM' | 'SIGKILL'): void
+  signalTree(signal: ProcessTreeSignal): void
 } {
   let knowledge: GroupKnowledge = 'watching'
   let settleTreeGone = (): void => undefined

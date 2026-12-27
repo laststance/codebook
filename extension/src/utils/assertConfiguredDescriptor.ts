@@ -1,4 +1,5 @@
 import type { ConfiguredDescriptor } from '../configuredStudySchemas'
+import type { OneBasedColumn, OneBasedLine, StopIndex } from '../domainTypes'
 import type { RetainedRepositoryConfiguration } from '../repositoryConfigSchemas'
 
 import { citationContext } from './citationContext'
@@ -42,7 +43,7 @@ export type CitedStopMismatch = 'anchor' | 'path' | 'hash' | 'line' | 'column'
  */
 export class CitedStopMismatchError extends Error {
   constructor(
-    readonly stopIndex: number,
+    readonly stopIndex: StopIndex,
     readonly mismatch: CitedStopMismatch,
   ) {
     super('Configured position differs from its selected citation.')
@@ -53,7 +54,12 @@ export class CitedStopMismatchError extends Error {
 export function assertCitedSourceStops(
   descriptor: ConfiguredDescriptor,
   stops: ReadonlyArray<{
-    source: { path: string; hash: string; line: number; column: number }
+    source: {
+      path: string
+      hash: string
+      line: OneBasedLine
+      column: OneBasedColumn
+    }
     anchorIndex: number
   }>,
 ): void {
@@ -103,7 +109,12 @@ export function assertCitedSourceStops(
  * @example citedStopMismatch({ path: 'a.ts', hash, line: 9, column: 1 }, anchorOfLines1To3, source) // => 'line'
  */
 function citedStopMismatch(
-  position: { path: string; hash: string; line: number; column: number },
+  position: {
+    path: string
+    hash: string
+    line: OneBasedLine
+    column: OneBasedColumn
+  },
   anchor: ConfiguredDescriptor['anchors'][number] | undefined,
   source: ConfiguredDescriptor['sources'][number] | undefined,
 ): CitedStopMismatch | undefined {

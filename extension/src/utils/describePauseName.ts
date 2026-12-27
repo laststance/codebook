@@ -1,3 +1,5 @@
+import type { OneBasedLine, OperationNumber, Participant } from '../domainTypes'
+
 /** The kinds of code a recorded pause can be in; `server-render`, `server-action`, `route-handler` and `api-route` are server participants, `browser` keeps its own names. */
 export type PauseExecution =
   'browser' | 'server-action' | 'server-render' | 'route-handler' | 'api-route'
@@ -9,7 +11,7 @@ export type PauseAttribution =
 /** What {@link describePauseName} reads from one recorded pause. */
 type PauseNameInput = {
   /** The pause's participant; a format 7 study has no `execution`, so a `server` participant reads as a server action. */
-  participant?: 'browser' | 'server'
+  participant?: Participant
   execution?: PauseExecution
   attribution?: PauseAttribution
   /** `module` for a pause inside a module's evaluation (format 12). */
@@ -29,11 +31,11 @@ type PauseNameInput = {
     basis?: string
   }
   /** 1-based operation the pause was observed after; absent or 0 for the entry load. */
-  operationIndex?: number
+  operationIndex?: OperationNumber
   /** Repository path of the paused source file. */
   path: string
   /** The line the pause is on. */
-  line: number
+  line: OneBasedLine
 }
 
 /** A pause name in the pieces the replay lays out by priority when space is short: state first, then the name, then the path (D034). */
@@ -52,7 +54,7 @@ export type PauseNameParts = {
     | 'Server code'
     | `Server code ${string}`
   path: string
-  line: number
+  line: OneBasedLine
   /** `route not confirmed` for an `unconfirmed` attribution, `matched by time only` for server code of a Vite app that no request could be tied to; never colour alone. */
   attribution?: string
   /** 1-based position in the set's declared order, present only when it differs from the order the run paused them. */

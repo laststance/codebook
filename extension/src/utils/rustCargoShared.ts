@@ -14,6 +14,7 @@ import {
   RUST_TEST_METADATA_MAX_BYTES,
   RUST_TEST_METADATA_TIMEOUT_MS,
 } from '../constants'
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
 import type { StudyError } from '../errors'
 import type { CargoFeatureSelection } from '../rustCargoOptionSchemas'
 import {
@@ -93,8 +94,8 @@ type CargoCompilerArtifact = z.infer<typeof cargoCompilerArtifactSchema>
 type DeclaredRustStop = {
   path: string
   hash: string
-  line: number
-  column: number
+  line: OneBasedLine
+  column: OneBasedColumn
   inspections: RustTestConfiguration['inspections']
 }
 

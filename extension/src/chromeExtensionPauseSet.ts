@@ -3,6 +3,7 @@ import type {
   ExtensionPauseState,
   ExtensionPauseView,
 } from './chromeExtensionDebugger'
+import type { DebugSessionId, DebugThreadId } from './domainTypes'
 
 /** One open pause, mutable while its capture runs. */
 export type ExtensionPause = Omit<ExtensionPauseView, 'continueArguments'> & {
@@ -70,7 +71,7 @@ export class ExtensionPauseSet implements ExtensionPauseState {
    * @param threadId - One thread, or `undefined` for every thread of the session.
    * @returns The pauses that ended.
    */
-  close(sessionId: string, threadId?: number): ExtensionPause[] {
+  close(sessionId: DebugSessionId, threadId?: DebugThreadId): ExtensionPause[] {
     const ended = [...this.pauses.values()].filter(
       (pause) =>
         pause.sessionId === sessionId &&
@@ -105,7 +106,7 @@ export class ExtensionPauseSet implements ExtensionPauseState {
     return () => this.listeners.delete(listener)
   }
 
-  private keyOf(sessionId: string, threadId: number): string {
+  private keyOf(sessionId: DebugSessionId, threadId: DebugThreadId): string {
     return `${sessionId}:${threadId}`
   }
 }

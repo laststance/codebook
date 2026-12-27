@@ -1,5 +1,6 @@
 import type { FlatCdpConnection } from '../chromeExtensionContracts'
 import { EXTENSION_CDP_COMMAND_TIMEOUT_MS } from '../constants'
+import type { CdpSessionId } from '../domainTypes'
 
 import { openWebSocket } from './utils/openWebSocket'
 
@@ -51,7 +52,10 @@ type PendingCommand = {
   timer: ReturnType<typeof setTimeout>
 }
 
-type Listener = (params: Record<string, unknown>, sessionId?: string) => void
+type Listener = (
+  params: Record<string, unknown>,
+  sessionId?: CdpSessionId,
+) => void
 
 /** What the wire carries in either direction that this client reads. */
 type WireMessage = {
@@ -60,7 +64,7 @@ type WireMessage = {
   params?: Record<string, unknown>
   result?: Record<string, unknown>
   error?: { code?: number; message?: string }
-  sessionId?: string
+  sessionId?: CdpSessionId
 }
 
 /**
@@ -113,7 +117,7 @@ export class WebSocketFlatCdp implements FlatCdpConnection {
   request(
     method: string,
     params: Record<string, unknown>,
-    sessionId?: string,
+    sessionId?: CdpSessionId,
     timeoutMs: number = EXTENSION_CDP_COMMAND_TIMEOUT_MS,
   ): Promise<Record<string, unknown>> {
     return this.send(method, params, sessionId, timeoutMs, (result) => result)
@@ -139,7 +143,7 @@ export class WebSocketFlatCdp implements FlatCdpConnection {
   private send<Answer>(
     method: string,
     params: Record<string, unknown>,
-    sessionId: string | undefined,
+    sessionId: CdpSessionId | undefined,
     timeoutMs: number,
     reduce: (result: Record<string, unknown>) => Answer,
   ): Promise<Answer> {
@@ -245,7 +249,7 @@ export class WebSocketFlatCdp implements FlatCdpConnection {
   private notify(
     method: string,
     params: Record<string, unknown>,
-    sessionId: string | undefined,
+    sessionId: CdpSessionId | undefined,
   ): void {
     for (const listener of [...(this.listeners.get(method) ?? [])]) {
       try {

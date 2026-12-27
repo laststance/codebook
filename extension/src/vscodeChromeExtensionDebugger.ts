@@ -44,6 +44,7 @@ import {
   NODE_REPLAY_DEBUG_MAX_VARIABLES,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
 } from './constants'
+import type { DebugSessionId, DebugThreadId, StopNumber } from './domainTypes'
 import { StudyError } from './errors'
 import { codebookStopLedger } from './runtimeSupport/codebookStopLedger'
 import { FlatCdpCommandError } from './runtimeSupport/flatCdpConnection'
@@ -122,7 +123,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   /** Name of the optional secondary `pwa-chrome` root session attached to `chrome-extension://<id>/manifest.json` on a `content-script` surface with `service-worker` stops. */
   private readonly workerHostName?: string
   private readonly abort = new AbortController()
-  private readonly entries = new Map<string, SessionEntry>()
+  private readonly entries = new Map<DebugSessionId, SessionEntry>()
   private readonly registry: ExtensionStopRegistry
   private readonly pauseSet = new ExtensionPauseSet()
   private readonly output: ExtensionOutputJournal
@@ -142,11 +143,14 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   /** Number of `startDebugging` calls of {@link attach} still unsettled; while positive, the tracker stays so late sessions are recognized and stopped. */
   private pendingAttaches = 0
   /** Ids of the sessions the editor confirmed stopped; an id joins only after its stop succeeded, so a failed stop is retried. */
-  private readonly stoppedSessionIds = new Set<string>()
+  private readonly stoppedSessionIds = new Set<DebugSessionId>()
   /** The stop of each session the editor is still carrying out, by session id (see {@link stopOnce}). */
-  private readonly stopsInFlight = new Map<string, Promise<void>>()
+  private readonly stopsInFlight = new Map<DebugSessionId, Promise<void>>()
   /** Every session of this run the editor announced as started, whether or not its tracker registered it (a session starting after the release began may skip the tracker). */
-  private readonly startedSessions = new Map<string, vscode.DebugSession>()
+  private readonly startedSessions = new Map<
+    DebugSessionId,
+    vscode.DebugSession
+  >()
   /** Ends the late-session watch when a pending attach never settles; see {@link armLateWatchBound}. */
   private lateWatchTimer?: ReturnType<typeof setTimeout>
   private listenersDisposed = false
@@ -470,7 +474,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     session: vscode.DebugSession,
     requestSeq: number,
     context: ExtensionStopContext,
-    onBound: (stopIndex: number) => void,
+    onBound: (stopIndex: StopNumber) => void,
   ): void {
     for (const logical of this.registry.logical) {
       if (logical.retired || logical.stop.context !== context) continue
@@ -563,7 +567,10 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   }
 
   /** The number of resumes that touched one thread so far. */
-  private resumeEpochOf(sessionId: string, threadId: number): number {
+  private resumeEpochOf(
+    sessionId: DebugSessionId,
+    threadId: DebugThreadId,
+  ): number {
     return (
       (this.resumeEpochs.get(`${sessionId}:${threadId}`) ?? 0) +
       (this.resumeEpochs.get(`${sessionId}:*`) ?? 0)
@@ -571,7 +578,10 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   }
 
   /** Threads ran on (Codebook's continue, the learner's, the adapter's own): their pauses end and their captures and continue arguments go stale. */
-  private resumeThreads(sessionId: string, threadId?: number): void {
+  private resumeThreads(
+    sessionId: DebugSessionId,
+    threadId?: DebugThreadId,
+  ): void {
     const epochKey = `${sessionId}:${threadId ?? '*'}`
     this.resumeEpochs.set(epochKey, (this.resumeEpochs.get(epochKey) ?? 0) + 1)
     for (const pause of this.pauseSet.close(sessionId, threadId))
@@ -618,7 +628,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   /** Continues a pause of a session the run does not own and journals it as an intervention, unless the thread already ran on. */
   private async resumeForeignPause(
     entry: SessionEntry,
-    threadId: number,
+    threadId: DebugThreadId,
     epochAtStop: number,
   ): Promise<void> {
     if (this.resumeEpochOf(entry.session.id, threadId) !== epochAtStop) return
@@ -629,7 +639,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   /** Verifies that a content-script pause's top frame matches the declared stop's source before retiring the logical stop. */
   private async confirmContentScriptStopSource(
     entry: SessionEntry,
-    threadId: number,
+    threadId: DebugThreadId,
     stopAbsolutePath: string,
   ): Promise<boolean> {
     try {
@@ -665,7 +675,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   /** Verifies top-frame source attribution for a content-script stop before retiring it; returns false when already handled or resumed. */
   private async verifyContentScriptHit(
     entry: SessionEntry,
-    threadId: number,
+    threadId: DebugThreadId,
     logical: LogicalExtensionStop,
     epochAtStop: number,
   ): Promise<boolean> {
@@ -699,7 +709,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
 
   private async actOnVerdict(
     entry: SessionEntry,
-    threadId: number,
+    threadId: DebugThreadId,
     reason: string,
     verdict: ExtensionHitVerdict,
     epochAtStop: number,
@@ -744,7 +754,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
 
   private async autoResume(
     entry: SessionEntry,
-    threadId: number,
+    threadId: DebugThreadId,
   ): Promise<void> {
     try {
       await awaitResponse(
@@ -761,7 +771,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
 
   private keepLearnerPause(
     entry: SessionEntry,
-    threadId: number,
+    threadId: DebugThreadId,
     reason: string,
   ): void {
     if (!isStoppableKind(entry.kind)) return
@@ -779,7 +789,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
 
   private keepDeclaredPause(
     entry: SessionEntry,
-    threadId: number,
+    threadId: DebugThreadId,
     reason: string,
     logical: LogicalExtensionStop,
   ): void {
@@ -1503,7 +1513,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
    * @throws The editor's error for the first session that did not stop; every other session was still asked to stop.
    */
   private async stopKnownSessions(): Promise<void> {
-    const attemptedThisCall = new Set<string>()
+    const attemptedThisCall = new Set<DebugSessionId>()
     let firstFailure: unknown
     let hasFailure = false
     for (;;) {

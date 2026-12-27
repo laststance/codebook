@@ -1,5 +1,4 @@
-/** A one-based source position. */
-type SourcePosition = { line: number; column: number }
+import type { SourcePlace } from '../domainTypes'
 
 /**
  * Names a stop's declared place and, only when it differs, the place its breakpoint was requested at, for the journal entries `breakpoint.bound` and `breakpoint.pause-binding` that {@link ConfiguredBrowserRun} writes when a stop is bound; {@link journaledBindingOfSnapshot} reads the same two fields back for the live inspection resource.
@@ -13,9 +12,9 @@ type SourcePosition = { line: number; column: number }
  * declaredAndArmedPlace({ line: 1, column: 1 }, { line: 2, column: 1 }) // => { declared: { line: 1, column: 1 }, armed: { line: 2, column: 1 } }
  */
 export function declaredAndArmedPlace(
-  declared: SourcePosition,
-  armed: SourcePosition,
-): { declared: SourcePosition; armed?: SourcePosition } {
+  declared: SourcePlace,
+  armed: SourcePlace,
+): { declared: SourcePlace; armed?: SourcePlace } {
   const declaredPlace = { line: declared.line, column: declared.column }
   // A request at the declared position is not repeated under a second name.
   if (armed.line === declared.line && armed.column === declared.column)

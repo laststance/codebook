@@ -4,6 +4,7 @@ import {
   STEP_UNDERSTANDING_LIMIT_BYTES,
   STEP_UNDERSTANDING_MAX_DECISIONS,
 } from '../constants'
+import type { LearningStepId } from '../domainTypes'
 import {
   stepUnderstandingFileSchema,
   type StepUnderstandingDecision,
@@ -11,7 +12,7 @@ import {
 } from '../stepUnderstandingSchemas'
 
 /** A step of a replay's current material, named by its id and the hash of its saved content. */
-export type CurrentStepHash = { stepId: string; stepHash: string }
+export type CurrentStepHash = { stepId: LearningStepId; stepHash: string }
 
 /** What the Study pane draws for one step: the learner's decision on the step's current content, and whether an earlier version of the step was marked understood. */
 export type StepUnderstandingState = {

@@ -24,6 +24,7 @@ import {
 import { describeUnrevealableWikiFolder } from './describeUnrevealableWikiFolder'
 import type { LlmWikiView } from './llmWikiView'
 import { openChatTargetOf } from './openChatTargetOf'
+import type { NoticeSeverity } from './showPlainNotice'
 import { thrownMessage } from './thrownMessage'
 import { wikiFolderKindOf } from './wikiFolderKindOf'
 import { wikiOutputLabel } from './wikiOutputLabel'
@@ -40,7 +41,7 @@ type LlmWikiCommandOptions = {
   ) => vscode.Disposable
   /** Shows a notification; resolves with the pressed button. */
   showNotice: (
-    severity: 'information' | 'warning' | 'error',
+    severity: NoticeSeverity,
     message: string,
     ...actions: string[]
   ) => Thenable<string | undefined>

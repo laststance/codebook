@@ -1,4 +1,5 @@
 import type { ApiRequestFact } from '../configuredStudySchemas'
+import type { OperationNumber } from '../domainTypes'
 
 import { describeApiRoutePauseMessage } from './describeApiRoutePauseMessage'
 import { describeRouteHandlerPauseMessage } from './describeRouteHandlerPauseMessage'
@@ -18,14 +19,14 @@ export type RenderRunMessageInput = {
     method: string
     route: string
     path: string
-    operationIndex: number
+    operationIndex: OperationNumber
   }
   /** A Pages API route pause is held now: the handler's HTTP method, route pattern and the request's pathname, and the operation after which it was observed. */
   apiRoute?: {
     method: string
     route: string
     path: string
-    operationIndex: number
+    operationIndex: OperationNumber
   }
 }
 

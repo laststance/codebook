@@ -1,3 +1,5 @@
+import type { ZeroBasedColumn } from '../domainTypes'
+
 /**
  * Tells whether what is left of a line is a block comment with nothing but a comment after it; called by {@link isCommentAt} for a remainder that is no `//` comment.
  * @param rest - The rest of the line from the asked column on, without leading whitespace.
@@ -33,7 +35,7 @@ function isBlockCommentToLineEnd(rest: string): boolean {
  */
 export function isCommentAt(
   lineText: string | undefined,
-  column: number,
+  column: ZeroBasedColumn,
 ): boolean {
   const rest = lineText?.slice(column).trimStart() ?? ''
   if (rest.startsWith('//')) return true

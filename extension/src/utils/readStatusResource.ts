@@ -1,4 +1,5 @@
 import { CHAT_ANSWER_LIMIT_BYTES } from '../constants'
+import type { InstanceId } from '../domainTypes'
 import { StudyError } from '../errors'
 import type { ResourceContent } from '../resources'
 import type { StudyService } from '../service'
@@ -28,7 +29,7 @@ const STATUS_PART = /^(.*?)(?:\/(pages\/[a-f0-9]{64}\/\d+))?$/
  */
 export async function readStatusResource(
   service: StudyService,
-  instanceId: string,
+  instanceId: InstanceId,
   below: string,
 ): Promise<ResourceContent> {
   service.assertInstance(instanceId)

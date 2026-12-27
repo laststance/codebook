@@ -19,6 +19,7 @@ import {
   REPOSITORY_BROWSER_ACTION,
   REPOSITORY_BROWSER_PROFILE,
 } from '../constants'
+import type { InstanceId, RunId, WorkspaceKey } from '../domainTypes'
 import { EvidenceIntegrityError, StudyError } from '../errors'
 import type { LibraryRunFacts } from '../libraryRunFactsSchema'
 import type { RecordingContext } from '../recordingSchemas'
@@ -28,6 +29,7 @@ import type { StopNotReached } from '../runtime'
 import type { RecordedEvent } from '../runtimeSupport/evidence'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { Explanation, StudyRecord, StudyService } from '../service'
+import type { LiveStudy } from '../studyModel'
 
 import { withCanonicalPackageRoot } from './canonicalDefinition'
 import { declaredOperationsOf } from './declaredOperationsOf'
@@ -88,14 +90,14 @@ type RawCapturedImage =
 /** Immutable raw checkpoint payload captured from a live run so {@link projectCapturedStudy} can deterministically project it under the storage lock and retry on secret epoch drift. */
 export interface CapturedStudyRaw {
   readonly id: string
-  readonly instanceId: string
-  readonly runId: string
+  readonly instanceId: InstanceId
+  readonly runId: RunId
   readonly profile: typeof REPOSITORY_BROWSER_PROFILE
-  readonly workspaceKey: string
+  readonly workspaceKey: WorkspaceKey
   readonly createdAt: string
-  readonly state: ReturnType<StudyService['state']>['state']
+  readonly state: LiveStudy['state']
   readonly terminal: boolean
-  readonly finalOutcome: ReturnType<StudyService['state']>['finalOutcome']
+  readonly finalOutcome: LiveStudy['finalOutcome']
   readonly materialSignature: string
   readonly rawReason?: string
   readonly canonicalConfiguration: ConfiguredStudy['configuration']
@@ -492,7 +494,7 @@ async function captureRawObservations(options: {
   service: StudyService
   record: StudyRecord
   signature: string
-  stateObservations: ReturnType<StudyService['state']>['observations']
+  stateObservations: LiveStudy['observations']
   runtime: ReturnType<NonNullable<StudyRecord['runtime']>['view']> | undefined
   eventsSnapshot: readonly RecordedEvent[]
   canonicalConfiguration: ConfiguredStudy['configuration']
@@ -521,7 +523,7 @@ function pausedCaptureReferences(
   service: StudyService,
   record: StudyRecord,
   phase: ConfiguredStudy['captures'][number]['phase'],
-  current: ReturnType<StudyService['state']>['captures'][number] | undefined,
+  current: LiveStudy['captures'][number] | undefined,
   runtime: NonNullable<ReturnType<NonNullable<StudyRecord['runtime']>['view']>>,
 ) {
   if (!runtime.snapshots.length)
@@ -552,7 +554,7 @@ function captureReferencesForPhase(
   service: StudyService,
   record: StudyRecord,
   phase: ConfiguredStudy['captures'][number]['phase'],
-  current: ReturnType<StudyService['state']>['captures'][number] | undefined,
+  current: LiveStudy['captures'][number] | undefined,
   runtime: ReturnType<NonNullable<StudyRecord['runtime']>['view']> | undefined,
 ) {
   if (phase.startsWith('paused-') && runtime?.snapshotCaptures !== undefined)
@@ -624,7 +626,7 @@ async function captureRawCaptures(options: {
   service: StudyService
   record: StudyRecord
   signature: string
-  stateCaptures: ReturnType<StudyService['state']>['captures']
+  stateCaptures: LiveStudy['captures']
   runtime: ReturnType<NonNullable<StudyRecord['runtime']>['view']> | undefined
 }): Promise<RawCapturedImage[] | undefined> {
   const { service, record, signature, stateCaptures, runtime } = options
@@ -702,7 +704,7 @@ function optionalRuntimeFields(
  */
 function runReasonOf(
   state: Pick<
-    ReturnType<StudyService['state']>,
+    LiveStudy,
     'terminalReason' | 'cleanupError' | 'unmetDeclarations'
   >,
 ): string | undefined {
@@ -762,7 +764,7 @@ function prepareRawCaptureInputs(
 export async function captureStudyRaw(
   service: StudyService,
   record: StudyRecord,
-  workspaceKey: string,
+  workspaceKey: WorkspaceKey,
   eventsSnapshotOverride?: readonly RecordedEvent[],
 ): Promise<CapturedStudyRaw | undefined> {
   if (record.profile !== REPOSITORY_BROWSER_PROFILE) return undefined
@@ -900,7 +902,7 @@ function optionalStudyFields(
  */
 export function projectCapturedStudy(
   raw: CapturedStudyRaw,
-  workspaceKey: string,
+  workspaceKey: WorkspaceKey,
   options: Pick<
     CaptureStudyOptions,
     'priorArchive' | 'priorContextPhases' | 'secrets'
@@ -1031,7 +1033,7 @@ export function projectCapturedStudy(
 export async function captureStudy(
   service: StudyService,
   record: StudyRecord,
-  workspaceKey: string,
+  workspaceKey: WorkspaceKey,
   options: CaptureStudyOptions = {},
 ): Promise<RetainedStudy | undefined> {
   const raw =

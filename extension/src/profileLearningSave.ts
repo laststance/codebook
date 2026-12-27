@@ -2,6 +2,7 @@ import {
   OPEN_LEARNING_REPLAY_COMMAND,
   SAVE_LEARNING_REPLAY_COMMAND,
 } from './constants'
+import type { StudyId } from './domainTypes'
 import type { NodeLearningSaveHost } from './nodeLearningSave'
 import type { StudyRecord, StudyService } from './service'
 import { NODE_LEARNING_SAVE_ACTION } from './utils/describeNodeLearningSave'
@@ -56,8 +57,8 @@ export abstract class ProfileLearningSave<
   Service extends ProfileSaveService,
   Message,
 > {
-  protected readonly states = new Map<string, ProfileSaveState>()
-  private readonly removed = new Set<string>()
+  protected readonly states = new Map<StudyId, ProfileSaveState>()
+  private readonly removed = new Set<StudyId>()
   private readonly saves = new SaveSerializer()
   /** The question being asked, so a second Save while it is open joins it: one modal, one save. */
   private question?: Promise<string | undefined>
@@ -70,14 +71,14 @@ export abstract class ProfileLearningSave<
    */
   // Called through StudyWorkspace's profileSaves table by profile key, which static member analysis cannot trace to this class.
   // fallow-ignore-next-line unused-class-member
-  invalidate(studyId: string): void {
+  invalidate(studyId: StudyId): void {
     this.states.delete(studyId)
     this.removed.add(studyId)
     this.host.changed()
   }
 
   /** Reports whether this replay was removed from Saved studies during this session. */
-  protected isRemoved(studyId: string): boolean {
+  protected isRemoved(studyId: StudyId): boolean {
     return this.removed.has(studyId)
   }
 
@@ -131,7 +132,7 @@ export abstract class ProfileLearningSave<
    * @example { ...view, ...this.commandOf(studyId, this.currentState(studyId, revisionOf)) }
    */
   protected commandOf(
-    studyId: string,
+    studyId: StudyId,
     state: ProfileSaveState | undefined,
   ): Pick<ProfileLearningSaveItem, 'command'> {
     if (state?.stage === 'saving') return {}
@@ -151,7 +152,7 @@ export abstract class ProfileLearningSave<
 
   /** Asks the question that precedes ending the run; one question however many Saves meet it. @returns `true` when the learner chose Save and stop. */
   protected async confirmStop(
-    studyId: string,
+    studyId: StudyId,
     ask: () => Promise<string | undefined>,
   ): Promise<boolean> {
     this.question ??= ask().finally(() => {
@@ -177,7 +178,7 @@ export abstract class ProfileLearningSave<
   /** Reads the sealed history's verdicts and tells the learner the one outcome. */
   protected abstract readSaved(
     record: StudyRecord,
-    studyId: string,
+    studyId: StudyId,
   ): Promise<void>
 
   /**
@@ -189,7 +190,7 @@ export abstract class ProfileLearningSave<
   private async saveOnce(context: {
     service: Service
     record: StudyRecord
-    studyId: string
+    studyId: StudyId
   }): Promise<void> {
     const { record, studyId } = context
     if (this.removed.has(studyId)) {
@@ -220,7 +221,7 @@ export abstract class ProfileLearningSave<
   protected async stopAndSeal(context: {
     service: Service
     record: StudyRecord
-    studyId: string
+    studyId: StudyId
   }): Promise<void> {
     const { service, record, studyId } = context
     this.setState(studyId, { stage: 'saving' })
@@ -240,7 +241,7 @@ export abstract class ProfileLearningSave<
    * @example this.finishSaved(studyId, { captureComplete: true, learningCoverage: 'complete', materialRevision: 1, captureMissing: [] })
    */
   protected finishSaved(
-    studyId: string,
+    studyId: StudyId,
     summary: {
       captureComplete: boolean
       learningCoverage: string
@@ -281,7 +282,7 @@ export abstract class ProfileLearningSave<
   }
 
   /** Ends a Save whose history could not be sealed: the item returns to Save and the learner reads the cause. */
-  protected failSeal(studyId: string, cause: string): void {
+  protected failSeal(studyId: StudyId, cause: string): void {
     if (this.removed.has(studyId)) return
     this.states.delete(studyId)
     this.host.changed()
@@ -289,7 +290,7 @@ export abstract class ProfileLearningSave<
   }
 
   /** Ends a Save whose sealed history could not be read or verified: the cause goes to Output › Codebook and to the learner. */
-  protected failRead(studyId: string, cause: string): void {
+  protected failRead(studyId: StudyId, cause: string): void {
     if (this.removed.has(studyId)) return
     this.states.delete(studyId)
     this.logFailure(studyId, 'save:read-failed', new Error(cause))
@@ -303,7 +304,7 @@ export abstract class ProfileLearningSave<
    * @example this.progressOf({ studyId, revision: 0, history, record }) // => { kind: 'finished' }
    */
   protected progressOf(input: {
-    studyId: string
+    studyId: StudyId
     revision: number
     history: { appendFailure?: string; status: string }
     record: Pick<StudyRecord, 'stopped' | 'stopping'>
@@ -324,7 +325,7 @@ export abstract class ProfileLearningSave<
 
   /** A saved or partially saved state counts only for the material revision it read: a later revision returns the item to Save. */
   protected currentState(
-    studyId: string,
+    studyId: StudyId,
     revision: number,
   ): ProfileSaveState | undefined {
     const state = this.states.get(studyId)
@@ -332,7 +333,7 @@ export abstract class ProfileLearningSave<
     return revision > state.materialRevision ? undefined : state
   }
 
-  protected setState(studyId: string, state: ProfileSaveState): void {
+  protected setState(studyId: StudyId, state: ProfileSaveState): void {
     this.states.set(studyId, state)
     this.host.changed()
   }
@@ -357,7 +358,11 @@ export abstract class ProfileLearningSave<
   }
 
   /** Writes one Output entry for a failure with the study id, the profile, its sanitized cause and stack. */
-  protected logFailure(studyId: string, surface: string, error: unknown): void {
+  protected logFailure(
+    studyId: StudyId,
+    surface: string,
+    error: unknown,
+  ): void {
     const roots = this.host.service()?.causeRoots ?? { storage: [] }
     const stack = sanitizedStack(error, roots)
     this.host.log({

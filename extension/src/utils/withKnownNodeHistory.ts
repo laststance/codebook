@@ -1,3 +1,4 @@
+import type { StudyId } from '../domainTypes'
 import type { NodeTestHistoryStore } from '../nodeTestHistoryStore'
 
 import { unknownNodeHistoryError } from './unknownNodeHistoryError'
@@ -16,7 +17,7 @@ import { unknownNodeHistoryError } from './unknownNodeHistoryError'
  */
 export async function withKnownNodeHistory<Value>(
   store: Pick<NodeTestHistoryStore, 'holdsHistoryFolder'>,
-  studyId: string,
+  studyId: StudyId,
   operation: () => Promise<Value>,
 ): Promise<Value> {
   // An id this workspace holds no history for (mistyped, or another workspace's) is a reference to correct, not a failed study operation.

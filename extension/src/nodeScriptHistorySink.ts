@@ -6,6 +6,7 @@ import {
   NODE_SCRIPT_LIBRARY_VERSION_LIMIT_CHARS,
   REPOSITORY_PATH_LIMIT_CHARS,
 } from './constants'
+import type { OutputChannel } from './domainTypes'
 import {
   NodeRunHistorySinkBase,
   type NodeRunHistorySinkInput,
@@ -28,7 +29,7 @@ import { cutTextToLength } from './utils/cutTextToLength'
  */
 export interface NodeScriptHistorySink {
   /** The script printed a chunk, already through the run's output redactor. */
-  output(elapsedMs: number, channel: 'stdout' | 'stderr', text: string): void
+  output(elapsedMs: number, channel: OutputChannel, text: string): void
   /** The run captured one hit of a declared stop. */
   stop(
     elapsedMs: number,

@@ -1,5 +1,18 @@
+import type {
+  CdpSessionId,
+  OneBasedLine,
+  RunId,
+  StopNumber,
+} from './domainTypes'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { ViewportRecordingObserver } from './runtimeSupport/browserViewport'
+
+/**
+ * The host name under which Codebook serves a content script's page on this machine.
+ * Made by {@link resolveChromeExtensionRun}, which takes the one that the manifest's `matches` allow.
+ * @example 'localhost' // the manifest matches `http://localhost/*` only
+ */
+export type LoopbackHostname = '127.0.0.1' | 'localhost'
 
 /** The execution context a declared chrome-extension stop names: the surface page, the extension's service worker, or an injected content script on a local host page. */
 export type ExtensionStopContext = 'page' | 'service-worker' | 'content-script'
@@ -16,13 +29,13 @@ export type ExtensionActionKind = 'click' | 'dblclick' | 'reload'
  */
 export interface ResolvedExtensionStop {
   /** 1-based position among the declared stops (SR25). */
-  index: number
+  index: StopNumber
   /** Path relative to the extension root, forward slashes; for a `wxt-build` run the source's path relative to the repository, which is what the history names. */
   path: string
   /** Canonical absolute path inside the repository (for `wxt-build`, the project source the map lists). */
   absolutePath: string
   /** 1-based line. */
-  line: number
+  line: OneBasedLine
   context: ExtensionStopContext
   /** SHA-256 of the file's bytes when the run started. */
   sha256: string
@@ -65,7 +78,7 @@ export type ResolvedExtensionClick =
 export type ResolvedExtensionHostPage =
   | {
       kind: 'built-in'
-      hostname: '127.0.0.1' | 'localhost'
+      hostname: LoopbackHostname
       /** Root-anchored encoded request path, e.g. `/index.html`. */
       pathname: string
       /** Optional exact-port predicate re-verified once the OS binds an ephemeral port. */
@@ -73,7 +86,7 @@ export type ResolvedExtensionHostPage =
     }
   | {
       kind: 'file'
-      hostname: '127.0.0.1' | 'localhost'
+      hostname: LoopbackHostname
       /** Root-anchored encoded request path matched against `content_scripts`, e.g. `/fixtures/host.html`. */
       pathname: string
       /** Canonical directory under the repository from which relative sibling assets may be served. */
@@ -153,7 +166,7 @@ export type ResolvedExtensionDeclaration = Omit<
 
 /** A borrowed or temporary flat CDP session on an extension-origin page, used for TZ2 storage reads on non-extension surfaces. */
 export interface ExtensionStorageSessionLease {
-  sessionId: string
+  sessionId: CdpSessionId
   /** Releases the lease (closing a temporary target by its own target id, or leaving a persistent worker helper open). */
   close(): Promise<void>
 }
@@ -167,13 +180,16 @@ export interface FlatCdpConnection {
   request(
     method: string,
     params: Record<string, unknown>,
-    sessionId?: string,
+    sessionId?: CdpSessionId,
     timeoutMs?: number,
   ): Promise<Record<string, unknown>>
   /** Observes one event method on the browser or any session; the listener receives the event's session when it has one. */
   on(
     method: string,
-    listener: (params: Record<string, unknown>, sessionId?: string) => void,
+    listener: (
+      params: Record<string, unknown>,
+      sessionId?: CdpSessionId,
+    ) => void,
   ): () => void
   /** Tells once when the connection ended, whether the socket closed by itself or {@link FlatCdpConnection.close} was called; returns the unsubscribe. A listener added after the end is called at once. */
   onClose(listener: () => void): () => void
@@ -206,7 +222,7 @@ export interface OwnedExtensionBrowser {
   /** How many times the launch actually stopped extension service workers (`ServiceWorker.stopAllWorkers`); used by the run to disclose `stop-all-workers` truthfully. */
   stoppedWorkersCount?: number
   /** A session of the run's own about:blank page, used for `ServiceWorker.*` commands. */
-  controlSessionId: string
+  controlSessionId: CdpSessionId
   /** Owner-marked profile folder. */
   profile: string
   /**
@@ -247,11 +263,11 @@ export interface OwnedExtensionBrowser {
 
 /** One captured stop, ready for the run resource and the later save cycle (CR11). */
 export interface CapturedExtensionStop {
-  stopIndex: number
+  stopIndex: StopNumber
   /** The declared stop's file, relative to the extension root, so an explanation cites where it paused without guessing. */
   path: string
   /** The declared stop's 1-based line. */
-  line: number
+  line: OneBasedLine
   context: ExtensionStopContext
   /** Incremented for each new worker child session; 0 for page stops. */
   workerGeneration: number
@@ -305,7 +321,7 @@ export interface ChromeExtensionViewport {
    * @param cdp - The run's browser-level connection.
    * @param sessionId - The surface's flat session ({@link OwnedExtensionBrowser.attachSurface}).
    */
-  attachSurface(cdp: FlatCdpConnection, sessionId: string): Promise<void>
+  attachSurface(cdp: FlatCdpConnection, sessionId: CdpSessionId): Promise<void>
   /** The phase text of the header's status element (the C4 table), announced politely on a change only (DR8). */
   setPhase(text: string): void
   /** The hidden accessible text after the frame: the current context and the observation before and after once known (DR8). */
@@ -329,7 +345,7 @@ export interface ChromeExtensionViewport {
  * @param observer - When the run records a history, the observer that receives the surface's frames; the view only offers frames to it and never waits for it.
  */
 export type ChromeExtensionViewportFactory = (
-  runId: string,
+  runId: RunId,
   signal?: AbortSignal,
   observer?: ViewportRecordingObserver,
 ) => Promise<ChromeExtensionViewport>

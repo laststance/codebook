@@ -1,3 +1,4 @@
+import type { OutputChannel, RunId, StopIndex } from './domainTypes'
 import type { StudyError } from './errors'
 import type {
   ConfirmedLldbRunState,
@@ -24,7 +25,7 @@ export const SWIFT_TEST_ENDED_STATES: ReadonlySet<SwiftTestState> = new Set([
 
 /** What the learner is asked before the project's command starts. */
 export type SwiftTestRunQuestion = {
-  runId: string
+  runId: RunId
   /** Repository-relative path of the project's command. */
   command: string
   testName: string
@@ -66,10 +67,10 @@ export type SwiftTestEnd =
 
 /** Through which a live run feeds its history; started after the learner confirmed. */
 export interface SwiftTestHistorySink {
-  output(elapsedMs: number, channel: 'stdout' | 'stderr', text: string): void
+  output(elapsedMs: number, channel: OutputChannel, text: string): void
   target(elapsedMs: number, facts: SwiftTestTargetFacts): void
   /** A declared stop was hit where nothing says whose work it was ({@link SwiftUnattributedHits}). */
-  unattributedHit(stopIndex: number): void
+  unattributedHit(stopIndex: StopIndex): void
   stop(
     elapsedMs: number,
     generation: number,

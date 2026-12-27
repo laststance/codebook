@@ -1,4 +1,5 @@
 import { CURSOR_MCP_BRIDGE_REQUEST_TIMEOUT_MS } from '../constants'
+import type { InstanceId } from '../domainTypes'
 
 import { connectionSchema } from './connectionSchema'
 import { currentStorageOwner } from './currentStorageOwner'
@@ -10,7 +11,7 @@ import { withoutBootTime } from './withoutBootTime'
 
 /** The instance a bridge connected to: the id and the endpoint url of the descriptor it connected with. */
 export interface ConnectedInstance {
-  instanceId: string
+  instanceId: InstanceId
   url: string
 }
 

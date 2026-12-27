@@ -1,3 +1,5 @@
+import type { OperationNumber } from '../domainTypes'
+
 import type { TrackedRouteHandlerRequest } from './routeHandlerRequests'
 
 /** What {@link viteServerHitVerdictOf} decides for one hit of an armed stop in the Vite dev server's process. */
@@ -23,7 +25,7 @@ type ViteServerHitVerdict =
  */
 export function viteServerHitVerdictOf(hit: {
   request: TrackedRouteHandlerRequest | undefined
-  operationIndex: number
+  operationIndex: OperationNumber
   operationsDispatched: number
   claimedRequest?: string
 }): ViteServerHitVerdict {

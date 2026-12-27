@@ -32,6 +32,13 @@ export const RUST_TEST_ENDED_STATES: ReadonlySet<RustTestState> = new Set([
   'stopped',
 ])
 
+/**
+ * The kind of a Cargo target whose tests a run can start: the library, a binary or an integration test.
+ * Made by {@link planRustTestExecution} from the target's kinds in `cargo metadata`; an example, a benchmark and a build script have none.
+ * @example 'test' // `tests/health.rs`
+ */
+export type CargoTargetKind = 'lib' | 'bin' | 'test'
+
 /** One declared stop of the run ({@link LldbRunStop}). */
 export type RustTestStop = LldbRunStop
 
@@ -49,7 +56,7 @@ export type RustTestView = {
   state: RustTestState
   /** The Cargo package and target, once the plan resolved them. */
   packageName?: string
-  target?: { kind: 'lib' | 'bin' | 'test'; name: string }
+  target?: { kind: CargoTargetKind; name: string }
   testFile: string
   testName: string
   /** Where the Cargo build stands while it runs, such as `Compiling 143 of 390`; Cargo's own last line before it counts, and its line about a lock while it waits for another Cargo. Private folders are hidden and secrets masked. */

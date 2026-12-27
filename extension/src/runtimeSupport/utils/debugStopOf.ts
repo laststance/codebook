@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+import type { DebugThreadId } from '../../domainTypes'
+
 const stoppedEventSchema = z.object({
   type: z.literal('event'),
   event: z.literal('stopped'),
@@ -25,7 +27,7 @@ export function debugStopOf(message: unknown):
   | {
       reason: string | undefined
       keepsFocus: boolean
-      threadId: number | undefined
+      threadId: DebugThreadId | undefined
     }
   | undefined {
   const parsed = stoppedEventSchema.safeParse(message)

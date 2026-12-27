@@ -7,6 +7,7 @@ import {
   type BASH_SCRIPT_PROFILE,
   type PHP_TEST_PROFILE,
 } from '../constants'
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
 
 import type { CitedStopMismatch } from './assertConfiguredDescriptor'
 
@@ -37,7 +38,12 @@ export type CitedStopRefusalProfile =
 export function describeCitedStopMismatch(
   label: string,
   mismatch: CitedStopMismatch,
-  position: { path: string; hash: string; line: number; column: number },
+  position: {
+    path: string
+    hash: string
+    line: OneBasedLine
+    column: OneBasedColumn
+  },
   anchorIndex: number,
   descriptor: Pick<ConfiguredDescriptor, 'anchors' | 'sources'>,
   refusalProfile: CitedStopRefusalProfile = NODE_TEST_PROFILE,
@@ -73,7 +79,7 @@ export function describeCitedStopMismatch(
 function citedLineLength(
   descriptor: Pick<ConfiguredDescriptor, 'sources'>,
   path: string,
-  line: number,
+  line: OneBasedLine,
 ): number {
   const text = descriptor.sources.find((source) => source.path === path)?.text
   return text?.split(/\r\n|\r|\n/)[line - 1]?.length ?? 0

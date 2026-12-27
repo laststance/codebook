@@ -1,5 +1,6 @@
 import type * as vscode from 'vscode'
 
+import type { RunId, RuntimeId } from './domainTypes'
 import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
 import type { NodeTestOutputEvent } from './utils/launchNodeTest'
 
@@ -265,7 +266,7 @@ export class RunOutputTerminal {
 /** Presents the owned Node test's actual output in a native, read-only editor terminal before process input begins. Called by {@link OwnedNodeTestRun}; closing it invalidates further live capture. @param runId - Exact owning run. @param editor - Native editor API. @example const output = new NodeTestOutputTerminal(runId, vscode); await output.ready(signal); output.write(event) */
 export class NodeTestOutputTerminal extends RunOutputTerminal {
   constructor(
-    runId: string,
+    runId: RunId | RuntimeId,
     editor: OutputTerminalEditor,
     onUnexpectedClose?: () => void,
     location?: vscode.TerminalEditorLocationOptions,

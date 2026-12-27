@@ -1,5 +1,7 @@
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
+
 import { isFrameAtPosition } from './isFrameAtPosition'
 
 /**
@@ -17,7 +19,7 @@ import { isFrameAtPosition } from './isFrameAtPosition'
 export function assertFrameAtBoundPosition(
   frame: DebugProtocol.StackFrame | undefined,
   sourcePath: string,
-  bound: { line: number; column: number } | undefined,
+  bound: { line: OneBasedLine; column: OneBasedColumn } | undefined,
   isLibraryStop: boolean,
 ): asserts frame is DebugProtocol.StackFrame {
   // Kept apart: a failed predicate narrows `frame` to never.
@@ -29,7 +31,7 @@ export function assertFrameAtBoundPosition(
   // A place or column the debugger did not report reads as unknown rather than as undefined numbers.
   const placeOf = (
     path: string | undefined,
-    position: { line?: number; column?: number } | undefined,
+    position: { line?: OneBasedLine; column?: OneBasedColumn } | undefined,
   ): string =>
     position?.line === undefined
       ? `${path ?? 'no path'}:unknown`

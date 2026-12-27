@@ -1,5 +1,7 @@
 import type { Protocol } from 'devtools-protocol'
 
+import type { CdpScriptId } from '../domainTypes'
+
 import type { OutstandingPageRequest } from './pagesRequestPathOf'
 
 /** Next's `pages-manifest.json`: a route (`/products/[id]`) to its compiled page (`pages/products/[id].js`). */
@@ -12,9 +14,9 @@ export type PagesManifest = Readonly<Record<string, string>>
  */
 export interface PagesHitReader {
   /** The address of a script by id, from the run's `Debugger.scriptParsed` events; `undefined` for a script no event announced. js-debug's proxy forwards synchronous frames with an empty `url`, so this resolves them. */
-  scriptUrlOf(scriptId: string): string | undefined
+  scriptUrlOf(scriptId: CdpScriptId): string | undefined
   /** The source text of a script (`Debugger.getScriptSource`). The run reads the renderer's text once and keeps it, so this answers from that copy; `undefined` when it could not be read. */
-  scriptSourceOf(scriptId: string): Promise<string | undefined>
+  scriptSourceOf(scriptId: CdpScriptId): Promise<string | undefined>
   /** `Debugger.evaluateOnCallFrame` through the proxy, exactly as asked. */
   evaluateOnCallFrame(
     request: Protocol.Debugger.EvaluateOnCallFrameRequest,

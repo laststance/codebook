@@ -12,7 +12,6 @@ import {
   type OutputTerminalPlacement,
 } from '../nodeTestOutputTerminal'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
-import type { StudyWorkspace } from '../studyWorkspace'
 import { columnsWithoutFirst } from '../utils/columnsWithoutFirst'
 import { editorLayoutGroupCount } from '../utils/editorLayoutGroupCount'
 import { focusEditorGroupCommand } from '../utils/focusEditorGroupCommand'
@@ -22,19 +21,25 @@ import { isProportionalEditorLayout } from '../utils/isProportionalEditorLayout'
 import { isSameEditorLayoutShape } from '../utils/isSameEditorLayoutShape'
 import { toPixelEditorLayout } from '../utils/toPixelEditorLayout'
 
-import type { ApplicationEditorGroup } from './applicationEditorGroup'
+import type {
+  ApplicationEditorGroup,
+  PreparedApplicationLayout,
+} from './applicationEditorGroup'
 import { type KeptTurn, createKeptTurn } from './createKeptTurn'
+import type { MainEditorGrid } from './mainEditorMeasurement'
 import type { OutputTerminalColumnHost } from './outputTerminalColumnHost'
-import type { PreparationKeyboard } from './preparationKeyboard'
+import type {
+  ApplicationPreparationReturn,
+  PreparationKeyboard,
+} from './preparationKeyboard'
+import type { ForeignTabFocusReturn } from './presentationGuards'
 
 /** Mutable ownership record tracked across output-terminal retirement, lock repair, and delayed tab-close callbacks. */
 interface OutputTerminalRetirementState {
   readonly identity: symbol
   readonly onlyEditorPart: boolean
   readonly sourceFocusTookKeyboard: boolean
-  readonly returnFocus: ReturnType<
-    PreparationKeyboard['captureApplicationPreparationReturn']
-  >
+  readonly returnFocus: ApplicationPreparationReturn
   readonly priorTerminalCounts: ReadonlyMap<string, number>
   expectedTerminalLabel: string | undefined
   ownedTerminalLabel: string | undefined
@@ -80,9 +85,7 @@ interface ReusedOutputTerminalRelockState {
   readonly token?: symbol
   readonly onlyEditorPart: boolean
   readonly sourceFocusTookKeyboard: boolean
-  readonly returnFocus: ReturnType<
-    PreparationKeyboard['captureApplicationPreparationReturn']
-  >
+  readonly returnFocus: ApplicationPreparationReturn
   readonly finalized: boolean
   locked: boolean
   relockScheduled?: boolean
@@ -176,7 +179,7 @@ export class OutputTerminalColumn {
     signal: AbortSignal | undefined,
     assertCurrent: () => void,
   ): Promise<{
-    readonly grid: Awaited<ReturnType<StudyWorkspace['readMainEditorGrid']>>
+    readonly grid: MainEditorGrid
     readonly onlyEditorPart: boolean
   }> {
     const grid = await this.host.readMainEditorGrid(signal, assertCurrent)
@@ -292,7 +295,7 @@ export class OutputTerminalColumn {
   /** Prepares a right-hand stop-file destination beside an adopted terminal group when needed and returns the post-destination layout and main-group count. */
   private async finishAdoptedTerminalDestination(
     panel: vscode.WebviewPanel,
-    grid: Awaited<ReturnType<StudyWorkspace['readMainEditorGrid']>>,
+    grid: MainEditorGrid,
     onlyEditorPart: boolean,
     placesStopFileDestination: boolean | undefined,
     signal: AbortSignal | undefined,
@@ -393,9 +396,7 @@ export class OutputTerminalColumn {
       | 'chatReturn'
       | 'placesStopFileDestination'
     >,
-  ): Promise<
-    Awaited<ReturnType<ApplicationEditorGroup['prepareApplicationLayout']>>
-  > {
+  ): Promise<PreparedApplicationLayout> {
     const { lifetime, assertCurrent, cancelEntryFocusReturn } = input
     const existingPanel =
       this.host.app &&
@@ -754,7 +755,7 @@ export class OutputTerminalColumn {
    * @example const { identity, mainGroupCount } = await this.placeOutputColumn(grid, true, signal, assertCurrent) // => a new group, 2
    */
   private async placeOutputColumn(
-    grid: Awaited<ReturnType<StudyWorkspace['readMainEditorGrid']>>,
+    grid: MainEditorGrid,
     onlyEditorPart: boolean,
     signal: AbortSignal | undefined,
     assertCurrent: () => void,
@@ -1545,9 +1546,7 @@ export class OutputTerminalColumn {
       identity,
       claimTookKeyboard,
     }: { group: vscode.TabGroup; identity: symbol; claimTookKeyboard: boolean },
-    returnFocus: ReturnType<
-      PreparationKeyboard['captureApplicationPreparationReturn']
-    >,
+    returnFocus: ApplicationPreparationReturn,
     signal: AbortSignal | undefined,
     assertCurrent: () => void,
   ): Promise<OutputTerminalPlacement> {
@@ -2502,16 +2501,12 @@ export class OutputTerminalColumn {
   private reusedRelockFocusInput(
     state: {
       readonly sourceFocusTookKeyboard: boolean
-      readonly returnFocus: ReturnType<
-        PreparationKeyboard['captureApplicationPreparationReturn']
-      >
+      readonly returnFocus: ApplicationPreparationReturn
       readonly finalized: boolean
     },
     lockTookKeyboard: boolean,
   ): {
-    readonly returnFocus: ReturnType<
-      PreparationKeyboard['captureApplicationPreparationReturn']
-    >
+    readonly returnFocus: ApplicationPreparationReturn
     readonly tookKeyboard: boolean
   } {
     if (state.finalized)
@@ -2771,9 +2766,7 @@ export class OutputTerminalColumn {
     state: {
       readonly onlyEditorPart: boolean
       readonly sourceFocusTookKeyboard: boolean
-      readonly returnFocus: ReturnType<
-        PreparationKeyboard['captureApplicationPreparationReturn']
-      >
+      readonly returnFocus: ApplicationPreparationReturn
       readonly finalized: boolean
     },
     assertCurrent: () => void,
@@ -3108,7 +3101,7 @@ export class OutputTerminalColumn {
   /** Restores keyboard focus back to Cursor chat outside `withRetirementQueue` when close-time output-terminal unlocking borrowed focus from a non-disposed workspace (without showing a VS Code preparation toast). */
   async restoreCloseRetirementFocus(
     borrowedFocus: boolean,
-    chatReturnBeforeRetire: ReturnType<StudyWorkspace['retainForeignTabFocus']>,
+    chatReturnBeforeRetire: ForeignTabFocusReturn,
   ): Promise<void> {
     if (this.host.disposed || !borrowedFocus || !chatReturnBeforeRetire) return
     await chatReturnBeforeRetire(true).catch(() => false)

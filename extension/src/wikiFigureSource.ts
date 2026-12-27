@@ -1,3 +1,4 @@
+import type { OneBasedLine } from './domainTypes'
 import { codePartOf, componentAt, isNameOfFile } from './utils/codePartOf'
 import { isComponentSourcePath } from './utils/componentScriptLines'
 import { createDrawnCheck } from './utils/createDrawnCheck'
@@ -89,7 +90,7 @@ export type FigureSource = {
   isUnread: () => boolean
   /** What a line declares under the name a row of a figure gives it. */
   partAt: (
-    line: number,
+    line: OneBasedLine,
     name: string,
   ) => (CodePart & { isNameless: boolean }) | undefined
   /** How a piece of its code uses another one, or something of a library. */
@@ -105,15 +106,20 @@ export type FigureSource = {
   /** Whether a name is that of the file, for what it declares without one. */
   isNamed: (name: string) => boolean
   /** The component that draws a line. */
-  componentAt: (line: number) => string | undefined
+  componentAt: (line: OneBasedLine) => string | undefined
   /** Whether an element of a page stands from one line to another; `undefined` for a file of another language, where nobody can tell. */
   drawsIn: (first: number, last: number) => boolean | undefined
   /** What a line of a manifest or a container's file says of the part a figure cites. */
-  listedAt: (cited: { line: number; has: string }) => ListedPart | undefined
+  listedAt: (cited: {
+    line: OneBasedLine
+    has: string
+  }) => ListedPart | undefined
   /** The modules it loads, each with the line that names it and where that leads in a project. */
-  importsTo: (
-    indexed: IndexedModules,
-  ) => readonly { line: number; specifier: string; target: FollowedImport }[]
+  importsTo: (indexed: IndexedModules) => readonly {
+    line: OneBasedLine
+    specifier: string
+    target: FollowedImport
+  }[]
   /** The files a module it names can be, each with the module inside that file (Rust); none for one outside the project, and `undefined` for one nobody can follow from here. */
   modulesAt: (
     specifier: string,

@@ -1,3 +1,4 @@
+import type { OneBasedLine } from '../domainTypes'
 import type { BundleSource } from '../repositoryBundle'
 
 import { createBundleVerifier } from './createBundleVerifier'
@@ -15,7 +16,7 @@ import { createBundleVerifier } from './createBundleVerifier'
  */
 export function lineMappingOf(
   bundle: BundleSource,
-  line: number,
+  line: OneBasedLine,
 ): 'mapped' | 'unmapped' | 'unknown' {
   const scan = createBundleVerifier(bundle).mappedPositions(line, line)
   if (scan.positions.length) return 'mapped'

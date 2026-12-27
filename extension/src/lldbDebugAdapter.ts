@@ -17,6 +17,8 @@ import {
   RUST_LLDB_DEBUG_TYPE,
   RUST_LLDB_LAUNCH_TOKEN_TTL_MS,
 } from './constants'
+import type { DebugSessionId, StopIndex } from './domainTypes'
+import type { ProcessTreeSignal } from './utils/buildProcessTypes'
 import { isProcessGroupGone } from './utils/isProcessGroupGone'
 import { isUnchangedFile } from './utils/isUnchangedFile'
 import type { LldbTestEntry } from './utils/lldbBreakpointTables'
@@ -105,9 +107,9 @@ export type ExpectedLldbLaunch = {
     /** The program reached the test; `functionName` is the function that holds the test's body. */
     onEntered(functionName: string): void
     /** A declared stop was hit on a thread that does not hold the test's body, while another one does; it was not shown. */
-    onUnattributedHit(stopIndex: number): void
+    onUnattributedHit(stopIndex: StopIndex): void
     /** Whether the learner has a breakpoint of their own on the line of this stop. */
-    hasLearnerBreakpoint(stopIndex: number): boolean
+    hasLearnerBreakpoint(stopIndex: StopIndex): boolean
   }
   /** Rewrites the debugger's text of a value before anyone reads it ({@link readableSwiftValue}); without it a value stays as `lldb-dap` wrote it. */
   readableValue?(value: string, type: string | undefined): string
@@ -151,7 +153,7 @@ export type SpawnedLldbProcess = {
   ): void
   /** Called when the adapter could not be started. */
   onError(listener: (error: Error) => void): void
-  signalTree(signal: 'SIGTERM' | 'SIGKILL'): void
+  signalTree(signal: ProcessTreeSignal): void
   isTreeGone(): boolean
 }
 
@@ -163,7 +165,7 @@ export type LldbProcessSpawner = (
 
 /** Claimed session state returned synchronously once `createDebugAdapterDescriptor` validates and starts `lldb-dap`. */
 export type ClaimedLldbLaunch = {
-  readonly sessionId: string
+  readonly sessionId: DebugSessionId
   readonly session: vscode.DebugSession
   /** The `lldb-dap` process Codebook spawned for the session; it leads its own process group, so the id also names that group. */
   readonly adapterPid: number | undefined
@@ -827,7 +829,7 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
       LLDB_DAP_SIGTERM_MIN_WAIT_MS,
       Math.floor(deadlineMs / 2),
     )
-    const signals: Array<'SIGTERM' | 'SIGKILL'> = ['SIGTERM', 'SIGKILL']
+    const signals: Array<ProcessTreeSignal> = ['SIGTERM', 'SIGKILL']
     for (const sig of signals) {
       // A signal after the budget is spent would act past the stop the caller reports.
       if (performance.now() >= endAt) return this.proc.isTreeGone()

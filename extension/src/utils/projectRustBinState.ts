@@ -1,13 +1,14 @@
+import type { InstanceId, LearningItemId, RunId } from '../domainTypes'
 import type { RustBinState, RustBinView } from '../rustBinRuntimeTypes'
 
 import { projectRustCommonState } from './rustProjectionShared'
 
 /** Input read from the service's record of a `rust-bin` run for MCP resource projection. */
 type RustBinProjectionInput = {
-  instanceId: string
-  runId: string
+  instanceId: InstanceId
+  runId: RunId
   view: RustBinView | undefined
-  itemId: string | undefined
+  itemId: LearningItemId | undefined
   controllable: boolean
   stopped: boolean
   ending: boolean

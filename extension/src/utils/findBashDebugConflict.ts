@@ -1,13 +1,14 @@
 import { constants as osConstants } from 'node:os'
 
 import { BASH_DEBUG_MIN_OPEN_FILES } from '../constants'
+import type { OneBasedLine } from '../domainTypes'
 
 import { cutTextToLength } from './cutTextToLength'
 import { type BashWord, readBashCommands } from './readBashCommands'
 import type { BashLine } from './scanBashLines'
 
 /** Something a script does that the debugger's own trap would change, or that would end it. */
-type BashDebugConflict = { line: number; what: string }
+type BashDebugConflict = { line: OneBasedLine; what: string }
 
 /** A line that can hold one of the commands below; only such a line is worth reading. */
 const NOTABLE =
@@ -186,14 +187,20 @@ function conflictOf(command: string): string | undefined {
 }
 
 /** The first row of the command a line belongs to; the commands of a `$( … )` of several lines are read row by row, so each is its own. */
-function firstLineAround(scanned: BashLine | undefined, line: number): number {
+function firstLineAround(
+  scanned: BashLine | undefined,
+  line: OneBasedLine,
+): number {
   return scanned?.kind === 'inside' && scanned.part !== 'substitution'
     ? scanned.firstLine
     : line
 }
 
 /** The last row of the command that begins on a line. */
-function lastLineFrom(scanned: BashLine | undefined, line: number): number {
+function lastLineFrom(
+  scanned: BashLine | undefined,
+  line: OneBasedLine,
+): number {
   return scanned?.kind === 'command' ? scanned.lastLine : line
 }
 

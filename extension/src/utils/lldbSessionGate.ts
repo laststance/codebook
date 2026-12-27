@@ -1,5 +1,12 @@
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
+import type {
+  DebugFrameId,
+  DebugThreadId,
+  OneBasedLine,
+  StopIndex,
+} from '../domainTypes'
+
 import { isSameExistingFile } from './isSameExistingFile'
 import { isUnchangedFile } from './isUnchangedFile'
 import { mayBindOnLine } from './mayBindOnLine'
@@ -14,9 +21,9 @@ import type { FileIdentity } from './readFileIdentity'
 export type LldbGateStop = {
   readonly index: number
   readonly realPath: string
-  readonly line: number
+  readonly line: OneBasedLine
   /** The last line the breakpoint may stand on when `line` holds no code; only for the first statement of a test, which is waited for unseen. */
-  readonly lastLine?: number | undefined
+  readonly lastLine?: OneBasedLine | undefined
 }
 
 /** The argument of Codebook's own `continue` that names the pause it resumes; the adapter strips it before `lldb-dap` sees the request. */
@@ -34,7 +41,7 @@ type CodebookContinueArgument = {
 /** What {@link CODEBOOK_SCOPE_FRAME_ARGUMENT} carries: the adapter's pause generation, the frame id whose scopes Codebook expects `lldb-dap` to hold, and Codebook's id of this read. */
 type CodebookScopeFrameArgument = {
   readonly generation: number
-  readonly frameId: number
+  readonly frameId: DebugFrameId
   readonly readId: number
 }
 
@@ -44,7 +51,7 @@ export type CodebookContinueOutcome = 'resumed' | 'refused' | 'failed' | 'ended'
 /** A declared stop that did not bind; `boundLine` only for a breakpoint verified in the stop's own file on another line. */
 export type UnboundLldbStop = {
   readonly index: number
-  readonly boundLine?: number
+  readonly boundLine?: OneBasedLine
 }
 
 /**
@@ -60,7 +67,7 @@ export type LldbGateNotice =
   | {
       kind: 'paused'
       generation: number
-      threadId: number | undefined
+      threadId: DebugThreadId | undefined
       reason: string | undefined
       /** Indexes of the declared stops whose breakpoints the stop names. */
       hitStops: number[]
@@ -77,7 +84,7 @@ export type LldbGateNotice =
       requestId: number
       outcome: CodebookContinueOutcome
     }
-  | { kind: 'stop-withdrawn'; stopIndex: number }
+  | { kind: 'stop-withdrawn'; stopIndex: StopIndex }
   | { kind: 'released' }
   | { kind: 'unbound'; stops: UnboundLldbStop[] }
   /** The test binary at the launched path is no longer the file Codebook checked (another file, rewritten, or unreadable): the test is not released. */
@@ -103,7 +110,7 @@ type DebuggeeState =
   | {
       kind: 'paused'
       generation: number
-      threadId: number | undefined
+      threadId: DebugThreadId | undefined
       /** Seqs of forwarded requests that may move execution from this pause and are not answered yet. */
       movingBy: Set<number>
       /** Whether Codebook may still resume this pause: not a shared stop, and no Debug Console command ran at it. */
@@ -237,7 +244,7 @@ function codebookContinueOf(
  */
 export function plainEntryPosition(
   entries: readonly DebugProtocol.SourceBreakpoint[],
-  line: number,
+  line: OneBasedLine,
 ): number {
   return entries.findIndex(
     (entry) =>
@@ -284,7 +291,7 @@ export class LldbSessionGate {
   private pendingCodebookContinue?: {
     seq: number
     requestId: number
-    threadId: number | undefined
+    threadId: DebugThreadId | undefined
   }
   private readonly unansweredSetBreakpoints = new Set<number>()
   private readonly sentByPath = new Map<string, SentBreakpoints>()
@@ -731,7 +738,7 @@ export class LldbSessionGate {
    * @param threadId - The new stop's thread.
    * @returns `true` when Codebook must resume none of the new pause.
    */
-  private isSharedStop(threadId: number | undefined): boolean {
+  private isSharedStop(threadId: DebugThreadId | undefined): boolean {
     const previous = this.debuggee
     return previous.kind === 'paused' && previous.threadId !== threadId
   }
@@ -760,7 +767,7 @@ export class LldbSessionGate {
   private observeContinued(
     body: DebugProtocol.ContinuedEvent['body'] | undefined,
   ): LldbGateNotice[] {
-    const covers = (threadId: number | undefined): boolean =>
+    const covers = (threadId: DebugThreadId | undefined): boolean =>
       body?.allThreadsContinued !== false || body.threadId === threadId
     const notices: LldbGateNotice[] = []
     if (this.debuggee.kind === 'paused' && covers(this.debuggee.threadId)) {

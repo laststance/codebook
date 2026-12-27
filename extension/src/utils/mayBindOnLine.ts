@@ -1,3 +1,5 @@
+import type { OneBasedLine } from '../domainTypes'
+
 import type { LldbGateStop } from './lldbSessionGate'
 
 /**
@@ -14,7 +16,7 @@ import type { LldbGateStop } from './lldbSessionGate'
  */
 export function mayBindOnLine(
   stop: LldbGateStop,
-  line: number | undefined,
+  line: OneBasedLine | undefined,
   stops: readonly LldbGateStop[],
 ): boolean {
   if (line === undefined || line === stop.line) return line === stop.line

@@ -10,6 +10,7 @@ import {
   STUDY_METADATA_LIMIT_BYTES,
   STUDY_STORAGE_FORMATS,
 } from '../constants'
+import type { StudyId, WorkspaceKey } from '../domainTypes'
 import { EvidenceIntegrityError, NewerStudyFormatError } from '../errors'
 import {
   retainedRecordingContextSchema,
@@ -36,7 +37,7 @@ import { validateRecordingContext } from './validateRecordingContext'
 /** Returns the highest canonical `.study.v<n>.json` archive version present in `learningDirectory` for `studyId` (across both readable and newer formats), or `undefined`. */
 export async function highestCanonicalArchiveVersion(
   learningDirectory: string,
-  studyId: string,
+  studyId: StudyId,
 ): Promise<number | undefined> {
   const names = await readdir(learningDirectory).catch((error: unknown) => {
     if (systemErrorCode(error) === 'ENOENT') return []
@@ -65,8 +66,8 @@ export async function highestCanonicalArchiveVersion(
 /** Reads and decodes the highest existing readable canonical archive for `studyId`, if present. */
 async function readExistingCanonicalArchive(
   learningDirectory: string,
-  studyId: string,
-  workspaceKey: string,
+  studyId: StudyId,
+  workspaceKey: WorkspaceKey,
 ): Promise<{ study: RetainedStudy; hash: string } | undefined> {
   for (const storage of STUDY_STORAGE_FORMATS) {
     const path = join(learningDirectory, `${studyId}${storage.archiveSuffix}`)
@@ -113,8 +114,8 @@ async function readExistingCanonicalArchive(
  */
 export async function assertAdvancesExistingCanonicalArchive(
   learningDirectory: string,
-  studyId: string,
-  workspaceKey: string,
+  studyId: StudyId,
+  workspaceKey: WorkspaceKey,
   archiveHash: string,
   stagedStudy: RetainedStudy,
 ): Promise<void> {
@@ -197,8 +198,8 @@ function decodeAndVerifyPointerContext(
   contextBytes: Buffer,
   expectedStudyHash: string,
   stagedStudy: RetainedStudy,
-  studyId: string,
-  workspaceKey: string,
+  studyId: StudyId,
+  workspaceKey: WorkspaceKey,
 ): RecordingContext {
   const staged = validateRecordingContext(
     JSON.parse(contextBytes.toString()),
@@ -228,8 +229,8 @@ function decodeAndVerifyPointerContext(
  */
 export function assertPointerMetadataMatchesArchive(options: {
   metadataBytes: Buffer
-  studyId: string
-  workspaceKey: string
+  studyId: StudyId
+  workspaceKey: WorkspaceKey
   studyVersion: number
   archiveHash: string
   archiveByteLength: number
@@ -297,8 +298,8 @@ export function assertPointerMetadataMatchesArchive(options: {
  */
 export function decodePointerArchive(
   archiveBytes: Buffer,
-  studyId: string,
-  workspaceKey: string,
+  studyId: StudyId,
+  workspaceKey: WorkspaceKey,
   studyVersion: number,
 ): RetainedStudy {
   let stagedStudy: RetainedStudy
@@ -369,8 +370,8 @@ async function assertCanonicalMetadataNotNewer(
  */
 export async function assertMonotonicPointerCommit(options: {
   learningDirectory: string
-  studyId: string
-  workspaceKey: string
+  studyId: StudyId
+  workspaceKey: WorkspaceKey
   studyVersion: number
   archiveHash: string
   archiveByteLength?: number

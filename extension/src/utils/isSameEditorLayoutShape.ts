@@ -1,8 +1,7 @@
-import type { z } from 'zod'
-
-import { editorLayoutSchema } from './isProportionalEditorLayout'
-
-type EditorLayoutGroups = z.infer<typeof editorLayoutSchema>['groups']
+import {
+  type EditorLayout,
+  editorLayoutSchema,
+} from './isProportionalEditorLayout'
 
 /**
  * Says whether two sibling lists of editor groups split the same way at every level, whatever their sizes; the step of {@link isSameEditorLayoutShape} for one level and those below it.
@@ -12,8 +11,8 @@ type EditorLayoutGroups = z.infer<typeof editorLayoutSchema>['groups']
  * @example hasSameGroupShape([{ size: 1 }, { size: 2 }], [{ size: 5 }, { size: 5 }]) // => true
  */
 function hasSameGroupShape(
-  left: EditorLayoutGroups,
-  right: EditorLayoutGroups,
+  left: EditorLayout['groups'],
+  right: EditorLayout['groups'],
 ): boolean {
   return (
     left.length === right.length &&

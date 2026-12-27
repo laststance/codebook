@@ -1,9 +1,8 @@
-import type { createBundleVerifier } from './createBundleVerifier'
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
 
-type ColumnsOfLine = Pick<
-  ReturnType<typeof createBundleVerifier>,
-  'mappedColumnsOfLine'
->
+import type { BundleVerifier } from './createBundleVerifier'
+
+type ColumnsOfLine = Pick<BundleVerifier, 'mappedColumnsOfLine'>
 
 /**
  * Gives the column at which a script's own map puts the statement that a stop was bound on in another script of the same module, so a pause in that script is judged by its own map and not by the column of the other script's map.
@@ -21,7 +20,7 @@ type ColumnsOfLine = Pick<
 export function boundColumnOfInstance(
   sealed: ColumnsOfLine,
   instance: ColumnsOfLine,
-  bound: { line: number; column: number },
+  bound: { line: OneBasedLine; column: OneBasedColumn },
 ): number {
   const sealedColumns = sealed.mappedColumnsOfLine(bound.line),
     instanceColumns = instance.mappedColumnsOfLine(bound.line),

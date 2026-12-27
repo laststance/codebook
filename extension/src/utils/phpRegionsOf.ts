@@ -1,4 +1,4 @@
-import type { TextRegion } from './textRegionsOf'
+import type { NonCodeRegion } from './textRegionsOf'
 
 /** What begins PHP code in a file: `<?php` with a blank behind it, `<?=`, or the short `<?`. `<?xml` begins none. */
 const OPEN_TAG = /<\?(?:php(?=\s|$)|=|(?=\s|$))/gi
@@ -82,8 +82,8 @@ const endOfInlineHtml = (text: string, start: number): number =>
  * @example
  * phpRegionsOf("<?php run('a') // b") // => [{ start: 0, end: 5, kind: 'text' }, { start: 10, end: 13, kind: 'text' }, { start: 15, end: 19, kind: 'comment' }]
  */
-export function phpRegionsOf(text: string): TextRegion[] {
-  const regions: TextRegion[] = []
+export function phpRegionsOf(text: string): NonCodeRegion[] {
+  const regions: NonCodeRegion[] = []
   const isExcerpt = text.search(OPEN_TAG) === -1
   if (!isExcerpt)
     regions.push({ start: 0, end: endOfInlineHtml(text, 0), kind: 'text' })

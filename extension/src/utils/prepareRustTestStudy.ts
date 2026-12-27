@@ -1,7 +1,11 @@
 import { RUST_TEST_PROFILE } from '../constants'
+import type { RepositoryBookStore } from '../repositoryBook'
 import type { RustTestConfiguration } from '../rustTestConfigSchemas'
 
-import { prepareNodeServerStudy } from './prepareNodeServerStudy'
+import {
+  prepareNodeServerStudy,
+  type StudyPreparationControl,
+} from './prepareNodeServerStudy'
 
 /**
  * Pins a `rust-test` run's declared `.rs` stops to the exact retained article revision before Cargo compiles or `codebook-lldb` launches anything, so a stop whose citation or file changed is refused with zero side effects.
@@ -23,8 +27,8 @@ import { prepareNodeServerStudy } from './prepareNodeServerStudy'
  */
 export function prepareRustTestStudy(
   configuration: RustTestConfiguration,
-  books: Parameters<typeof prepareNodeServerStudy>[1],
-  control: Parameters<typeof prepareNodeServerStudy>[2],
+  books: RepositoryBookStore,
+  control: StudyPreparationControl,
   now = Date.now,
 ) {
   return prepareNodeServerStudy(

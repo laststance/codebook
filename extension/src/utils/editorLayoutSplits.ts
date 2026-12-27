@@ -1,11 +1,9 @@
-import type { z } from 'zod'
-
 import { VERTICAL_EDITOR_ORIENTATION } from '../constants'
 
-import type { editorLayoutSchema } from './isProportionalEditorLayout'
-
-type EditorLayout = z.infer<typeof editorLayoutSchema>
-type EditorLayoutGroup = EditorLayout['groups'][number]
+import type {
+  EditorLayout,
+  EditorLayoutGroup,
+} from './isProportionalEditorLayout'
 
 /** One split of an editor layout, with its child groups and whether those children stand in vertical rows (`true`) or horizontal columns (`false`). */
 export interface EditorLayoutSplit {

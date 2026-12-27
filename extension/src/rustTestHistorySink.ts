@@ -1,4 +1,5 @@
 import { RUST_TEST_END_TEXT_LIMIT_CHARS } from './constants'
+import type { OutputChannel } from './domainTypes'
 import type { NodeRunHistorySinkInput } from './nodeRunHistorySink'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import { RustRunHistorySinkBase } from './rustRunHistorySinkBase'
@@ -23,7 +24,7 @@ import { recordedRustToolchain as recordedToolchain } from './utils/rustHistoryS
  */
 export interface RustTestHistorySink {
   /** The test completed one output line, judged by the run's output tail (masked whole, terminal sequences left out, private folders hidden, a too-long or cut line as its marker line), with its line break. */
-  output(elapsedMs: number, channel: 'stdout' | 'stderr', text: string): void
+  output(elapsedMs: number, channel: OutputChannel, text: string): void
   /** Cargo resolved the package and target, and the toolchain was probed: reported once, right before the test is launched. */
   target(elapsedMs: number, facts: RustTestTargetFacts): void
   /** The run captured the pause at a declared stop; `snapshot` is the stop's stack and Locals with the verified executed source, or `undefined` when none could be built. */

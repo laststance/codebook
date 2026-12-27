@@ -173,6 +173,7 @@ import {
   type DevinBackgroundWorkKind,
   type DevinStorageStep,
 } from './devinWindowSentences'
+import type { RunId, StudyId } from './domainTypes'
 import { drawVariablesBeforeFirstStop } from './drawVariablesBeforeFirstStop'
 import { createEnvironment, requireWorkspace } from './environment'
 import { learningItemSchema } from './identitySchemas'
@@ -6556,7 +6557,7 @@ export function activate(
     // Asks the operations of a saved-session run again after a decline; reached from the notice's Review again and the saved-session status item.
     registerCommand(
       REVIEW_SAVED_SESSION_OPERATIONS_COMMAND,
-      async (runId?: string) => {
+      async (runId?: RunId) => {
         // Without a run id (a keyboard shortcut or a task) the command reviews the run that waits.
         const target = runId ?? workspace().awaitingOperationsReview()?.runId
         if (
@@ -6569,7 +6570,7 @@ export function activate(
           )
       },
     ),
-    registerCommand(SAVE_LEARNING_REPLAY_COMMAND, async (studyId?: string) => {
+    registerCommand(SAVE_LEARNING_REPLAY_COMMAND, async (studyId?: StudyId) => {
       try {
         await workspace().saveLearningReplay(studyId)
       } catch (error) {
@@ -6595,7 +6596,7 @@ export function activate(
     registerCommand('codebook.moveLearningSummary', () =>
       workspace().moveLearningSummary(),
     ),
-    registerCommand(OPEN_LEARNING_REPLAY_COMMAND, (studyId: string) =>
+    registerCommand(OPEN_LEARNING_REPLAY_COMMAND, (studyId: StudyId) =>
       workspace().openLearningReplay(studyId),
     ),
     registerCommand('codebook.closeRepositoryWiki', () =>

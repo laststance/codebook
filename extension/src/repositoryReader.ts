@@ -15,6 +15,7 @@ import {
   REPOSITORY_WIKI_COVERED_TYPED_FILE_MESSAGE,
   REPOSITORY_WIKI_TOOK_AGENT_KEYBOARD_MESSAGE,
 } from './constants'
+import type { OneBasedLine } from './domainTypes'
 import { requireWorkspace } from './environment'
 import {
   repositorySelectionSchema,
@@ -2510,7 +2511,7 @@ export class RepositoryReader {
       throw new Error('Return location belongs to another article or citation.')
   }
   /** Converts inclusive one-based citation lines to a native editor range. @example this.range(2, 4) */
-  private range(startLine: number, endLine: number): vscode.Range {
+  private range(startLine: OneBasedLine, endLine: OneBasedLine): vscode.Range {
     return new vscode.Range(
       startLine - 1,
       0,

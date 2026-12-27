@@ -1,3 +1,4 @@
+import type { StudyId } from '../domainTypes'
 import { StudyError } from '../errors'
 import type { ResolvedNodeHistory } from '../nodeHistoryRepository'
 import type { NodeHistorySummary } from '../nodeHistorySummary'
@@ -45,7 +46,7 @@ type OwnHistoryStores = {
 const OWN_HISTORY_READERS: {
   [Profile in OwnHistoryProfile]: (
     store: OwnHistoryStores[Profile],
-    studyId: string,
+    studyId: StudyId,
     suffix: string | undefined,
     service: StudyService,
   ) => Promise<ResourceContent>
@@ -75,7 +76,7 @@ function readOwnProfileHistoryResource<Profile extends OwnHistoryProfile>(
   resolved: {
     [Own in Profile]: { profile: Own; store: OwnHistoryStores[Own] }
   }[Profile],
-  studyId: string,
+  studyId: StudyId,
   suffix: string | undefined,
 ): Promise<ResourceContent> {
   return OWN_HISTORY_READERS[resolved.profile](
@@ -137,7 +138,7 @@ async function readHistoryCatalog(
 async function readTestLearningMaterial(
   service: StudyService,
   store: NodeTestHistoryStore,
-  studyId: string,
+  studyId: StudyId,
   page: string | undefined,
 ): Promise<ResourceContent> {
   // A step whose cited stop the seal withdrew after it was saved is named in withdrawnCitations, not refused: the agent needs this revision as the next save's expectedRevision (F3).
@@ -173,7 +174,7 @@ async function readTestLearningMaterial(
 async function readTestHistory(
   service: StudyService,
   store: NodeTestHistoryStore,
-  studyId: string,
+  studyId: StudyId,
   suffix: string | undefined,
 ): Promise<ResourceContent> {
   const route = suffix ?? ''
@@ -250,7 +251,7 @@ async function readTestHistory(
  */
 async function readOneHistory(
   service: StudyService,
-  studyId: string,
+  studyId: StudyId,
   suffix: string | undefined,
 ): Promise<ResourceContent> {
   const store = historyStoreOf(service)

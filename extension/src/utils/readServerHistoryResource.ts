@@ -1,4 +1,5 @@
 import { NODE_SERVER_PROFILE } from '../constants'
+import type { StudyId } from '../domainTypes'
 import type {
   NodeServerHistoryEntry,
   NodeServerStopHold,
@@ -182,7 +183,7 @@ const SERVER_RESOURCE_PROFILE: NodeRunResourceProfile<NodeServerHistoryTypes> =
  */
 export function readServerHistoryResource(
   store: NodeHistoryStore<NodeServerHistoryTypes>,
-  studyId: string,
+  studyId: StudyId,
   suffix: string | undefined,
   service?: StudyService,
 ): Promise<ResourceContent> {

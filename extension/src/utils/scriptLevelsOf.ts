@@ -1,3 +1,5 @@
+import type { OneBasedLine } from '../domainTypes'
+
 import {
   firstLineOf,
   isNode,
@@ -221,7 +223,7 @@ class LevelReader {
     return this.own.has(words.at(-1) ?? '') || this.imported.has(words[0] ?? '')
   }
 
-  private show(line: number, { firsts, heads }: Around): void {
+  private show(line: OneBasedLine, { firsts, heads }: Around): void {
     for (const shown of [line, ...firsts, ...heads]) this.called.add(shown)
   }
 

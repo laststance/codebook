@@ -1,3 +1,5 @@
+import type { InstanceId, StudyId } from '../domainTypes'
+
 /**
  * Lets one Save run at a time for a node run's learning replay: a Save of the same study while one runs joins it, and a Save of another study is refused.
  * Held by the Save of a test run and the Save of a server run, which differ only in the work each does.
@@ -6,7 +8,7 @@
  * await saves.runFor(service, record, (studyId) => saveOnce(studyId), () => host.changed())
  */
 export class SaveSerializer {
-  private current?: { studyId: string; promise: Promise<void> }
+  private current?: { studyId: StudyId; promise: Promise<void> }
 
   /**
    * Starts the Save of a run's study, or joins the one in flight for it.
@@ -18,9 +20,9 @@ export class SaveSerializer {
    * @throws When another study is being saved.
    */
   runFor(
-    service: { instanceId: string },
+    service: { instanceId: InstanceId },
     record: { id: string },
-    work: (studyId: string) => Promise<void>,
+    work: (studyId: StudyId) => Promise<void>,
     settled: () => void,
   ): Promise<void> {
     const studyId = `${service.instanceId}_${record.id}`
@@ -36,7 +38,7 @@ export class SaveSerializer {
    * @throws When another study is being saved.
    */
   private run(
-    studyId: string,
+    studyId: StudyId,
     work: () => Promise<void>,
     settled: () => void,
   ): Promise<void> {

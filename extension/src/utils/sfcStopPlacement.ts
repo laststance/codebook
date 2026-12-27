@@ -1,6 +1,7 @@
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
 import { viteRefusal } from '../viteRefusals'
 
-import type { configuredStops } from './configuredStops'
+import type { ConfiguredStop } from './configuredStops'
 import { createBindingLineRule } from './createBindingLineRule'
 import { declaredInspectionBindings } from './declaredInspectionBindings'
 import {
@@ -36,10 +37,7 @@ export function effectiveSfcCitationEndLine(
  * @example requiredBindingsDeclaredOn(stop, ['const nextTheme = "dark";']) // => ['nextTheme']
  */
 export function requiredBindingsDeclaredOn(
-  stop: Pick<
-    ReturnType<typeof configuredStops>[number],
-    'source' | 'inspections'
-  >,
+  stop: Pick<ConfiguredStop, 'source' | 'inspections'>,
   lines: readonly string[],
   sfcRegion?: SfcStopRegion,
 ): string[] {
@@ -67,14 +65,14 @@ export function requiredBindingsDeclaredOn(
 export function resolveSealedSfcStopRegion(params: {
   sourcePath: string
   sourceText: string
-  declared: { line: number; column: number }
+  declared: { line: OneBasedLine; column: OneBasedColumn }
   citationEndLine: number
   hasLibraryState: boolean
 }): {
   sfcRegion?: SfcStopRegion
   sourceLines: readonly string[]
   effectiveCitationEndLine: number
-  positionFilter?: (line: number, column: number) => boolean
+  positionFilter?: (line: OneBasedLine, column: OneBasedColumn) => boolean
 } {
   const { sourcePath, sourceText, declared, citationEndLine, hasLibraryState } =
     params
@@ -108,7 +106,7 @@ export function resolveSealedSfcStopRegion(params: {
       citationEndLine,
       resolved,
     ),
-    positionFilter: (line: number, column: number) =>
+    positionFilter: (line: OneBasedLine, column: OneBasedColumn) =>
       isPositionInSfcRegion(resolved, line, column),
   }
 }
@@ -118,14 +116,14 @@ export function resolveSealedSfcStopRegion(params: {
  * @example createSfcScopedBindingRule(2, { endLine: 8 }, scan, 2, sfcRegion)
  */
 export function createSfcScopedBindingRule(
-  declaredLine: number,
-  citation: { endLine: number },
+  declaredLine: OneBasedLine,
+  citation: { endLine: OneBasedLine },
   scan: MappedPositionsScan,
   requestedLine: number,
   sfcRegion?: SfcStopRegion,
   breakLocationLines?: readonly number[],
   judgedBinding?: {
-    line: number
+    line: OneBasedLine
     breakLocationLinesBetween: readonly number[]
   },
 ): ReturnType<typeof createBindingLineRule> {
@@ -142,9 +140,9 @@ export function createSfcScopedBindingRule(
   )
   if (!sfcRegion) return base
   return {
-    accepts: (line: number): boolean =>
+    accepts: (line: OneBasedLine): boolean =>
       isLineAllowedBySfcRegion(sfcRegion, line) && base.accepts(line),
-    refusal: (line: number): string | undefined =>
+    refusal: (line: OneBasedLine): string | undefined =>
       isLineAllowedBySfcRegion(sfcRegion, line)
         ? base.refusal(line)
         : `line ${line} lies outside the declared SFC ${sfcRegion.kind} block`,
@@ -161,7 +159,7 @@ export function isStopLineBlankOrComment(
     sfcRegion?: SfcStopRegion
     sourceLines?: readonly string[]
   },
-  line: number,
+  line: OneBasedLine,
 ): boolean {
   if (stop.sfcRegion) {
     const lines = stop.sourceLines ?? stop.bundle.source.split(/\r\n|\r|\n/)
@@ -185,8 +183,8 @@ export function isStopLineBlankOrComment(
  */
 export function isPositionAllowedForStop(
   stop: { sfcRegion?: SfcStopRegion },
-  line: number,
-  column: number,
+  line: OneBasedLine,
+  column: OneBasedColumn,
 ): boolean {
   return !stop.sfcRegion || isPositionInSfcRegion(stop.sfcRegion, line, column)
 }
@@ -199,7 +197,7 @@ export function declarationScopeForStop(
   lines: readonly string[],
   citationEndLine: number,
   sfcRegion?: SfcStopRegion,
-): { lines: readonly string[]; endLine: number } | undefined {
+): { lines: readonly string[]; endLine: OneBasedLine } | undefined {
   if (sfcRegion?.kind === 'template') return undefined
   if (sfcRegion?.kind === 'script') {
     const endLine = effectiveSfcCitationEndLine(citationEndLine, sfcRegion)

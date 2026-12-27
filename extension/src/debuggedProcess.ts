@@ -9,6 +9,7 @@ import {
   DEBUGGED_PROCESS_OUTPUT_DRAIN_MS,
   EXTENSION_BUILD_TREE_POLL_MS,
 } from './constants'
+import type { ProcessTreeSignal } from './utils/buildProcessTypes'
 import { isProcessGroupGone } from './utils/isProcessGroupGone'
 import { sendGroupSignal } from './utils/sendGroupSignal'
 import { watchBuildTree } from './utils/watchBuildTree'
@@ -109,7 +110,7 @@ export class DebuggedProcess {
   }
 
   /** Signals the group; a group that is gone, or can no longer be told from another one, gets none. */
-  signal(signal: 'SIGTERM' | 'SIGKILL'): void {
+  signal(signal: ProcessTreeSignal): void {
     try {
       this.group.signalTree(signal)
     } catch {
@@ -161,7 +162,7 @@ export class DebuggedProcess {
   }
 
   private async isGoneAfter(
-    signal: 'SIGTERM' | 'SIGKILL',
+    signal: ProcessTreeSignal,
     waitMs: number,
   ): Promise<boolean> {
     if (this.group.isTreeGone()) return true

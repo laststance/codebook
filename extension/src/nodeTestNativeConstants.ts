@@ -3,6 +3,8 @@
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import type { OneBasedColumn, OneBasedLine, StopNumber } from './domainTypes'
+
 /** Minimum Codebook MCP API version that accepts `adapter: "node-native"` in a `node-test` configuration. */
 export const NODE_NATIVE_TEST_API = '1.55'
 
@@ -125,8 +127,8 @@ export type NodeNativeTestWindow = {
 /** One caller declaration site recovered via V8 `Error.prepareStackTrace` (`CallSite`). */
 export type NodeNativeCallSite = {
   file: string
-  line: number
-  column: number
+  line: OneBasedLine
+  column: OneBasedColumn
 }
 
 /** In-process call-site lookup populated by `nodeNativeTestBootstrap.ts` and read by `nodeNativeTestReporter.ts` only when `node:test` attributes an event to the bootstrap shim file. */
@@ -192,7 +194,7 @@ export function nodeNativeTestWindowExpression(token: string): string {
  */
 export function unconfirmedNodeNativeTestWindowText(
   testFile: string,
-  stopNumber: number | string,
+  stopNumber: StopNumber | string,
   reason?: string,
 ): string {
   const detail = reason ? ` (${reason})` : ''
@@ -224,7 +226,7 @@ export const NODE_TEST_NODE_NATIVE_FAILED_RECOVERY =
 export function severalNodeNativeTestsEnteredText(
   entered: number | string,
   testFile: string,
-  stopNumber: number | string,
+  stopNumber: StopNumber | string,
 ): string {
   return `Node's test runner had entered ${entered} tests of ${testFile} when declared stop ${stopNumber} paused, so no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test.`
 }

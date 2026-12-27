@@ -7,6 +7,7 @@ import {
   REPOSITORY_ANNOUNCED_PAUSE_RESUME_LIMIT_MS,
   SOURCE_BOUND_PAUSE_WAIT_DESCRIPTION,
 } from '../constants'
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
 import { verifiedLineSchema } from '../ownedRepositoryBreakpoint'
 import { CAPTURE_TIMEOUT_MS } from '../runtimeSupport/constants'
 import type { PauseIdentity } from '../runtimeSupport/pauseGate'
@@ -576,7 +577,7 @@ export class PauseBinding {
   private ownedPausedPlaceOf(
     stop: PreparedStop,
     pausedAt: Protocol.Debugger.Location | undefined,
-  ): { line: number; column: number } | undefined {
+  ): { line: OneBasedLine; column: OneBasedColumn } | undefined {
     const participant = this.host.participants.browser
     const session = participant.selected
     const paused = this.pausedPlaceOf(stop, pausedAt)
@@ -600,7 +601,7 @@ export class PauseBinding {
   private pausedPlaceOf(
     stop: PreparedStop,
     pausedAt: Protocol.Debugger.Location | undefined,
-  ): { line: number; column: number } | undefined {
+  ): { line: OneBasedLine; column: OneBasedColumn } | undefined {
     return pausedAt && this.host.stopBinding.sourcePlaceOf(stop, pausedAt)
   }
 
@@ -647,7 +648,7 @@ export class PauseBinding {
    */
   async bindAtPause(
     stop: PreparedStop,
-    place: { line: number; column: number },
+    place: { line: OneBasedLine; column: OneBasedColumn },
     pausedAt: Protocol.Debugger.Location | undefined,
     current: () => void,
   ): Promise<void> {

@@ -20,6 +20,13 @@ import {
 import { thrownMessage } from './thrownMessage'
 import { treeItemOfRow } from './treeItemOfRow'
 
+/**
+ * Where the Learning Library reads its saved replays from: `disk` reads the storage again, `memory` takes the list this window's Study reader already holds.
+ * Made by {@link createLearningLibraryView} for each read, from what caused it, and by {@link SavedReplays.listNamed}, which asks for the names in memory.
+ * @example 'disk' // the window got the focus back, and another window may have saved a study
+ */
+export type LibraryListSource = 'disk' | 'memory'
+
 /** What the view asks of the window. */
 export type LearningLibraryViewOptions = {
   /** The editor's API; the view uses its tree, window-focus and context-key surfaces only. */
@@ -34,7 +41,7 @@ export type LearningLibraryViewOptions = {
     | 'workspace'
   >
   /** Lists the saved replays of the Study reader this window holds now ({@link SavedReplays.list}). */
-  list: (source: 'disk' | 'memory') => Promise<SavedReplayList>
+  list: (source: LibraryListSource) => Promise<SavedReplayList>
   /** Writes the hover text of a row ({@link SavedReplays.details}). */
   hoverText: (rowId: string) => Promise<string | undefined>
 }
@@ -73,7 +80,7 @@ export function createLearningLibraryView(
   /** The replays read last, which stay listed below the cause when a later read fails as a whole. */
   let lastReplays: readonly SavedReplay[] = []
   /** What the next read takes the rows from; `disk` includes `memory`. */
-  let wantedSource: 'disk' | 'memory' | undefined
+  let wantedSource: LibraryListSource | undefined
   /** Whether the next model is told to the tree although its rows are the same, so the hover texts are read again. */
   let areHoverTextsStale = false
   /** The rows whose hover text the editor holds since the tree was told last; it asks for none twice. */
@@ -117,7 +124,7 @@ export function createLearningLibraryView(
    */
   const show = (
     next: LearningLibraryModel,
-    source: 'disk' | 'memory',
+    source: LibraryListSource,
   ): void => {
     if (isDisposed) return
     if (next.state !== model.state) setStateKey(next.state)
@@ -132,7 +139,7 @@ export function createLearningLibraryView(
   }
 
   /** Reads the list once from the given source and shows it, or the cause of its failure. */
-  const readOnce = async (source: 'disk' | 'memory'): Promise<void> => {
+  const readOnce = async (source: LibraryListSource): Promise<void> => {
     // Saved learning belongs to a project; the welcome text asks for one.
     if (!editor.workspace.workspaceFolders?.length) {
       lastReplays = []
@@ -155,7 +162,7 @@ export function createLearningLibraryView(
   }
 
   /** Reads now; what is asked for while a read runs becomes one more read after it. */
-  const read = (source: 'disk' | 'memory'): Promise<void> => {
+  const read = (source: LibraryListSource): Promise<void> => {
     if (isDisposed) return Promise.resolve()
     if (wantedSource !== 'disk') wantedSource = source
     reading ??= (async () => {
@@ -175,7 +182,7 @@ export function createLearningLibraryView(
   }
 
   /** Reads after a moment, so a burst of changes becomes one read; the first change sets the time, so a run that keeps changing cannot put it off. */
-  const readSoon = (source: 'disk' | 'memory'): void => {
+  const readSoon = (source: LibraryListSource): void => {
     if (isDisposed) return
     if (wantedSource !== 'disk') wantedSource = source
     followTimer ??= setTimeout(() => {

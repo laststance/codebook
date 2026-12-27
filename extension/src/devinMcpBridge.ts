@@ -20,6 +20,7 @@ import {
   IDLE_WINDOW_LOOK_INTERVAL_MS,
 } from './constants'
 import { runCursorMcpBridge } from './cursorMcpBridge'
+import type { InstanceId } from './domainTypes'
 import {
   checkDevinBridgeReceipts,
   type DevinBridgeBinding,
@@ -59,7 +60,7 @@ import {
 /** Selected Codebook instance of one Devin Desktop window; carries no credential. */
 export interface DevinDescriptorSelection {
   descriptorPath: string
-  instanceId: string
+  instanceId: InstanceId
   workspace: string
   /** The loopback endpoint the descriptor names (no credential): the connection goes to exactly this url. */
   url: string
@@ -343,7 +344,7 @@ async function lookUpWorkingFolder(
 /** A descriptor candidate that was read and is being judged: `match` answers with the selection when the candidate is this window's. */
 interface EvaluatedCandidate {
   modifiedAtMs: number
-  instanceId: string
+  instanceId: InstanceId
   match: Promise<DevinDescriptorSelection | undefined>
 }
 
@@ -531,7 +532,7 @@ async function startCandidate(
 
 /** One descriptor file of a scan: its order keys once it was read, and the selection once the candidate was judged to be this window's. */
 interface ScanEntry {
-  order: { modifiedAtMs: number; instanceId: string } | undefined
+  order: { modifiedAtMs: number; instanceId: InstanceId } | undefined
   selection: DevinDescriptorSelection | undefined
   isDone: boolean
 }
@@ -1431,7 +1432,7 @@ export async function runDevinMcpBridge(
 
 /** The endpoint and instance a descriptor had when an attempt at it first waited for its setup, its receipts, its mark or a file shortage. */
 interface PinnedIdentity {
-  instanceId: string
+  instanceId: InstanceId
   url: string
 }
 

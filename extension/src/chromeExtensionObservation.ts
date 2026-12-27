@@ -14,6 +14,7 @@ import {
   EXTENSION_OBSERVE_READ_TIMEOUT_MS,
   EXTENSION_OBSERVE_SETTLE_MS,
 } from './constants'
+import type { CdpSessionId } from './domainTypes'
 import type { ChromeExtensionObserved } from './runtime'
 import { readCdpString } from './runtimeSupport/utils/cdpFieldReaders'
 import { canonicalJson } from './utils/canonicalJson'
@@ -34,7 +35,7 @@ type ExtensionObservationReaderInput = {
   extensionId: string
   observe: ExtensionObservation
   /** The surface's flat session while it exists; `undefined` once the surface was lost, when only a storage read can still complete. */
-  surfaceSessionId(): string | undefined
+  surfaceSessionId(): CdpSessionId | undefined
   /** Whether the surface itself is an extension-origin (`chrome-extension://`) page; `false` on a `content-script` surface so TZ2 storage reads always use an extension-origin helper session. Defaults to `true`. */
   surfaceIsExtensionOrigin?: boolean
   /** Allowed origin of the surface for Shadow DOM text observation (`http://127.0.0.1:<port>` or `http://localhost:<port>`). */

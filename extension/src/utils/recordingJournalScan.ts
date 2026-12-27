@@ -2,6 +2,12 @@ import { lstat, open } from 'node:fs/promises'
 
 import { NODE_TEST_HISTORY_LIMIT_BYTES } from '../constants'
 import type {
+  OneBasedLine,
+  OutputChannel,
+  StopIndex,
+  StopNumber,
+} from '../domainTypes'
+import type {
   HistoryEntryBase,
   HistoryHeaderBase,
   HistoryScanRules,
@@ -24,9 +30,9 @@ export type CitableEvent =
       type: 'stop'
       sourceHash: string
       path: string
-      line: number
+      line: OneBasedLine
       /** The declared stop a server stop belongs to; a test stop has none. */
-      declaredStopIndex?: number
+      declaredStopIndex?: StopIndex
       /** The context a chrome-extension stop was recorded in (`page`, `service-worker`). */
       context?: string
       /** The target URL of a chrome-extension stop's pause. */
@@ -44,9 +50,9 @@ export type CitableEvent =
       context: string
       targetUrl: string
       workerGeneration: number
-      stopIndex: number
+      stopIndex: StopNumber
     }
-  | { type: 'output'; channel: 'stdout' | 'stderr' }
+  | { type: 'output'; channel: OutputChannel }
   | { type: 'result' }
   | { type: 'request' }
   /** The recorded sign-in of a node-server run that declared `signIn`; citable so a history without a request can still be explained. */

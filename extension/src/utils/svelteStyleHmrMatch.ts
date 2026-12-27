@@ -1,5 +1,7 @@
 import { extname } from 'node:path'
 
+import type { OneBasedLine } from '../domainTypes'
+
 import { scanRuntimeComponentBlocks } from './runtimeComponentScriptRange'
 
 /** Exact 4-byte CSS selector snippet `@sveltejs/vite-plugin-svelte` injects immediately before `</style>` in dev mode when `hmr: true` and `emitCss: true`. */
@@ -30,7 +32,7 @@ export function verifySvelteStyleHmrMatch(request: {
   retained: string
   sourceText: string
   realPath: string
-  citationRange: { startLine: number; endLine: number }
+  citationRange: { startLine: OneBasedLine; endLine: OneBasedLine }
 }): SvelteStyleHmrMatchVerdict {
   const { retained, sourceText, realPath, citationRange } = request
   if (extname(realPath).toLowerCase() !== '.svelte')

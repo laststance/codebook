@@ -6,6 +6,7 @@ import {
   LARAVEL_CACHED_CONFIG_SETTING,
   PHP_REFUSAL_LISTED_NAMES,
 } from '../constants'
+import type { OneBasedLine } from '../domainTypes'
 import { StudyError } from '../errors'
 import type { ReadPhpCodeLines } from '../phpDebugTypes'
 import type { PhpRunSecrets } from '../phpRunSecrets'
@@ -144,7 +145,10 @@ function syntaxErrorIn(path: string, sentence: string): StudyError {
 }
 
 /** Says at which lines around a stop PHP can pause. */
-function nearestSentence(line: number, codeLines: readonly number[]): string {
+function nearestSentence(
+  line: OneBasedLine,
+  codeLines: readonly number[],
+): string {
   const before = codeLines.filter((near) => near < line).at(-1)
   const after = codeLines.find((near) => near > line)
   if (before !== undefined && after !== undefined)

@@ -1,6 +1,7 @@
 import { extname } from 'node:path'
 
 import { VITE_RAW_JS_EXTENSIONS } from '../constants'
+import type { OneBasedLine } from '../domainTypes'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
 import { verifySvelteStyleHmrMatch } from './svelteStyleHmrMatch'
@@ -38,7 +39,7 @@ type ViteServedSourceMatchRequest = Readonly<{
   /** Canonical symlink-resolved absolute path of the checked-out stop file. */
   realPath: string
   /** Inclusive 1-based line range of the stop's citation. */
-  citationRange: { startLine: number; endLine: number }
+  citationRange: { startLine: OneBasedLine; endLine: OneBasedLine }
   /** Launcher IPC verifier; absent when fallback is ineligible (packed libraries or built modules mapping another file). */
   verifyImportRewrite?: ViteImportRewriteVerifier
   /** True only for direct unpacked `.svelte` modules eligible for `@sveltejs/vite-plugin-svelte` dev `<style>` HMR matching (never for packed or built modules). */

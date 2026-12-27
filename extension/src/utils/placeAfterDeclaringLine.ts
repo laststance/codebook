@@ -1,3 +1,5 @@
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
+
 import type { MappedPositionsScan } from './sourceMapMappedPositions'
 
 /**
@@ -16,7 +18,7 @@ import type { MappedPositionsScan } from './sourceMapMappedPositions'
 export function placeAfterDeclaringLine(
   declaringLine: number,
   scan: MappedPositionsScan,
-): { line: number; column: number } | undefined {
+): { line: OneBasedLine; column: OneBasedColumn } | undefined {
   const next = scan.positions.find((position) => position.line > declaringLine)
   if (!next) return undefined
   // A partial scan may have missed a mapped line between, except when the line it found is the very next one.

@@ -1,5 +1,7 @@
 import { dirname, join } from 'node:path'
 
+import type { InstanceId } from '../domainTypes'
+
 import { readMarkedInstallation } from './readMarkedInstallation'
 import {
   readPrivateJsonState,
@@ -14,7 +16,7 @@ import { defaultPathReadGate, type PathReadGate } from './shareReceiptRead'
 
 /** What the Devin bridge's selection validated, so the check can tell a setup that was removed from one that was replaced by another installation: the instance id and the endpoint url the bridge connected for and the installation id the descriptor's mark named. A field left out is not compared. */
 export interface DevinBridgeBinding {
-  instanceId?: string
+  instanceId?: InstanceId
   url?: string
   installationId?: string
   /** The workspace folder the checked server serves; only a setup's final check names it. */

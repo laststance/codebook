@@ -8,6 +8,7 @@ import {
   REPLAY_SCOPE_NOT_CAPTURED_TEXT,
   VALUE_NOT_SET_REASON,
 } from './constants'
+import type { OutputChannel } from './domainTypes'
 import type { NodeRunWriterStop } from './nodeRunHistoryEvidence'
 import type {
   NodeServerDebuggerPause,
@@ -33,7 +34,7 @@ export interface NodeRunHistoryWriterPort {
   readonly outputCut: boolean
   appendOutput(event: {
     elapsedMs: number
-    channel: 'stdout' | 'stderr'
+    channel: OutputChannel
     text: string
   }): Promise<void>
   appendStop(capture: NodeRunWriterStop): Promise<void>
@@ -60,7 +61,7 @@ export type NodeRunHistorySinkInput<Writer extends NodeRunHistoryWriterPort> = {
 
 /** One output chunk run waiting to become an entry. */
 type PendingOutput = {
-  channel: 'stdout' | 'stderr'
+  channel: OutputChannel
   /** The chunks so far, private roots hidden, secrets not yet masked: masking waits for the whole run so a secret split between two chunks is still seen whole. */
   text: string
   /** The time of its first chunk, the entry's time. */
@@ -168,7 +169,7 @@ export abstract class NodeRunHistorySinkBase<
    * @param text - The chunk.
    * @example sink.output(120, 'stdout', 'listening\n')
    */
-  output(elapsedMs: number, channel: 'stdout' | 'stderr', text: string): void {
+  output(elapsedMs: number, channel: OutputChannel, text: string): void {
     this.guard(() => {
       // Once the writer drops output for good (cut, failed or closed), no later chunk is sanitized, queued or scheduled.
       if (this.input.writer.outputCut) {

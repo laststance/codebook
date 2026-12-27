@@ -19,6 +19,14 @@ import {
   NODE_SERVER_SESSION_NAME_PREFIX,
   NODE_TEST_ATTACH_TIMEOUT_MS,
 } from './constants'
+import type {
+  DebugSessionId,
+  DebugThreadId,
+  OneBasedColumn,
+  OneBasedLine,
+  RunId,
+  StopIndex,
+} from './domainTypes'
 import { StudyError } from './errors'
 import type {
   BunScriptGateOutcome,
@@ -30,6 +38,7 @@ import type {
   NodeServerRequestContext,
   NodeServerStopCapture,
   NodeServerStopTarget,
+  ServerRuntime,
 } from './nodeServerDebugger'
 import {
   OwnedBreakpointMovedError,
@@ -45,7 +54,10 @@ import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { waitUntil } from './runtimeSupport/utils/waitUntil'
 import { assertConfiguredSourceDocuments } from './utils/assertConfiguredSourceDocuments'
-import { bindOwnedNodeTestDebugSession } from './utils/bindOwnedNodeTestDebugSession'
+import {
+  bindOwnedNodeTestDebugSession,
+  type BoundNodeTestSession,
+} from './utils/bindOwnedNodeTestDebugSession'
 import { boundElsewhereRefusalText } from './utils/boundElsewhereRefusalText'
 import {
   bunScriptGateUrls,
@@ -90,8 +102,8 @@ const SKIPPED_FILES = [
 /** One `stopped` event of the bound session, in arrival order. */
 type NativeStop = {
   token: number
-  sessionId: string
-  threadId: number
+  sessionId: DebugSessionId
+  threadId: DebugThreadId
   reason: string
   hitBreakpointIds?: number[]
   /** Whether the request window was open when the adapter's `stopped` arrived, so a classification that finishes later still tells a pause before the request from one it caused. Absent for a run that does not judge its stops by the arrival window ({@link NodeServerDebuggerInput.stopsJudgedByArrivalWindow}). */
@@ -122,31 +134,31 @@ type NativeStop = {
 type ResumeBasis = { heldTokens: number[]; requestSeqs: number[] }
 
 /** The place of one breakpoint the learner set: the resolved file path and the one-based line. */
-type LearnerBreakpointPlace = { file: string; line: number }
+type LearnerBreakpointPlace = { file: string; line: OneBasedLine }
 
 /** One owned breakpoint the adapter named as hit when a stop arrived: the declared stop it arms, its file and the line the stop is accepted on. */
 type OwnedHit = {
-  declaredStopIndex: number
+  declaredStopIndex: StopIndex
   file: string
-  line: number
+  line: OneBasedLine
   /** Why the hit holds and is not recorded, when the debugger put the stop elsewhere ({@link misplacedStopReason}). */
   heldBecause?: string
 }
 
 /** The verified place of one declared stop's owned breakpoint: the stop it arms, its file, the verified one-based line and the column when the adapter verified one. */
 type OwnedStopPlace = {
-  declaredStopIndex: number
+  declaredStopIndex: StopIndex
   file: string
-  line: number
-  column?: number
-  declaredColumn?: number
+  line: OneBasedLine
+  column?: OneBasedColumn
+  declaredColumn?: OneBasedColumn
 }
 
 /** One `pause` request of the editor (the learner's Pause), until the first stop after its acceptance settles it. */
 type LearnerPauseRequest = {
-  sessionId: string
+  sessionId: DebugSessionId
   /** The thread the Pause names; absent when the request names none, which any stop of the session may settle (fail closed). */
-  threadId?: number
+  threadId?: DebugThreadId
   /** Whether the adapter accepted the request; an unanswered request is not accepted yet. */
   accepted: boolean
   /** The token of the stop that arrived while the request was unanswered and is taken as the one the request asked for: the adapter's answer, accepted or refused, then ends the request, and the stop stays held until it runs on. */
@@ -200,13 +212,16 @@ type ArmedStop = {
 class VscodeNodeServerDebugger implements NodeServerDebugger {
   private readonly name: string
   private readonly abort = new AbortController()
-  private readonly active = new Map<string, vscode.DebugSession>()
+  private readonly active = new Map<DebugSessionId, vscode.DebugSession>()
   /** The threads the adapter reported stopped that have not run on since, by session, each with the token of its newest stop (the only pause of the thread that a resume may still name). */
-  private readonly pausedThreads = new Map<string, Map<number, number>>()
+  private readonly pausedThreads = new Map<
+    DebugSessionId,
+    Map<number, number>
+  >()
   /** The sessions whose adapter announced `supportsSingleThreadExecutionRequests`, so a Continue may name one thread alone. */
-  private readonly singleThreadSessions = new Set<string>()
+  private readonly singleThreadSessions = new Set<DebugSessionId>()
   /** The sessions whose adapter sent a DAP `terminated` event: the target is gone for the run before the editor's own termination notice reaches it. */
-  private readonly adapterTerminatedSessions = new Set<string>()
+  private readonly adapterTerminatedSessions = new Set<DebugSessionId>()
   private readonly sessionStops: NativeStop[] = []
   /** The bound session's stops queued for the run that it has not been told about yet, by token. */
   private readonly unreportedStops = new Map<number, NativeStop>()
@@ -234,18 +249,21 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   private toldPlaces = ''
   /** The write stamp of each declared stop's file as the debugger attached, when a held program has loaded none of them yet; a file that could not be read then has none. */
   private readonly writeStampsAtAttach = new Map<string, string>()
-  private bound?: Awaited<ReturnType<typeof bindOwnedNodeTestDebugSession>>
+  private bound?: BoundNodeTestSession
   private handlers?: NodeServerDebuggerHandlers
   private entryReleased = false
   private entryToken?: number
   /** The runtime the attach named: a Bun launch maps Bun's source-map paths and copies its function scopes, which arrive as closures, into history. */
-  private runtime: 'node' | 'bun' = 'node'
+  private runtime: ServerRuntime = 'node'
   /** True only for a `node-script` `loader: "bun"` attach; keeps `node-server` `loader: "bun"` attach options unchanged. */
   private bunScriptMode = false
   /** Prepared Bun script gate pause held while declared stops are armed and verified before release. */
   private pendingBunScriptGate?: PendingBunScriptGate
   /** Captures the exact first DAP `stopped` event on the bound session after `dispatchBunScriptHoldRelease`, immune to `sessionStops` splicing. */
-  private bunScriptGateCapture?: { sessionId: string; firstStop?: NativeStop }
+  private bunScriptGateCapture?: {
+    sessionId: DebugSessionId
+    firstStop?: NativeStop
+  }
   private nextToken = 0
   private classification: Promise<void> = Promise.resolve()
   /** The classifications that wait for the answer to a learner Continue their window verdict rests on; each is woken by every answer ({@link reconcileProvisionalWindows}). */
@@ -304,7 +322,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   }
 
   /** Rejects work on a session that ended or was cancelled. */
-  private assertActive(sessionId: string): void {
+  private assertActive(sessionId: DebugSessionId): void {
     if (this.releaseBegun || !this.active.has(sessionId))
       throw new Error(
         'Owned Node server debugger session terminated or was cancelled.',
@@ -568,7 +586,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
    * @example this.supersedeEarlierStop(1, new Map([[1, 4]])) // stop 4 of thread 1 is dropped from the queue and the run hears onResume(4)
    */
   private supersedeEarlierStop(
-    threadId: number,
+    threadId: DebugThreadId,
     threads: Map<number, number>,
   ): void {
     const earlierToken = threads.get(threadId)
@@ -609,7 +627,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
    * @example this.windowAtArrival('session-1') // => { inRequestWindowAtStop: true, inSignInAtStop: true } while the sign-in request is out
    */
   private windowAtArrival(
-    sessionId: string,
+    sessionId: DebugSessionId,
   ): Pick<
     NativeStop,
     | 'inRequestWindowAtStop'
@@ -641,7 +659,9 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
    * @returns The held pauses and covering requests when the run means its window open, the session is the bound live one, no Pause request of the learner is unsettled, no stop without a thread is held, at least one learner pause is held and each has a covering resume request in flight; otherwise `undefined`.
    * @example this.resumeBasisAtArrival('s1') // => { heldTokens: [3], requestSeqs: [9] } between the learner's Continue (seq 9) of the only held pause (token 3) and its reply
    */
-  private resumeBasisAtArrival(sessionId: string): ResumeBasis | undefined {
+  private resumeBasisAtArrival(
+    sessionId: DebugSessionId,
+  ): ResumeBasis | undefined {
     if (
       !this.requestWindowIntendedOpen ||
       sessionId !== this.bound?.session.id ||
@@ -677,7 +697,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
    * @param sessionId - The session whose Continue was answered.
    * @example this.reconcileProvisionalWindows('s1') // the stop of 's1' judged by the Continue is judged as arrived outside the window when the learner's pause is still held
    */
-  private reconcileProvisionalWindows(sessionId: string): void {
+  private reconcileProvisionalWindows(sessionId: DebugSessionId): void {
     for (const stop of this.unreportedStops.values()) {
       if (stop.sessionId !== sessionId || !stop.windowFromPendingResume)
         continue
@@ -793,7 +813,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
 
   /** The adapter answered a resume request: an accepted one lets its thread, or every thread, run on; a rejected one leaves the pause as it was. */
   private onResumeAnswered(
-    sessionId: string,
+    sessionId: DebugSessionId,
     response: DebugProtocol.Response,
   ): void {
     const ranOn = this.pendingResumes.takeAnswered(sessionId, response)
@@ -809,7 +829,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
    * @example this.onLearnerPauseAnswered('s1', { type: 'response', seq: 9, request_seq: 7, command: 'pause', success: false }) // ends request 7 of 's1' and reopens its window when nothing else of the learner is outstanding
    */
   private onLearnerPauseAnswered(
-    sessionId: string,
+    sessionId: DebugSessionId,
     response: DebugProtocol.Response,
   ): void {
     const key = `${sessionId}:${response.request_seq}`
@@ -858,7 +878,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
    * @example this.settleAcceptedLearnerPause({ sessionId: 's1', threadId: 1 }, false) // => true after an accepted Pause of thread 1, false for a stop of thread 2
    */
   private settleAcceptedLearnerPause(
-    stop: Pick<NativeStop, 'sessionId'> & { threadId?: number },
+    stop: Pick<NativeStop, 'sessionId'> & { threadId?: DebugThreadId },
     allThreadsStopped: boolean,
   ): boolean {
     for (const [key, pauseRequest] of this.learnerPauseRequests)
@@ -883,7 +903,9 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
    * @example this.claimUnansweredLearnerPause({ sessionId: 's1', threadId: 1, token: 4 }) // => true between the editor's Pause request for thread 1 and the adapter's answer
    */
   private claimUnansweredLearnerPause(
-    stop: Pick<NativeStop, 'sessionId' | 'token'> & { threadId?: number },
+    stop: Pick<NativeStop, 'sessionId' | 'token'> & {
+      threadId?: DebugThreadId
+    },
   ): boolean {
     for (const pauseRequest of this.learnerPauseRequests.values())
       if (
@@ -907,7 +929,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
    * @returns `true` while any learner-pause record of the session remains.
    * @example this.learnerHoldsPause('s1') // => true while a Pause of 's1' awaits its answer or its stop
    */
-  private learnerHoldsPause(sessionId: string): boolean {
+  private learnerHoldsPause(sessionId: DebugSessionId): boolean {
     for (const pauseRequest of this.learnerPauseRequests.values())
       if (pauseRequest.sessionId === sessionId) return true
     for (const stop of this.learnerPauseStops.values())
@@ -921,7 +943,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
    * @param sessionId - The session whose window a learner's pause closed.
    * @example this.reopenRequestWindow(this.bound.session.id) // the next declared hit of the same request is attributed again
    */
-  private reopenRequestWindow(sessionId: string): void {
+  private reopenRequestWindow(sessionId: DebugSessionId): void {
     if (
       this.requestWindowIntendedOpen &&
       sessionId === this.bound?.session.id &&
@@ -939,8 +961,8 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
    * @example this.resumeThreads('session-1', 2, 5) // thread 2's stops up to token 5 ran on; its stop 6 is still paused
    */
   private resumeThreads(
-    sessionId: string,
-    threadId?: number,
+    sessionId: DebugSessionId,
+    threadId?: DebugThreadId,
     newestStopToken = Number.POSITIVE_INFINITY,
   ): void {
     // A stop of every thread (`allThreadsStopped`) ends only when every thread runs: a Continue of one thread proves nothing about the others.
@@ -978,8 +1000,8 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
    * @example this.releasePausedThreads('session-1', undefined, 5) // every thread of 'session-1' runs, but one whose newest stop is 6 stays paused
    */
   private releasePausedThreads(
-    sessionId: string,
-    threadId: number | undefined,
+    sessionId: DebugSessionId,
+    threadId: DebugThreadId | undefined,
     newestStopToken: number,
   ): void {
     const threads = this.pausedThreads.get(sessionId)
@@ -1018,7 +1040,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
    * @example this.endUnknownThreadHolds('s1', 5) // the hold of stop 4 ends, the hold of stop 6 stays; learnerPausePending() stays true while it does
    */
   private endUnknownThreadHolds(
-    sessionId: string,
+    sessionId: DebugSessionId,
     newestStopToken = Number.POSITIVE_INFINITY,
   ): void {
     let ended = false
@@ -1114,7 +1136,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     pid: number
     processGroup: number
     signal: AbortSignal
-    runtime?: 'node' | 'bun'
+    runtime?: ServerRuntime
     bunScriptMode?: boolean
   }): Promise<void> {
     const { workspace, runId } = this.input
@@ -1206,7 +1228,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   /** Binds the first session of this run whose inspector belongs to the launched server; closes CDP immediately if aborted during bind. */
   private async bindFirstOwnedSession(
     input: { packageRoot: string; processGroup: number; signal: AbortSignal },
-    runId: string,
+    runId: RunId,
   ) {
     for (const session of this.active.values()) {
       // A session without a parent is taken as js-debug's target-less attach root and never asked (its requestCDPProxy never answers).
@@ -1342,7 +1364,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   /** What an armed stop's answer says of its place: the line, and that it is another one than declared. @example this.boundLineAnswer(target, { line: 178, column: 14 }) // => { boundLine: 178, movedTo: { line: 178, column: 14 } } for a stop declared on 177 */
   private boundLineAnswer(
     target: NodeServerStopTarget,
-    place: { line: number; column?: number } | undefined,
+    place: { line: OneBasedLine; column?: OneBasedColumn } | undefined,
   ): Pick<NodeServerArmedStop, 'boundLine' | 'movedTo'> {
     return {
       boundLine: place?.line,
@@ -1401,7 +1423,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     breakpoint: OwnedRepositoryBreakpoint,
     session: vscode.DebugSession,
     signal: AbortSignal,
-  ): Promise<{ line: number; column?: number } | undefined> {
+  ): Promise<{ line: OneBasedLine; column?: OneBasedColumn } | undefined> {
     const now = breakpoint.boundPlace(session)
     if (now !== undefined || this.runtime !== 'bun') return now
     try {
@@ -1555,7 +1577,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
 
   /** Waits for the exact first DAP `stopped` event captured after releasing the pre-entry hold, or for the bound session to terminate (never treating `releaseBegun` as natural exit). */
   private awaitFirstGateStopOrEnd(
-    capture: { sessionId: string; firstStop?: NativeStop },
+    capture: { sessionId: DebugSessionId; firstStop?: NativeStop },
     signal: AbortSignal,
   ): Promise<{ kind: 'stopped'; stop: NativeStop } | { kind: 'ended' }> {
     return waitUntil(
@@ -1600,7 +1622,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
 
   /** Tells whether a DAP stop and its post-release CDP pause evidence come exclusively from Codebook's temporary gate breakpoints with no CDP resume or learner Pause pending. */
   private hasExclusiveGateEvidence(
-    sessionId: string,
+    sessionId: DebugSessionId,
     stop: NativeStop,
     cdpPauses: readonly { hitBreakpoints?: string[] }[],
     cdpResumed: boolean,
@@ -1622,7 +1644,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
 
   /** Positively verifies that the gate pause came exclusively from Codebook's temporary CDP `0:0` breakpoints with a readable top frame and no learner pause or breakpoint at that place. */
   private isVerifiedBunScriptGatePause(
-    sessionId: string,
+    sessionId: DebugSessionId,
     stop: NativeStop,
     trace: StackBody,
     cdpPauses: readonly { hitBreakpoints?: string[] }[],
@@ -1752,7 +1774,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
 
   /** Verifies cancellation, session liveness (including DAP `terminated`), and that the captured gate pause is still current with no learner resume/step in flight. */
   private assertGatePauseCurrent(
-    sessionId: string,
+    sessionId: DebugSessionId,
     stop: NativeStop,
     signal: AbortSignal,
   ): void {
@@ -1820,7 +1842,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       )
       await input.beforeHoldRelease?.(gateSignal)
       gateSignal.throwIfAborted()
-      const capture: { sessionId: string; firstStop?: NativeStop } = {
+      const capture: { sessionId: DebugSessionId; firstStop?: NativeStop } = {
         sessionId: bound.session.id,
       }
       this.bunScriptGateCapture = capture
@@ -1959,7 +1981,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   private enqueuePromotedGateStop(
     stop: NativeStop,
     trace: StackBody,
-    declaredStopIndex: number,
+    declaredStopIndex: StopIndex,
   ): void {
     const session = this.active.get(stop.sessionId)
     if (!session || session.id !== this.bound?.session.id) return
@@ -1981,7 +2003,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     session: vscode.DebugSession,
     stop: NativeStop,
     trace: StackBody,
-    declaredStopIndex: number,
+    declaredStopIndex: StopIndex,
   ): void {
     if (!this.unreportedStops.has(stop.token)) return
     const frame = trace.stackFrames[0]
@@ -2122,7 +2144,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
    */
   private isCodebooksHit(
     stop: NativeStop,
-    declaredStopIndex: number | undefined,
+    declaredStopIndex: StopIndex | undefined,
     requestContext: NodeServerRequestContext | undefined,
   ): boolean {
     if (declaredStopIndex === undefined) return false
@@ -2324,7 +2346,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   private learnerHeldBreakpointAt(
     stop: NativeStop,
     file: string,
-    line: number,
+    line: OneBasedLine,
   ): boolean {
     const canonicalFile = canonicalFsPath(file)
     return (stop.learnerBreakpoints ?? []).some(
@@ -2336,7 +2358,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   /** Names the top frame for an event: the repository-relative path when backed by an existing workspace file (keeping uncited repository files verbatim under 1-char CLI args), else the masked file name marked `synthetic: true`. */
   private locationOf(
     frame: DebugProtocol.StackFrame | undefined,
-  ): { path: string; line: number; synthetic?: boolean } | undefined {
+  ): { path: string; line: OneBasedLine; synthetic?: boolean } | undefined {
     const filePath = frame?.source?.path
     if (!frame || filePath === undefined) return undefined
     const inside = relative(this.input.workspace, filePath)
@@ -2700,7 +2722,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   /** Stops all currently active sessions of this run and removes ONLY sessions whose `stopDebugging` succeeded so failed sessions stay retryable on later `release()` calls. */
   private async stopActiveSessions(ignoreErrors: boolean): Promise<void> {
     const sessionsToStop = [...this.active.values()]
-    const stoppedIds = new Set<string>()
+    const stoppedIds = new Set<DebugSessionId>()
     try {
       await stopRunDebugSessions(sessionsToStop, async (session) => {
         await vscode.debug.stopDebugging(session)

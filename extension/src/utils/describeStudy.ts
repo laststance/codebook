@@ -6,6 +6,7 @@ import {
   REPOSITORY_BROWSER_PROFILE,
   REPOSITORY_OPERATION_ACTION,
 } from '../constants'
+import type { Participant } from '../domainTypes'
 import type { RetainedRepositoryConfiguration } from '../repositoryConfigSchemas'
 import type { RetainedStudySelection } from '../retainedStudySchemas'
 import type { RuntimeAction } from '../runtime'
@@ -25,7 +26,7 @@ export type StudyDescriptor = {
   items: readonly ({
     title: string
     overview: string
-    participant: 'browser' | 'server'
+    participant: Participant
     capturePhase: 'paused-browser' | 'paused-server'
   } & { id: RetainedStudySelection['itemId'] })[]
   actions: readonly { id: RuntimeAction; title: string }[]

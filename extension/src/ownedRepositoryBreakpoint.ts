@@ -5,6 +5,11 @@ import * as vscode from 'vscode'
 import { z } from 'zod'
 
 import { ACTIVE_TIMEOUT_MS } from './constants'
+import type {
+  DebugSessionId,
+  OneBasedColumn,
+  OneBasedLine,
+} from './domainTypes'
 import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
 import { WaitTimeoutError } from './runtimeSupport/utils/waitTimeoutError'
 import { waitUntil } from './runtimeSupport/utils/waitUntil'
@@ -74,7 +79,7 @@ export class OwnedBreakpointRemovedError extends Error {
   }
 }
 /** Where an adapter verified a breakpoint: one-based line and column. */
-type VerifiedPlace = { line: number; column: number }
+type VerifiedPlace = { line: OneBasedLine; column: OneBasedColumn }
 /**
  * The failure of a registration read after the adapter reported the acknowledged breakpoint verified at a place its owner refuses, in a DAP `breakpoint` event that followed the registration reply. The first reply refuses the same place, so the adapter's later news must not leave the earlier receipt standing.
  * {@link OwnedRepositoryBreakpoint.registration} throws it until a later event names an accepted place. It carries the place, so the caller words the refusal with its own rule: {@link ConfiguredBrowserRun} names the declared stop, the place and why the stop's rule refuses it.
@@ -111,7 +116,7 @@ const breakpointEventSchema = z.object({
   }),
 })
 type RegistrationReceipt = {
-  sessionId: string
+  sessionId: DebugSessionId
   requestSequence: number
   breakpointId: number
   status: 'pending' | 'bound'
@@ -140,7 +145,7 @@ type Registration = {
 
 /** The removal of the breakpoint from the session it is acknowledged in, until that session's adapter confirms it. */
 type Retirement = {
-  sessionId: string
+  sessionId: DebugSessionId
   ownedBreakpointId?: number
   requestSequence?: number
   confirmed: boolean
@@ -197,8 +202,8 @@ function answeredFieldsOf(
  */
 function wholeVerifiedPosition(binding: {
   verified: boolean
-  line?: number
-  column?: number
+  line?: OneBasedLine
+  column?: OneBasedColumn
 }): VerifiedPlace | undefined {
   if (
     !binding.verified ||
@@ -245,12 +250,12 @@ function retirementWaitState(
 /** Removes only one installed breakpoint and requires its selected adapter's replacement ACK before continuation. @example await owned.retire(selected, signal) */
 export class OwnedRepositoryBreakpoint {
   readonly breakpoint: vscode.SourceBreakpoint
-  private readonly registrations = new Map<string, Registration>()
+  private readonly registrations = new Map<DebugSessionId, Registration>()
   /** Every id each session's adapter gave this breakpoint in a registration reply that identified it, whether its owner accepted the place or refused it, kept across later registrations until the breakpoint is removed or retired; read by {@link wasAnsweredWith} and {@link answeredIds}. An adapter that numbers its breakpoints upward (js-debug) never gives another breakpoint an id kept here. */
-  private readonly answeredIdsBySession = new Map<string, Set<number>>()
+  private readonly answeredIdsBySession = new Map<DebugSessionId, Set<number>>()
   /** Where this breakpoint stands in each registration request a session's adapter has not answered yet, by session id and request sequence ({@link keepRequestedPosition}): the answer to an earlier request can arrive after the editor sent a later one for the same file, and it is read at the index and count of its own request ({@link rememberEarlierAnswer}). Forgotten with the answer, and by the removal or retirement. */
   private readonly requestedPositions = new Map<
-    string,
+    DebugSessionId,
     Map<number, { index: number; count: number }>
   >()
   /** `ownedBreakpointId` is the adapter id acknowledged for this breakpoint; with it, a learner breakpoint left on the same line is told apart from the owned one. */
@@ -269,11 +274,11 @@ export class OwnedRepositoryBreakpoint {
    */
   constructor(
     readonly path: string,
-    readonly line: number,
-    readonly column: number,
+    readonly line: OneBasedLine,
+    readonly column: OneBasedColumn,
     private readonly acceptsOtherLine?: (
-      line: number,
-      column?: number,
+      line: OneBasedLine,
+      column?: OneBasedColumn,
     ) => boolean,
   ) {
     this.breakpoint = new vscode.SourceBreakpoint(
@@ -360,8 +365,8 @@ export class OwnedRepositoryBreakpoint {
    */
   private acknowledgesPosition(binding: {
     verified: boolean
-    line?: number
-    column?: number
+    line?: OneBasedLine
+    column?: OneBasedColumn
   }): boolean {
     const names = (requested: number, replied?: number): boolean =>
       binding.verified
@@ -374,8 +379,8 @@ export class OwnedRepositoryBreakpoint {
   /** Tells {@link acknowledgesPosition} whether a verified reply names another line that the owner's rule accepts; a pending reply never does. @example this.isOnAcceptedOtherLine({ verified: true, line: 35 }) // true for an owner whose rule accepts line 35 */
   private isOnAcceptedOtherLine(binding: {
     verified: boolean
-    line?: number
-    column?: number
+    line?: OneBasedLine
+    column?: OneBasedColumn
   }): boolean {
     return (
       binding.verified &&
@@ -394,8 +399,8 @@ export class OwnedRepositoryBreakpoint {
    */
   private verifiedPlaces(binding: {
     verified: boolean
-    line?: number
-    column?: number
+    line?: OneBasedLine
+    column?: OneBasedColumn
   }): VerifiedRegistration & { movedTo?: VerifiedPlace } {
     const verifiedAt = wholeVerifiedPosition(binding)
     if (!verifiedAt) return {}
@@ -414,7 +419,7 @@ export class OwnedRepositoryBreakpoint {
    * this.isOwnedPosition({ line: 35 }, { line: 35, column: 5 }) // true
    */
   private isOwnedPosition(
-    position: { line?: number; column?: number },
+    position: { line?: OneBasedLine; column?: OneBasedColumn },
     verifiedAt?: VerifiedPlace,
   ): boolean {
     return [{ line: this.line, column: this.column }, verifiedAt].some(
@@ -682,7 +687,7 @@ export class OwnedRepositoryBreakpoint {
   }
 
   /** Keeps an id a session's adapter gave this breakpoint, for {@link answerRegistration}. @example this.rememberAnsweredId('page-session', 9) */
-  private rememberAnsweredId(sessionId: string, id: number): void {
+  private rememberAnsweredId(sessionId: DebugSessionId, id: number): void {
     const ids = this.answeredIdsBySession.get(sessionId) ?? new Set<number>()
     ids.add(id)
     this.answeredIdsBySession.set(sessionId, ids)
@@ -696,7 +701,7 @@ export class OwnedRepositoryBreakpoint {
    * @example this.keepRequestedPosition('page-session', { requestSequence: 41, index: 1, count: 2, failure: undefined })
    */
   private keepRequestedPosition(
-    sessionId: string,
+    sessionId: DebugSessionId,
     registration: {
       requestSequence: number
       index: number
@@ -725,7 +730,7 @@ export class OwnedRepositoryBreakpoint {
    * @example this.rememberEarlierAnswer('page-session', answerToRequest41, 43) // its breakpoint at this breakpoint's index in request 41 has id 8: 8 is kept
    */
   private rememberEarlierAnswer(
-    sessionId: string,
+    sessionId: DebugSessionId,
     response: DebugProtocol.Response,
     latestSequence: number | undefined,
   ): void {
@@ -755,7 +760,7 @@ export class OwnedRepositoryBreakpoint {
    * owned.registrationStates() // => [{ sessionId: 'server', state: 'acknowledged', breakpointId: 9, answeredIds: [9] }, { sessionId: 'page', state: 'refused', answeredIds: [9] }]
    */
   registrationStates(): {
-    sessionId: string
+    sessionId: DebugSessionId
     state: 'acknowledged' | 'awaiting' | 'refused'
     breakpointId?: number
     answeredIds: number[]
@@ -936,8 +941,8 @@ export class OwnedRepositoryBreakpoint {
    * this.isAwayFromDeclared({ line: 20 }) // => false for an owner requested at 20:1
    */
   private isAwayFromDeclared(bound: {
-    line: number
-    column?: number
+    line: OneBasedLine
+    column?: OneBasedColumn
   }): boolean {
     // The owner takes any column of the declared line, so another column of it is no move.
     return (
@@ -968,7 +973,7 @@ export class OwnedRepositoryBreakpoint {
    */
   boundPlace(
     session: vscode.DebugSession,
-  ): { line: number; column?: number } | undefined {
+  ): { line: OneBasedLine; column?: OneBasedColumn } | undefined {
     const registration = this.standingRegistration(session)
     if (!registration || registration.unverifiedByNews) return undefined
     // The learner removed or disabled the owned breakpoint in the editor: the adapter's cached place is not authority until it processes the replacement.

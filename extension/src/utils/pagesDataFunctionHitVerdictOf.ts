@@ -1,3 +1,5 @@
+import type { CdpScriptId } from '../domainTypes'
+
 import { holdsNextPagesRendererPatterns } from './holdsNextPagesRendererPatterns'
 import { isNextPagesRendererUrl } from './isNextPagesRendererUrl'
 import {
@@ -165,7 +167,7 @@ async function gatherEvidence(
     { origin: 'sync', callFrames: event.callFrames },
     reader.scriptUrlOf,
   )
-  const rendererTexts = new Map<string, string | undefined>()
+  const rendererTexts = new Map<CdpScriptId, string | undefined>()
   const levels = readPagesAsyncChain(event, reader, budget)
   // What a chain that ends without a cut is: complete, or absent when the event carried none.
   const endedChain =
@@ -207,7 +209,7 @@ async function gatherEvidence(
  */
 async function scanRendererFrames(
   frames: readonly PagesStackFrame[],
-  rendererTexts: Map<string, string | undefined>,
+  rendererTexts: Map<CdpScriptId, string | undefined>,
   reader: Pick<PagesHitReader, 'scriptSourceOf'>,
   budget: VerdictBudget,
 ): Promise<RendererScan> {
@@ -249,7 +251,7 @@ async function scanRendererFrames(
  */
 function findDataFunctionCall(
   frames: readonly PagesStackFrame[],
-  rendererTexts: ReadonlyMap<string, string | undefined>,
+  rendererTexts: ReadonlyMap<CdpScriptId, string | undefined>,
 ): FoundDataFunctionCall | undefined {
   const calls = frames.map((frame) => {
     const text = rendererTexts.get(frame.scriptId)

@@ -1,4 +1,10 @@
 import type { DEBUGGED_RUN_STOPPERS } from './constants'
+import type {
+  OneBasedColumn,
+  OneBasedLine,
+  OutputChannel,
+  StopIndex,
+} from './domainTypes'
 import type { StudyError } from './errors'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
@@ -28,20 +34,25 @@ export type LldbRunEndStops = {
 /** One declared stop of the run, in declared order, as the run resource lists it. */
 export type LldbRunStop = {
   /** Zero-based index in the declaration: `source` is 0, `additionalStops[n]` is n + 1. */
-  index: number
+  index: StopIndex
   /** Repository-relative path of the source file. */
   path: string
-  line: number
+  line: OneBasedLine
 }
 
 /** What Codebook read when the test paused at a declared stop. */
 export type LldbRunCapture = {
   /** Zero-based index of the declared stop that was reached. */
-  stopIndex: number
+  stopIndex: StopIndex
   /** The declared file with the line and column the debugger reported for the paused frame. */
-  source: { path: string; hash: string; line: number; column: number }
+  source: {
+    path: string
+    hash: string
+    line: OneBasedLine
+    column: OneBasedColumn
+  }
   /** The paused function, with secrets masked. */
-  frame: { name: string; line: number; column: number }
+  frame: { name: string; line: OneBasedLine; column: OneBasedColumn }
   facts: NodeTestFact[]
   /** The required inspections that could not be read, as `<mode>:<path>`. */
   unavailableFacts: string[]
@@ -59,7 +70,7 @@ export type LldbRunCapture = {
 /** The pause at a declared stop that Codebook can continue: its identity and where its capture is. */
 export type LldbRunPause = PauseIdentity & {
   /** Zero-based index of the declared stop the test is paused at. */
-  stopIndex: number
+  stopIndex: StopIndex
   /** Index of this pause's capture in the captures of the run's view. */
   captureIndex: number
 }
@@ -90,7 +101,7 @@ export type DebuggedRunEnd<Stops extends LldbRunEndStops> =
 
 /** Through which a run under a debugger of Codebook's own feeds its history; started after the learner confirmed. */
 export interface DebuggedRunHistorySink<TargetFacts, End> {
-  output(elapsedMs: number, channel: 'stdout' | 'stderr', text: string): void
+  output(elapsedMs: number, channel: OutputChannel, text: string): void
   /** What ran the program, told once the program reached the debugger. */
   target(elapsedMs: number, facts: TargetFacts): void
   stop(

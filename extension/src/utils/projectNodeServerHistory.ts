@@ -1,4 +1,5 @@
 import type { BashScriptHistoryRecorder } from '../bashScriptHistoryRecorder'
+import type { StudyId } from '../domainTypes'
 import type { NodeScriptHistoryRecorder } from '../nodeScriptHistoryRecorder'
 import type { NodeScriptHistorySummary } from '../nodeScriptHistoryTypes'
 import type { NodeServerHistoryRecorder } from '../nodeServerHistoryRecorder'
@@ -10,7 +11,7 @@ import type { SwiftTestHistoryRecorder } from '../swiftTestHistoryRecorder'
 
 /** What {@link projectNodeServerHistory} reads of a server, script, Rust test or Rust binary run's history. */
 type NodeServerHistoryProjectionInput = {
-  studyId: string
+  studyId: StudyId
   recorder:
     | NodeServerHistoryRecorder
     | NodeScriptHistoryRecorder

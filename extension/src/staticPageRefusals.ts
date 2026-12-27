@@ -1,3 +1,4 @@
+import type { OneBasedLine } from './domainTypes'
 import { StudyError, type ErrorCode } from './errors'
 import { boundStaticPageText } from './utils/boundStaticPageText'
 import { encodeViteLibraryVariant } from './utils/viteLibraryFailureIdentity'
@@ -228,7 +229,7 @@ export function staticPageNodeModulesRefusal(
  */
 export function staticPageNotInScriptRefusal(
   file: string,
-  line: number,
+  line: OneBasedLine,
 ): StudyError {
   const boundedFile = boundStaticPageText(file)
   return staticPageSealRefusal(
@@ -267,7 +268,7 @@ export function staticPageAmbiguousSourceRefusal(file: string): StudyError {
  */
 export function staticPageUnmappedLineRefusal(
   file: string,
-  line: number,
+  line: OneBasedLine,
   citationEndLine: number,
 ): StudyError {
   const boundedFile = boundStaticPageText(file)

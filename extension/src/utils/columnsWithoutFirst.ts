@@ -1,14 +1,10 @@
-import type { z } from 'zod'
-
 import {
   EDITOR_EVEN_COLUMNS_TOLERANCE_PX,
   HORIZONTAL_EDITOR_ORIENTATION,
 } from '../constants'
 
 import { flatColumnWidths } from './flatColumnWidths'
-import type { editorLayoutSchema } from './isProportionalEditorLayout'
-
-type EditorLayout = z.infer<typeof editorLayoutSchema>
+import type { EditorLayout } from './isProportionalEditorLayout'
 
 /**
  * Says what the editor makes of a row of columns when its first one closes: even columns are evened again, else the next column takes the width (`removeView` with its default `workbench.editor.splitSizing`, `auto`).

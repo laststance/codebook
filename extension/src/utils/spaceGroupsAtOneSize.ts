@@ -1,10 +1,9 @@
-import type { z } from 'zod'
-
 import { editorLayoutSplits } from './editorLayoutSplits'
 import { isSplitAtMinimumSize } from './hasGroupAtMinimumSize'
-import { editorLayoutSchema } from './isProportionalEditorLayout'
-
-type EditorLayout = z.infer<typeof editorLayoutSchema>
+import {
+  type EditorLayout,
+  editorLayoutSchema,
+} from './isProportionalEditorLayout'
 
 /**
  * Returns a copy of an editor layout in which every split squeezed to its axis minimum beside a larger sibling ({@link hasGroupAtMinimumSize}) is spaced evenly along that axis, preserving every other split and nested child; called by {@link StudyWorkspace} before activation expands a minimized group over its neighbours.

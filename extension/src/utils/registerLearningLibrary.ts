@@ -20,6 +20,7 @@ import {
   type LearningLibraryView,
   type LearningLibraryViewOptions,
 } from './learningLibraryView'
+import type { NoticeSeverity } from './showPlainNotice'
 
 /** What the Learning Library asks of the window. */
 export type LearningLibraryOptions = {
@@ -31,7 +32,7 @@ export type LearningLibraryOptions = {
   ) => vscode.Disposable
   /** Shows a notification; resolves with the pressed button. */
   showNotice: (
-    severity: 'information' | 'warning' | 'error',
+    severity: NoticeSeverity,
     message: string,
     ...actions: string[]
   ) => Thenable<string | undefined>

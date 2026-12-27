@@ -6,6 +6,7 @@ import {
   PHP_TEST_RUN_TIMEOUT_MS,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
 } from './constants'
+import type { OperationSideEffects } from './domainTypes'
 import { StudyError } from './errors'
 import type { OwnDebugger, SpawnedLldbProcess } from './lldbDebugAdapter'
 import type { LldbRunEndStops } from './lldbRunTypes'
@@ -454,7 +455,7 @@ function failureOf(
 
 function phpRunFailure(
   sentence: string,
-  details: Readonly<{ reason: string; sideEffects: 'none' | 'unknown' }>,
+  details: Readonly<{ reason: string; sideEffects: OperationSideEffects }>,
 ): StudyError {
   return new StudyError(
     'PHP_TEST_FAILED',

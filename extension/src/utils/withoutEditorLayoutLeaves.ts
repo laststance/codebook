@@ -1,9 +1,7 @@
-import type { z } from 'zod'
-
-import { editorLayoutSchema } from './isProportionalEditorLayout'
-
-type EditorLayout = z.infer<typeof editorLayoutSchema>
-type EditorLayoutGroup = EditorLayout['groups'][number]
+import {
+  type EditorLayoutGroup,
+  editorLayoutSchema,
+} from './isProportionalEditorLayout'
 
 /**
  * Removes the leaves a list of sibling groups holds at the given leaf indexes, and lifts what a split keeps of one child into the split's place; the step of {@link withoutEditorLayoutLeaves} for one level and those below it.

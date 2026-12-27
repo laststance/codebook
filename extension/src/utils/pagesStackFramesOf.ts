@@ -1,4 +1,10 @@
 import type {
+  CdpScriptId,
+  ZeroBasedColumn,
+  ZeroBasedLine,
+} from '../domainTypes'
+
+import type {
   PagesAsyncCallFrame,
   PagesSyncCallFrame,
 } from './parsePagesPausedEvent'
@@ -9,13 +15,13 @@ export type PagesStackFrame = {
   /** Only a synchronous frame has one; `Debugger.evaluateOnCallFrame` needs it. */
   callFrameId: string | undefined
   functionName: string
-  scriptId: string
+  scriptId: CdpScriptId
   /** The script address; `''` when no source of the run announced the script. */
   url: string
   /** 0-based, as V8 reports it. */
-  lineNumber: number
+  lineNumber: ZeroBasedLine
   /** 0-based, as V8 reports it. */
-  columnNumber: number
+  columnNumber: ZeroBasedColumn
 }
 
 /** The frames of one part of a paused stack: the synchronous call frames, or the frames of one async level. */
@@ -36,7 +42,7 @@ type PagesStackFrameSource =
  */
 export function pagesStackFramesOf(
   source: PagesStackFrameSource,
-  scriptUrlOf: (scriptId: string) => string | undefined,
+  scriptUrlOf: (scriptId: CdpScriptId) => string | undefined,
 ): PagesStackFrame[] {
   if (source.origin === 'sync')
     return source.callFrames.map((frame) => ({

@@ -11,6 +11,7 @@ import {
   NODE_TEST_ATTACH_TIMEOUT_MS,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
 } from './constants'
+import type { RunId, StopIndex, StopNumber } from './domainTypes'
 import { StudyError } from './errors'
 import type {
   NodeServerArmedStop,
@@ -19,6 +20,7 @@ import type {
   NodeServerDebuggerPause,
   NodeServerStopCapture,
   NodeServerStopTarget,
+  ServerRuntime,
 } from './nodeServerDebugger'
 import type {
   NodeServerCapture,
@@ -91,7 +93,7 @@ export type NodeProcessRunDependencies = {
   /** The ports a process listens on, to tell a finished process (its inspector only) from a serving one. */
   readListeningPorts(pid: number): Promise<number[]>
   rememberProcess(record: {
-    runId: string
+    runId: RunId
     pid: number
     processGroup: number
     leaderStartedAt: string
@@ -99,7 +101,7 @@ export type NodeProcessRunDependencies = {
     inspectorPort: number
     declaredPort: number
   }): Promise<void>
-  forgetProcess(runId: string): Promise<void>
+  forgetProcess(runId: RunId): Promise<void>
 }
 
 /** The lifecycle of a run: it lives, its stop was admitted, its stop completed. */
@@ -114,7 +116,7 @@ export type NodeProcessRunHooks = {
   /** The numbers of the owner's requests that are out now, none between two of them. Given only by a run that declares several, whose hits then name their request; without it a hit inside the window is the one request's. */
   requestsOut?(): readonly number[]
   /** Whether a declared stop belongs to another request than the one that reached it, so its hit is continued without a capture. Read only beside {@link NodeProcessRunHooks.requestsOut}. */
-  passesStop?(declaredStopIndex: number, cause: NodeServerStopCause): boolean
+  passesStop?(declaredStopIndex: StopIndex, cause: NodeServerStopCause): boolean
   /** The owner's running-time limits stop counting while a native pause is held. */
   holdLimits(): void
   /** The owner's running-time limits count again after the last native hold ended. */
@@ -160,7 +162,7 @@ export type HeldStop = {
 /** What the owner decides about stops that go on by themselves. */
 type RecordingStopHooks = {
   /** Whether a declared stop goes on by itself. */
-  isDeclaredAt(declaredStopIndex: number): boolean
+  isDeclaredAt(declaredStopIndex: StopIndex): boolean
   /** Why a stop recorded now would be kept nowhere, so it has to hold; `undefined` while it is kept. */
   refusal(): string | undefined
   /** Such a stop holds all the same; `reason` completes "because". */
@@ -184,7 +186,7 @@ export type NodeProcessRunInput = {
   /** The opened repository's real root. */
   workspace: string
   /** The service's run id: named in the debug session and the orphan record. */
-  runId: string
+  runId: RunId
   /** Journals the run's `node-server.*` events. */
   record: (type: string, detail?: unknown) => unknown
   /** The article's text of every source the selected node cites. */
@@ -248,8 +250,8 @@ export type NodeProcessSnapshot = {
   stopsReached: number[]
   pauseGeneration: number
   pause?: PauseIdentity & {
-    declaredStopIndex: number
-    stopNumber: number
+    declaredStopIndex: StopIndex
+    stopNumber: StopNumber
     captureIndex: number
     heldBecause?: string
   }
@@ -315,7 +317,7 @@ type OwnedPause = {
   identity: PauseIdentity
   token: number
   native: NodeServerDebuggerPause
-  declaredStopIndex: number
+  declaredStopIndex: StopIndex
   captureIndex: number
 }
 
@@ -1345,7 +1347,7 @@ export class NodeProcessRun {
     server: OwnedNodeProcess,
     packageRoot: string,
     signal: AbortSignal,
-    runtime: 'node' | 'bun',
+    runtime: ServerRuntime,
     bunScriptMode: boolean,
   ): Promise<void> {
     const debug = this.requireDebugger()
@@ -1385,7 +1387,7 @@ export class NodeProcessRun {
     packageRoot: string,
     stops: NodeServerStopTarget[],
     signal: AbortSignal,
-    runtime: 'node' | 'bun',
+    runtime: ServerRuntime,
   ): Promise<void> {
     const debug = this.requireDebugger()
     await this.attachInspectorAndSubscribe(
@@ -2012,7 +2014,7 @@ export class NodeProcessRun {
   }
 
   /** Whether a declared stop goes on by itself once it is recorded. */
-  private goesOnByItself(declaredStopIndex: number | undefined): boolean {
+  private goesOnByItself(declaredStopIndex: StopIndex | undefined): boolean {
     return (
       declaredStopIndex !== undefined &&
       this.hooks.recordingStops?.isDeclaredAt(declaredStopIndex) === true

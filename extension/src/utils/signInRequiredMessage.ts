@@ -1,4 +1,5 @@
 import type { SignInRequiredReason } from '../constants'
+import type { OperationNumber } from '../domainTypes'
 
 /** What a run knows when it words its `SIGN_IN_REQUIRED`: the repository folder, where the page landed, after which operation, and whether the configuration declared `session: "fresh"`. */
 type SignInRequiredFacts = {
@@ -7,7 +8,7 @@ type SignInRequiredFacts = {
   /** The declared sign-in path the page landed on, when a navigation caused the refusal. */
   landedOn?: string
   /** The operation (1-based) that was sent before the page landed there; absent when the entry load landed there. */
-  operationIndex?: number
+  operationIndex?: OperationNumber
   /** The configuration declared `session: "fresh"`, so the run did not use the saved session whether or not one exists. */
   declaredFresh?: boolean
   /** The origin a `reverseProxy` run declared (API 1.40): the saved session of such a run is set up at that origin by the editor's notice, never by the command palette, which opens localhost. */

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import type { DebugSessionId } from '../domainTypes'
 import type { RecordedEvent } from '../runtimeSupport/evidence'
 
 /** The journal events that can end a committed stop's paused interval in the replay. */
@@ -23,7 +24,7 @@ const terminatedDetailSchema = z.object({ sessionId: z.string().optional() })
 interface PausedObservation {
   elapsedMs: number
   participant?: string
-  pause: { generation: number; sessionId: string }
+  pause: { generation: number; sessionId: DebugSessionId }
 }
 
 /**

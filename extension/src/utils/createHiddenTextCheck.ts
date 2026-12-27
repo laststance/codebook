@@ -1,9 +1,10 @@
 import { WIKI_HIDDEN_VALUE_MIN_CHARS } from '../constants'
+import type { OneBasedLine } from '../domainTypes'
 
 import { isSecretName } from './isSecretName'
 import { isWordIn } from './isWordIn'
 import { knownSecretRangesOf } from './knownSecretRangesOf'
-import { rangesByLine, type LineRange } from './rangesByLine'
+import { rangesByLine, type PartOfLine } from './rangesByLine'
 import { splitNameIntoWords } from './splitNameIntoWords'
 import { withoutOrdinaryWords } from './withoutOrdinaryWords'
 
@@ -23,7 +24,12 @@ const PLAIN_WORD = /^\p{L}+$/u
 const TOKEN_SCHEME = 'Bearer'
 
 /** A place where a value can begin: from a sign of a run of characters without a blank, up to the first sign that makes it long enough. */
-type ValueStart = { run: string; start: number; end: number; line: number }
+type ValueStart = {
+  run: string
+  start: number
+  end: number
+  line: OneBasedLine
+}
 
 /** Finds the end of the next part between signs behind a place of a run. Called by {@link valueStartsIn} and {@link createHiddenTextCheck}. @returns The place, or `undefined` at the run's end. @example nextEndIn('user=admin', 4) // => 10 */
 function nextEndIn(run: string, from: number): number | undefined {
@@ -39,7 +45,7 @@ function nextEndIn(run: string, from: number): number | undefined {
  * Called by {@link createHiddenTextCheck} for each run of each hidden line.
  * @example valueStartsIn('":"low-entropy"', 1) // => [{ run: '":"low-entropy"', start: 3, end: 14, line: 1 }]
  */
-const valueStartsIn = (run: string, line: number): ValueStart[] =>
+const valueStartsIn = (run: string, line: OneBasedLine): ValueStart[] =>
   Array.from(run.matchAll(BETWEEN_SIGNS)).flatMap(({ index: start }) => {
     let end = nextEndIn(run, start)
     while (end !== undefined && end - start < WIKI_HIDDEN_VALUE_MIN_CHARS)
@@ -87,7 +93,7 @@ export const isWordForSecrets = (text: string): boolean =>
 export function createHiddenTextCheck(
   text: string,
   path: string,
-  hidden: readonly LineRange[],
+  hidden: readonly PartOfLine[],
   shown: readonly string[],
 ): (written: string) => number | undefined {
   // Most sources hide nothing.
@@ -96,7 +102,7 @@ export function createHiddenTextCheck(
   // By the shortest text from there on, so most places are passed over with one look.
   const starts = new Map<string, ValueStart[]>()
   const wholeValues = new Map<string, number>()
-  const addValuesOf = (read: string, ranges: readonly LineRange[]): void => {
+  const addValuesOf = (read: string, ranges: readonly PartOfLine[]): void => {
     for (const { start, end, line } of ranges) {
       const part = read.slice(start, end)
       // Both as it is written and without the signs that write a quote mark into a text.

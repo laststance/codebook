@@ -1,4 +1,5 @@
 import type { BashStopDoubt } from './bashSourceReads'
+import type { RunId, StopIndex } from './domainTypes'
 import type {
   ConfirmedLldbRunState,
   DebuggedRunEnd,
@@ -20,7 +21,7 @@ export const BASH_SCRIPT_ENDED_STATES: ReadonlySet<BashScriptState> = new Set([
 
 /** What the learner is asked before the script starts. */
 export type BashScriptRunQuestion = {
-  runId: string
+  runId: RunId
   /** Repository-relative path of the script. */
   script: string
   cwd: string
@@ -45,7 +46,7 @@ export type BashScriptTargetFacts = {
 /** A declared stop that may have been reached, without certain evidence for its command and its text; it was not shown. */
 export type BashDeclinedStop = {
   /** Zero-based index of the declared stop. */
-  stopIndex: number
+  stopIndex: StopIndex
   doubt: BashStopDoubt
 }
 

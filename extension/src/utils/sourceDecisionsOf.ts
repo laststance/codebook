@@ -1,3 +1,5 @@
+import type { OneBasedLine } from '../domainTypes'
+
 import { lineOfToken, type TokenizedSource } from './functionBodiesOf'
 import { tokenTextOf } from './sourceTokens'
 import { JAVASCRIPT_PATH } from './textRegionsOf'
@@ -7,9 +9,9 @@ type DecisionKind = 'condition' | 'choice' | 'either' | 'failure'
 /** One place where a source decides what happens next. */
 export type SourceDecision = {
   /** The line it begins on, counted from 1. */
-  line: number
+  line: OneBasedLine
   /** The last line of its condition; of a choice in braces the line that ends its cases. */
-  endLine: number
+  endLine: OneBasedLine
   kind: DecisionKind
   /** Whether several conditions decide together. */
   hasParts: boolean
