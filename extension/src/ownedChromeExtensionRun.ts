@@ -187,7 +187,7 @@ function asStudyError(error: unknown): StudyError {
  * Created by {@link createOwnedChromeExtensionRun}; the service drives it through {@link ChromeExtensionRuntime} and reads {@link OwnedChromeExtensionRun.view}.
  */
 class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
-  readonly id: string
+  readonly id: RunId
   private readonly listeners = new Set<() => void>()
   private readonly abort = new AbortController()
   private readonly observationAbort = new AbortController()
@@ -230,7 +230,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   private executor: ChromeExtensionActionExecutor | undefined
   private reader: ExtensionObservationReader | undefined
   private viewport: ChromeExtensionViewport | undefined
-  private surfaceSessionId: string | undefined
+  private surfaceSessionId: CdpSessionId | undefined
   private surfaceAttached = false
   private surfaceGone = false
   /** Set when the test browser's connection or process ended without the run's own close. */

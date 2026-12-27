@@ -107,7 +107,7 @@ export abstract class OwnedLldbRunBase<
   TState extends string,
   THistory extends BaseLldbHistorySink,
 > {
-  readonly id: string
+  readonly id: RunId
   protected readonly listeners = new RunChangeListeners()
   protected readonly terminalSlot = new ProcessOutputTerminalSlot()
   protected readonly runAbort = new AbortController()

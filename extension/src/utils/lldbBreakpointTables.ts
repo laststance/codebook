@@ -7,7 +7,7 @@ import { mayBindOnLine } from './mayBindOnLine'
 
 /** The first statement of the test's body, among the stops of the launch. */
 export type LldbTestEntry = {
-  /** Its index in the launch's stops. */
+  /** Its index in the launch's stops; one past the declared ones when {@link isHidden}. */
   readonly stopIndex: StopIndex
   /** Whether it is there for the scope alone; `false` when the chat declared a stop on the same line, whose pause is shown. */
   readonly isHidden: boolean

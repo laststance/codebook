@@ -10,8 +10,8 @@ import {
 import { phpRegionsOf } from './phpRegionsOf'
 
 /**
- * A part of a source that is no code: a comment, a text in quotes or a regular expression, from its first character to the one after its last.
- * Made by {@link textRegionsOf} and, for PHP, by {@link phpRegionsOf}.
+ * A part of a source that is read as one piece and not as code, from its first character to the one after its last: a comment, a text in quotes or a regular expression. A template literal is one such part, with the code in it; so is the page around PHP code, and the words between tags.
+ * Made by {@link textRegionsOf}, for PHP by {@link phpRegionsOf}, and for the words between tags by {@link maskedSourceOf}.
  * @example { start: 0, end: 12, kind: 'comment' }
  */
 export type NonCodeRegion = {

@@ -334,7 +334,7 @@ type NodeServerRunInput = {
  * The process, its pauses and its stop belong to the composition core ({@link NodeProcessRun}); this class keeps the declared port, readiness, listener verification and the request.
  */
 class OwnedNodeServerRun implements NodeServerRuntime {
-  readonly id: string
+  readonly id: RunId
   private readonly listeners = new RunChangeListeners()
   private readonly clock: RunClock
   private readonly readiness: RunningTimeLimit

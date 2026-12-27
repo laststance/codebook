@@ -19,7 +19,7 @@ const repository = z.strictObject({
 
 /**
  * What an arrangement of the editor's groups is for: `study` for the Application, the source and the Study pane, `repository` for the Wiki's columns.
- * Made by {@link StudyWorkspace.open}'s caller and passed on to each arrangement.
+ * Written at each call that arranges the groups; what an entry serves is its {@link StudyEntryOrigin}, and an entry from the Wiki also arranges a `study`.
  * @example 'repository' // the Wiki takes the columns that stand
  */
 export type StudyLayoutMode = 'repository' | 'study'

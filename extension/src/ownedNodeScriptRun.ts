@@ -487,7 +487,7 @@ function maskStudyErrorWithArgs(
  * Created by {@link createOwnedNodeScriptRun}.
  */
 class OwnedNodeScriptRun implements NodeScriptRuntime {
-  readonly id: string
+  readonly id: RunId
   private readonly listeners = new RunChangeListeners()
   private readonly runningTime: RunningTimeLimit
   private readonly core: NodeProcessRun

@@ -28,14 +28,14 @@ export type Named<
 export type SourcePlace = { line: OneBasedLine; column: OneBasedColumn }
 
 /**
- * The stream a program wrote a piece of its output to.
+ * The stream a program wrote a piece of its output to; no `vscode.OutputChannel`, which is a page of the editor's Output view.
  * Made by the run that reads the program's two streams; its history keeps it with each piece of output.
  * @example 'stderr'
  */
 export type OutputChannel = 'stdout' | 'stderr'
 
 /**
- * The side of a page's run that a stop, a script or a pause belongs to: the page in the browser, or the server that renders for it.
+ * The side of a page's run that a stop, a script or a pause belongs to: the page in the browser, or the server behind it, which renders the page or answers its requests.
  * Made by the chat, which declares it with each stop; the run then names its two debug sessions by it.
  * @example 'server' // a stop in a Server Component
  */
@@ -57,14 +57,14 @@ export type StudyId = Named<string, 'StudyId'>
 
 /**
  * The service's own id of a run: the key of {@link StudyService.records} and the `runId` that a chat reads and sends.
- * Made by {@link StudyService.start}. It is never the id of the object that drives the run ({@link RuntimeId}).
+ * Made by {@link StudyService.start}. The object that drives the run mostly takes it as its own; two make one of theirs ({@link RuntimeId}).
  * @example '1e75d823-f253-46ae-ac79-d51382202c6b'
  */
 export type RunId = Named<string, 'RunId'>
 
 /**
- * The id of the object that drives a run, such as {@link ConfiguredBrowserRun}; a saved recording calls it `runtimeId`.
- * Made by that object itself, so it differs from the {@link RunId} of the same run.
+ * The id that the object of a page's run or of a JavaScript test's run has for itself; a saved recording calls it `runtimeId`.
+ * Made by {@link ConfiguredBrowserRun} and {@link OwnedNodeTestRun}, so it differs from the {@link RunId} of the same run. Every other object takes the service's id, so what may come from any of them is a `RunId | RuntimeId`.
  * @example '4a323bee-6c0f-4f0e-9d55-0f1c7a2b8e31'
  */
 export type RuntimeId = Named<string, 'RuntimeId'>
@@ -77,7 +77,7 @@ export type RuntimeId = Named<string, 'RuntimeId'>
 export type InstanceId = Named<string, 'InstanceId'>
 
 /**
- * The SHA-256 of the opened workspace, in hexadecimal; the name of the folder that keeps its learning, so two workspaces never share one.
+ * The SHA-256 of the real path of the opened workspace's folder, in hexadecimal; the name of the folder that keeps its learning, so two workspaces never share one.
  * Made when the window opens its learning storage.
  * @example '29c2d0dd84753801b1fbe5b97317526d968febb316ae7dee784c84bef2027935'
  */
@@ -92,7 +92,7 @@ export type LearningStepId = Named<string, 'LearningStepId'>
 
 /**
  * The address of an article's node in the learner's ledger, `repository/<bookId>/<nodeId>`.
- * Made by the repository reader from the article and the node the learner chose.
+ * Made by the repository reader from the article and the node the learner chose, or from the book and the node a chat's configuration names for a run.
  * @example 'repository/event-dispatcher-listener-order/call-order'
  */
 export type LearningItemId = Named<string, 'LearningItemId'>
@@ -156,7 +156,7 @@ export type DebugFrameId = Named<number, 'DebugFrameId'>
 /**
  * A line of a text, counted from 1, as an editor shows it, a chat cites it and Codebook saves it.
  * Made from a {@link ZeroBasedLine} with `+ 1`, or by a debugger or a parser that counts from 1.
- * A debugger of a script or of PHP writes 0 where it knows no line.
+ * A debugger writes 0 where it knows no line, as for a frame without a source.
  * @example 138 // `Pipeline.php:138`
  */
 export type OneBasedLine = Named<number, 'OneBasedLine'>
@@ -170,7 +170,8 @@ export type ZeroBasedLine = Named<number, 'ZeroBasedLine'>
 
 /**
  * A column of a line, counted from 1 in UTF-16 units, as a chat declares it and the debug protocol of the editor carries it.
- * Made from a {@link ZeroBasedColumn} with `+ 1`, or by a chat's declaration.
+ * Made from a {@link ZeroBasedColumn} with `+ 1`, by a chat's declaration, or by a debugger.
+ * LLDB counts the bytes of a Rust line instead, so its column is higher behind a character that is not ASCII. A debugger writes 0 for a frame without a source.
  * @example 1 // the first character of the line
  */
 export type OneBasedColumn = Named<number, 'OneBasedColumn'>

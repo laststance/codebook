@@ -29,7 +29,7 @@ const DECLARATION_TOO_LONG = 'too-long'
 
 /**
  * The first and the last line of a part of a source, both included and both counted from 0.
- * Made by {@link codeUnitOfLine} and the scans of this file, whose lines are the indexes of an array.
+ * Made by {@link enclosingLongDeclarationOf} and the scans of this file, whose lines are the indexes of an array.
  * @example { first: 11, last: 29 } // the lines an editor shows as 12 to 30
  */
 export interface ZeroBasedLineRange {

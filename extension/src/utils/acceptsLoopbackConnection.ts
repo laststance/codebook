@@ -1,7 +1,7 @@
 import { connect } from 'node:net'
 
 /**
- * A loopback address a node-server run talks to.
+ * A loopback address that Codebook reaches a server it started at: a Node server run's own, or the API of a page's run.
  * Made by {@link waitForServerReadiness}, which tries both and keeps the one the server accepts on.
  * @example '::1' // a server that listens on IPv6 only
  */

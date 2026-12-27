@@ -1714,7 +1714,7 @@ function needsReader(profile: StudyRecord['profile']): boolean {
 
 /** Owns MCP intent/history independently of transport sessions; commands construct it once per editor instance. @example service.start({instanceId, profile: REPOSITORY_BROWSER_PROFILE, key: "study-1", configuration}) */
 export class StudyService {
-  readonly instanceId = randomUUID()
+  readonly instanceId: InstanceId = randomUUID()
   readonly records = new Map<RunId, StudyRecord>()
   /** The learner secrets of runs this service forgot; kept in memory only, so texts about those runs stay masked. */
   private readonly forgottenLearnerSecrets = new Set<string>()

@@ -244,8 +244,8 @@ export type PreparedStop = ConfiguredStop & {
   script?: Protocol.Debugger.ScriptParsedEvent
   /** The name the page loaded the file under when it differs from the file's own in letter case; the stop is sealed and watched under it. */
   loadedAs?: LoadedModuleName
-  instances: Map<string, StopInstance>
-  unusableInstances: Map<string, { url: string; reason: string }>
+  instances: Map<CdpScriptId, StopInstance>
+  unusableInstances: Map<CdpScriptId, { url: string; reason: string }>
   sealedLayer?: DevelopmentServerLayer
   breakpoint?: OwnedRepositoryBreakpoint
   scan: MappedPositionsScan
@@ -303,7 +303,7 @@ export type DebugParticipant = {
   }
   instrumentationPaused?: boolean
   deferredRefresh?: PauseIdentity
-  scriptUrls: Map<string, string>
+  scriptUrls: Map<CdpScriptId, string>
   runtimePaused?: boolean
   pauseObservedAtMs?: number
   pauseJournaled?: boolean

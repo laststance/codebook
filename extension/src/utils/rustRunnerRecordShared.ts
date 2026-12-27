@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 
-import type { StopIndex } from '../domainTypes'
+import type { Named } from '../domainTypes'
 
 import type { RustCommandEnd } from './runRustCommand'
 
@@ -129,11 +129,18 @@ function readRunnerArguments(
     : undefined
 }
 
+/**
+ * A place in the recorder's list of fields, counted from 0.
+ * Made by {@link readRunnerEnvironment}, which stops there; no declared stop of a run is meant.
+ * @example 5 // the `end` of a record with one argument and one variable
+ */
+type RecordFieldIndex = Named<number, 'RecordFieldIndex'>
+
 /** Reads `KEY=VALUE` environment fields until the `end` marker. */
 function readRunnerEnvironment(
   fields: ReadonlyArray<string | undefined>,
   from: number,
-): { environment: Record<string, string>; stopIndex: StopIndex } {
+): { environment: Record<string, string>; stopIndex: RecordFieldIndex } {
   const entries: Array<[string, string]> = []
   let cursor = from
   for (; cursor < fields.length && fields[cursor] !== 'end'; cursor++) {

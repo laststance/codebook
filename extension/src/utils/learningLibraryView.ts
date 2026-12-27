@@ -22,7 +22,7 @@ import { treeItemOfRow } from './treeItemOfRow'
 
 /**
  * Where the Learning Library reads its saved replays from: `disk` reads the storage again, `memory` takes the list this window's Study reader already holds.
- * Made by {@link createLearningLibraryView} for each read, from what caused it.
+ * Made by {@link createLearningLibraryView} for each read, from what caused it, and by {@link SavedReplays.listNamed}, which asks for the names in memory.
  * @example 'disk' // the window got the focus back, and another window may have saved a study
  */
 export type LibraryListSource = 'disk' | 'memory'

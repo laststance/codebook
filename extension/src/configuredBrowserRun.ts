@@ -130,6 +130,7 @@ import type {
   CdpScriptId,
   DebugSessionId,
   DebugThreadId,
+  Named,
   OneBasedColumn,
   OneBasedLine,
   OperationNumber,
@@ -744,6 +745,13 @@ interface ConfiguredBrowserOptions {
   viteLibrary?: ViteLibraryRouteDependencies
 }
 
+/**
+ * A place in a run's own list of stops, counted from 0. The list follows the pauses as they come, so this is no {@link StopIndex}: a stop's place in the declaration is its `declaredIndex`.
+ * Made by {@link ConfiguredBrowserRun}, which goes on by one with each stop.
+ * @example 2 // the third stop the run pauses at
+ */
+type PauseOrderIndex = Named<number, 'PauseOrderIndex'>
+
 /** A declared stop the run can go on without once its wait is over ({@link StopNotReached}), with what releases it. */
 interface UnreachedStop {
   declaredIndex: StopIndex
@@ -857,7 +865,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private readonly preparedStates: PreparedTextState[] = []
   private continuation?: Continuation
   private acceptedStop = false
-  private stopIndex = 0
+  /** The stop the run expects next, or is paused at. */
+  private stopIndex: PauseOrderIndex = 0
   /** The entry-load phase of a run that declares entry-render stops (X14); set from the arming of the stops until the entry page loaded after the last continue. */
   private entryLoad?: EntryLoadState
   /** The preparation window, open from before the readiness request until the saved-session warm load ended. */
@@ -17217,10 +17226,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
   /**
    * Opens the causal window of the participant of a declared stop; called by {@link action} for the input's first stop and by {@link continue} for the continuation's next stop.
-   * @param stopIndex - The index of the declared stop the run expects next; past the last stop, nothing opens.
+   * @param stopIndex - The place of the stop the run expects next in {@link stops}; past the last stop, nothing opens.
    * @example this.openCausalWindowOfStop(this.stopIndex + 1)
    */
-  private openCausalWindowOfStop(stopIndex: StopIndex): void {
+  private openCausalWindowOfStop(stopIndex: PauseOrderIndex): void {
     this.openCausalWindow(this.stops[stopIndex]?.participant)
   }
   /**

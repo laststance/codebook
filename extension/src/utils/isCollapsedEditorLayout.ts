@@ -1,15 +1,16 @@
-import type { z } from 'zod'
-
 import {
   EDITOR_GROUP_MINIMUM_HEIGHT_PX,
   HORIZONTAL_EDITOR_ORIENTATION,
 } from '../constants'
 
-import { editorLayoutSchema } from './isProportionalEditorLayout'
+import {
+  type EditorLayout,
+  editorLayoutSchema,
+} from './isProportionalEditorLayout'
 
 /** One nesting level of an editor layout that {@link stackedGroupHeights} still has to visit: its groups, and whether their sizes are heights. */
 type EditorLayoutLevel = {
-  groups: z.infer<typeof editorLayoutSchema>['groups']
+  groups: EditorLayout['groups']
   isStack: boolean
 }
 
@@ -34,9 +35,7 @@ function nestedLevels(level: EditorLayoutLevel): EditorLayoutLevel[] {
  * @example
  * stackedGroupHeights({ orientation: 0, groups: [{ size: 605, groups: [{ size: 70 }, { size: 70 }] }, { size: 495 }] }) // => [70, 70]
  */
-function stackedGroupHeights(
-  layout: z.infer<typeof editorLayoutSchema>,
-): number[] {
+function stackedGroupHeights(layout: EditorLayout): number[] {
   const stackedHeights: number[] = []
   const pending: EditorLayoutLevel[] = [
     {

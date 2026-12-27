@@ -54,7 +54,7 @@ export type LibraryRouteDependencies = {
 
 /** What {@link LibraryRoute} is built from. */
 export type LibraryRouteInput = {
-  /** The service's run id, named in the dialog. */
+  /** The id the page's run has for itself, named in the dialog. */
   runId: RuntimeId
   /** The declared `library.packageRoot`. */
   declared: string

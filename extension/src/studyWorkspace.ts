@@ -81,6 +81,7 @@ import {
   SAVE_LEARNING_REPLAY_COMMAND,
 } from './constants'
 import type {
+  DebugSessionId,
   LearningStepId,
   OneBasedLine,
   RunId,
@@ -1004,7 +1005,7 @@ export class StudyWorkspace {
   private readonly pendingArchives = new Map<StudyId, UnsavedStudyArchive>()
   /** The archives a disposed reader of this window could not save, as the constructor took them, until {@link initialize} knows this reader's library ({@link queueHandedOverArchives}). What is left afterwards belongs to another workspace's library: it is never written here and is handed on again by {@link releaseUnsavedStudies}. */
   private handedOverArchives: UnsavedStudyArchive[]
-  private readonly archiveWrites = new Map<string, Promise<void>>()
+  private readonly archiveWrites = new Map<StudyId, Promise<void>>()
   /** What the last failed archive write threw, once {@link persistArchive} reported it on the `history-not-saved` line; {@link action} compares a failure with it so that a write failure seen through a forced checkpoint is not reported a second time on the `archive` line. */
   private lastReportedArchiveWriteFailure?: { error: unknown }
   /** The files this reader listed for the removal by hand of saved studies in a window without a Trash, by study. {@link SavedStudyRemoval.studyRemoval} holds one answer at a time, and each pane asks for the entry it has chosen: the lists are kept apart from it, so one pane's request does not take another pane's list away. */
@@ -1089,7 +1090,7 @@ export class StudyWorkspace {
   /** The document URIs of the paused files ended runs left in front of their kept Application pane, each until its tab closes or the next run's attach reads it, so that attach can tell such a run tab from a learner's ({@link RunStopFiles.uncoverApplicationFromLeftoverStopTab}, Cycle 0132 task 8). */
   private readonly leftoverStopTabUris = new Set<string>()
   /** The debug sessions whose stop was read while the kept Application pane stood in front of its group ({@link RunStopFiles.noteApplicationFrontAtStop}), until the first frame of that session is reported ({@link RunStopFiles.noteStopFileCoveringApplication}) or its next stop is read ({@link RunStopFiles.noteApplicationFrontAtStop}); the stop tracker drops the id of a session that ended ({@link PresentationGuards}). */
-  private readonly sessionsStoppedBehindApplication = new Set<string>()
+  private readonly sessionsStoppedBehindApplication = new Set<DebugSessionId>()
   /** The same effects from their issue until the editor answered them, for the placement guards' window of Codebook's own effects ({@link PresentationGuards}, Issue 398 Task 21). */
   private readonly ownEffectAnswers = new OwnEffectAnswers()
   /**
@@ -1137,15 +1138,15 @@ export class StudyWorkspace {
   /** The keyboard hand-over of every debug session's current stop: armed by {@link noteStopOf}, done once {@link handOverStopKeyboard} gave the paused file the keyboard, idle when the session goes on. */
   private readonly stopHandOver = new StopKeyboardHandOver()
   /** The debug sessions whose adapter reported a stop ({@link debugStopOf}) that the editor has not reported as a stack frame yet, each with what {@link noteStopOf} noted of that stop; {@link cameWithStop} takes a session out again, and so does {@link forgetSession}. */
-  private readonly announcedStops = new Map<string, StopNote>()
+  private readonly announcedStops = new Map<DebugSessionId, StopNote>()
   private readonly presentationGuards = new PresentationGuards(
     createPresentationGuardsHost(this),
   )
 
   /** The moment each followed debug session was last seen to go on (the editor's resume or step request, or the adapter's `continued` event), kept while it runs: {@link noteSessionWentOn} sets it, the session's next stop and its end take it out. {@link PauseKeyboard.cameBeforeFocusPass} reads from it how soon the editor can pass the focus on from that session. */
-  private readonly sessionsWentOnAtMs = new Map<string, number>()
+  private readonly sessionsWentOnAtMs = new Map<DebugSessionId, number>()
   /** The debug sessions that started while this reader existed and have not ended, whose adapter's messages it therefore sees ({@link followStopsOf}); {@link forgetSession} takes a session out when it ends. A session that started before the reader has none to tell a stop from a selected frame. */
-  private readonly followedSessions = new Set<string>()
+  private readonly followedSessions = new Set<DebugSessionId>()
   /** The preview tabs the editor's debugger opened for the stops of Codebook's runs; {@link closeRunPreviewColumn} takes away the column they stand in alone once a replay shows. */
   private readonly runStopPreviews = new RunStopPreviews(
     (tab) =>
@@ -13992,7 +13993,7 @@ export class StudyWorkspace {
    * Lists the canonical paths of the files of every stop the window's runs declared; read by the paused-file watch of a repository run's lease ({@link presentation}).
    * The set is read anew at each call, because a run declares its stops when its configuration resolves, after its lease exists.
    * @param toPath - How each path is written; canonical by default, `(path) => path` to open the files.
-   * @param runId - Limits the read to the run with this id (a lease's own stops); omitted, every run of the window counts.
+   * @param runId - Limits the read to the run whose object has this id (a lease's own stops), so the service's id of a page's run finds none; omitted, every run of the window counts.
    * @returns The stop files; empty when the window has no single workspace folder or no run declared a stop.
    * @example this.declaredRunStopFiles().has(canonicalFsPath(fsPath)) // => true for src/index.tsx of a run that stops there
    */

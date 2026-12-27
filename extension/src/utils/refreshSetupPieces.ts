@@ -1,6 +1,6 @@
 /**
- * What a window load did with an editor's earlier setup: `none` when there was none, `refreshed` when it was brought to this installation.
- * Made by {@link refreshSetupPieces} when the window loads.
+ * What a window load did with an editor's earlier setup: `refreshed` when it was brought to this installation, `none` when there was none or the window does not look, as in a remote window.
+ * Made by {@link refreshSetupPieces} when the window loads, or by the editor's own setup where it does not look.
  * @example 'refreshed' // the launcher points at the updated extension's bridge
  */
 export type SetupRefreshResult = 'none' | 'refreshed'

@@ -38,7 +38,7 @@ async function reportedLines(code, filePath = 'src/sample.ts') {
   return result.messages.map(({ line }) => lines[line - 1].trim())
 }
 
-// Value: protects=the next person who writes a function that takes a study's id: `pnpm lint` tells them to name the concept; fails_when=a bare string or number of one of the names passes in one of the five places an annotation can stand; no_claim=whether the type they then choose is the right one
+// Value: protects=the next person who writes a function that takes a study's id: `pnpm lint` tells them to name the concept; fails_when=a bare string or number of one of the names passes as a parameter, a variable or a field; no_claim=whether the type they then choose is the right one, and forms the product does not use, such as a named member of a tuple
 test('a named id or stop that is written as a plain string or number is reported wherever its annotation stands', async () => {
   // Arrange
   const code = `
@@ -48,6 +48,8 @@ test('a named id or stop that is written as a plain string or number is reported
     class Hold { private sessionId: string | undefined }
     type OnStep = (stepId: string) => void
     type Pause = { stopIndex: number }
+    type Quoted = { 'studyId': string }
+    abstract class Run { abstract readonly runId: string }
   `
 
   // Act
@@ -61,6 +63,8 @@ test('a named id or stop that is written as a plain string or number is reported
     'class Hold { private sessionId: string | undefined }',
     'type OnStep = (stepId: string) => void',
     'type Pause = { stopIndex: number }',
+    "type Quoted = { 'studyId': string }",
+    'abstract class Run { abstract readonly runId: string }',
   ])
 })
 

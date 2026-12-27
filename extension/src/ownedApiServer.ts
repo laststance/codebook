@@ -9,7 +9,7 @@ import {
   OWNED_API_SERVER_OUTPUT_SETTLE_MS,
   PROCESS_OUTPUT_EVENT_LIMIT_CHARS,
 } from './constants'
-import type { DebugThreadId } from './domainTypes'
+import type { Named } from './domainTypes'
 import { StudyError } from './errors'
 import {
   withDefaultNodeLoader,
@@ -110,6 +110,13 @@ export type OwnedApiServerExit = NodeServerExit & {
   outputTail: string
 }
 
+/**
+ * Node's own number of a JavaScript thread (`worker_threads.threadId`), 0 for the main thread; the debug protocol knows nothing of it.
+ * Made by Node; {@link readInspectorThreadIdentity} reads it in the launched process.
+ * @example 0
+ */
+type WorkerThreadId = Named<number, 'WorkerThreadId'>
+
 /** What {@link OwnedApiServer.verifyInspector} proves: the inspected JavaScript thread is the launched process's main thread, in its folder and group. */
 type OwnedApiServerIdentity = {
   pid: number
@@ -117,7 +124,7 @@ type OwnedApiServerIdentity = {
   /** The API's real package root. */
   workspace: string
   isMainThread: boolean
-  threadId: DebugThreadId
+  threadId: WorkerThreadId
 }
 
 /** The loopback endpoint the API accepts on, with its listener verified as the launched process's. */

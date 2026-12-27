@@ -137,7 +137,7 @@ import type { CauseRoots } from './utils/sanitizeCause'
 import type { NodeTestVitestSearch } from './utils/searchRepositoryVitest'
 
 export interface NodeTestRuntime {
-  readonly id: string
+  readonly id: RunId | RuntimeId
   /** The sentence the run's test report refused the cited test with, once a result check at the run's end could not confirm that exactly the cited test ran, or, before a Bun run's report is read, once a declared stop paused after Bun had entered a second test, or, whatever the report says, once a Bun run's declared stop paused with its test window unread; {@link StudyService.sealNodeHistory} attributes a Bun test history's stops to no test with it (F3). Absent while nothing refused the run. */
   readonly reportRefusal?: string
   prepare(): Promise<NodeTestSourceStop>
@@ -393,7 +393,7 @@ export type NodeServerView = {
  * Created by {@link StudyEnvironment.createNodeServerRun}; the service reads {@link NodeServerRuntime.view} for state and answers, and owns receipts, keys and the confirmation of a state-changing request.
  */
 export interface NodeServerRuntime {
-  readonly id: string
+  readonly id: RunId
   /** Launches, attaches, arms every declared stop, releases, waits for readiness and verifies the listener; resolves when the run is `ready`, rejects with the run's typed {@link StudyError}. */
   prepare(): Promise<void>
   view(): NodeServerView
@@ -522,7 +522,7 @@ export type ChromeExtensionView = {
  * Created by {@link StudyEnvironment.createChromeExtensionRun}; the service owns keys, receipts (DXR3), the run resource and the save/explain refusal (SR13).
  */
 export interface ChromeExtensionRuntime {
-  readonly id: string
+  readonly id: RunId
   /** Runs `starting` through `ready` and reads the observation baseline; resolves at `ready`, rejects with the run's typed {@link StudyError} after its cleanup. */
   prepare(): Promise<void>
   view(): ChromeExtensionView
@@ -701,7 +701,7 @@ type EntryLoadFailure = {
 export type RuntimeDefinition = ConfiguredDefinition
 /**
  * How serious a line in Output > Codebook is.
- * Made by whoever writes the line: `error` for a refusal or a failure, `info` for everything else.
+ * Made by whoever writes the line: `error` for a failure or a refused run, `info` for everything else, an operation that was refused before it was sent included.
  * @example 'info' // an operation was sent
  */
 export type RunLogLevel = 'info' | 'error'

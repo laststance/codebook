@@ -436,7 +436,7 @@ type Session = {
   cdp: FlatCdpConnection
   chromeVersion: string
   extensionId: string
-  controlSessionId: string
+  controlSessionId: CdpSessionId
   /** Whether the extension declares a service worker (`background.service_worker`); a popup-only extension has none to start or wait for. */
   hasWorker: boolean
   /** Counts how many times `stopExtensionWorkers` ran during this launch so the run discloses `stop-all-workers` truthfully. */

@@ -222,7 +222,7 @@ export interface OwnedExtensionBrowser {
   /** How many times the launch actually stopped extension service workers (`ServiceWorker.stopAllWorkers`); used by the run to disclose `stop-all-workers` truthfully. */
   stoppedWorkersCount?: number
   /** A session of the run's own about:blank page, used for `ServiceWorker.*` commands. */
-  controlSessionId: string
+  controlSessionId: CdpSessionId
   /** Owner-marked profile folder. */
   profile: string
   /**

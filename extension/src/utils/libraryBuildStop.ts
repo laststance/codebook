@@ -49,7 +49,7 @@ import type { ResolvedPackage } from './resolveNextPackage'
 import { walkSourceMapSegments } from './walkSourceMapSegments'
 
 /**
- * A library of the opened repository that a declared stop stands in: its name, its folder and that folder's real path; a library packed for a run is the `LibraryPackage` of `libraryPackage.ts`.
+ * A library of the opened repository that a declared stop stands in: its name, its folder and the real path of the folder the run reads it from, which is the packed copy when the run packs the library. The packed library itself is the `LibraryPackage` of `libraryPackage.ts`.
  * Made by {@link detectLibraryPackage} for a stop outside the app's folder, and by {@link detectPackedLibraryStop} when the run packs the library.
  * @example { name: '@scope/core', folder: 'packages/core', realFolder: '/repo/packages/core' }
  */
@@ -530,7 +530,7 @@ type MappingTable = {
   firstByLine: Map<number, { line: ZeroBasedLine; column: ZeroBasedColumn }>
   /** Every zero-based generated line that holds a segment of each one-based source line, ascending and without repeats; the first equals {@link firstByLine}'s line. */
   generatedLinesByLine: Map<number, number[]>
-  /** The segments of each zero-based generated line, in generated order; `source` is `false` for a segment of another source. */
+  /** The segments of each zero-based generated line, in generated order; `source` is `false` for a segment of another source or of none, and `line` and `originalColumn` are 0 for one of none. */
   byGeneratedLine: Map<
     number,
     {

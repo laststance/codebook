@@ -284,7 +284,7 @@ export type NodeTestHistoryEntry = z.infer<typeof nodeTestHistoryEntrySchema>
 /**
  * A recorded stop of a test's history, the only entry that holds captured source and the debugger's state.
  * Made by the history's writer when the test pauses at a declared stop.
- * @example { type: 'stop', sequence: 4, path: 'src/cart.ts', line: 12, … }
+ * @example { type: 'stop', sequence: 4, source: { path: 'src/cart.ts', line: 12, … }, … }
  */
 export type NodeTestHistoryStop = Extract<
   NodeTestHistoryEntry,

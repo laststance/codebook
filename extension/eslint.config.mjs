@@ -144,10 +144,13 @@ const NAMED_VALUES = {
  */
 function plainAnnotationsOf(keyword, names) {
   const name = `/^(${names})$/`
+  // A key in quotes has a value and no name.
+  const field =
+    ':matches(TSPropertySignature, PropertyDefinition, TSAbstractPropertyDefinition)'
   return [
     `Identifier[name=${name}]`,
-    `TSPropertySignature[key.name=${name}]`,
-    `PropertyDefinition[key.name=${name}]`,
+    `${field}[key.name=${name}]`,
+    `${field}[key.value=${name}]`,
   ]
     .map((owner) => `${owner} > TSTypeAnnotation.typeAnnotation ${keyword}`)
     .join(', ')

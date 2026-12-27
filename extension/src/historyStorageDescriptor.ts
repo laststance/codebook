@@ -27,14 +27,14 @@ export type HistoryEntryBase = {
 }
 
 /**
- * How a history was closed: `complete` when it holds everything of its run, `partial` when something is missing.
- * Made by {@link StudyService} at a test's end, or by the profile's own writer from what it recorded; a `complete` that the journal does not prove is refused ({@link HistoryWriterRules.assertSealable}).
+ * How a history was closed: `complete` when it holds everything of its run and the run went well, else `partial`; a failed test is `partial` even with every stop recorded.
+ * Asked for by {@link StudyService} at a run's end. The profile's writer decides: a test's refuses a `complete` its journal does not prove ({@link HistoryWriterRules.assertSealable}), and a server's reads the status from what it recorded.
  * @example 'partial' // the learner stopped the run
  */
 export type HistorySealStatus = 'complete' | 'partial'
 
 /**
- * What a reader finds of a history: its seal's {@link HistorySealStatus}, `recording` while a window still writes it, or `interrupted` when it has no seal and nobody writes it any more.
+ * What a reader finds of a history: its seal's {@link HistorySealStatus} (`partial` for one that cannot be read, whatever its seal says), `recording` while a window still writes it, or `interrupted` when it has no seal and nobody writes it any more.
  * Made by the store that reads the history's folder.
  * @example 'interrupted' // the window that recorded it crashed
  */

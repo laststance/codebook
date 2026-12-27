@@ -120,6 +120,7 @@ export interface ViewportLease {
 }
 /**
  * Prepares an owned App viewport before {@link HostBrowser.launch} starts its debugger; asynchronous factories retain the run's cancellation signal.
+ * The product hands it the id the run has for itself, which the viewport shows cut in its tab's title; the service's id serves as well.
  * @returns The ready viewport, directly or after native preparation completes.
  * @example const viewport = await createViewport(runId, record, fail, 'normal', signal)
  */

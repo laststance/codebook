@@ -22,7 +22,7 @@ import {
   RUST_TOOLCHAIN_STATUS_WAIT_MS,
   WSL_REMOTE_NAME,
 } from './constants'
-import type { RunId } from './domainTypes'
+import type { RuntimeId, RunId } from './domainTypes'
 import { StudyError } from './errors'
 import { LldbDebugAdapterHost } from './lldbDebugAdapter'
 import type { NodeScriptConfiguration } from './nodeScriptConfigSchemas'
@@ -391,7 +391,7 @@ export async function createEnvironment(
   presentation?: StudyPresentation,
 ): Promise<StudyEnvironment & { dispose(): void }> {
   const workspace = requireWorkspace(),
-    runs = new Map<string, ConfiguredBrowserRun>()
+    runs = new Map<RuntimeId, ConfiguredBrowserRun>()
   const orphanStore = context.workspaceState ?? createMemoryOrphanStore()
   const product = productSchema.parse(
     JSON.parse(
