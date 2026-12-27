@@ -11,7 +11,7 @@ const stepsOf = (path: string): string[] =>
       : `${step.kind} ${Buffer.from(step.name, 'base64').toString()}`,
   )
 
-// Value: protects=the value a chat asks for by its path; fails_when=a quote, a backslash, a bracket or an arrow inside a key ends the key, a number becomes a text, or a name beyond ASCII is lost; no_claim=whether the program holds a value there
+// Value: protects=the value a chat asks for by its path; fails_when=a quote, a backslash, a bracket or an arrow inside a key ends the key, a number becomes a text, one in quotes is taken for another element than PHP reads, or a name beyond ASCII is lost; no_claim=whether the program holds a value there
 test('a declared path is cut into the variable, properties, keys and numbers it names', () => {
   // Act
   const steps = [
@@ -22,6 +22,10 @@ test('a declared path is cut into the variable, properties, keys and numbers it 
     '$bücher->größe',
     "$a['']",
     '$a[9223372036854775807]',
+    // PHP takes the digits of a whole number in quotes for the number, and every other text for itself.
+    "$a['1']['-7']['0']",
+    "$a['01']['-0']['1.0']",
+    "$a['9223372036854775807']['9223372036854775808']",
   ].map(stepsOf)
 
   // Assert
@@ -34,6 +38,9 @@ test('a declared path is cut into the variable, properties, keys and numbers it 
     ['variable a', 'key '],
     // PHP reads the digits as the number; JavaScript could not hold it.
     ['variable a', 'key 9223372036854775807'],
+    ['variable a', 'index 1', 'index -7', 'index 0'],
+    ['variable a', 'key 01', 'key -0', 'key 1.0'],
+    ['variable a', 'key 9223372036854775807', 'key 9223372036854775808'],
   ])
 })
 

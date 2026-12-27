@@ -11,7 +11,7 @@ import {
 } from '../constants'
 
 import { controlSequencesOf } from './controlSequencesOf'
-import { isSecretName } from './isSecretName'
+import { isSecretName, type SecretNameTest } from './isSecretName'
 import {
   maskSecretShapesInOutput,
   startsWithCredential,
@@ -170,14 +170,17 @@ function isOneShortWord(partialLine: string): boolean {
  * mayBecomeShapedLine('loading') // => false
  * mayBecomeShapedLine('server ready') // => false
  */
-function mayBecomeShapedLine(partialLine: string): boolean {
+function mayBecomeShapedLine(
+  partialLine: string,
+  namesSecret: SecretNameTest,
+): boolean {
   if (PARTIAL_LINE_MAY_BE_SHAPED.test(partialLine)) return true
   if (endsInLabelStart(partialLine)) return true
   if (!isOneShortWord(partialLine)) return false
   const word = partialLine.trimStart()
   return (
     startsAnyWord(CREDENTIAL_SCHEME_WORDS, word.toLowerCase()) ||
-    isSecretName(word)
+    namesSecret(word)
   )
 }
 
@@ -206,9 +209,13 @@ function wordStartAt(text: string, cutIndex: number): number {
  * shapedLineHoldStart('ok\n[info] Coo') // => 3
  * shapedLineHoldStart('ok\nloading') // => 10
  */
-function shapedLineHoldStart(text: string): number {
+function shapedLineHoldStart(
+  text: string,
+  namesSecret: SecretNameTest,
+): number {
   const lineStart = lastLineStart(text)
-  return lineStart < text.length && mayBecomeShapedLine(text.slice(lineStart))
+  return lineStart < text.length &&
+    mayBecomeShapedLine(text.slice(lineStart), namesSecret)
     ? lineStart
     : text.length
 }
@@ -422,10 +429,10 @@ function cutOutsideSequence(text: string, cutIndex: number): HeldCut {
  * holdStart('ok plain ')  // => 9
  * holdStart('ok Bearer abcde-----BEGIN done') // => 3
  */
-function holdStart(text: string): number {
+function holdStart(text: string, namesSecret: SecretNameTest): number {
   const earliest = Math.min(
     wordStartAt(text, text.length),
-    shapedLineHoldStart(text),
+    shapedLineHoldStart(text, namesSecret),
     keyBlockHoldStart(text),
   )
   return expandToWholeToken(text, earliest)
@@ -945,6 +952,7 @@ function opensPrivateKeyBlock(overflow: string): boolean {
 /**
  * Makes the stateful redactor of one output channel (stdout or stderr), so a secret split over chunks is still masked before the output is cut, split or saved.
  * Each write releases its text up to and including the last whitespace character; the word after it waits for more text ({@link holdStart}), so every token, URL and query value is judged whole, also when a chunk ends right after its first character. A word shows once a blank, a line break or the stream's end completes it. An unfinished line that may still become a Cookie or Authorization line waits for its break, a `Bearer` word for its token, an unfinished terminal escape sequence for its end (capped at {@link OUTPUT_REDACTION_SEQUENCE_KEEP_CHARS} code units total, introducer included, when a write or the hold limit cuts it; a complete one that holds a blank waits with the word right after it) and a private-key block for its END marker. What waits is bounded by {@link OUTPUT_REDACTION_HOLD_LIMIT_CHARS}; past that, held text with a secret start, or a line that still looks like a credential, fails closed (released as {@link REDACTION_MASK}, the rest of that token, line or private-key block dropped) and any other run is released with a short carry cut outside any escape sequence ({@link cutOutsideSequence}). Called by {@link createStreamedOutput}, {@link ArrivalOrderedOutput}, the development server launcher, {@link maskSavedOutputEntries}, {@link createBuildOutputTail} and {@link OwnedRustTestRun} for each channel, before any truncation or event split.
+ * @param namesSecret - Says which names hide a value: those of every language, unless the text is of a PHP program ({@link isSecretPhpName}).
  * @returns A fresh {@link OutputRedactor}; one per channel, never shared.
  * @example
  * const redactor = createOutputRedactor()
@@ -952,7 +960,9 @@ function opensPrivateKeyBlock(overflow: string): boolean {
  * redactor.write('hp_abcdefghijklmnopqrstuvwxyz\n') // => '[masked]\n'
  * redactor.write('done') + redactor.end() // => 'done'
  */
-export function createOutputRedactor(): OutputRedactor {
+export function createOutputRedactor(
+  namesSecret: SecretNameTest = isSecretName,
+): OutputRedactor {
   let held = ''
   // What the shape rules carry between two released runs: whether the output ended right after a quoted secret header name (a printed `rawHeaders` list), how many `[` of a header value's array are still open, and the position the next element takes in its list.
   let carry: ShapedLiteralsCarry = {
@@ -984,6 +994,7 @@ export function createOutputRedactor(): OutputRedactor {
       REDACTION_MASK,
       carry.headerArrayDepth,
       carry.listIndex,
+      namesSecret,
     )
     carry = {
       afterHeaderName: shaped.afterHeaderName,
@@ -1014,6 +1025,7 @@ export function createOutputRedactor(): OutputRedactor {
       REDACTION_MASK,
       atLineStart.headerArrayDepth,
       atLineStart.listIndex,
+      namesSecret,
     ).afterHeaderName
 
   /**
@@ -1078,6 +1090,7 @@ export function createOutputRedactor(): OutputRedactor {
         REDACTION_MASK,
         carry.headerArrayDepth,
         carry.listIndex,
+        namesSecret,
       ),
     )
     if (isCredentialLine || SECRET_START.test(held))
@@ -1099,7 +1112,7 @@ export function createOutputRedactor(): OutputRedactor {
    * @example release('ok ghp_abc') // => 'ok ' (the token is held)
    */
   function release(text: string): string {
-    const split = cutOutsideSequence(text, holdStart(text))
+    const split = cutOutsideSequence(text, holdStart(text, namesSecret))
     held = split.held
     if (held.length > OUTPUT_REDACTION_HOLD_LIMIT_CHARS)
       return releaseOverflow(text, split.released)
@@ -1198,6 +1211,7 @@ export function createOutputRedactor(): OutputRedactor {
       REDACTION_MASK,
       carry.headerArrayDepth,
       carry.listIndex,
+      namesSecret,
     )
     return maskHeldStart(shaped.text)
   }

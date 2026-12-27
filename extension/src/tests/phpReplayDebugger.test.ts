@@ -343,6 +343,48 @@ test('the replay of a PHP stop hides the key of a Laravel application, a repeate
   )
 })
 
+// Value: protects=the index and the size of an array in a replay: they read as they did live; fails_when=a rule for texts hides the digits of a secret inside of a longer number, or a secret that is the whole number is recorded; no_claim=other languages, whose rules see numbers as texts
+test('the mask of a run changes no longer number of a PHP stop, as a value, an index or a size', () => {
+  // Arrange
+  const state = debuggerStateOf('check', [
+    [
+      'Locals',
+      {
+        $orders: {
+          value: 'array(123456789)',
+          type: 'array',
+          members: {
+            '[123456789]': '-123456789',
+            '[12345678]': '1.23456789E+25',
+          },
+        },
+        $pin: '12345678',
+        $text: "'pin 12345678'",
+      },
+    ],
+  ])
+  const [frame] = state.frames
+  const source = { text: '', hash: 'a'.repeat(64), line: 1, name: 'src/A.php' }
+
+  // Act
+  const { variables } = maskSavedDebugSnapshot(
+    { ...state, frames: [{ ...frame!, source }] },
+    (text) => text.replaceAll('12345678', '[masked]'),
+  )
+
+  // Assert
+  assert.deepEqual(
+    variables.map(({ name, value }) => [name, value]),
+    [
+      ['$orders', 'array(123456789)'],
+      ['$pin', '[masked]'],
+      ['$text', "'pin [masked]'"],
+      ['[123456789]', '-123456789'],
+      ['[[masked]]', '1.23456789E+25'],
+    ],
+  )
+})
+
 // Value: protects=a chat that corrects a figure of a PHP replay from one refusal; fails_when=a misspelled property is answered with everything the frame holds in place of what stands in its object, or a dot in a key is taken for a step; no_claim=a path that names no recorded variable at all
 test('a figure that names a PHP property the object does not have is told what the object holds', () => {
   // Arrange

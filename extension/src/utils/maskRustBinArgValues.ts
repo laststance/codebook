@@ -214,9 +214,33 @@ function secretArgumentValues(args: readonly string[]): ReadonlySet<string> {
 const ROOT_PLACEHOLDERS = new Set(['<workspace>', '~', '<storage>'])
 
 /**
- * Expands sensitive CLI argument values with their root-hidden forms (`<workspace>/...`, `~/...`) while keeping bare root placeholders out of the mask set.
+ * Adds to secret values what they read as once private roots are hidden (`<workspace>/...`, `~/...`), and keeps bare root placeholders out.
  *
- * Why it exists: output pipelines hide private roots before known-value masking runs, so a sensitive path-like CLI argument (e.g. `/repo/secret-arg`) must be masked in both raw and `<workspace>/secret-arg` forms.
+ * Why it exists: output pipelines hide private roots before known-value masking runs, so a sensitive path-like value (e.g. `/repo/secret-arg`) must be masked in both raw and `<workspace>/secret-arg` forms.
+ * Called by {@link expandCliArgMaskValues} for arguments and by {@link PhpRunSecrets} for the settings of a project.
+ *
+ * @param hideRoots - Existing private-root sanitizer for the run.
+ * @param values - The secret values.
+ * @returns The values and their root-hidden forms.
+ * @example withRootHiddenForms((t) => t.replace('/repo', '<workspace>'), new Set(['/repo/secret'])) // => Set { '/repo/secret', '<workspace>/secret' }
+ */
+export function withRootHiddenForms(
+  hideRoots: (text: string) => string,
+  values: ReadonlySet<string>,
+): Set<string> {
+  const expanded = new Set(values)
+  for (const value of values) {
+    const hidden = hideRoots(value)
+    // Add root-hidden variants (e.g. `/repo/secret` -> `<workspace>/secret`) without ever masking bare root placeholders themselves.
+    if (hidden && hidden !== value && !ROOT_PLACEHOLDERS.has(hidden))
+      expanded.add(hidden)
+  }
+  return expanded
+}
+
+/**
+ * Expands sensitive CLI argument values with their root-hidden forms ({@link withRootHiddenForms}).
+ *
  * Called by {@link createCliArgSanitizer} and {@link createCliArgKnownValueMask}.
  *
  * @param hideRoots - Existing private-root sanitizer for the run.
@@ -235,15 +259,7 @@ function expandCliArgMaskValues(
 ): ReadonlySet<string> {
   const combined = new Set(secretArgumentValues(args))
   for (const extra of extraValues) if (extra) combined.add(extra)
-  if (combined.size === 0) return combined
-  const expanded = new Set(combined)
-  for (const value of combined) {
-    const hidden = hideRoots(value)
-    // Add root-hidden variants (e.g. `/repo/secret` -> `<workspace>/secret`) without ever masking bare root placeholders themselves.
-    if (hidden && hidden !== value && !ROOT_PLACEHOLDERS.has(hidden))
-      expanded.add(hidden)
-  }
-  return expanded
+  return withRootHiddenForms(hideRoots, combined)
 }
 
 /** Pre-spawn CLI argument mask bundle shared across streaming stdout/stderr (`KnownValueMask`), debugger captures, run views, errors, and journal events. */

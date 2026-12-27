@@ -133,6 +133,24 @@ const RECORDERS: Record<
 }
 
 /**
+ * Saves a replay of any kind but the page's in a window that stands already, as beside a page's recording.
+ * @param kind - The kind of run.
+ * @param harness - The window.
+ * @param context - The test, whose end removes what a recorder wrote elsewhere.
+ * @returns The key of its row in the Learning Library.
+ * @example await harness.reader.savedReplays.open(await saveReplayOfKind('PHP test run', harness, context))
+ */
+export async function saveReplayOfKind(
+  kind: Exclude<ReplayKind, 'page run'>,
+  harness: Harness,
+  context: TestContext,
+): Promise<string> {
+  const studyId = await RECORDERS[kind](harness, context)
+  await harness.reader.action('retry')
+  return `${REPLAY_KINDS[kind]}:${studyId}`
+}
+
+/**
  * Makes a window over a workspace that holds one saved replay of a kind, whose recorded stops have values; called by the tests that hold for every kind of replay alike.
  * @param kind - The kind of run that was saved.
  * @param context - The test, whose end removes what a recorder wrote elsewhere.

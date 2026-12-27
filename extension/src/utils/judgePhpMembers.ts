@@ -35,10 +35,13 @@ function followsHeaderName(
   return (
     index % 2 === 1 &&
     previous?.name === String(index - 1) &&
-    findSecretSiblingIndexes([
-      { name: '0', value: previous.value },
-      { name: '1', value },
-    ]).has(1)
+    findSecretSiblingIndexes(
+      [
+        { name: '0', value: previous.value },
+        { name: '1', value },
+      ],
+      isSecretPhpName,
+    ).has(1)
   )
 }
 

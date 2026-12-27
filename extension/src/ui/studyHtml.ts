@@ -744,6 +744,8 @@ function studyClient(
         presentedMs: number | undefined
       }
     | undefined
+  // The operation the keyboard stands at in the row, so that it is found again once a mark no longer gathers it: read as the row is drawn, and moved by a press of a mark.
+  let keyboardOperation: number | undefined
   /** The sought operation when it still belongs to the selected replay, `undefined` after a switch to another one. */
   const soughtInSelectedReplay = ():
     { index: number; atMs: number } | undefined =>
@@ -897,7 +899,10 @@ function studyClient(
   const seekToMarkedMoment = (target: HTMLElement): void => {
     // An operation mark, or a summary step linked to one, moves the replay to that operation's moment.
     if (target.dataset.operationMark) {
-      seekToOperation(operationOfPress(target.dataset))
+      const index = operationOfPress(target.dataset)
+      // The keyboard goes along with a press of the mark it stands on.
+      keyboardOperation = index
+      seekToOperation(index)
       return
     }
     if (target.dataset.recordedMs) {
@@ -1131,17 +1136,16 @@ function studyClient(
         rowWidthPx: number
       }
     | undefined
-  // The operation the keyboard stood at when the row was drawn last, so that it is found again once a mark no longer gathers it.
-  let keyboardOperation: number | undefined
-  /** Names the operation the keyboard stands at: of those its mark stands for, the one the last press went to, else the one it stood at before they were gathered, else the first. @returns `undefined` while the keyboard is elsewhere. @example operationAtKeyboard() // => 2 */
+  /** Names the operation the keyboard stands at: of those its mark stands for, the one it stood at before they were gathered or went to with a press since, else the first. What the replay shows does not count: the learner can have gone on to another mark. @returns `undefined` while the keyboard is elsewhere. @example operationAtKeyboard() // => 2 */
   const operationAtKeyboard = (): number | undefined => {
     const focused = document.activeElement
     if (!(focused instanceof HTMLElement) || !focused.dataset.operationMark)
       return undefined
     const operations = operationsOfMark(focused.dataset)
-    return [operationReached(), keyboardOperation, operations[0]].find(
-      (index) => index !== undefined && operations.includes(index),
-    )
+    return keyboardOperation !== undefined &&
+      operations.includes(keyboardOperation)
+      ? keyboardOperation
+      : operations[0]
   }
   /**
    * Gives the keyboard back to the mark of the operation it stood at, also where another mark gathers it now, so a rebuilt row does not drop the learner's place; called by {@link renderOperationRow} after it drew the row.

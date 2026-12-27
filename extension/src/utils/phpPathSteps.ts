@@ -1,5 +1,7 @@
 import type { PhpPathStep } from '../phpReaderSchemas'
 
+import { isPhpInteger } from './isPhpInteger'
+
 /** A name of PHP, which takes every character beyond ASCII for a letter. */
 const NAME = String.raw`[\w\u{80}-\u{10ffff}]+`
 /** One step of a declared path: `$name`, `->name`, `[0]` or `['key']`. */
@@ -11,23 +13,19 @@ const STEP = new RegExp(
 /** Names travel as bytes, as PHP keeps them. */
 const packed = (name: string): string => Buffer.from(name).toString('base64')
 
-/** Gives the one step a match of {@link STEP} holds. Called by {@link phpPathSteps}. */
+/** Gives the one step a match of {@link STEP} holds, an element as PHP itself reads it: `['1']` is `[1]`. Called by {@link phpPathSteps}. */
 function stepOf(groups: Readonly<Record<string, string | undefined>>) {
-  const { variable, property, index, key } = groups
+  const { variable, property, index } = groups
   if (variable !== undefined)
     return { kind: 'variable', name: packed(variable) } as const
   if (property !== undefined)
     return { kind: 'property', name: packed(property) } as const
-  if (key !== undefined)
-    return {
-      kind: 'key',
-      name: packed(key.replace(/\\(['\\])/g, '$1')),
-    } as const
-  const position = Number(index)
+  const key = index ?? groups.key!.replace(/\\(['\\])/g, '$1')
+  const position = isPhpInteger(key) ? Number(key) : Number.NaN
   // PHP reads the digits of a key as the number they name, so one that JavaScript cannot hold exactly goes as its digits.
   return Number.isSafeInteger(position)
     ? ({ kind: 'index', index: position } as const)
-    : ({ kind: 'key', name: packed(index!) } as const)
+    : ({ kind: 'key', name: packed(key) } as const)
 }
 
 /**

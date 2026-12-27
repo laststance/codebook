@@ -41,8 +41,10 @@ export function windowWithStrip(
       groupPx: 0,
       /** How high the editor lets the strip get at most. */
       mostPx: Infinity,
-      /** How high the window's editors are over a hidden panel. */
+      /** How high the window's editors are over a hidden panel; the window has 80 px more. */
       editorsPx: 1_000,
+      /** Whether the pane above tells how high the window is now; else it goes on telling the height it had first. */
+      isWindowTold: true,
       /** Whether the pane above is covered by another tab, and answers nothing. */
       isPaneCovered: false,
       /** Whether the pane above answers with the height it had before, for some frames after it comes back from behind another tab. */
@@ -90,14 +92,17 @@ export function windowWithStrip(
       onceLayoutRead?.()
       return window.hasOneRow
     },
-    readPaneHeight: async () => {
-      const panePx = window.isPaneCovered
+    readPane: async () => {
+      const pane = window.isPaneCovered
         ? undefined
-        : (earlierPanePx ?? paneHeight())
+        : {
+            heightPx: earlierPanePx ?? paneHeight(),
+            windowPx: window.isWindowTold ? window.editorsPx + 80 : 1_080,
+          }
       const { oncePaneRead } = window
       window.oncePaneRead = undefined
       oncePaneRead?.()
-      return panePx
+      return pane
     },
     run: async (commands) => {
       const names = commands.map((command) =>

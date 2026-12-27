@@ -3,7 +3,6 @@ import type { StudyWorkspace } from '../studyWorkspace'
 import type { OutputTerminalColumn } from './outputTerminalColumn'
 import type { PauseKeyboard } from './pauseKeyboard'
 import type { PreparationKeyboard } from './preparationKeyboard'
-import type { ReplayOpening } from './replayOpening'
 
 /**
  * What {@link LeftoverGroups} reads and calls on the workspace it was cut out of.
@@ -26,7 +25,6 @@ export interface LeftoverGroupsHost {
   readonly privateRoots: StudyWorkspace['privateRoots']
   readonly leftoverTabs: StudyWorkspace['leftoverTabs']
   readonly executeEditorCommand: StudyWorkspace['executeEditorCommand']
-  readonly assertKeyboardMayMove: ReplayOpening['assertKeyboardMayMove']
   readonly isOnlyEditorPart: OutputTerminalColumn['isOnlyEditorPart']
   readonly readEditorLayout: StudyWorkspace['readEditorLayout']
   readonly listsOnlyMainGroups: OutputTerminalColumn['listsOnlyMainGroups']
@@ -91,8 +89,6 @@ export function createLeftoverGroupsHost(
     leftoverTabs: (...args) => workspace['leftoverTabs'](...args),
     executeEditorCommand: (...args) =>
       workspace['executeEditorCommand'](...args),
-    assertKeyboardMayMove: (...args): void =>
-      workspace['replayOpening'].assertKeyboardMayMove(...args),
     isOnlyEditorPart: (...args) =>
       workspace['outputTerminalColumn'].isOnlyEditorPart(...args),
     readEditorLayout: (...args) => workspace['readEditorLayout'](...args),

@@ -75,7 +75,7 @@ export type PhpUntold = z.infer<typeof phpUntoldSchema>
 
 /** A value as the reader found it; a text of PHP is Base64. */
 export type PhpValue =
-  /** `uninitialized` is a typed property without a value, `property-hook` one that has none of its own and would have to be computed by the program, `computed` one that PHP itself computes. */
+  /** `uninitialized` is a typed property without a value, `property-hook` one that a hook of the program answers for, whether or not PHP keeps a value behind it, `computed` one that PHP itself computes. */
   | { kind: 'null' | 'uninitialized' | 'property-hook' | 'computed' }
   /** What is never sent: a value the program marks with `#[\SensitiveParameter]`, and an argument in a trace, for which PHP has no name; its type alone, in Base64. */
   | { kind: 'withheld'; type: string }

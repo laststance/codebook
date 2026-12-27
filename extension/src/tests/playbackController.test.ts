@@ -174,12 +174,13 @@ test('an open that is taken back before its recording was read gives the replay 
   // Arrange: the replay stands at 100 ms, and two later opens wait for the learner one after the other.
   let isWaiting = false
   const player = playbackHarness({
-    load: async (_studyId, signal) =>
-      isWaiting
-        ? new Promise((_resolve, reject) =>
-            signal.addEventListener('abort', () => reject(signal.reason)),
-          )
-        : player.data,
+    admission: {
+      isNeeded: () => isWaiting,
+      wait: (_studyId, signal) =>
+        new Promise((_resolve, reject) =>
+          signal.addEventListener('abort', () => reject(signal.reason)),
+        ),
+    },
   })
   const { controller, studyId } = player
   player.open()
@@ -195,6 +196,7 @@ test('an open that is taken back before its recording was read gives the replay 
     })
 
   // Act
+  isWaiting = false
   const isTakenBack = controller.withdrawOpen('The learner said no.')
   await controller.settle()
   const given = controller.state()

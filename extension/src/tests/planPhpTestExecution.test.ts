@@ -274,7 +274,7 @@ test('a stop that PHP cannot pause on is refused with the nearest lines', async 
   ])
 })
 
-// Value: protects=the learner's own database and its password: with a cached configuration a Laravel test reads neither .env nor phpunit.xml; fails_when=the test runs against the application's database, or its password is shown because Codebook reads another one; no_claim=a cache that APP_CONFIG_CACHE puts elsewhere
+// Value: protects=the learner's own database and its password: with a cached configuration a Laravel test reads neither .env nor phpunit.xml; fails_when=the test runs against the application's database, or its password is shown because Codebook reads another one; no_claim=an application whose folder is not the one PHPUnit starts in
 test('a Laravel project with a cached configuration is refused with the command that clears it', async (context) => {
   // Arrange
   const cached = { 'apps/api/bootstrap/cache/config.php': '<?php return [];' }
@@ -305,6 +305,75 @@ test('a Laravel project with a cached configuration is refused with the command 
     ),
   )
   assert.ok(typeof ofAnotherFolder !== 'string')
+})
+
+// Value: protects=the learner's own database and its password when the project keeps its cached configuration in a place of its own; fails_when=only bootstrap/cache/config.php is looked at, so a test runs with the settings of a cache that phpunit.xml or an .env file names, or a project whose APP_CONFIG_CACHE names no file is refused; no_claim=a variable that a bootstrap file sets
+test('a Laravel project whose cached configuration lies where APP_CONFIG_CACHE says is refused as well', async (context) => {
+  // Arrange
+  const cache = '<?php return [];'
+  const elsewhere = await folderWith({ 'production.php': cache })
+  context.after(() => elsewhere.dispose())
+  const phpunit =
+    (element: string, value: string) =>
+    (folder: string): PhpAnswers => ({
+      settings: {
+        settings: [
+          {
+            element,
+            name: 'APP_CONFIG_CACHE',
+            value,
+            file: `${folder}/phpunit.xml`,
+          },
+        ],
+      },
+    })
+  const configured = { 'phpunit.xml': '<phpunit/>' }
+
+  // Act
+  const answers = [
+    await plan(context, {
+      files: { ...configured, 'var/production.php': cache },
+      answers: phpunit('env', 'var/production.php'),
+    }),
+    await plan(context, {
+      files: { ...configured, 'var/production.php': cache },
+      // Laravel takes the quotes away that stand around a whole value.
+      answers: phpunit('env', "'var/production.php'"),
+    }),
+    await plan(context, {
+      files: configured,
+      answers: phpunit('server', elsewhere.at('production.php')),
+    }),
+    await plan(context, {
+      files: {
+        '.env.testing': 'APP_CONFIG_CACHE="var/production.php" # moved\n',
+        'var/production.php': cache,
+      },
+    }),
+    await plan(context, {
+      files: {
+        '.env': `APP_CONFIG_CACHE=${elsewhere.at('production.php')}\n`,
+      },
+    }),
+  ].map(({ answer }) => answer)
+  const accepted = [
+    // A cache that is not there, and a folder, which PHP does not load.
+    await plan(context, {
+      files: { ...configured, 'var/cache/tea.php': cache },
+      answers: phpunit('env', 'var/cache'),
+    }),
+    await plan(context, {
+      files: { '.env': 'APP_CONFIG_CACHE=var/production.php\n' },
+    }),
+  ].map(({ answer }) => typeof answer)
+
+  // Assert
+  const moved = refused(
+    'config-cached',
+    "Laravel's configuration is cached in the file that `APP_CONFIG_CACHE` names in the PHPUnit configuration or an .env file, so the test would take its settings from there: it could change the database of the application instead of its own, and Codebook could not hide its password. Delete that file, then start again.",
+  )
+  assert.deepEqual(answers, [moved, moved, moved, moved, moved])
+  assert.deepEqual(accepted, ['object', 'object'])
 })
 
 // Value: protects=the first reason ends the checks, in an order in which each step can trust the one before; fails_when=PHP reads the project's files before it was found fit, or a file is asked about before the project's secrets are known; no_claim=none

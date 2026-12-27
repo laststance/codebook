@@ -20,6 +20,11 @@ import {
 } from '../utils/placementRefusalReport'
 import { sanitizeCause } from '../utils/sanitizeCause'
 
+import {
+  assertKeyboardMayMove,
+  movesKeyboard,
+  refusalOfKeyboardMove,
+} from './chatOpenKeyboard'
 import type { PlacementReportHost } from './placementReportHost'
 import type { STUDY_PANE_KINDS } from './support'
 
@@ -390,13 +395,17 @@ export class PlacementReport {
    * Runs an editor command and notes it as one of Codebook's own effects, answered when the command settles; every command this class sends goes through here, instead of `vscode.commands.executeCommand`. The layout read and `setContext` are run the same way but are not noted as effects, because they change nothing ({@link UNNOTED_EDITOR_COMMANDS}).
    * @param command - The command id.
    * @param rest - Its arguments.
-   * @returns What the editor's command returns.
+   * @returns What the editor's command returns; a rejection, with nothing sent, for a command that would take the keyboard for a chat's open the learner has not allowed yet ({@link refusalOfKeyboardMove}).
    * @example await this.executeEditorCommand('workbench.action.focusFirstEditorGroup')
    */
   executeEditorCommand<Result = unknown>(
     command: string,
     ...rest: unknown[]
   ): Thenable<Result> {
+    const refusal = movesKeyboard(command, rest[0])
+      ? refusalOfKeyboardMove()
+      : undefined
+    if (refusal) return Promise.reject(refusal)
     if (UNNOTED_EDITOR_COMMANDS.has(command))
       return vscode.commands.executeCommand<Result>(command, ...rest)
     const answer = this.noteNativeEffect(`command ${command}`)
@@ -409,13 +418,15 @@ export class PlacementReport {
    * Shows a document in the editor and notes it as one of Codebook's own effects, with its column and `preserveFocus`; every `showTextDocument` this class sends goes through here.
    * @param target - The document or its uri.
    * @param options - Where and how to show it.
-   * @returns The editor the document is shown in.
+   * @returns The editor the document is shown in; a rejection, with nothing shown, for a show with the keyboard that {@link refusalOfKeyboardMove} refuses.
    * @example await this.showTextDocumentNoted(document, { viewColumn: 2, preserveFocus: true })
    */
   showTextDocumentNoted(
     target: vscode.TextDocument | vscode.Uri,
     options?: vscode.TextDocumentShowOptions,
   ): Thenable<vscode.TextEditor> {
+    const refusal = options?.preserveFocus ? undefined : refusalOfKeyboardMove()
+    if (refusal) return Promise.reject(refusal)
     const answer = this.noteNativeEffect(
       `showTextDocument column ${options?.viewColumn ?? 'active'} preserveFocus ${options?.preserveFocus ?? false}`,
     )
@@ -439,6 +450,7 @@ export class PlacementReport {
    * @param panel - The pane; `undefined` reveals nothing, as the optional call it replaces did.
    * @param column - The column to reveal it in; `undefined` keeps the pane's own.
    * @param preserveFocus - Whether the reveal leaves the keyboard where it is.
+   * @throws What {@link assertKeyboardMayMove} throws for a reveal with the keyboard.
    * @example this.revealPane(this.app, 1, true)
    */
   revealPane(
@@ -447,6 +459,7 @@ export class PlacementReport {
     preserveFocus: boolean,
   ): void {
     if (!panel) return
+    if (!preserveFocus) assertKeyboardMayMove()
     const answer = this.noteNativeEffect(
       `reveal ${describePaneIdentity(panel)} to column ${column ?? 'own'} preserveFocus ${preserveFocus}`,
     )

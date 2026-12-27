@@ -89,6 +89,114 @@ login(3);
   },
 )
 
+// Value: protects=a secret that a constructor takes as a marked parameter, whichever class of the object declares the property it fills; fails_when=a child class that declares the property again, or passes the value on to its parent's constructor, shows it, or a property of the same name that no marked parameter fills is hidden with it; no_claim=a value that the program copies to another property
+test(
+  'a property stays masked when a child class declares it again and its parent’s constructor fills it from a marked parameter',
+  { skip: skipBelow() },
+  async () => {
+    // Arrange
+    const program = `<?php
+class Coupon { public function __construct(#[\\SensitiveParameter] public string $code, protected int $cents = 25) {} }
+final class Redeclared extends Coupon { public string $code; protected int $cents; }
+class Passed extends Coupon {
+    public string $code;
+    public function __construct(string $given) { parent::__construct($given); }
+}
+final class Promoted extends Coupon { public function __construct(public string $code) { parent::__construct($code); } }
+final class Grandchild extends Passed { public string $code; }
+abstract class Token { public function __construct(#[\\SensitiveParameter] protected string $code) {} }
+final class Wider extends Token { public string $code; }
+class Locked { public function __construct(#[\\SensitiveParameter] private string $code) {} }
+final class Named extends Locked { public string $code = 'SUMMER'; }
+$redeclared = new Redeclared('hunter2');
+$passed = new Passed('hunter2');
+$promoted = new Promoted('hunter2');
+$grandchild = new Grandchild('hunter2');
+$wider = new Wider('hunter2');
+$named = new Named('hunter2');
+$done = true; // @stop
+`
+    const names = ['redeclared', 'passed', 'promoted', 'grandchild', 'wider']
+
+    // Act
+    const { read } = await atPhpStop(
+      { 'main.php': program },
+      async (evaluator) => {
+        const reader = new PhpValueReader(evaluator, { mask })
+        const rows: string[][] = []
+        for (const name of [...names, 'named'])
+          rows.push((await rowsBelow(reader, `$${name}`)).toSorted())
+        return {
+          rows,
+          paths: await valuesAt(
+            reader,
+            [...names, 'named'].map((name) => `$${name}->code`),
+          ),
+        }
+      },
+    )
+
+    // Assert
+    const coupon = ['cents:protected = 25', 'code = [masked]']
+    assert.deepEqual(read, [
+      {
+        rows: [
+          coupon,
+          coupon,
+          coupon,
+          coupon,
+          ['code = [masked]'],
+          // Two properties: the parent's own one, which the constructor fills, and the child's.
+          ["code = 'SUMMER'", 'code:Locked:private = [masked]'],
+        ],
+        paths: [
+          '$redeclared->code = [masked]',
+          '$passed->code = [masked]',
+          '$promoted->code = [masked]',
+          '$grandchild->code = [masked]',
+          '$wider->code = [masked]',
+          "$named->code = 'SUMMER'",
+        ],
+      },
+    ])
+  },
+)
+
+// Value: protects=the credential behind the name of a header in a flat list, however a chat writes the place it asks for; fails_when=the digits in quotes, which PHP reads as the same number, show what the plain number hides; no_claim=lists that begin with another place than an even one
+test(
+  'the element behind a header’s name is masked by its number and by the same digits in quotes',
+  { skip: skipBelow() },
+  async () => {
+    // Arrange
+    const program = `<?php
+$headers = ['Authorization', 'opaque-77', 'Accept', 'text/html'];
+$done = true; // @stop
+`
+
+    // Act
+    const { read } = await atPhpStop(
+      { 'main.php': program },
+      async (evaluator) =>
+        valuesAt(new PhpValueReader(evaluator, { mask }), [
+          '$headers[1]',
+          "$headers['1']",
+          "$headers['3']",
+          "$headers['01']",
+        ]),
+    )
+
+    // Assert
+    assert.deepEqual(read, [
+      [
+        '$headers[1] = [masked]',
+        "$headers['1'] = [masked]",
+        "$headers['3'] = 'text/html'",
+        "$headers['01'] = was not set at this stop",
+      ],
+    ])
+  },
+)
+
 // Value: protects=the learner's program: a marked variable that is a reference of PHP is still the program's own; fails_when=a look writes what stands for a secret into the variable, so the program goes on with an object instead of its password; no_claim=references that no mark stands on
 test(
   'a marked parameter that is a reference keeps its value after a look',

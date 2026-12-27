@@ -99,9 +99,9 @@ export interface ViewportLease {
   assertCanReveal?(panel: vscode.WebviewPanel): void
   /**
    * Asked right before the leased pane is revealed over the active text editor of its group ({@link BrowserViewport.coversActiveTextEditor}): the pane's owner says whether the pane is to come to the front without the keyboard. The owner knows what the viewport cannot read: whether the editor's debugger gave that editor the keyboard at a stop, whether it gave the keyboard back to whoever had it before the pause (a chat), whether the learner selected the frame in the Call Stack view, and whether the learner gave a sign of working in that editor, at a pause or while a session runs. The owner is asked before the reveal and not told after it, because a webview's focus cannot be awaited: it reaches the pane's frame some time after `reveal()` returned, and a focus command run right behind the reveal could be undone by it.
-   * @returns `true` when the pane must not take the keyboard, `false` when it has to take it.
+   * @returns `true` when the pane must not take the keyboard, `false` when it has to take it; `undefined` at once from an owner that knows no more than the viewport.
    */
-  comesWithoutKeyboard?(): Promise<boolean>
+  comesWithoutKeyboard?(): Promise<boolean> | undefined
   /**
    * Asked once when the run attaches its browser, before the debugger can pause: the pane's owner keeps the pane's tab open, so the file the debugger opens at a stop cannot replace it (N64p2-F2, Cursor 3.27.22).
    * @param signal - The run's cancellation.

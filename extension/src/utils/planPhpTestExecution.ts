@@ -1,7 +1,11 @@
-import { access, realpath } from 'node:fs/promises'
-import { basename, join, relative } from 'node:path'
+import { realpath } from 'node:fs/promises'
+import { basename, relative, resolve } from 'node:path'
 
-import { LARAVEL_CACHED_CONFIG, PHP_REFUSAL_LISTED_NAMES } from '../constants'
+import {
+  LARAVEL_CACHED_CONFIG,
+  LARAVEL_CACHED_CONFIG_SETTING,
+  PHP_REFUSAL_LISTED_NAMES,
+} from '../constants'
 import { StudyError } from '../errors'
 import type { ReadPhpCodeLines } from '../phpDebugTypes'
 import type { PhpRunSecrets } from '../phpRunSecrets'
@@ -11,9 +15,11 @@ import type { PhpTestTargetFacts } from '../phpTestRuntimeTypes'
 import type { PhpChecker } from './askPhpCheck'
 import { checkDeclaredStops } from './checkDeclaredStops'
 import { findPhpunit, type PhpunitInstallation } from './findPhpunit'
+import { isFile } from './isFile'
 import { phpTestRefusal } from './phpTestRefusal'
 import type { CheckedRustStop } from './planRustTestExecution'
 import { type FileIdentity, readFileIdentity } from './readFileIdentity'
+import type { NamedValue } from './readPhpEnvFileValues'
 import {
   type PhpInstallation,
   readPhpInstallation,
@@ -22,6 +28,7 @@ import { readPhpTestFile, type PhpTestClass } from './readPhpTestFile'
 import { readPhpunitSettings } from './readPhpunitSettings'
 import { resolveOwnedRepositoryFile } from './resolveOwnedRepositoryFile'
 import { type CheckedRustBinCwd, verifyRustBinCwd } from './verifyRustBinCwd'
+import { withoutQuotes } from './withoutQuotes'
 
 /** A checked `php-test` declaration: a PHP that can be paused, an installed PHPUnit, a test that is there, and lines PHP can pause on. */
 export type PhpTestPlan = {
@@ -235,21 +242,39 @@ function missingPrerequisite(sentence: string, cause?: unknown): StudyError {
   )
 }
 
-/** Refuses a project whose Laravel configuration is cached: the test would take the application's database instead of its own, and the password in the cache is none that Codebook knows. */
-async function refuseCachedConfiguration({
-  realPath,
-  declaredPath,
-}: CheckedRustBinCwd): Promise<void> {
-  const isCached = await access(join(realPath, LARAVEL_CACHED_CONFIG)).then(
-    () => true,
-    () => false,
-  )
-  if (isCached)
-    throw phpTestRefusal(
+/**
+ * Refuses a project whose Laravel configuration is cached: the test would take the application's database instead of its own, and the password in the cache is none that Codebook knows.
+ * Called by {@link readPhpProjectSettings}. Laravel looks at the place that {@link LARAVEL_CACHED_CONFIG_SETTING} names and else at its usual one; which of the project's files sets it for this test is decided by names that the program can set anywhere, so a cache at any of these places counts.
+ * @param cwd - The application's folder, below which Laravel takes a path without a slash before it.
+ * @param settings - What the project's settings files set.
+ * @throws `PHP_TEST_SOURCE_REFUSED` (`config-cached`). The sentence names the setting and not its value, which the run's mask hides.
+ */
+async function refuseCachedConfiguration(
+  { realPath, declaredPath }: CheckedRustBinCwd,
+  settings: readonly NamedValue[],
+): Promise<void> {
+  const refusal = (place: string, consequence: string, remedy: string) =>
+    phpTestRefusal(
       'config-cached',
-      `Laravel's configuration is cached (\`${LARAVEL_CACHED_CONFIG}\`), so the test would read neither the .env files nor phpunit.xml: it could change the database of the application instead of its own, and Codebook could not hide its password. Run \`php artisan config:clear\` in "${declaredPath}", then start again.`,
+      `Laravel's configuration is cached ${place}, so the test would ${consequence}: it could change the database of the application instead of its own, and Codebook could not hide its password. ${remedy}, then start again.`,
       { packageRoot: declaredPath },
     )
+  if (await isFile(resolve(realPath, LARAVEL_CACHED_CONFIG)))
+    throw refusal(
+      `(\`${LARAVEL_CACHED_CONFIG}\`)`,
+      'read neither the .env files nor phpunit.xml',
+      `Run \`php artisan config:clear\` in "${declaredPath}"`,
+    )
+  for (const { name, value } of settings)
+    if (
+      name === LARAVEL_CACHED_CONFIG_SETTING &&
+      (await isFile(resolve(realPath, withoutQuotes(value))))
+    )
+      throw refusal(
+        `in the file that \`${name}\` names in the PHPUnit configuration or an .env file`,
+        'take its settings from there',
+        'Delete that file',
+      )
 }
 
 /**
@@ -267,9 +292,15 @@ export async function readPhpProjectSettings(
   { workspace, cwd }: Pick<PhpTestPlan, 'workspace' | 'cwd'>,
   secrets: PhpRunSecrets,
 ): Promise<PhpunitInstallation> {
-  await refuseCachedConfiguration(cwd)
   const settings = await readPhpunitSettings(checker, cwd.realPath)
-  await secrets.read({ root: workspace, packageRoot: cwd.realPath, settings })
+  await refuseCachedConfiguration(
+    cwd,
+    await secrets.read({
+      root: workspace,
+      packageRoot: cwd.realPath,
+      settings,
+    }),
+  )
   return findPhpunit(
     checker,
     { realPath: cwd.realPath, path: cwd.declaredPath },

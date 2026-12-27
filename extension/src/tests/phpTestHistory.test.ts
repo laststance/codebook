@@ -202,6 +202,36 @@ test('no file of a PHP test history holds a secret that the mask of the run know
   )
 })
 
+// Value: protects=a number that only holds the digits of a secret, live and in the replay alike; fails_when=with `PIN=12345678` the recording turns 123456789 into `[masked]9`, in a value, a fact or the index of an array, or the PIN itself is recorded; no_claim=a number inside of a text, which is hidden as any text
+test('a recorded number stays as it was shown live, unless it is a secret as a whole', async (context) => {
+  // Arrange
+  const { repository } = await historyIn(context)
+
+  // Act
+  const studyId = await recordPhpTestRun(repository, PROJECT, {
+    secrets: ['12345678'],
+    drive: (run) => {
+      run.pauseAt(1, { shown: '123456789' })
+      run.pauseAt(1, { shown: '12345678' })
+      run.exit(0)
+    },
+  })
+  const { entries } = await repository.phpTestHistories.read(studyId)
+  const stops = entries.filter((entry) => entry.type === 'stop')
+
+  // Assert
+  assert.deepEqual(
+    stops.map(({ facts, debuggerSnapshot }) => [
+      facts,
+      debuggerSnapshot.variables[3]?.value,
+    ]),
+    [
+      [{ 'value:$this->total': '123456789' }, '123456789'],
+      [{ 'value:$this->total': '[masked]' }, '[masked]'],
+    ],
+  )
+})
+
 // Value: protects=a replay whose files can be compared with the project: a secret that is a part of a file's name does not break the names; fails_when=the header and a stop name one file in two ways; no_claim=the test's method, which the mask may hide
 test('a PHP test history names its files as its stops do, also when a secret is a part of the name', async (context) => {
   // Arrange

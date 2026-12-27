@@ -1,6 +1,6 @@
 import { PREVIEW_VALUE_PREFIX_LIMIT_CHARS, REDACTION_MASK } from '../constants'
 
-import { isSecretName } from './isSecretName'
+import { isSecretName, type SecretNameTest } from './isSecretName'
 import {
   applyTextReplacements,
   findLabelledAuthorizations,
@@ -352,9 +352,12 @@ function readPreviewMembers(
  * @returns One range per member.
  * @example secretNamedRanges(readPreviewMembers("{apiKey: 'x'}")) // => [{ start: 9, end: 12 }]
  */
-function secretNamedRanges(members: readonly PreviewMember[]): PreviewRange[] {
+function secretNamedRanges(
+  members: readonly PreviewMember[],
+  namesSecret: SecretNameTest,
+): PreviewRange[] {
   return members
-    .filter((member) => isSecretName(member.key))
+    .filter((member) => namesSecret(member.key))
     .map((member) => ({ start: member.valueStart, end: member.valueEnd }))
 }
 
@@ -368,6 +371,7 @@ function secretNamedRanges(members: readonly PreviewMember[]): PreviewRange[] {
 function pairValueRanges(
   preview: string,
   members: readonly PreviewMember[],
+  namesSecret: SecretNameTest,
 ): PreviewRange[] {
   const containersNamingASecret = new Set(
     members
@@ -376,7 +380,7 @@ function pairValueRanges(
         const text = unquotePreviewString(
           preview.slice(member.valueStart, member.valueEnd),
         )
-        return text !== undefined && isSecretHeaderName(text)
+        return text !== undefined && isSecretHeaderName(text, namesSecret)
       })
       .map((member) => member.container),
   )
@@ -423,10 +427,19 @@ function findAuthorizationLabelValues(
   )
 }
 
+/** Finds the quoted credentials of one whole preview. Called by {@link redactValuePreview} and {@link previewShowsCredentialShape}. */
+const shapedLiteralsOf = (
+  preview: string,
+  namesSecret: SecretNameTest,
+): TextReplacement[] =>
+  findShapedLiterals(preview, false, REDACTION_MASK, 0, undefined, namesSecret)
+    .replacements
+
 /**
  * Masks the members of secret-named keys inside a debugger's value preview (`{apiKey: 'x', host: 'y'}`, `Map(1) {'authorization' => 'x'}`), the value beside a secret `name` or `key` member (`{name: 'sid', value: 'x'}`), and every quoted element that holds a credential shape (a Cookie header, an Authorization value, the element after `'Cookie'` in a flat header array, a URL's secret query values), so an expandable value's own text never carries what its children are masked for.
  * Why: the editor's debug adapter previews an object with its members' values; the redaction contract masks a secret-named member and everything inside it, wherever its value appears. Called by {@link redactInspectedValue} and {@link captureReplayDebugSnapshot} before the credential shapes of {@link redactSecretText}, and by {@link maskSavedDebugSnapshot} for every saved preview. The member ranges and the quoted credential elements are both found on the original preview and put in together, so no stretch shifts the quote pairing of the others.
  * @param preview - A value as the debugger displays it.
+ * @param namesSecret - Says which names hide a value: those of every language, unless the text is of a PHP program ({@link isSecretPhpName}).
  * @returns The preview with each such value replaced by {@link REDACTION_MASK}; unchanged when it names none.
  * @example
  * redactValuePreview("{apiKey: 'plain-secret', host: 'x'}") // => "{apiKey: [masked], host: 'x'}"
@@ -435,17 +448,20 @@ function findAuthorizationLabelValues(
  * redactValuePreview("['Cookie', 'sid=abc']")              // => "['Cookie', [masked]]"
  * redactValuePreview("{msg: 'Invalid session: expired', h: 'sid=1; theme=dark'}") // => "{msg: 'Invalid session: expired', h: [masked]}"
  */
-export function redactValuePreview(preview: string): string {
+export function redactValuePreview(
+  preview: string,
+  namesSecret: SecretNameTest = isSecretName,
+): string {
   const structure = readPreviewStructure(preview)
   const members = readPreviewMembers(preview, structure)
   const memberReplacements: TextReplacement[] = [
-    ...secretNamedRanges(members),
-    ...pairValueRanges(preview, members),
+    ...secretNamedRanges(members, namesSecret),
+    ...pairValueRanges(preview, members, namesSecret),
   ].map((range) => ({ ...range, text: REDACTION_MASK }))
   return applyTextReplacements(preview, [
     ...memberReplacements,
     ...findAuthorizationLabelValues(preview, structure, members),
-    ...findShapedLiterals(preview, false, REDACTION_MASK).replacements,
+    ...shapedLiteralsOf(preview, namesSecret),
   ])
 }
 
@@ -453,17 +469,21 @@ export function redactValuePreview(preview: string): string {
  * Tells whether a preview shows a credential by its shape rather than by a member's own name: a `name`/`value` pair, a Cookie header, an Authorization value, the element after a secret header name or a secret query value.
  * Why: a parent whose children the capture masked or could not read keeps its preview only when the preview shows no such shape; otherwise the preview is the parent's class name. Called by {@link maskSavedDebugSnapshot}.
  * @param preview - A value as the debugger displays it.
+ * @param namesSecret - Says which names hide a value: those of every language, unless the text is of a PHP program ({@link isSecretPhpName}).
  * @returns `true` when {@link redactValuePreview} would mask a shape in it.
  * @example
  * previewShowsCredentialShape("{name: 'sid', value: 'abc'}") // => true
  * previewShowsCredentialShape("{id: 7, theme: 'dark'}") // => false
  */
-export function previewShowsCredentialShape(preview: string): boolean {
+export function previewShowsCredentialShape(
+  preview: string,
+  namesSecret: SecretNameTest = isSecretName,
+): boolean {
   const structure = readPreviewStructure(preview)
   const members = readPreviewMembers(preview, structure)
   return (
-    pairValueRanges(preview, members).length > 0 ||
+    pairValueRanges(preview, members, namesSecret).length > 0 ||
     findAuthorizationLabelValues(preview, structure, members).length > 0 ||
-    findShapedLiterals(preview, false, REDACTION_MASK).replacements.length > 0
+    shapedLiteralsOf(preview, namesSecret).length > 0
   )
 }

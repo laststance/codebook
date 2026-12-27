@@ -9,6 +9,7 @@ import type {
   LldbRunEndStops,
 } from './lldbRunTypes'
 import type { PhpTestConfiguration } from './phpTestConfigSchemas'
+import type { FoundValueMask } from './utils/createFoundValueMaskStage'
 import type { KnownValueMask } from './utils/createKnownValueMaskStage'
 import type { CauseRoots } from './utils/sanitizeCause'
 
@@ -64,7 +65,7 @@ export type PhpRunMask = {
   /** Hides the private folders alone, for paths, which a short secret must not break. */
   hidePath(text: string): string
   /** The known secrets for the output, where two chunks can divide one. */
-  readonly knownOutput: KnownValueMask
+  readonly knownOutput: KnownValueMask | FoundValueMask
 }
 
 /** How often the program ran over a declared stop outside the chosen test (a bootstrap file, a data provider, a forked or another PHP process); it went on each time. */

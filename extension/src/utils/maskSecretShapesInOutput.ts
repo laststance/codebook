@@ -3,6 +3,7 @@ import {
   REDACTION_MASK,
 } from '../constants'
 
+import { isSecretName, type SecretNameTest } from './isSecretName'
 import { maskSecretRecordValues } from './maskSecretRecordValues'
 import {
   isAuthorizationShape,
@@ -109,10 +110,14 @@ function maskLabelledCredentials(line: string, mask: string): string {
  * maskBareLine('  Basic dXNlcjpwYXNz,', '[masked]') // => '  [masked],'
  * maskBareLine('API_KEY=abc', '[masked]') // => 'API_KEY=[masked]'
  */
-function maskBareLine(line: string, mask: string): string {
+function maskBareLine(
+  line: string,
+  mask: string,
+  namesSecret: SecretNameTest,
+): string {
   const labelled = maskLabelledCredentials(line, mask)
   // The text around a labelled value may hold a secret URL value too (`GET /cb?code=… cookie: sid=…`).
-  if (labelled !== line) return maskSecretUrlParts(labelled, mask)
+  if (labelled !== line) return maskSecretUrlParts(labelled, mask, namesSecret)
   // `console.log(req.headers.cookie)` prints the value alone, and a logged list ends its items with a comma.
   const trimmedEnd = line.trimEnd()
   const textStart = line.length - line.trimStart().length
@@ -122,7 +127,7 @@ function maskBareLine(line: string, mask: string): string {
   const text = line.slice(textStart, Math.max(textStart, textEnd))
   const kept = line.slice(0, textStart)
   const ending = line.slice(textEnd)
-  if (isCookieHeaderShape(text)) {
+  if (isCookieHeaderShape(text, namesSecret)) {
     // One pair is an assignment such as `API_KEY=…`: its name stays readable, its value does not.
     const onlyPair = SINGLE_PAIR.exec(text)
     return `${kept}${onlyPair ? onlyPair[1] : ''}${mask}${ending}`
@@ -130,7 +135,7 @@ function maskBareLine(line: string, mask: string): string {
   if (isAuthorizationShape(text) && !BEARER_VALUE.test(text))
     return `${kept}${mask}${ending}`
   // A request log prints the callback code or reset token of a path or a fragment in plain text.
-  return maskSecretUrlParts(line, mask)
+  return maskSecretUrlParts(line, mask, namesSecret)
 }
 
 /**
@@ -141,6 +146,7 @@ function maskBareLine(line: string, mask: string): string {
  * @param mask - What replaces a masked value; {@link REDACTION_MASK} unless the caller keeps another marker ({@link maskNextServerOutput}).
  * @param headerArrayDepth - How many `[` of a secret header name's value array the output before this text left open (the result's `headerArrayDepth`), so every element of an array printed across writes is masked up to its closing bracket.
  * @param listIndex - The position the first quoted element of this text takes in its list (the result's `listIndex`), so a list printed across writes keeps telling a header name at an even position from a value.
+ * @param namesSecret - Says which names hide a value: those of every language, unless the text is of a PHP program ({@link isSecretPhpName}).
  * @returns The masked text, whether it ends right after a quoted secret header name, how many `[` of that name's array are still open, and the position the next quoted element takes.
  * @example
  * maskSecretShapesInOutput("[\n  'Host',\n  'x',\n  'Cookie',\n  'sid=abc',\n  ... 2 more items\n]").text // => "[\n  'Host',\n  'x',\n  'Cookie',\n  [masked],\n  ... 2 more items\n]"
@@ -152,20 +158,22 @@ export function maskSecretShapesInOutput(
   mask: string = REDACTION_MASK,
   headerArrayDepth = 0,
   listIndex: number | undefined = undefined,
+  namesSecret: SecretNameTest = isSecretName,
 ): ShapedLiteralsResult {
   const shaped = maskShapedLiterals(
-    maskSecretRecordValues(text, mask),
+    maskSecretRecordValues(text, mask, namesSecret),
     afterHeaderName,
     mask,
     headerArrayDepth,
     listIndex,
+    namesSecret,
   )
   return {
     // The split keeps each break at an odd index, so only the lines between them are judged.
     text: shaped.text
       .split(LINE_BREAK)
       .map((piece, index) =>
-        index % 2 === 1 ? piece : maskBareLine(piece, mask),
+        index % 2 === 1 ? piece : maskBareLine(piece, mask, namesSecret),
       )
       .join(''),
     afterHeaderName: shaped.afterHeaderName,

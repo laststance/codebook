@@ -140,6 +140,30 @@ for (const [when, neededPx] of [
     assert.equal(height.isOwed(), false)
   })
 
+for (const [asked, once] of [
+  ['the pane above for its height', 'oncePaneRead'],
+  ['the editor for its layout', 'onceLayoutRead'],
+] as const)
+  // Value: protects=a learner who drags the panel's border while the controls of a replay just opened, before Codebook moved anything: the panel stays as they made it, during the replay and after it; fails_when=the height they chose is taken for the one the first step begins at, so the panel goes down from there; no_claim=how long an editor needs to answer
+  test(`a panel the learner drags while the first fit asks ${asked} stays as they made it`, async () => {
+    // Arrange
+    const { drag, height, ran, showReplay, window } = windowWithStrip()
+    window[once] = (): void => drag(320)
+
+    // Act
+    showReplay('first', 76)
+    await height.settled()
+    const duringPx = window.stripPx
+    await height.giveBack()
+
+    // Assert
+    assert.equal(duringPx, 320)
+    assert.equal(window.stripPx, 320)
+    assert.deepEqual(ran, [])
+    assert.equal(window.isReplaysPanel, false)
+    assert.equal(height.isOwed(), false)
+  })
+
 // protects=a learner who drags the panel's border in the moment after Codebook moved it: the panel stays as they made it; fails_when=their drag reads as another part of the editor that the step had moved, and a step back goes out from their height; no_claim=how soon an editor draws a step
 test('a panel the learner drags right after Codebook moved it stays as they made it', async () => {
   // Arrange
@@ -628,8 +652,18 @@ for (const [when, openTerminal] of [
       resizeWindow(171)
     },
   ],
+  [
+    'right before the window gets higher',
+    async ({
+      resizeWindow,
+      show,
+    }: ReturnType<typeof windowWithStrip>): Promise<void> => {
+      show('terminal')
+      resizeWindow(171)
+    },
+  ],
 ] as const)
-  // protects=the terminal a learner works in is replaced by the controls and closed when the replay ends; fails_when=a window that got higher by as much as the low panel takes reads as a hidden panel; no_claim=how a window is resized
+  // protects=the terminal a learner works in is replaced by the controls and closed when the replay ends; fails_when=a window that got higher by as much as the low panel takes reads as a hidden panel, also before anybody looked at the pane since the terminal came; no_claim=how a window is resized
   test(`a terminal the learner opens ${when} stays open at the end of the replay after the window got higher by the height of the panel`, async () => {
     // Arrange
     const opened = windowWithStrip(),
@@ -653,6 +687,53 @@ for (const [when, openTerminal] of [
     assert.equal(window.view, 'strip')
     assert.equal(window.stripPx, 258)
   })
+
+// protects=the same terminal where a page cannot tell how high its window is, once the pane above was covered; fails_when=only the window's own height keeps a covered pane from proving a hidden panel; no_claim=in which editor a page does not know its window
+test('a terminal opened under a covered application stays open at the end of the replay also when nobody can tell that the window got higher', async () => {
+  // Arrange
+  const { coverPane, height, resizeWindow, showReplay, show, window } =
+    windowWithStrip()
+  window.isWindowTold = false
+  showReplay('first', 76)
+  await height.settled()
+
+  // Act
+  coverPane(true)
+  show('terminal')
+  await height.settled()
+  resizeWindow(171)
+  coverPane(false)
+  await height.settled()
+  await height.giveBackAtEnd([])
+
+  // Assert
+  assert.equal(window.view, 'terminal')
+  assert.equal(window.stripPx, 138)
+})
+
+// Value: protects=a learner's terminal after a replay in a window they made lower while the panel was hidden: the controls give it its earlier height when they are shown again; fails_when=a lower window reads as a height the learner gave the panel, so the way back is dropped and the terminal stays low for good; no_claim=how a window is resized
+test('a window that got lower while the panel was hidden leaves the height to the controls', async () => {
+  // Arrange
+  const { endReplay, height, resizeWindow, showReplay, show, window } =
+    windowWithStrip()
+  showReplay('first', 76)
+  await height.settled()
+  show(undefined)
+  await height.settled()
+
+  // Act
+  resizeWindow(-90)
+  await height.settled()
+  await height.giveBackAtEnd([])
+  const atEndPx = window.stripPx
+  endReplay()
+  show('strip')
+  await height.settled()
+
+  // Assert
+  assert.equal(atEndPx, 138)
+  assert.equal(window.stripPx, 258)
+})
 
 // protects=a learner who hides the controls while the application is busy with its new height: the terminal opens as high as before; fails_when=one question the page missed counts as a covered application, and the height stays owed; no_claim=how long a page is busy
 test('a panel the learner hides while the replay’s application is too busy to answer once still opens at its earlier height', async () => {

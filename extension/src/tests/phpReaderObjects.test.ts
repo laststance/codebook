@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import { PhpValueReader } from '../phpValueReader'
 
-import { atPhpStop, skipBelow, skipWithout } from './utils/phpAtStop'
+import { atPhpStop, PHP_8_4, skipBelow, skipWithout } from './utils/phpAtStop'
 import { phpMaskOf } from './utils/phpMaskOf'
 import { rowsBelow, rowsOf, valuesAt } from './utils/phpReadings'
 
@@ -81,6 +81,82 @@ outside($input);
       ["$this->options['maxLength'] = 80", '$this->size = 7'],
       ["$input->options['maxLength'] = 80"],
     ])
+  },
+)
+
+// Value: protects=the learner who reads a property with a hook: the program gets what the hook gives and never the value that PHP keeps behind it; fails_when=the kept value, or "uninitialized", stands where the program reads another one, also through a child class that declares the property again, or a property that only a `set` hook guards says nothing of its value; no_claim=what the hook would give
+test(
+  'a property whose hook answers for it shows no value of its own and says why',
+  { skip: skipBelow(PHP_8_4) },
+  async () => {
+    // Arrange
+    const program = `<?php
+class Price {
+    public int $cents = 100 { get => $this->cents * 2; }
+    public string $label { get => $this->label ??= 'tea'; }
+    public int $stock = 7 { set => max(0, $value); }
+    private int $net = 80 { get => $this->net + 1; }
+    protected array $parts = ['tea' => 1] { &get { return $this->parts; } }
+}
+final class Reduced extends Price { public int $cents = 90; }
+$price = new Price();
+$reduced = new Reduced();
+$actual = $price->cents + $reduced->cents;
+$done = true; // @stop
+echo $price->cents, ' ', $price->label;
+`
+
+    // Act
+    const { read, output } = await atPhpStop(
+      { 'main.php': program },
+      async (evaluator) => {
+        const reader = new PhpValueReader(evaluator, { mask })
+        return [
+          (await rowsBelow(reader, '$price')).toSorted(),
+          (await rowsBelow(reader, '$reduced')).toSorted(),
+          await valuesAt(reader, [
+            '$price->cents',
+            '$price->label',
+            '$price->stock',
+            "$price->parts['tea']",
+            '$reduced->cents',
+            '$actual',
+          ]),
+        ]
+      },
+    )
+
+    // Assert
+    const hook = '[computed by a property hook, not run]'
+    const why =
+      'could not be read: a property hook computes it, and Codebook runs no code of the program'
+    assert.deepEqual(read, [
+      [
+        [
+          `cents = ${hook}`,
+          `label = ${hook}`,
+          `net:private = ${hook}`,
+          `parts:protected = ${hook}`,
+          'stock = 7',
+        ],
+        [
+          `cents = ${hook}`,
+          `label = ${hook}`,
+          `net:Price:private = ${hook}`,
+          `parts:protected = ${hook}`,
+          'stock = 7',
+        ],
+        [
+          `$price->cents = ${why}`,
+          `$price->label = ${why}`,
+          '$price->stock = 7',
+          `$price->parts['tea'] = ${why}`,
+          `$reduced->cents = ${why}`,
+          '$actual = 380',
+        ],
+      ],
+    ])
+    assert.equal(output, '200 tea')
   },
 )
 

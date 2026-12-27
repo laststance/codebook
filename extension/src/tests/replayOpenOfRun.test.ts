@@ -276,7 +276,7 @@ test('a replay that does not come to the screen in time is answered with what th
   assert.equal(answer.readiness, 'loading')
   assert.equal(
     answer.nextStep,
-    `The replay is not on the screen yet. Codebook may show the learner a notice with the button Open Replay, because placing the replay would take their keyboard: ask them to press it when they are ready. Without that notice, ask them to bring this window and its Application pane to the front. The replay then opens by itself, so send no other open. Read codebook://${receipt.instanceId}/playback after that: only readiness ready with cleared false means that the replay is open.`,
+    `The replay is not on the screen yet. Codebook may show the learner a notice with the button Open Replay, because placing the replay would take their keyboard: ask them to press it when they are ready. Without that notice, ask them to bring this window and its Application pane to the front. The replay then opens by itself, so send no other open. Read codebook://${receipt.instanceId}/playback after that: only readiness ready with cleared false and no waitingOpen means that the replay is open.`,
   )
   player.leave()
 })

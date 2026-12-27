@@ -2,13 +2,9 @@ import { relative } from 'node:path'
 
 import { PHP_MASKED_VALUE_MIN_CHARS } from './constants'
 import type { PhpRunMask } from './phpTestRuntimeTypes'
-import { CUT_MARK, maskCutSecrets } from './utils/maskCutSecrets'
-import {
-  type CliArgKnownValueMask,
-  createCliArgKnownValueMask,
-} from './utils/maskRustBinArgValues'
+import { withRootHiddenForms } from './utils/maskRustBinArgValues'
+import { PhpSecretFinder } from './utils/phpSecretFinder'
 import { unreadablePhpSettings } from './utils/phpTestRefusal'
-import { phpWrittenForms } from './utils/phpWrittenForms'
 import {
   type NamedValue,
   readPhpEnvFileValues,
@@ -17,11 +13,11 @@ import type { PhpunitSetting } from './utils/readPhpunitSettings'
 import { redactSecretText } from './utils/redactSecretText'
 import { secretSettingValues } from './utils/secretSettingValues'
 
-/** Lists the texts a value shows up as: whole and, for a value of several lines, each line, since output is read line by line; each in every way PHP writes it. Called by {@link PhpRunSecrets}. */
-function shownForms(value: string): string[] {
-  return [value, ...value.split(/[\r\n]+/).map((line) => line.trim())]
-    .filter((text) => text.length >= PHP_MASKED_VALUE_MIN_CHARS)
-    .flatMap(phpWrittenForms)
+/** Lists the texts a value shows up as: whole and, for a value of several lines, each line, since output is read line by line. How PHP writes them is the matter of {@link PhpSecretFinder}. Called by {@link PhpRunSecrets}. */
+function shownTexts(value: string): string[] {
+  return [value, ...value.split(/[\r\n]+/).map((line) => line.trim())].filter(
+    (text) => text.length >= PHP_MASKED_VALUE_MIN_CHARS,
+  )
 }
 
 /**
@@ -38,7 +34,7 @@ function shownForms(value: string): string[] {
 export class PhpRunSecrets {
   readonly mask: PhpRunMask
   private readonly values: Set<string>
-  private known: CliArgKnownValueMask | undefined
+  private known: PhpSecretFinder
 
   /**
    * @param hidePath - Hides the window's private folders.
@@ -49,19 +45,13 @@ export class PhpRunSecrets {
     connectionToken: string,
   ) {
     this.values = new Set([connectionToken])
-    this.known = this.compiled()
-    const hideKnown = (text: string): string =>
-      maskCutSecrets(this.known?.maskText(text) ?? text, this.values)
+    this.known = this.finder()
     this.mask = {
-      hide: (text) => redactSecretText(hideKnown(hidePath(text))),
+      hide: (text) => redactSecretText(this.known.mask(hidePath(text))),
       hidePath,
       knownOutput: {
-        mask: hideKnown,
-        // The beginning of a secret with the mark of its cut can be longer than the secret.
-        holdback: () =>
-          (this.known?.knownValues.holdback() ?? 0) + CUT_MARK.length,
-        forms: () => this.known?.knownValues.forms?.() ?? [],
-        onWithheld: () => undefined,
+        mask: (text) => this.known.mask(text),
+        find: (text) => this.known.find(text),
       },
     }
   }
@@ -70,13 +60,14 @@ export class PhpRunSecrets {
    * Reads the project's settings files; what is new is added, and nothing is taken away.
    * Called for the plan, and once more right before the test starts: a file can have changed while the learner was asked.
    * @param input - The repository's real root, the package's real folder, and what its PHPUnit configurations set.
+   * @returns Every setting it read, those of the PHPUnit configurations first; one name can have several values.
    * @throws `PHP_TEST_SOURCE_REFUSED` (`settings-unreadable`) for a file that is there and cannot be read: a mask with a hole would not say so.
    */
   async read(input: {
     root: string
     packageRoot: string
     settings: readonly PhpunitSetting[]
-  }): Promise<void> {
+  }): Promise<NamedValue[]> {
     const found: NamedValue[] = [...input.settings]
     for (const folder of new Set([input.packageRoot, input.root]))
       found.push(
@@ -88,13 +79,12 @@ export class PhpRunSecrets {
         )),
       )
     for (const value of secretSettingValues(found))
-      for (const form of shownForms(value)) this.values.add(form)
-    this.known = this.compiled()
+      for (const text of shownTexts(value)) this.values.add(text)
+    this.known = this.finder()
+    return found
   }
 
-  private compiled(): CliArgKnownValueMask | undefined {
-    return createCliArgKnownValueMask(this.hidePath, [], () => undefined, [
-      ...this.values,
-    ])
+  private finder(): PhpSecretFinder {
+    return new PhpSecretFinder(withRootHiddenForms(this.hidePath, this.values))
   }
 }

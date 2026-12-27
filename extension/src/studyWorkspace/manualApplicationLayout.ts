@@ -8,6 +8,7 @@ import { isCollapsedEditorLayout } from '../utils/isCollapsedEditorLayout'
 import { isProportionalEditorLayout } from '../utils/isProportionalEditorLayout'
 import { spaceGroupsAtOneSize } from '../utils/spaceGroupsAtOneSize'
 
+import { isKeyboardWithheld } from './chatOpenKeyboard'
 import type { ManualApplicationLayoutHost } from './manualApplicationLayoutHost'
 import type { RecordedSourceReturn } from './support'
 
@@ -59,7 +60,7 @@ export class ManualApplicationLayout {
    * Gives the panes that stand now a layout receipt of their own, when the receipt still speaks of the panes before Codebook changed them itself: a browser replay took over a test replay's panes, or a pane or source that had been closed came back.
    * Why: an entry into a standing composition arranges nothing, so the receipt of the panes before it stayed, and the Learning summary told a layout that stands right as wrong for as long as the replay was open (Cycle 0200 task 5d).
    * Called by {@link StudyArrangement.settlesOwnedLayout} for such an entry, inside the layout queue, and by {@link renewReceiptOfReturnedSource}. It moves and resizes nothing. A pane outside its column, an enlarged pane and a layout that cannot be measured keep the receipt, so nothing is confirmed that nobody checked.
-   * @param readLayout - Measures the main editor.
+   * @param readLayout - Measures the main editor, with the keyboard where the editor needs it; a chat's replay that may not take it yet is measured without ({@link isKeyboardWithheld}).
    * @param assertCurrent - Throws when the entry is no longer the current one.
    * @throws What `assertCurrent` throws; a failed measurement leaves the receipt as it is.
    * @example await this.renewReceiptOfStandingPanes(() => this.host.readPassivePresentationLayout(), assertCurrent)
@@ -74,7 +75,11 @@ export class ManualApplicationLayout {
     )
       return
     // The replay opens without its receipt too: the summary then says that the layout is not confirmed.
-    const layout = await readLayout().catch(() => undefined)
+    const layout = await (
+      isKeyboardWithheld()
+        ? this.host.readPassivePresentationLayout()
+        : readLayout()
+    ).catch(() => undefined)
     assertCurrent()
     if (
       editorLayoutGroupCount(layout) === undefined ||

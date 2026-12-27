@@ -147,7 +147,7 @@ pause(new Hooked(), new Magic());
       [
         hook,
         hook,
-        "'b'",
+        hook,
         'was not set at this stop',
         'could not be read: the step before it is no array',
         'could not be read: the step before it is a lazy object that the program has not initialized',

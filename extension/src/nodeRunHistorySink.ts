@@ -243,7 +243,7 @@ export abstract class NodeRunHistorySinkBase<
       Object.fromEntries(
         read.facts.map((fact) => [
           this.hidePath(`${fact.mode}:${fact.path}`),
-          this.hide(fact.display),
+          this.hideValue(fact.display),
         ]),
       ),
     )
@@ -306,6 +306,11 @@ export abstract class NodeRunHistorySinkBase<
   /** Hides private roots, then masks secrets, in one text. */
   protected hide(text: string): string {
     return redactSecretText(this.input.sanitize(text))
+  }
+
+  /** Hides the same in what a value was shown as; a language whose live view has a rule of its own for some values follows it here. */
+  protected hideValue(text: string): string {
+    return this.hide(text)
   }
 
   /** Hides private roots (without CLI-argument masking), then masks secrets, in one verified source path or non-runtime metadata string. */

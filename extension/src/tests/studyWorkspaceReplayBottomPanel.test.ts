@@ -457,6 +457,7 @@ test('a pane that first answers with the height of an iframe nobody laid out yet
           epoch: randomUUID(),
           focused: false,
           height: 150,
+          windowHeight: 1_000,
         })
         return true
       }

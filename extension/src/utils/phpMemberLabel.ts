@@ -1,17 +1,9 @@
 import type { PhpMemberName } from '../phpReaderSchemas'
 
 import { decodePhpBytes } from './decodePhpBytes'
+import { isPhpInteger } from './isPhpInteger'
 import { shownPhpNumber } from './shownPhpNumber'
 import { writtenPhpName, writtenPhpText } from './writtenPhpText'
-
-/** The digits of a whole number as PHP writes it. PHP keeps no such text as a key: it is a number, up to the size of one. */
-const WHOLE_NUMBER = /^(?:0|-?[1-9]\d{0,18})$/
-const INTEGER_BITS = 64
-
-/** Tells whether the digits of a key are a number of PHP, one above JavaScript's exact ones. Called by {@link phpMemberLabel}. @example isPhpInteger('9223372036854775807') // => true */
-const isPhpInteger = (digits: string): boolean =>
-  WHOLE_NUMBER.test(digits) &&
-  BigInt.asIntN(INTEGER_BITS, BigInt(digits)) === BigInt(digits)
 
 /** A class name up to the file that PHP writes behind that of an anonymous one. */
 const shortClassName = (className: string): string =>

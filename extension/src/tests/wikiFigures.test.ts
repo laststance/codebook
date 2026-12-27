@@ -934,3 +934,54 @@ test('a published call tree follows a name through a file that no figure cites',
     /called on <a href="[^"]*path=src%2Fpage\.ts&amp;line=3&[^"]*">line 3<\/a>/,
   )
 })
+
+// Value: protects=a reader of a figure, whose callouts say what their lines do here; fails_when=words that a script gives any line of a shape are rendered on three pages, or two pages with the same words, a table's results and texts that differ only by their own words are refused; why_new=Cycle 0214: 64 of the 67 callouts of a measured Wiki were such words, “This line marks a concrete step” on 15 pages among them; it stands in this suite because a figure needs the built extension, which the package tests replace while they run; seam=none; no_claim=whether words that stand once are true
+test('words beside the lines of figures that stand on three pages are refused with the pages, and words of their own are not', async (context) => {
+  // Arrange
+  const files = {
+    'cache.ts':
+      'export const limit = 3\nlet tries = 0\nconst wait = 200\n\nexport default wait\n',
+  }
+  const pageOf = (name: string, text: string): TestPage => ({
+    path: `${name}.html`,
+    contentHtml: `<p>The entry of ${name} expires on its own.</p>`,
+    records: [
+      {
+        id: 'limit',
+        kind: 'numbered-callouts',
+        title: 'The limit',
+        point: 'Three tries are the most.',
+        code: { path: 'cache.ts', line: 1, endLine: 5 },
+        callouts: [
+          { line: 1, has: 'limit = 3', text },
+          { line: 2, has: 'tries', text: `Counts the tries of ${name}.` },
+          {
+            line: 3,
+            has: 'wait',
+            text: `Waits before ${name} is asked again.`,
+          },
+        ],
+      },
+    ],
+  })
+  const template = 'This line marks a step of the behavior above.'
+
+  // Act
+  const onThree = await renderedWiki(
+    context,
+    files,
+    ['index', 'cache', 'queue'].map((name) => pageOf(name, template)),
+  )
+  const onTwo = await renderedWiki(context, files, [
+    pageOf('index', template),
+    pageOf('cache', template),
+    pageOf('queue', 'The queue gives up after the third try.'),
+  ])
+
+  // Assert
+  assert.equal(
+    onThree,
+    '1 text stands beside lines of figures on 3 or more of the pages this candidate writes or changes: “This line marks a step of the behavior above.” (3 pages: index.html, cache.html, queue.html). Words that fit any line tell nothing of this one: read the line in its function and say what it does here, such as “The third failure is the last one”, or take a figure that needs no such words.',
+  )
+  assert.notEqual(typeof onTwo, 'string', String(onTwo))
+})

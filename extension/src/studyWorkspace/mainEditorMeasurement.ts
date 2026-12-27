@@ -15,6 +15,7 @@ import { isCodebookPaneViewType } from '../utils/isCodebookPaneViewType'
 import { isDiffTabOfDocument } from '../utils/isDiffTabOfDocument'
 import { retainEditorReadingPosition } from '../utils/retainEditorReadingPosition'
 
+import { assertKeyboardMayMove } from './chatOpenKeyboard'
 import type { MainEditorMeasurementHost } from './mainEditorMeasurementHost'
 import type { MeasurementBorrow } from './measurementBorrow'
 import type { PlacementReport } from './placementReport'
@@ -458,14 +459,13 @@ class MainEditorFocusBorrow {
 
   /**
    * Focuses the main editor and waits until a report proves it.
-   * @throws When the learner chose another tab meanwhile, no report came within {@link PRESENTATION_READY_TIMEOUT_MS}, or a chat's replay needs the learner's press for the keyboard ({@link ReplayOpening.assertKeyboardMayMove}).
+   * @throws When the learner chose another tab meanwhile, or no report came within {@link PRESENTATION_READY_TIMEOUT_MS}.
    * @example await borrow.take()
    */
   async take(): Promise<void> {
     const { acquireSourceFocus, beforeScopeFocus, signal } = this.request,
       paneInFirstGroup = this.paneInFirstGroup(),
       source = this.borrowedSource?.editor
-    this.host.assertKeyboardMayMove(signal)
     const announced = source
       ? this.focusOfSource(source)
       : this.focusOfFirstTab()
@@ -876,7 +876,7 @@ export class MainEditorMeasurement {
   /**
    * Reads the grid, through a borrow of the main editor's keyboard when another part may be the active one.
    * @returns The measured grid.
-   * @throws When the learner changed the focus, the panes or the groups during the measurement, or the editor answered no valid grid.
+   * @throws When the learner changed the focus, the panes or the groups during the measurement, or the editor answered no valid grid; what {@link assertKeyboardMayMove} throws where the grid cannot be read without the keyboard.
    * @example const grid = await measurement.run()
    */
   async run(): Promise<MainEditorGrid> {
@@ -901,6 +901,8 @@ export class MainEditorMeasurement {
       )
     if (this.isMainEditorActive(layout, count))
       return this.gridOf(layout, count)
+    // A chat's open that may not take the keyboard yet ends here, before the learner's previews are kept for the borrow.
+    assertKeyboardMayMove()
     // Cursor reports no focus of the main editor beside any preview, so the learner's are kept before the focus is borrowed.
     await this.host.keepPreviewsForPanes(signal)
     assertCurrent()

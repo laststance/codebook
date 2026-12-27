@@ -47,7 +47,7 @@ export function createReplayPanelHeightHost(
     yieldPanel: (): void => panel.forget(),
     hasOneRow: async () =>
       isOneRowOfColumns(await workspace['readEditorLayout']()),
-    readPaneHeight: () => workspace['readApplicationHeight'](),
+    readPane: () => workspace['readApplicationSize'](),
     // An editor that never answers holds up neither a run nor a close. A command alone is sent by its name: the editor tells the learner of a failure inside a batch, and a refusal here.
     run: async ([first, ...others]): Promise<void> => {
       if (workspace['disposed'])

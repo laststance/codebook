@@ -1,4 +1,4 @@
-import { isSecretName } from './isSecretName'
+import { isSecretName, type SecretNameTest } from './isSecretName'
 import { isSecretPhpName } from './isSecretPhpName'
 import type { TextRange } from './maskedSource'
 
@@ -14,9 +14,6 @@ const NAMED_KEY =
   /(?:api|signing|encryption|master|client|auth|session|access|secret)[ \t]$/i
 
 const PHP_PATH = /\.php$/i
-
-/** Tells whether a name holds a secret in the language of a source. */
-type SecretNameTest = (name: string) => boolean
 
 /** Names joined by dots (`api.key`), and whether they name a secret together. */
 type DottedName = TextRange & { isSecret: boolean }

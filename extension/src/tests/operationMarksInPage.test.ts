@@ -158,3 +158,61 @@ test('the keyboard stays with an operation when a narrower panel gathers its mar
   assert.equal(narrow, '2 3')
   assert.equal(wideAgain, '3')
 })
+
+/** Makes the panel narrow, where marks 2 and 3 of {@link sentAt}(4_000, 4_250, 4_500) are one, and wide again. @returns Which mark has the keyboard each time. */
+async function narrowAndWiden(page: HelpPage): Promise<unknown[]> {
+  const marks: unknown[] = []
+  for (const widthPx of [420, 1300]) {
+    await page.resize(widthPx, 220)
+    await page.read(
+      'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))',
+    )
+    marks.push(await focusedMark(page))
+  }
+  return marks
+}
+
+// Value: protects=a keyboard user who pressed one operation and went on to the next with Tab before the panel changed its width: Enter moves the replay to the one they stand at; fails_when=the operation pressed last takes the keyboard once the common mark is two again; no_claim=when an editor resizes a panel
+test('an operation the learner went on to with Tab keeps the keyboard when marks gather and separate, not the one they pressed before', async (context) => {
+  // Arrange: operation 2 was pressed and its moment is shown; the keyboard is at operation 3.
+  const operations = sentAt(4_000, 4_250, 4_500),
+    page = await openStrip(context, 1300, operations)
+  if (!page) return
+  await page.click('[data-operation-mark="2"]')
+  await showOperations(page, operations, 4_250)
+  await page.press('Tab')
+
+  // Act
+  const marks = await narrowAndWiden(page)
+  await page.press('Enter')
+
+  // Assert
+  assert.deepEqual(marks, ['2 3', '3'])
+  assert.equal(
+    await page.read(`document.querySelector('#operation-status').textContent`),
+    'Moved to operation 3',
+  )
+})
+
+// Value: protects=the same learner who goes through a common mark with Enter: they stand at the operation the last press named; fails_when=the keyboard goes back to the one it stood at before the marks were gathered; no_claim=when an editor resizes a panel
+test('a press of a common mark takes the keyboard along to the operation it goes to', async (context) => {
+  // Arrange: the keyboard stood at operation 2 as the panel got narrow.
+  const operations = sentAt(4_000, 4_250, 4_500),
+    page = await openStrip(context, 1300, operations)
+  if (!page) return
+  await page.focus('[data-operation-mark="2"]')
+  await page.resize(420, 220)
+  await page.read(
+    'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))',
+  )
+
+  // Act
+  await page.press('Enter')
+  await showOperations(page, operations, 4_250)
+  await page.press('Enter')
+  await showOperations(page, operations, 4_500)
+  const [, wide] = await narrowAndWiden(page)
+
+  // Assert
+  assert.equal(wide, '3')
+})

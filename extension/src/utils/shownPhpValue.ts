@@ -10,6 +10,7 @@ import type { PhpValue } from '../phpReaderSchemas'
 import type { PhpRunMask } from '../phpTestRuntimeTypes'
 
 import { decodePhpBytes } from './decodePhpBytes'
+import { isSecretPhpName } from './isSecretPhpName'
 import { shownPhpNumber } from './shownPhpNumber'
 import { writtenPhpText } from './writtenPhpText'
 import { writtenWithoutCredentials } from './writtenWithoutCredentials'
@@ -23,7 +24,11 @@ function describedText({ size, bytes }: ValueOf<'string'>, hide: Hide): Shown {
   const written =
     bytes === undefined
       ? undefined
-      : writtenWithoutCredentials(hide(decodePhpBytes(bytes)), writtenPhpText)
+      : writtenWithoutCredentials(
+          hide(decodePhpBytes(bytes)),
+          writtenPhpText,
+          isSecretPhpName,
+        )
   return {
     value:
       written !== undefined && written.length <= BASH_VALUE_MAX_CHARS

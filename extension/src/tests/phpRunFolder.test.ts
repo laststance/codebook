@@ -12,6 +12,10 @@ import { idleChild } from './utils/idleChild'
 
 const INSTALLATION: PhpInstallation = {
   php: '/opt/homebrew/bin/php',
+  binary: {
+    path: '/opt/homebrew/Cellar/php/8.5.13/bin/php',
+    identity: undefined,
+  },
   version: '8.5.13',
   xdebug: { file: '/opt/php/xdebug.so', isLoaded: false, version: '3.5.3' },
   scanPath: '/Users/ada/Library/Application Support/Herd/config/php/85',

@@ -10,6 +10,7 @@ import type {
 } from './phpTestRuntimeTypes'
 import { RustRunHistorySinkBase } from './rustRunHistorySinkBase'
 import { cutTextToLength } from './utils/cutTextToLength'
+import { phpValueRule } from './utils/phpValueRule'
 import { recordPhpTestFailure } from './utils/recordPhpTestFailure'
 
 /** What {@link PhpTestHistorySinkImpl} needs; {@link startPhpTestHistory} fills it. */
@@ -56,6 +57,10 @@ export class PhpTestHistorySinkImpl
         elapsedMs: this.structural(elapsedMs),
       })
     })
+  }
+
+  protected override hideValue(text: string): string {
+    return phpValueRule((value) => this.hide(value))(text)
   }
 
   protected override recordedEnd(at: number, end: PhpTestEnd): PhpTestEndInput {

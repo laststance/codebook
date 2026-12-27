@@ -158,6 +158,8 @@ export interface ReplayOpeningHost {
   readonly app: StudyWorkspace['app']
   readonly applicationGroup: StudyWorkspace['applicationGroup']
   readonly isOnlyEditorPart: OutputTerminalColumn['isOnlyEditorPart']
+  readonly prepareDestinationBesideRetainedApplication: StudyWorkspace['prepareDestinationBesideRetainedApplication']
+  readonly sourceView: StudyWorkspace['sourceView']
 }
 
 /**
@@ -276,6 +278,11 @@ export function createReplayOpeningHost(
     },
     isOnlyEditorPart: (...args) =>
       workspace['outputTerminalColumn'].isOnlyEditorPart(...args),
+    prepareDestinationBesideRetainedApplication: (...args): Promise<void> =>
+      workspace['prepareDestinationBesideRetainedApplication'](...args),
+    get sourceView() {
+      return workspace['sourceView']
+    },
     recordOfStudy: (...args) =>
       workspace['savedStudyRemoval'].recordOfStudy(...args),
     supersedeReplayEntries: (...args) =>

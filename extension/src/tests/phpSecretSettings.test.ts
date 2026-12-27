@@ -58,14 +58,28 @@ echo json_encode([
   'urlencode' => urlencode($secret),
   'rawurlencode' => rawurlencode($secret),
   'http_build_query' => http_build_query($page),
+  'JSON_HEX_TAG alone' => json_encode($page, JSON_HEX_TAG),
+  'JSON_HEX_AMP and JSON_UNESCAPED_UNICODE' => json_encode($page, JSON_HEX_AMP | JSON_UNESCAPED_UNICODE),
+  'ENT_HTML5' => htmlspecialchars($secret, ENT_QUOTES | ENT_HTML5),
+  'htmlentities' => htmlentities($secret, ENT_NOQUOTES),
+  'getTraceAsString' => strstr(explode(PHP_EOL, (fn($argument) => (new Exception)->getTraceAsString())($secret))[0], "('"),
 ]);`
 
     // Act
     const written: Record<string, string> = JSON.parse(
-      execFileSync('php', ['-n', '-r', program], {
-        input: ODD,
-        encoding: 'utf8',
-      }),
+      execFileSync(
+        'php',
+        [
+          '-n',
+          '-d',
+          'zend.exception_ignore_args=0',
+          '-d',
+          'zend.exception_string_param_max_len=1000',
+          '-r',
+          program,
+        ],
+        { input: ODD, encoding: 'utf8' },
+      ),
     )
     const shown = Object.fromEntries(
       Object.entries(written).map(([way, text]) => [way, mask.hide(text)]),
@@ -85,6 +99,11 @@ echo json_encode([
       urlencode: '[masked]',
       rawurlencode: '[masked]',
       http_build_query: 'x=[masked]',
+      'JSON_HEX_TAG alone': '{"x":"[masked]"}',
+      'JSON_HEX_AMP and JSON_UNESCAPED_UNICODE': '{"x":"[masked]"}',
+      ENT_HTML5: '[masked]',
+      htmlentities: '[masked]',
+      getTraceAsString: "('[masked]')",
     })
   },
 )
@@ -215,4 +234,85 @@ test("the application's name and a driver in quotes stay readable, a password ne
     text,
     String.raw`App\Models\[masked]->add {"driver":"database"}`,
   ])
+})
+
+// Value: protects=the keys a Laravel application used before, which still open its old cookies and records; fails_when=of `APP_PREVIOUS_KEYS` only the whole list or its last key is hidden, and a key by itself, or without its `base64:`, is shown; no_claim=a key shorter than eight characters
+test('each earlier key of a Laravel application is hidden by itself, with and without its prefix', async (context) => {
+  // Arrange
+  const first = 'q1w2/3r4t5y6='
+  const second = 'z9x8+7c6v5b4='
+  const raw = 'an-old-key-in-plain-text'
+  const mask = await maskWith(context, {
+    '.env': `APP_PREVIOUS_KEYS="base64:${first},base64:${second},${raw}"\n`,
+  })
+
+  // Act
+  const shown = [
+    `config('app.previous_keys')[0] = base64:${first}`,
+    `base64_decode('${first}')`,
+    `base64:${second} ${second}`,
+    `"${raw}"`,
+  ].map((text) => mask.hide(text))
+
+  // Assert
+  assert.deepEqual(shown, [
+    "config('app.previous_keys')[0] = [masked]",
+    "base64_decode('[masked]')",
+    '[masked] [masked]',
+    '"[masked]"',
+  ])
+})
+
+// Value: protects=a password whose name stands in quotes in the .env file, as phpdotenv allows; fails_when=the line is passed over because of its quotes, `export` before them, a value of several lines or a reference to it; no_claim=which names Symfony's Dotenv takes, which refuses quotes
+test('a value is hidden also when its name stands in quotes', async (context) => {
+  // Arrange
+  const mask = await maskWith(context, {
+    '.env': [
+      '"DB_PASSWORD"=ice-blue-7490',
+      "export 'MAIL_PASSWORD' = 'sea-green-7490'",
+      '"CERTIFICATE"="first-line-7490',
+      'second-line-7490"',
+      'REPORT_TO=${DB_PASSWORD}-report',
+      'GRÜN=moss-green-7490',
+      '# "OLD_PASSWORD"=not-a-setting',
+    ].join('\n'),
+  })
+
+  // Act
+  const shown = [
+    'ice-blue-7490',
+    'sea-green-7490',
+    'first-line-7490',
+    'second-line-7490',
+    'ice-blue-7490-report',
+    'moss-green-7490',
+    'not-a-setting',
+  ].map((text) => mask.hide(text))
+
+  // Assert
+  assert.deepEqual(shown, [
+    '[masked]',
+    '[masked]',
+    '[masked]',
+    '[masked]',
+    '[masked]',
+    '[masked]',
+    'not-a-setting',
+  ])
+})
+
+// Value: protects=the password in the parameter of a database address, as `parse_str` hands it to Laravel; fails_when=its plus sign is kept and the text with the blank is shown, or the percent form no longer counts; no_claim=the password before the host, in which a plus sign is one
+test('a password among the parameters of an address is hidden as the program decodes it', async (context) => {
+  // Arrange
+  const mask = await maskWith(context, {
+    '.env': 'DATABASE_URL=mysql://db.example/shop?password=blue+river%217\n',
+  })
+
+  // Act
+  const shown = ['blue river!7', 'blue+river!7', 'blue+river%217'].map((text) =>
+    mask.hide(text),
+  )
+
+  // Assert
+  assert.deepEqual(shown, ['[masked]', '[masked]', '[masked]'])
 })

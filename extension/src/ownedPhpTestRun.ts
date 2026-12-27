@@ -47,6 +47,7 @@ import { removeLeftPhpRuns } from './utils/removeLeftPhpRuns'
 import { computeRustEndStops } from './utils/rustRunShared'
 import { createRootHider } from './utils/sanitizeCause'
 import { secondsText } from './utils/secondsText'
+import { verifyPhpForLaunch } from './utils/verifyPhpForLaunch'
 import type { LldbStopReading } from './vscodeRustLldbDebugger'
 
 /** The PHP debugger as the run drives it: it stands where `lldb-dap` stands in a compiled language's run. */
@@ -231,9 +232,16 @@ export class OwnedPhpTestRun
     )
   }
 
-  /** Reads the project's settings and the stops' files once more, makes the run's folder and starts the test. */
+  /** Checks PHP, the project's settings and the stops' files once more, makes the run's folder and starts the test. */
   private async start(checked: PhpTestPlan): Promise<void> {
     const { installation, test, cwd } = checked
+    const checker = {
+      php: installation.php,
+      environment: this.environment,
+      folder: cwd.realPath,
+      signal: this.runAbort.signal,
+    }
+    await verifyPhpForLaunch(installation, checker)
     const plan = {
       ...checked,
       stops: await readPhpTestStops(
@@ -242,16 +250,7 @@ export class OwnedPhpTestRun
         this.runAbort.signal,
       ),
     }
-    const phpunit = await readPhpProjectSettings(
-      {
-        php: installation.php,
-        environment: this.environment,
-        folder: cwd.realPath,
-        signal: this.runAbort.signal,
-      },
-      plan,
-      this.secrets,
-    )
+    const phpunit = await readPhpProjectSettings(checker, plan, this.secrets)
     this.target = {
       ...plan.target,
       phpunitVersion: phpunit.version,

@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.2.202.0] - 2026-12-27 (development candidate)
+## [0.2.202.0] - 2026-12-28 (development candidate)
 
 Cycle 0224, part one ([Issue #511](https://github.com/laststance/codebook/issues/511)), a feature cycle. **PHP is a language of Codebook: ask how PHP code works, and your chat runs one PHPUnit test of the repository, pauses it in the editor's debugger, explains the values it really had, and saves the run as a replay. MCP API `1.73`, bundled skill `1.1.18`. Every earlier saved study, history and Wiki stays readable.** The PHP server behind a page of a Laravel application is the next part.
 
@@ -9,19 +9,20 @@ Cycle 0224, part one ([Issue #511](https://github.com/laststance/codebook/issues
 - **Run one PHPUnit test and stop in it** (`php-test`, macOS and Linux). The editor asks you once and names the test, its folder, the PHP and the Xdebug. The run pauses at up to 8 lines, in the test and in the code it calls, also inside the framework in Laravel's and Symfony's own repositories. PHPUnit's report stands left, the source right, and Run and Debug shows `$this`, the arguments and the locals as PHP writes them. Step Over, Step Into, Step Out and Continue are yours at every pause.
 - **What you need is yours to install:** PHP 8.1 or later, Xdebug 3 and OPcache. Xdebug need not be switched on, and your `php.ini` stays as it is. A run installs nothing: without the project's packages it is refused with the command to run.
 - **A look runs nothing of the program.** Codebook reads PHP's values with a reader of its own, so no property hook, no `__get` and no lazy object starts because you looked. What only the program could compute says so.
-- **Secrets stay hidden** in values, output, errors and the replay: every longer value of the project's `.env` files and of its PHPUnit configuration, what a name calls secret, and what the program marks with `#[\SensitiveParameter]`. While Laravel's configuration is cached, a test could reach the database of your application, so the run is refused with the command that clears the cache.
+- **Secrets stay hidden** in values, output, errors and the replay: every longer value of the project's `.env` files and of its PHPUnit configuration, in whatever form PHP writes it (JSON, HTML, an address, the trace of an exception), what a name calls secret, and what the program marks with `#[\SensitiveParameter]`. While Laravel's configuration is cached, a test could reach the database of your application, so the run is refused with what clears the cache.
 - **PHP test replay.** The recorded report, the source that ran, the values and the call stack move together, offline, from the Learning Library. Opening it never runs the test.
 - **`.php` files can be cited** in chats and articles, up to 1 MiB each.
 
 ### Changed
 
-- **A replay your chat opens asks right before it would take the keyboard,** also when you go to another place while it still loads. When you close the notice or choose something newer while it waits, the replay you had before comes back at its moment.
-- **The end of a replay leaves the bottom panel to you** when you dragged it or opened a terminal there meanwhile. A panel you hid keeps its smaller height until the controls show again.
+- **A replay your chat opens never takes the keyboard without your press,** also in Cursor with the application clicked last, and when you go to another place while it still loads. Until you press **Open Replay**, the replay you have stays with its values and its call stack, and it stays when you close the notice.
+- **The bottom panel is yours** once you dragged it, opened a terminal there or changed the window's height, also while a replay opens or ends. A panel you hid keeps its smaller height until the controls show again.
 - **A test or a script waits up to eight seconds for its recording to start** instead of two, so a busy disk does not cost you the replay. While such a run waits for your confirmation, the status bar says only that.
 - **Live runs hide more:** a cookie, a `Basic` credential, the `code` in a URL and a password inside JSON are hidden live as in the replay, in Bash runs too.
 
 ### Fixed
 
+- The first stop of a window's first run shows its values. Before, **Locals** stayed closed there when another view, such as the Explorer, stood in the side bar.
 - A mark that stands for several operations goes on past one that was never sent, and the keyboard stays with its operation when the width changes.
 - The strip no longer calls a stop of a Chrome extension's replay recorded when its source could not be verified.
 - Values that wait for your guess come once you go on inside the same pause.

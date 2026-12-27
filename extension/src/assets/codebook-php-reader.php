@@ -29,24 +29,31 @@
                     // An anonymous class is named after its file: `class@anonymous`, then a zero byte and the path.
                     $classOf = static fn (object $value): string => $packed(\substr($value::class, 0, \strcspn($value::class, "\0")));
                     $isAsleep = static fn (object $value): bool => \PHP_VERSION_ID >= 80400 && (new \ReflectionClass($value))->isUninitializedLazyObject($value);
-                    // Tells whether the program marks a property with #[\SensitiveParameter]. PHP copies the mark of a promoted parameter to its property up to 8.1 only.
-                    $isMarked = static function (\ReflectionProperty $property): bool {
-                        if ([] !== $property->getAttributes('SensitiveParameter')) {
-                            return true;
-                        }
-                        if (!$property->isPromoted()) {
-                            return false;
-                        }
-                        foreach ($property->getDeclaringClass()->getConstructor()?->getParameters() ?? [] as $parameter) {
-                            if ($parameter->isPromoted() && $parameter->name === $property->name) {
-                                return [] !== $parameter->getAttributes('SensitiveParameter');
+                    // Tells whether the program marks a property of an object with #[\SensitiveParameter]: where it is declared, or at the parameter by which a constructor fills it. PHP copies the mark of such a parameter to its property up to 8.1 only.
+                    // A class that declares a property again takes no mark over, and the constructor that runs can be that of any parent. So each class of the object is asked, for as long as it is the same property.
+                    $isMarked = static function (\ReflectionProperty $property, object $value): bool {
+                        $class = $property->isPrivate() ? $property->getDeclaringClass() : new \ReflectionClass($value);
+                        for (; $class && $class->hasProperty($property->name); $class = $class->getParentClass()) {
+                            $declared = $class->getProperty($property->name);
+                            if ($declared->isPrivate() && $declared->class !== $property->class) {
+                                // The private one of a parent class is another property.
+                                break;
+                            }
+                            $constructor = $class->getConstructor();
+                            $parameter = null;
+                            foreach ($constructor?->class === $class->name ? $constructor->getParameters() : [] as $given) {
+                                $parameter = $given->isPromoted() && $given->name === $property->name ? $given : $parameter;
+                            }
+                            // Where the class has another constructor than the one of its trait that promotes the property, nobody can tell.
+                            $isUnknown = null === $parameter && $declared->isPromoted() && $declared->class === $class->name;
+                            if ($isUnknown || [] !== $declared->getAttributes('SensitiveParameter') || [] !== ($parameter?->getAttributes('SensitiveParameter') ?? [])) {
+                                return true;
                             }
                         }
 
-                        // The class has another constructor than the one of its trait that promotes it, so nobody can tell.
-                        return true;
+                        return false;
                     };
-                    // What an object holds, in four parts: its members by the exact names PHP keeps, what stands for the properties it has no value for, the names the program marks as sensitive, and why its members are not told.
+                    // What an object holds, in four parts: its members by the exact names PHP keeps, what stands for the properties it has no value for, why the value of a member is withheld (`sensitive` for one that the program marks so, `property-hook` for one that the program reads through a hook), and why its members are not told.
                     // Nothing may be written into the members: one that is a reference of PHP is still the program's own variable.
                     $contentOf = static function (object $value) use ($isMarked): array {
                         if ($value instanceof \Closure) {
@@ -85,7 +92,7 @@
                         }
                         $members += \get_mangled_object_vars($value);
                         $empty = [];
-                        $marked = [];
+                        $whyWithheld = [];
                         $isOfPhp = false;
                         $only = null;
                         for ($class = new \ReflectionClass($value); $class; $class = $class->getParentClass()) {
@@ -95,14 +102,16 @@
                                     continue;
                                 }
                                 $name = ($property->isPrivate() ? "\0{$property->class}\0" : ($property->isProtected() ? "\0*\0" : '')).$property->name;
+                                // It gives something else than what PHP keeps behind it, or makes the value at the first look.
+                                $hasGetHook = \PHP_VERSION_ID >= 80400 && $property->hasHook(\PropertyHookType::Get);
                                 if (\array_key_exists($name, $members)) {
-                                    if ($isMarked($property)) {
-                                        $marked[$name] = true;
+                                    if ($hasGetHook || $isMarked($property, $value)) {
+                                        $whyWithheld[$name] = $hasGetHook ? 'property-hook' : 'sensitive';
                                     }
                                 } elseif ($property->getDeclaringClass()->isInternal()) {
                                     // What a class of PHP itself declares and does not keep, it computes.
                                     $empty[$name] = ['kind' => 'computed'];
-                                } elseif (\PHP_VERSION_ID >= 80400 && $property->isVirtual()) {
+                                } elseif ($hasGetHook || \PHP_VERSION_ID >= 80400 && $property->isVirtual()) {
                                     $empty[$name] = ['kind' => 'property-hook'];
                                 } elseif ($property->hasType()) {
                                     // One without a type that has no value was taken away.
@@ -113,7 +122,7 @@
                             $only = \ReflectionProperty::IS_PRIVATE;
                         }
 
-                        return [$members, $empty, $marked, $isOfPhp && [] === $members && [] === $empty ? 'untold' : null];
+                        return [$members, $empty, $whyWithheld, $isOfPhp && [] === $members && [] === $empty ? 'untold' : null];
                     };
                     // Above the paused frame stand the reader's two functions and the evaluated code.
                     $readerFrames = 3;
@@ -213,8 +222,10 @@
 
                         return ['kind' => 'withheld', 'type' => $packed($type)];
                     };
+                    // Stands for a member by the reason why its value is withheld.
+                    $standInFor = static fn (string $why): array => 'property-hook' === $why ? ['kind' => $why] : $withheld();
                     // It is handed to itself: a function that keeps itself is garbage that stays in the program.
-                    $describe = static function (\Closure $describe, mixed $value, int $depth, int $offset = 0, bool $areArguments = false) use (&$left, &$bytesLeft, &$isCut, $question, $isAsleep, $contentOf, $namingOf, $nameOf, $classOf, $packed, $isArguments, $withheld): array {
+                    $describe = static function (\Closure $describe, mixed $value, int $depth, int $offset = 0, bool $areArguments = false) use (&$left, &$bytesLeft, &$isCut, $question, $isAsleep, $contentOf, $namingOf, $nameOf, $classOf, $packed, $isArguments, $withheld, $standInFor): array {
                         // PHP's own class for what the program marks as sensitive.
                         if ($value instanceof \SensitiveParameterValue) {
                             return $withheld();
@@ -238,7 +249,7 @@
                         }
                         $holder = $value;
                         $empty = [];
-                        $marked = [];
+                        $whyWithheld = [];
                         if (\is_array($value)) {
                             $node = ['kind' => 'array', 'count' => \count($value)];
                             if ($depth <= 0) {
@@ -256,7 +267,7 @@
                             if ($depth <= 0) {
                                 return $node;
                             }
-                            [$value, $empty, $marked, $untold] = $contentOf($holder);
+                            [$value, $empty, $whyWithheld, $untold] = $contentOf($holder);
                             $node['count'] = \count($value) + \count($empty);
                             if (null !== $untold) {
                                 $node['untold'] = $untold;
@@ -284,8 +295,8 @@
                                 }
                                 if ($areArguments) {
                                     $member = $withheld(\get_debug_type($member));
-                                } elseif (isset($marked[$name])) {
-                                    $member = $withheld();
+                                } elseif (isset($whyWithheld[$name])) {
+                                    $member = $standInFor($whyWithheld[$name]);
                                 } elseif (0 === $part) {
                                     $member = $describe($describe, $member, $depth - 1, 0, $isArguments($holder, $name));
                                 }
@@ -315,10 +326,10 @@
                     }
                     // The variables that the program marks with #[\SensitiveParameter], by their names. In a trace PHP hands their values out wrapped, but not before 8.2, and none that was not passed.
                     // Only their names are kept: a variable that is a reference is the program's own, so nothing may be written over it.
-                    $marked = [];
+                    $whyWithheld = [];
                     foreach ($parameters as $parameter) {
                         if ([] !== $parameter->getAttributes('SensitiveParameter')) {
-                            $marked[$parameter->name] = true;
+                            $whyWithheld[$parameter->name] = 'sensitive';
                         }
                     }
                     if ($question['level'] > 0) {
@@ -344,7 +355,7 @@
                         $position = 0;
                         foreach ($isWrapped ? $locals : [] as $name => $_) {
                             if ($position++ < \count($arguments)) {
-                                $marked[$name] = true;
+                                $whyWithheld[$name] = 'sensitive';
                             }
                         }
                     }
@@ -361,7 +372,7 @@
                             $name = (string) $name;
                             // A name that is cut cannot be judged, so its value stays in the program.
                             $isLong = \strlen($name) > $question['nameBytes'];
-                            $listed[] = ['name' => $packed(\substr($name, 0, $question['nameBytes'])), 'value' => $isLong || isset($marked[$name]) ? $withheld() : $describe($describe, $value, $question['depth'])];
+                            $listed[] = ['name' => $packed(\substr($name, 0, $question['nameBytes'])), 'value' => $isLong || isset($whyWithheld[$name]) ? $withheld() : $describe($describe, $value, $question['depth'])];
                         }
 
                         return $answerOf(['kind' => 'variables', 'variables' => $listed, 'isCut' => $isCut]);
@@ -380,7 +391,7 @@
                                 $found = ['missing' => 'lazy-object'];
                                 break;
                             }
-                            [$value, $empty, $marked, $untold] = $contentOf($holder);
+                            [$value, $empty, $whyWithheld, $untold] = $contentOf($holder);
                             if (null !== $untold) {
                                 $found = ['missing' => $untold];
                                 break;
@@ -390,7 +401,7 @@
                             $found = ['missing' => 'no-such-member'];
                             break;
                         } elseif ($position > 0) {
-                            $marked = [];
+                            $whyWithheld = [];
                         }
                         if ($position > 0) {
                             $naming[] = $namingOf(\is_object($holder), $value, \is_int($name) && $name > 0 ? ($value[$name - 1] ?? null) : null);
@@ -406,7 +417,11 @@
                             break;
                         }
                         $value = $value[$name];
-                        if ($areArguments || isset($marked[$name]) || $value instanceof \SensitiveParameterValue) {
+                        if (isset($whyWithheld[$name])) {
+                            $found = ['value' => $standInFor($whyWithheld[$name])];
+                            break;
+                        }
+                        if ($areArguments || $value instanceof \SensitiveParameterValue) {
                             $found = ['value' => $withheld($areArguments ? \get_debug_type($value) : 'SensitiveParameterValue')];
                             break;
                         }

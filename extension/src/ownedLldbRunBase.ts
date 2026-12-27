@@ -24,6 +24,8 @@ import {
   type RustOutputEnding,
   type RustOutputTail,
 } from './utils/createRustOutputTail'
+import { isSecretName } from './utils/isSecretName'
+import { isSecretPhpName } from './utils/isSecretPhpName'
 import { type LldbRunProfile, lldbRunWordsOf } from './utils/lldbRunWords'
 import { ProcessOutputTerminalSlot } from './utils/openRunOutputTerminal'
 import type { CheckedRustStop } from './utils/planRustTestExecution'
@@ -117,10 +119,10 @@ export abstract class OwnedLldbRunBase<
   protected readonly stops: LldbRunStop[]
   protected readonly stopsReached: number[] = []
   protected readonly captures: LldbRunCapture[] = []
-  protected readonly redactors = {
-    stdout: createOutputRedactor(),
-    stderr: createOutputRedactor(),
-  }
+  protected readonly redactors: Record<
+    'stdout' | 'stderr',
+    ReturnType<typeof createOutputRedactor>
+  >
   protected isLimitHeld = false
   protected state: TState
   protected pauseGeneration = 0
@@ -153,6 +155,13 @@ export abstract class OwnedLldbRunBase<
     this.hideRoots = profile.sanitizeText
       ? profile.sanitizeText(this.privateRootHider)
       : this.privateRootHider
+    // PHP and its frameworks have names of their own for a secret, such as `password_confirmation`.
+    const namesSecret =
+      profile.runProfile === 'php-test' ? isSecretPhpName : isSecretName
+    this.redactors = {
+      stdout: createOutputRedactor(namesSecret),
+      stderr: createOutputRedactor(namesSecret),
+    }
     this.outputTail = createRustOutputTail(this.hideRoots, (line, channel) => {
       this.noteOutputLine(line)
       this.tellHistory((history) =>

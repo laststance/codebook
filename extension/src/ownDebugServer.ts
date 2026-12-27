@@ -12,6 +12,7 @@ import {
 import { DebuggedProcess, type DebuggedProcessEnd } from './debuggedProcess'
 import type { SpawnedLldbProcess } from './lldbDebugAdapter'
 import { scheduleWithRealTimer } from './utils/captureProcessOutput'
+import type { FoundValueMask } from './utils/createFoundValueMaskStage'
 import {
   createKnownValueMaskStage,
   type KnownValueMask,
@@ -30,7 +31,7 @@ export type OwnProgram = {
   args: readonly string[]
   cwd: string
   env: NodeJS.ProcessEnv
-  known: KnownValueMask | undefined
+  known: KnownValueMask | FoundValueMask | undefined
 }
 
 /** What the editor may offer in a session of such a debugger. */
@@ -289,7 +290,7 @@ export abstract class OwnDebugServer<
   private passOutput(
     category: 'stdout' | 'stderr',
     stream: Readable,
-    known: KnownValueMask | undefined,
+    known: KnownValueMask | FoundValueMask | undefined,
   ): void {
     const send = (output: string): void => {
       if (!this.hasEnded && output) this.sendOutput(category, output)

@@ -5,7 +5,9 @@ import { boundedClassNameOf } from './boundedClassNameOf'
 import { CheckedVariables, variableUnder } from './checkedVariables'
 import { createSnapshotTextCut, type TextRule } from './formatMaskedBoundedText'
 import { isPhpStop } from './isPhpStop'
+import { isSecretName, type SecretNameTest } from './isSecretName'
 import { isSecretPhpName } from './isSecretPhpName'
+import { phpValueRule } from './phpValueRule'
 import { plainPhpMemberName } from './plainPhpMemberName'
 import {
   previewShowsCredentialShape,
@@ -23,9 +25,13 @@ type SavedVariable = ReplayDebugSnapshot['variables'][number]
 /**
  * Finds which variables a neighbour names as secret and the name of each variable's parent.
  * @param snapshot - A validated snapshot.
+ * @param namesSecret - Which names hide the value beside them.
  * @returns The indices of the masked siblings and each child's parent name.
  */
-function readSiblingContext(snapshot: ReplayDebugSnapshot): {
+function readSiblingContext(
+  snapshot: ReplayDebugSnapshot,
+  namesSecret: SecretNameTest,
+): {
   maskedSiblings: Set<number>
   parentNames: Map<number, string>
 } {
@@ -50,7 +56,7 @@ function readSiblingContext(snapshot: ReplayDebugSnapshot): {
       ...sibling,
       name: plainPhpMemberName(sibling.name),
     }))
-    for (const position of findSecretSiblingIndexes(named))
+    for (const position of findSecretSiblingIndexes(named, namesSecret))
       maskedSiblings.add(list[position]!)
   }
   return { maskedSiblings, parentNames }
@@ -82,19 +88,23 @@ function withheldFormOf(
 /**
  * Gives a variable that is not withheld its saved preview: a parent (it has children, or children the capture could not read) keeps a preview that shows a credential shape only as its class name; any other preview is masked in place, and not cut yet: the run's own rules have not seen it ({@link maskedStateOf}).
  * @param variable - A saved variable that {@link withheldVariableValue} does not withhold.
+ * @param namesSecret - Which names hide a value inside of the preview.
  * @returns
  * - the same object when its preview needs no masking
  * - otherwise a copy with the masked preview or the class name
- * @example maskedPreviewOf({ name: 'url', value: '/cb?code=x', children: [] }).value // => '/cb?code=[masked]'
+ * @example maskedPreviewOf({ name: 'url', value: '/cb?code=x', children: [] }, isSecretName).value // => '/cb?code=[masked]'
  */
-function maskedPreviewOf(variable: SavedVariable): SavedVariable {
+function maskedPreviewOf(
+  variable: SavedVariable,
+  namesSecret: SecretNameTest,
+): SavedVariable {
   const isParent =
     variable.children.length > 0 || variable.unavailable !== undefined
   // Children that were masked or never read cannot vouch for the parent's own preview: its text stays only when it shows no credential shape.
   const value =
-    isParent && previewShowsCredentialShape(variable.value)
+    isParent && previewShowsCredentialShape(variable.value, namesSecret)
       ? boundedClassNameOf(variable)
-      : redactValuePreview(variable.value)
+      : redactValuePreview(variable.value, namesSecret)
   return value === variable.value ? variable : { ...variable, value }
 }
 
@@ -170,17 +180,22 @@ function decideVariables(
   decided: SavedVariable[]
   withheld: Set<number>
 } {
-  const { maskedSiblings, parentNames } = readSiblingContext(snapshot)
   const isPhp = isPhpStop(snapshot)
+  const namesSecret = isPhp ? isSecretPhpName : isSecretName
+  const { maskedSiblings, parentNames } = readSiblingContext(
+    snapshot,
+    namesSecret,
+  )
   const withheld = new Set<number>()
   const decided = snapshot.variables.map((variable, index): SavedVariable => {
-    if (workingFolders.has(index)) return maskedPreviewOf(variable)
+    if (workingFolders.has(index)) return maskedPreviewOf(variable, namesSecret)
     const withheldValue = withheldIn(snapshot, isPhp, {
       variable,
       parentName: parentNames.get(index),
       isMaskedSibling: maskedSiblings.has(index),
     })
-    if (withheldValue === undefined) return maskedPreviewOf(variable)
+    if (withheldValue === undefined)
+      return maskedPreviewOf(variable, namesSecret)
     withheld.add(index)
     return withheldFormOf(variable, withheldValue)
   })
@@ -321,18 +336,20 @@ export const maskSavedDebugSnapshot = (
  * Masks a debugger snapshot in the one order that leaves no half of a secret: names, neighbours and shapes are judged on the program's own names; the run's rule then sees every text whole; objects that hold something hidden are written from their members; and only then a text is cut to what a snapshot may hold.
  * Called by {@link maskSavedDebugSnapshot}, and by whoever masks the inspections of a stop ({@link maskInspections}), which are held to the same places.
  * @param snapshot - A validated debugger snapshot.
- * @param rule - The run's own rule for the variables, {@link NO_MORE_TO_HIDE} for a recording that is read.
+ * @param runRule - The run's own rule for the variables, {@link NO_MORE_TO_HIDE} for a recording that is read.
  * @returns The masked snapshot (the same object when nothing changes); its variables before the cut; and the indices of those that are masked for where they stand: by their name, by a neighbour, or by their class, one that a recording holds masked already too. One that is masked for the shape of its own text does not count, since an inspection of it is judged by its shape as well.
  * @example maskedStateOf(snapshotWithCookieRecord).hiddenPlaces // => Set { 1 }
  */
 export function maskedStateOf(
   snapshot: ReplayDebugSnapshot,
-  rule: TextRule = NO_MORE_TO_HIDE,
+  runRule: TextRule = NO_MORE_TO_HIDE,
 ): {
   snapshot: ReplayDebugSnapshot
   checked: CheckedVariables
   hiddenPlaces: ReadonlySet<number>
 } {
+  // A number of PHP is hidden as a whole or not at all, here as it was live.
+  const rule = isPhpStop(snapshot) ? phpValueRule(runRule) : runRule
   const judged = judgedStateOf(snapshot)
   const checked = CheckedVariables.of(judged.snapshot.variables, rule)
   const cut = createSnapshotTextCut(rule)

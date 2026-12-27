@@ -3793,6 +3793,7 @@ export async function workspaceHarness(
                 epoch,
                 focused: innerFocusedPanel === kind,
                 height: 800 - bottomPanelHeightPx,
+                windowHeight: 1_000,
               })
             if (message.phase === 'commit' && message.epoch === epoch) {
               const group = groups.find(
@@ -3817,6 +3818,7 @@ export async function workspaceHarness(
                 epoch,
                 focused: innerFocusedPanel === kind,
                 height: 800 - bottomPanelHeightPx,
+                windowHeight: 1_000,
               })
               if (held) {
                 held.entered()

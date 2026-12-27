@@ -1,5 +1,5 @@
 import { constants } from 'node:fs'
-import { access, stat } from 'node:fs/promises'
+import { access } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
 import { z } from 'zod'
@@ -16,12 +16,16 @@ import type { PhpCompiler } from '../phpDebugTypes'
 
 import { askPhpCheck, type PhpChecker } from './askPhpCheck'
 import { findExecutable } from './findExecutable'
+import { isFile } from './isFile'
+import { type FileIdentity, readFileIdentity } from './readFileIdentity'
 import { secondsText } from './secondsText'
 
 /** The PHP of a run with what Codebook needs of it. */
 export type PhpInstallation = {
   /** The first `php` of `PATH`, as found: a wrapper of the learner's may set what its PHP needs. */
   php: string
+  /** The program that `php` leads to, as PHP itself names it, with its identity at the check: a version manager's `php` stays the same file. */
+  binary: { path: string; identity: FileIdentity | undefined }
   version: string
   xdebug: {
     file: string
@@ -79,13 +83,6 @@ function isOlder(version: string, minimum: string): boolean {
 function isReadableFile(path: string): Promise<boolean> {
   return access(path, constants.R_OK).then(
     () => true,
-    () => false,
-  )
-}
-
-function isFile(path: string): Promise<boolean> {
-  return stat(path).then(
-    (entry) => entry.isFile(),
     () => false,
   )
 }
@@ -307,6 +304,7 @@ async function withExtensions(
     return { version, missing: noOpcacheSentence(named, answer) }
   return {
     php: checker.php,
+    binary: { path: answer.binary, identity: readFileIdentity(answer.binary) },
     version,
     xdebug: {
       file: xdebug.file,

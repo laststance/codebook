@@ -21,8 +21,12 @@ const PHP_ENV_FILE = /\.php$/i
 /** The name of the environment in that of a file. */
 const ENVIRONMENT_OF_FILE = /^\.env\.(.+?)(?:\.local)?$/i
 
-/** One line that sets a variable; the value goes on to the line's end, whatever the parser makes of a quote or a `#` in it. */
-const ENV_LINE = /^[ \t]*(?:export[ \t]+)?([\w.-]+)[ \t]*=[ \t]*(.*?)[ \t]*$/gm
+/** One line that sets a variable; the value goes on to the line's end, whatever the parser makes of a quote or a `#` in it. The name is whatever stands before the sign: which names a parser takes is its own matter, and a value under one that it refuses is hidden as well. */
+const ENV_LINE =
+  /^[ \t]*(?:export[ \t]+)?([^\s=#](?:[^=\r\n]*[^\s=])?)[ \t]*=[ \t]*(.*?)[ \t]*$/gm
+/** A name in quotes, which phpdotenv takes: `"DB_PASSWORD"=…`, `export 'DB_PASSWORD'=…`. */
+const QUOTED_NAME =
+  /^([ \t]*(?:export[ \t]+)?)(["'])([^"'=\r\n]+)\2(?=[ \t]*=)/gm
 
 /** What an escape in double quotes stands for; every other escaped character is itself. */
 const ESCAPED: Readonly<Record<string, string>> = {
@@ -82,6 +86,10 @@ function mergedFilesOf(files: readonly string[]): string[][] {
   ]
 }
 
+/** Takes the quotes off the names, which the shared readers do not know. Called by {@link readPhpEnvFileValues}. @example withPlainNames('export "DB_KEY"=a') // => 'export DB_KEY=a' */
+const withPlainNames = (text: string): string =>
+  text.replace(QUOTED_NAME, '$1$3')
+
 /** Reads the values of one file as each reader of such files takes them. Called by {@link readPhpEnvFileValues}. */
 function valuesOfText(text: string): Array<[name: string, value: string]> {
   return [
@@ -119,7 +127,7 @@ export async function readPhpEnvFileValues(
     if (text === undefined) continue
     const found = PHP_ENV_FILE.test(file)
       ? phpArrayFileValues(text)
-      : valuesOfText(text)
+      : valuesOfText(withPlainNames(text))
     if (!found)
       throw refusal(
         file,
@@ -130,7 +138,7 @@ export async function readPhpEnvFileValues(
   const textFiles = files.filter((file) => !PHP_ENV_FILE.test(file))
   for (const names of mergedFilesOf(textFiles)) {
     const resolved = new Map<string, string>()
-    await loadExpoEnvFiles(folder, resolved, policy, names)
+    await loadExpoEnvFiles(folder, resolved, policy, names, withPlainNames)
     add(resolved)
   }
   return values

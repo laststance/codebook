@@ -172,6 +172,7 @@ export async function phpTestRun(
     whileAsked?: (
       at: (path: string) => string,
       run: OwnedPhpTestRun,
+      php: Awaited<ReturnType<typeof standInPhp>>,
     ) => void | Promise<void>
     onStart?: (server: StandInPhpDebugger) => void | Promise<void>
     runClock?: RunClock
@@ -207,7 +208,7 @@ export async function phpTestRun(
     ),
     confirmRun: async (question) => {
       questions.push(question)
-      await options.whileAsked?.(project.at, run)
+      await options.whileAsked?.(project.at, run, php)
       return options.confirms ?? true
     },
     onConfirmed: async (mask) => {

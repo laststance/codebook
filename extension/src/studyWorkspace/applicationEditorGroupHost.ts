@@ -4,7 +4,6 @@ import type { LeftoverGroups } from './leftoverGroups'
 import type { MeasurementBorrow } from './measurementBorrow'
 import type { OutputTerminalColumn } from './outputTerminalColumn'
 import type { PreparationKeyboard } from './preparationKeyboard'
-import type { ReplayOpening } from './replayOpening'
 import type { RunStopFiles } from './runStopFiles'
 
 /**
@@ -54,7 +53,6 @@ export interface ApplicationEditorGroupHost {
   readonly prepareStopFileDestination: RunStopFiles['prepareStopFileDestination']
   readonly retainPresentationPlacement: StudyWorkspace['retainPresentationPlacement']
   readonly executeEditorCommand: StudyWorkspace['executeEditorCommand']
-  readonly assertKeyboardMayMove: ReplayOpening['assertKeyboardMayMove']
   readonly rememberPreparedApplication: StudyWorkspace['rememberPreparedApplication']
   readonly rememberApplicationGroupMarker: LeftoverGroups['rememberApplicationGroupMarker']
   readonly createPreparationFocusRestore: PreparationKeyboard['createPreparationFocusRestore']
@@ -175,8 +173,6 @@ export function createApplicationEditorGroupHost(
       workspace['retainPresentationPlacement'](...args),
     executeEditorCommand: (...args) =>
       workspace['executeEditorCommand'](...args),
-    assertKeyboardMayMove: (...args): void =>
-      workspace['replayOpening'].assertKeyboardMayMove(...args),
     rememberPreparedApplication: (...args): void =>
       workspace['rememberPreparedApplication'](...args),
     rememberApplicationGroupMarker: (...args): void =>

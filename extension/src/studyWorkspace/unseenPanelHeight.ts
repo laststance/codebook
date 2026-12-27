@@ -4,20 +4,24 @@ import {
   CLOSE_BOTTOM_PANEL_COMMAND,
   PANEL_HEIGHT_STEP_PX,
   PANEL_HEIGHT_STEP_TIMEOUT_MS,
-  PANEL_TITLE_ROW_MAX_PX,
   PANE_HEIGHT_RETRY_DELAY_MS,
   PANE_HEIGHT_SETTLE_MS,
   SHOW_OBSERVED_MOMENTS_COMMAND,
 } from '../constants'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import type { PaneSize } from '../utils/readWebviewFocus'
 
 import {
-  isHigher,
   isSameHeight,
   stepsBack,
   type EditorCommand,
   type PanelHeightRecord,
 } from './panelHeightRecord'
+import {
+  placeBelowPane,
+  type PanelPlace,
+  type SeenPane,
+} from './whosePanelHeight'
 
 /** What {@link UnseenPanelHeight} reads and asks of the window. */
 export interface UnseenPanelHeightHost {
@@ -25,38 +29,35 @@ export interface UnseenPanelHeightHost {
   isStripShown(): boolean
   /** Whether the editor area is one row of columns ({@link isOneRowOfColumns}). */
   hasOneRow(): Promise<boolean>
-  /** Asks the pane above the panel for its height; `undefined` when none answers. */
-  readPaneHeight(): Promise<number | undefined>
+  /** Asks the pane above the panel for its height and the window's; `undefined` when none answers. */
+  readPane(): Promise<PaneSize | undefined>
   /** Runs editor commands as one batch. */
   run(commands: readonly EditorCommand[]): Promise<unknown>
   readRecord(): PanelHeightRecord | undefined
   keepRecord(record: PanelHeightRecord | undefined): void
 }
 
-/** What the pane above says of the panel below it: open as low as Codebook made it, hidden since, or moved by the learner. */
-type PanelPlace = 'low' | 'hidden' | 'moved'
-
 /**
  * Gives the bottom panel its earlier height back while the strip of a replay's controls is not in front of it, with the pane above the panel as the only proof.
  *
- * Why: no API tells an extension how high the panel is, or whether it is open. The pane above does: its height beside the low panel is known, so the same height means that nobody touched the panel since, a height above it by just the low panel means that the panel is hidden, and every other height is the learner's. What the pane cannot tell is left alone, and waits for the strip ({@link ReplayPanelHeight}), which measures the panel itself.
- * A higher window makes the pane as high as a hidden panel does. So only a pane that was watched since the strip was in front proves a hidden panel; one that was covered meanwhile, or that showed another view in the open panel, does not: that view could be the learner's terminal, which giving the height back to a hidden panel would close.
+ * Why: no API tells an extension how high the panel is, or whether it is open. The pane above does: its height beside the low panel is known, so in a window of the same height the same height means that nobody touched the panel since, a height above it by just the low panel means that the panel is hidden, and every other height is the learner's ({@link placeBelowPane}). What the pane cannot tell is left alone, and waits for the strip ({@link ReplayPanelHeight}), which measures the panel itself.
+ * Only a pane that was watched since the strip was in front proves a hidden panel; one that was covered meanwhile, or that showed another view in the open panel, does not: that view could be the learner's terminal, which giving the height back to a hidden panel would close.
  * {@link ReplayPanelHeight} makes one, tells it the pane's height beside the strip ({@link notePane}), and asks it to look when the strip was hidden, when the pane got another height ({@link follow}) and when a replay ends ({@link giveBackHidden}); it runs one call after the other.
  *
  * @example
  * const unseen = new UnseenPanelHeight(host)
- * unseen.notePane(630) // the strip stands at the height Codebook set
+ * unseen.notePane({ heightPx: 630, windowPx: 1_080 }) // the strip stands at the height Codebook set
  * await unseen.follow() // the terminal came in front: it is as high as before the replay
  */
 export class UnseenPanelHeight {
-  /** How high the pane above is drawn over the low panel, and over the hidden one once it was seen so; absent while no pane could tell. `isWatched` while every look since the strip was in front found the panel as the strip left it, or hidden. */
-  private pane?: { lowPx: number; hiddenPx?: number; isWatched: boolean }
+  /** The pane above, as it was drawn over the low panel; absent while no pane could tell. */
+  private pane?: SeenPane
 
   constructor(private readonly host: UnseenPanelHeightHost) {}
 
-  /** Notes how high the pane above is drawn while the strip stands at the height Codebook set. @example unseen.notePane(630) */
-  notePane(panePx: number): void {
-    this.pane = { lowPx: panePx, isWatched: true }
+  /** Notes how high the pane above is drawn while the strip stands at the height Codebook set. @example unseen.notePane({ heightPx: 630, windowPx: 1_080 }) */
+  notePane(pane: PaneSize): void {
+    this.pane = { ...pane, isWatched: true }
   }
 
   /** Whether the pane can prove that the panel is hidden. @example unseen.watchesPane() // => false after a window reload, and once another tab covered the pane */
@@ -126,49 +127,36 @@ export class UnseenPanelHeight {
     return (await this.readPlace()) ?? this.readPlace()
   }
 
-  /** Reads what the pane above says now. @returns `undefined` while it cannot tell: no record, no pane that answers, groups one above the other, or the strip in front again, which tells more. */
+  /** Reads what the pane above says now. @returns `undefined` while it cannot tell: no record, no pane that answers, groups one above the other, a window of another height, or the strip in front again, which tells more. */
   private async readPlace(): Promise<PanelPlace | undefined> {
     const record = this.host.readRecord()
     if (!record || !this.pane || !(await this.host.hasOneRow()))
       return undefined
-    const panePx = await this.host.readPaneHeight()
-    if (panePx === undefined || this.host.isStripShown()) return undefined
-    return this.placeAt(panePx, record.setPx)
-  }
-
-  /** Reads a height of the pane. One above that over a hidden panel means that the window grew: the earlier heights then say nothing any more. The height over a hidden panel says nothing in a pane that was not watched. */
-  private placeAt(panePx: number, setPx: number): PanelPlace | undefined {
-    if (!this.pane) return undefined
-    const { lowPx, hiddenPx, isWatched } = this.pane
-    if (isSameHeight(panePx, lowPx)) return 'low'
-    // Seen hidden once, the pane has one height over the hidden panel; before, the panel's title row is not known to the pixel.
-    const [leastPx, mostPx] =
-      hiddenPx === undefined
-        ? [lowPx + setPx, lowPx + setPx + PANEL_TITLE_ROW_MAX_PX]
-        : [hiddenPx, hiddenPx]
-    if (isHigher(panePx, mostPx)) {
+    const now = await this.host.readPane()
+    if (!now || !this.pane || this.host.isStripShown()) return undefined
+    const place = placeBelowPane(now, this.pane, record.setPx)
+    if (place === 'unknown') {
       this.forgetPane()
       return undefined
     }
-    if (isHigher(leastPx, panePx)) return 'moved'
-    if (!isWatched) return undefined
-    this.pane = { lowPx, hiddenPx: panePx, isWatched }
-    return 'hidden'
+    if (place === 'hidden') this.pane.hiddenPx = now.heightPx
+    return place
   }
 
-  /** Takes one step back and proves it on the pane, which has to get as much lower. @returns `false` when it did anything else. */
+  /** Takes one step back and proves it on the pane, which has to get as much lower in the same window. @returns `false` when it did anything else. */
   private async stepBack(): Promise<boolean> {
-    const record = this.host.readRecord()
-    if (!record || !this.pane) return false
-    const { lowPx } = this.pane
+    const record = this.host.readRecord(),
+      { pane } = this
+    if (!record || !pane) return false
     await this.host.run(stepsBack(1))
-    const panePx = await this.readNextPaneHeight(lowPx)
+    const now = await this.readNextPane(pane.heightPx)
     if (
-      panePx === undefined ||
-      !isSameHeight(panePx, lowPx - PANEL_HEIGHT_STEP_PX)
+      !now ||
+      !isSameHeight(now.windowPx, pane.windowPx) ||
+      !isSameHeight(now.heightPx, pane.heightPx - PANEL_HEIGHT_STEP_PX)
     )
       return false
-    this.notePane(panePx)
+    this.notePane(now)
     this.host.keepRecord(
       record.steps > 1
         ? {
@@ -182,19 +170,19 @@ export class UnseenPanelHeight {
   }
 
   /** Waits, for a moment, until the pane above has another height, and gives it. */
-  private readNextPaneHeight(fromPx: number): Promise<number | undefined> {
-    let panePx: number | undefined
+  private readNextPane(fromPx: number): Promise<PaneSize | undefined> {
+    let pane: PaneSize | undefined
     return waitUntil(
       async () => {
-        panePx = await this.host.readPaneHeight()
-        return panePx !== undefined && !isSameHeight(panePx, fromPx)
+        pane = await this.host.readPane()
+        return pane !== undefined && !isSameHeight(pane.heightPx, fromPx)
       },
       'another height of the pane above the panel',
       PANEL_HEIGHT_STEP_TIMEOUT_MS,
       undefined,
       PANE_HEIGHT_RETRY_DELAY_MS,
     ).then(
-      () => panePx,
+      () => pane,
       () => undefined,
     )
   }

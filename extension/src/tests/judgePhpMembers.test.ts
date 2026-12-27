@@ -129,10 +129,15 @@ test('the element after the name of a credential header is secret wherever the p
       [2, 'password'],
       [3, 'remember'],
     ]),
+    // The password of an HTTP login, a header that PHP alone has.
+    masked([
+      [0, 'PHP-Auth-Pw'],
+      [1, 'a'],
+    ]),
   ]
 
   // Assert
-  assert.deepEqual(judged, [[3], [1], [0], [], [], []])
+  assert.deepEqual(judged, [[3], [1], [0], [], [], [], [1]])
 })
 
 // Value: protects=a secret whose name nobody could read; fails_when=the value of a key that is too long to be sent is shown as if its name said nothing; no_claim=the length of a key

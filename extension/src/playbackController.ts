@@ -37,6 +37,21 @@ export interface PlaybackBundle {
   projection: ReturnType<typeof projectRecording>
   image?: Buffer
 }
+/** The wait of a chat's open for its learner, who may be asked first ({@link ReplayOpening.admission}). */
+export interface PlaybackAdmission {
+  /**
+   * Says whether the open that is sent now waits: a chat's does, the learner's own never.
+   * @param studyId - The study it names.
+   */
+  isNeeded(studyId: string): boolean
+  /**
+   * Waits until the open may begin.
+   * @param studyId - The study it names.
+   * @param signal - Aborts once something newer took over.
+   * @throws Why the open is refused, which {@link PlaybackController.state} tells its sender.
+   */
+  wait(studyId: string, signal: AbortSignal): Promise<void>
+}
 export interface PlaybackDependencies {
   /**
    * Reads the recording the controller was asked to open.
@@ -49,6 +64,8 @@ export interface PlaybackDependencies {
     signal: AbortSignal,
     restartsHiddenLoad?: boolean,
   ): Promise<PlaybackData>
+  /** What an open waits for before it takes the place of the replay that stands; without it every open begins at once. */
+  admission?: PlaybackAdmission
   frame(studyId: string, hash: string, signal: AbortSignal): Promise<Buffer>
   present(bundle: PlaybackBundle, signal: AbortSignal): Promise<void>
   /** Retires the displayed moment's native state. `keepPixels` is true only when the same recording is reloaded, when Play leaves a stop for no stop with a recorded frame on both sides (the end of the stop's pause), or when Pause finds no frame in flight: the frame on screen stays until the next moment paints, instead of a blank pane. */
@@ -118,17 +135,6 @@ interface PresentationTurn {
   /** Ends the turn after a wait during which a newer control took over. @throws An error nobody reads: the turn's failure is dropped with it. */
   assertCurrent(): void
 }
-/** A recording the player holds with the moment it stands at, kept while an open that takes its place has read nothing yet ({@link PlaybackController.withdrawOpen}). */
-interface StandingRecording {
-  studyId: string
-  data: PlaybackData
-  presented: PlaybackBundle
-  boundaries: number[]
-  standsAtOwnOpening: boolean
-  readiness: 'idle' | 'ready' | 'failed'
-  reason: string | undefined
-}
-
 /** The recorded moment a request asks for, as far as it was read. */
 interface PlaybackMoment {
   positionMs: number
@@ -198,8 +204,10 @@ export class PlaybackController {
   private readonly rememberedPositionMsByStudy = new Map<string, number>()
   /** Whether the shown moment is where Codebook opened the recording itself ({@link noteWhoChose}). */
   private standsAtOwnOpening = false
-  /** The recording from before an open whose own has not been read yet; {@link withdrawOpen} gives it back. */
-  private replaced?: StandingRecording
+  /** The open that waits for its {@link PlaybackDependencies.admission}: until then the player holds, shows and moves the replay that stands, as if nobody had asked for another one. */
+  private waitingOpen?: { studyId: string; abort: AbortController }
+  /** Settles with that wait, and with the begin of the open that follows it. */
+  private admitting?: Promise<void>
   /** The open that {@link withdrawOpen} ended last, for whoever sent it; `reason` when it was refused, none when something newer took over. */
   private withdrawnOpen?: { studyId: string; reason?: string }
 
@@ -231,6 +239,11 @@ export class PlaybackController {
    * @example this.open(studyId) // loads the recording, paused at the position the learner left it
    */
   private open(studyId: string): void {
+    const { admission } = this.dependencies,
+      isWaited = admission?.isNeeded(studyId) ?? false
+    // The same open of a chat, sent twice, waits once.
+    if (isWaited && this.waitingOpen?.studyId === studyId) return
+    this.endWaitingOpen()
     this.withdrawnOpen = undefined
     if (this.keepsOpen(studyId)) {
       // A hidden or timed-out frame left the confirmed moment unpainted, and a closed source tab left it without its source; opening the same recording shows it again. The presentation then reaches the source's own check: a learner's open (sent through ReplayOpening.sendForLearner) places the tab again, an agent's or the Wiki's open is refused for the closed tab as a seek is (Cycle 0161).
@@ -238,13 +251,56 @@ export class PlaybackController {
         this.reveal()
       return
     }
+    this.controlRevision++
+    if (admission && isWaited) this.admit(studyId, admission)
+    else this.begin(studyId)
+  }
+
+  /**
+   * Lets an open wait for its admission, and begins it then; called by {@link open} for a chat's.
+   * @param studyId - The study to open.
+   * @param admission - What it waits for.
+   * @example this.admit(studyId, admission)
+   */
+  private admit(studyId: string, admission: PlaybackAdmission): void {
+    const waiting = { studyId, abort: new AbortController() }
+    this.waitingOpen = waiting
+    const admitting = admission
+      .wait(studyId, waiting.abort.signal)
+      .then(
+        () => {
+          if (this.waitingOpen !== waiting) return
+          this.waitingOpen = undefined
+          this.begin(studyId)
+        },
+        (error: unknown) => {
+          if (this.waitingOpen === waiting) this.withdrawOpen(String(error))
+        },
+      )
+      .finally(() => {
+        if (this.admitting === admitting) this.admitting = undefined
+      })
+    this.admitting = admitting
+    this.dependencies.changed()
+  }
+
+  /** Ends the open that waits, if one does, because something newer took over. @example this.endWaitingOpen() */
+  private endWaitingOpen(): void {
+    const waiting = this.waitingOpen
+    this.waitingOpen = undefined
+    waiting?.abort.abort(new Error('A newer replay control took over.'))
+  }
+
+  /**
+   * Leaves the recording that stands and loads another one; the part of {@link open} that comes after the wait for its admission.
+   * @param studyId - The study whose recording opens.
+   * @example this.begin(studyId)
+   */
+  private begin(studyId: string): void {
     this.remember()
     // A reload of the recording that is on screen keeps its frame until the reloaded moment is presented.
     const reloadsDisplayedRecording =
       this.studyId === studyId && Boolean(this.presented)
-    // A second open while the first still waits keeps what stood before both.
-    this.replaced = this.standingRecording() ?? this.replaced
-    this.controlRevision++
     this.mode = 'paused'
     this.stopTimer()
     this.studyId = studyId
@@ -255,45 +311,18 @@ export class PlaybackController {
     this.queue({ studyId, save: true }, true, reloadsDisplayedRecording)
   }
 
-  /** Gives the recording the player holds, for {@link open} to keep. @returns `undefined` before a moment of one was shown. @example this.replaced = this.standingRecording() */
-  private standingRecording(): StandingRecording | undefined {
-    const { studyId, data, presented } = this
-    if (!studyId || !data || !presented) return undefined
-    return {
-      studyId,
-      data,
-      presented,
-      boundaries: this.boundaries,
-      standsAtOwnOpening: this.standsAtOwnOpening,
-      readiness: this.hiddenReadiness(),
-      reason: this.reason,
-    }
-  }
-
   /**
-   * Takes back an open that has read nothing yet: the recording from before it is the player's again, paused at the moment it stood at.
-   * Why: an open leaves the earlier recording at once, and a chat's open can then wait for minutes until the learner lets it take a place in their window. When they say no, or do something newer, the reader still shows what it showed, and the player has to hold the same ({@link ReplayOpening}).
-   * Its picture and values, which the open cleared, come back with the next reveal, as after any hidden pane.
+   * Takes back an open that still waits for its admission; the replay that stands was never touched.
+   * Called by {@link ReplayOpening.admission} when something newer took over, and by {@link admit} once the wait refused it. An open that has begun is left as every replay is, by {@link leave} or a newer open.
    * @param reason - Why the open was refused, which {@link state} tells its sender; left out when something newer took over.
-   * @returns `false` when no recording stood before the open; nothing changes then.
-   * @example controller.withdrawOpen('The learner closed the notice.') // => true; state().studyId is the earlier study
+   * @returns `false` when no open waits; nothing changes then.
+   * @example controller.withdrawOpen('The learner closed the notice.') // => true; state().withdrawnOpen names the open
    */
   withdrawOpen(reason?: string): boolean {
-    const { replaced, studyId } = this
-    if (!replaced || studyId === undefined) return false
-    this.controlRevision++
-    this.invalidate()
-    this.request = undefined
-    this.replaced = undefined
-    this.withdrawnOpen = { studyId, reason }
-    this.studyId = replaced.studyId
-    this.data = replaced.data
-    this.presented = replaced.presented
-    this.boundaries = replaced.boundaries
-    this.standsAtOwnOpening = replaced.standsAtOwnOpening
-    this.requestedMs = replaced.presented.projection.positionMs
-    this.readiness = replaced.readiness
-    this.reason = replaced.reason
+    const { waitingOpen } = this
+    if (!waitingOpen) return false
+    this.endWaitingOpen()
+    this.withdrawnOpen = { studyId: waitingOpen.studyId, reason }
     this.dependencies.changed()
     return true
   }
@@ -432,11 +461,10 @@ export class PlaybackController {
   /** Exposes requested and confirmed position separately; read calls cannot advance timers or mutate learner history. @example controller.state().presentedMs */
   state() {
     return {
+      ...this.subject(),
       revision: this.controlRevision,
       presentationRevision: this.presentationRevision,
-      studyId: this.studyId,
       mode: this.mode,
-      readiness: this.readiness,
       requestedMs: this.requestedMs,
       presentedMs: this.presented?.projection.positionMs,
       range: this.range(),
@@ -455,7 +483,6 @@ export class PlaybackController {
       cleared: this.cleared,
       contextHash: this.data?.contextHash,
       contextReason: this.data?.contextReason,
-      reason: this.reason,
       // Agents read this before a control: false means only open (or pause) is accepted until the reader is reopened.
       readerOpen: this.readerOpen(),
       frame: this.presented?.projection.frame && {
@@ -465,8 +492,33 @@ export class PlaybackController {
       },
       observationId: this.presented?.projection.observation?.id,
       missing: this.presented?.projection.missing,
+      waitingOpen: this.waitingOpen && { studyId: this.waitingOpen.studyId },
       withdrawnOpen: this.withdrawnOpen,
     }
+  }
+
+  /**
+   * Names the recording the player is about and how far it is, for {@link state}.
+   * @returns
+   * - The one it holds
+   * - While it holds none, the one of an open that has not begun: loading while the open waits, failed with the reason once it was refused
+   * @example this.subject().readiness // => 'loading' while the learner is asked, and no other recording stands
+   */
+  private subject(): {
+    studyId: string | undefined
+    readiness: 'idle' | 'loading' | 'ready' | 'failed'
+    reason: string | undefined
+  } {
+    const { studyId, readiness, reason, waitingOpen, withdrawnOpen } = this
+    if (studyId === undefined && waitingOpen)
+      return { studyId: waitingOpen.studyId, readiness: 'loading', reason }
+    if (studyId === undefined && withdrawnOpen?.reason !== undefined)
+      return {
+        studyId: withdrawnOpen.studyId,
+        readiness: 'failed',
+        reason: withdrawnOpen.reason,
+      }
+    return { studyId, readiness, reason }
   }
 
   /** Returns only the fully presented bundle for workspace source/value projection, never a pending seek's data. @example controller.bundle()?.projection.observation */
@@ -578,11 +630,12 @@ export class PlaybackController {
 
   /** Clears historical selection on explicit exit, enabling a subsequent same-study open to reload repaired files; that open still starts at the last confirmed position, clamped to the reloaded range. @example controller.leave() */
   leave(): void {
+    this.endWaitingOpen()
+    this.withdrawnOpen = undefined
     this.hide()
     this.studyId = undefined
     this.data = undefined
     this.presented = undefined
-    this.replaced = undefined
     this.requestedMs = undefined
     this.readiness = 'idle'
     this.reason = undefined
@@ -592,7 +645,7 @@ export class PlaybackController {
   /**
    * Awaits owned asynchronous presentation during tests, workspace retirement and presentation changes.
    *
-   * Unbounded (no arguments, as tests and {@link dispose} call it), it also waits for queued preference saves. A replay
+   * Unbounded (no arguments, as tests and {@link dispose} call it), it also waits for queued preference saves, and for an open that waits for its admission. A replay
    * frame that {@link StudyWorkspace} reveals while its panel is hidden can wait indefinitely, so presentation changes,
    * repository navigation and reader close pass their cancellation and a bound; a bounded wait covers only the
    * presentation loop, never saves held behind the storage lock. Giving up never cancels the frame itself.
@@ -606,14 +659,22 @@ export class PlaybackController {
    * ```
    */
   async settle(signal?: AbortSignal, timeoutMs?: number): Promise<void> {
-    const presented = (async () => {
-      while (this.running) await this.running
-    })()
     if (!signal && timeoutMs === undefined) {
-      await presented
+      while (this.running ?? this.admitting)
+        await (this.running ?? this.admitting)
       return this.saved()
     }
-    await awaitResponse(presented, 'the replay frame', signal, timeoutMs)
+    await awaitResponse(
+      this.presentationsEnded(),
+      'the replay frame',
+      signal,
+      timeoutMs,
+    )
+  }
+
+  /** Awaits what is being presented, however long that takes, and no open that waits for the learner. @example await controller.presentationsEnded() */
+  async presentationsEnded(): Promise<void> {
+    while (this.running) await this.running
   }
 
   /**
@@ -627,6 +688,7 @@ export class PlaybackController {
 
   /** Retires playback timers and pending receipts without closing any application/debug session. @example await controller.dispose() */
   async dispose(): Promise<void> {
+    this.endWaitingOpen()
     this.hide()
     this.disposed = true
     await this.settle()
@@ -763,7 +825,6 @@ export class PlaybackController {
   private adopt(loaded: PlaybackData | undefined): PlaybackData {
     if (!loaded) throw new Error('The recording was not read.')
     this.data = loaded
-    this.replaced = undefined
     this.boundaries = boundariesOf(loaded)
     return loaded
   }
@@ -910,7 +971,6 @@ export class PlaybackController {
   private failPresentation(error: unknown): void {
     this.mode = 'paused'
     this.stopTimer()
-    this.replaced = undefined
     this.readiness = 'failed'
     this.reason = String(error)
     this.leaveOwed = false

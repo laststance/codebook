@@ -6,7 +6,6 @@ import type { MeasurementBorrow } from './measurementBorrow'
 import type { OutputTerminalColumn } from './outputTerminalColumn'
 import type { PlacementReport } from './placementReport'
 import type { PreparationKeyboard } from './preparationKeyboard'
-import type { ReplayOpening } from './replayOpening'
 import type { RunStopFiles } from './runStopFiles'
 
 /**
@@ -32,7 +31,6 @@ export interface MainEditorMeasurementHost {
   readonly showTextDocumentNoted: StudyWorkspace['showTextDocumentNoted']
   readonly isSourceBorrowPreviewTab: MeasurementBorrow['isSourceBorrowPreviewTab']
   readonly executeEditorCommand: StudyWorkspace['executeEditorCommand']
-  readonly assertKeyboardMayMove: ReplayOpening['assertKeyboardMayMove']
   readonly frontTabOfFirstGroup: PreparationKeyboard['frontTabOfFirstGroup']
   readonly yieldFocusToLearner: StudyWorkspace['yieldFocusToLearner']
   readonly isCodebookPaneInput: StudyWorkspace['isCodebookPaneInput']
@@ -113,8 +111,6 @@ export function createMainEditorMeasurementHost(
       workspace['measurementBorrow'].isSourceBorrowPreviewTab(...args),
     executeEditorCommand: (...args) =>
       workspace['executeEditorCommand'](...args),
-    assertKeyboardMayMove: (...args): void =>
-      workspace['replayOpening'].assertKeyboardMayMove(...args),
     frontTabOfFirstGroup: (...args) =>
       workspace['preparationKeyboard'].frontTabOfFirstGroup(...args),
     yieldFocusToLearner: (...args): void =>

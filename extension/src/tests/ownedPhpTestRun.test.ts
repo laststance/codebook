@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -16,6 +17,9 @@ import { rustBinCwdChangedError } from '../utils/verifyRustBinCwd'
 
 import { CART_PROJECT } from './utils/phpCartProject'
 import { phpTestRun, runFolders } from './utils/phpTestRunHarness'
+import { acceptedPhp, standInPhp } from './utils/standInPhp'
+
+type StandInPhp = Awaited<ReturnType<typeof standInPhp>>
 
 // Value: protects=the learner agrees to exactly what starts: this PHP, this test, this folder; PHPUnit then gets that one test with its records and its cache outside of the project, and only the short list of variables; fails_when=another method runs, a variable of the agent reaches the test, or the history learns of another PHP than the dialog named; no_claim=the real debugger
 test('the learner is asked about the test that then runs, once, with its records outside of the project', async (context) => {
@@ -203,6 +207,83 @@ test('a test file that changes while the learner is asked is not started', async
     'Codebook could not confirm that the test file is still the one it checked (it may have been written, or a link in its path turned, since then), so it did not let the test start. Start the run again.',
   )
   assert.deepEqual(startsOfTest(), [])
+})
+
+// Value: protects=the learner agreed to one PHP with one Xdebug, which the dialog named; fails_when=a version manager or a turned link leads `php` to another one while the dialog is open and that one runs the test, or a setting that the run was planned with is taken for unchanged; no_claim=a PHP that changes in the moment between this check and its start
+test('a php that became another one while the learner was asked starts nothing', async (context) => {
+  // Arrange
+  const other = await standInPhp()
+  context.after(() => other.dispose())
+  const answersWith =
+    (change: Record<string, unknown>) =>
+    (php: StandInPhp): Promise<void> => {
+      const { installation } = acceptedPhp(php.folder)
+      return php.answers({
+        installation: { ...installation, ...change },
+        withExtension: {
+          [php.at('extensions/xdebug.so')]: {
+            ...installation,
+            xdebugVersion: '3.4.7',
+          },
+        },
+      })
+    }
+  const changes: Array<(php: StandInPhp) => Promise<void>> = [
+    // The same `php` of a version manager starts another version.
+    answersWith({ version: '8.3.30' }),
+    answersWith({ version: '8.0.30' }),
+    // A link is turned to another PHP of the same version.
+    async (php): Promise<void> => {
+      rmSync(php.php)
+      symlinkSync(other.php, php.php)
+    },
+    // The learner's settings are read from another folder now.
+    (php): Promise<void> =>
+      php.answers({
+        installation: {
+          ...acceptedPhp(php.folder).installation,
+          scanPath: '/etc/php/other',
+        },
+      }),
+  ]
+
+  // Act
+  const refusals = []
+  for (const change of changes) {
+    const { run, reaches, php, startsOfTest } = await phpTestRun(context, {
+      // PHP is asked about these settings too, by whichever PHP stands there.
+      files: { 'phpunit.xml': '<phpunit/>' },
+      whileAsked: (_at, _run, asked) => change(asked),
+      onStart: () => assert.fail('PHP was started'),
+    })
+    const refused = await run.prepare().catch((error: unknown) => error)
+    const failed = await reaches('failed')
+    assert.ok(refused instanceof StudyError)
+    refusals.push({
+      code: refused.code,
+      details: { ...failed.runFailure?.details },
+      message: refused.message
+        .replaceAll(php.folder, '~')
+        .replaceAll(other.folder, '<other>'),
+      starts: startsOfTest(),
+    })
+  }
+
+  // Assert
+  const refusal = (now: string) => ({
+    code: 'PHP_TEST_FAILED',
+    details: { reason: 'binary-changed', sideEffects: 'none' },
+    message: `The \`php\` on PATH is no longer as it was when you agreed to PHP 8.5.13 with Xdebug 3.5.3 (~/bin/php). ${now} Codebook did not start the test. Start the run again.`,
+    starts: [],
+  })
+  assert.deepEqual(refusals, [
+    refusal('It is PHP 8.3.30 with Xdebug 3.4.7 (~/bin/php) now.'),
+    refusal(
+      'The `php` on PATH (~/bin/php) is PHP 8.0.30; a php-test run needs PHP 8.1 or later.',
+    ),
+    refusal('It is PHP 8.5.13 with Xdebug 3.5.3 (<other>/bin/php) now.'),
+    refusal('Its files or its settings changed.'),
+  ])
 })
 
 // Value: protects=a stop's values belong to the text the article cites: one that was written while the dialog stood open starts nothing, and one written later is told to the debugger; fails_when=the test runs and the article's old line stands beside another statement's values; no_claim=when PHP loads the file, which a real run shows

@@ -8,6 +8,7 @@ import { shownPhpValue } from '../utils/shownPhpValue'
 import { bashScriptRun } from './utils/bashScriptRunHarness'
 import { BASHES } from './utils/bashUnderDebugger'
 import { phpMaskOf } from './utils/phpMaskOf'
+import { phpTestRun } from './utils/phpTestRunHarness'
 import { debuggerStateOf } from './utils/recordedStopEntry'
 
 /** What the editor and the chat show live of a PHP text. */
@@ -62,6 +63,68 @@ test('a PHP text whose shape gives a credential away is hidden live, and reads t
   ])
   assert.deepEqual(live.map(maskFactString), live)
   assert.deepEqual(live.map(replayedTextOf), live)
+})
+
+// Value: protects=a password that is typed twice and the key of a Laravel application inside of a text, live and in the replay; fails_when=`password_confirmation` in the JSON of a request shows what `password` beside it hides, or a script in JavaScript hides the public `appKey` of a push service; no_claim=JSON that the program prints
+test('a PHP text hides what only PHP’s own names call secret, in JSON, in an address and beside a name', () => {
+  // Arrange
+  const texts = [
+    '{"password":"peach-7490","password_confirmation":"peach-7490","total":3}',
+    "['app_key' => 'opaque-77', 'total' => 3]",
+    '/register?password_confirmation=opaque-77&page=2',
+    '{"name":"app_key","value":"opaque-77"}',
+  ]
+  const inFile = (name: string) => (text: string) => {
+    const state = debuggerStateOf('show', [['Locals', { $x: `'${text}'` }]])
+    const [frame] = state.frames
+    const source = { text: '', hash: 'a'.repeat(64), line: 1, name }
+    return maskSavedDebugSnapshot({
+      ...state,
+      frames: [{ ...frame!, source }],
+    }).variables[0]?.value
+  }
+
+  // Act
+  const live = texts.map(livePhpTextOf)
+  const replayed = [texts[0]!, texts[2]!, texts[3]!].map(inFile('src/A.php'))
+  const javaScript = inFile('src/a.js')('{"appKey":"public-4"}')
+
+  // Assert
+  assert.deepEqual(live, [
+    '\'{"password":[masked],"password_confirmation":[masked],"total":3}\'',
+    String.raw`'[\'app_key\' => [masked], \'total\' => 3]'`,
+    "'/register?password_confirmation=[masked]&page=2'",
+    '\'{"name":"app_key","value":[masked]}\'',
+  ])
+  assert.deepEqual(replayed, [live[0], live[2], live[3]])
+  assert.equal(javaScript, '\'{"appKey":"public-4"}\'')
+})
+
+// Value: protects=what a PHP test prints under a name that only PHP calls secret; fails_when=the output is judged by the names of every language alone, and a form’s `password_confirmation` shows; no_claim=the members of printed JSON, which no run judges by their names
+test('the output of a PHP test hides a repeated password and an application’s key by their names', async (context) => {
+  // Arrange
+  const { run, reaches } = await phpTestRun(context, {
+    files: {},
+    onStart: async (started) => {
+      await started.startPhp()
+      started.event('output', {
+        category: 'stdout',
+        output:
+          'password_confirmation=peach-7490\nPOST /join?app_key=opaque-77&page=2\n',
+      })
+      started.settle({ kind: 'ended', exitCode: 0 })
+    },
+  })
+
+  // Act
+  await run.prepare()
+  const view = await reaches('ended')
+
+  // Assert
+  assert.deepEqual(view.outputTail, [
+    'password_confirmation=[masked]',
+    'POST /join?app_key=[masked]&page=2',
+  ])
 })
 
 // Value: protects=the ordinary texts a learner came to see; fails_when=a word such as token or password in a sentence, a class name, a date, a path that ends in a backslash or a text with every kind of quote is masked, cut or written another way; no_claim=texts that look like a credential

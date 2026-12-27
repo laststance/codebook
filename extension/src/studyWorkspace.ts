@@ -439,7 +439,7 @@ import {
   type PaneOpenRequest,
   readOpenRequest,
 } from './utils/readOpenRequest'
-import { readWebviewHeight } from './utils/readWebviewFocus'
+import { readWebviewSize, type PaneSize } from './utils/readWebviewFocus'
 import { type RecordedLeftoverGroup } from './utils/recordedLeftoverGroups'
 import { replacedTabAddresses } from './utils/replacedTabAddresses'
 import {
@@ -1267,7 +1267,7 @@ export class StudyWorkspace {
     isShown: () => Boolean(this.moments?.visible),
     // Only a page can answer: a pane nobody wrote one for ({@link giveNewPaneItsPage}) is not asked.
     hasPane: () => Boolean(this.app?.visible && this.app.webview.html),
-    readPaneHeight: () => this.readApplicationHeight(),
+    readPaneHeight: async () => (await this.readApplicationSize())?.heightPx,
     hasKeptClaim: () =>
       this.context.workspaceState.get<unknown>(REPLAY_PANEL_CLAIM_KEY) === true,
     keepClaim: (isReplays) => this.keepReplayPanelClaim(isReplays),
@@ -4997,7 +4997,7 @@ export class StudyWorkspace {
   ): Promise<void> {
     // Only a lease during this wait counts: an earlier one served the entry it ended, and a test replay's entry, which holds no recording, waits its full bound (Cycle 0162 ship review pass 3).
     const departuresAtStart = this.recordingRunLeaseDepartures
-    const waitMs = this.replayOpening.windowWaitMs(signal)
+    const waitMs = this.replayOpening.windowWaitMs()
     if (!vscode.window.state.focused)
       await waitUntil(
         () => {
@@ -6609,6 +6609,7 @@ export class StudyWorkspace {
       // An unreadable Node history store stays visible without blocking browser studies, progress or playback.
       await this.listNodeHistoryCatalog(this.nodeHistoryRepository)
       this.playback = new PlaybackController({
+        admission: this.replayOpening.admission,
         load: (studyId, signal, restartsHiddenLoad) =>
           this.loadPlayback(studyId, signal, restartsHiddenLoad),
         frame: async (studyId, hash, signal) => {
@@ -10944,9 +10945,9 @@ export class StudyWorkspace {
       .then(undefined, () => undefined)
   }
 
-  /** Asks the Application pane, which stands above the bottom panel, how high it is drawn; read by {@link replayPanel} and {@link replayPanelHeight}. @example await this.readApplicationHeight() // => 540 */
-  private async readApplicationHeight(): Promise<number | undefined> {
-    return this.app && readWebviewHeight(this.app, PANE_HEIGHT_READ_TIMEOUT_MS)
+  /** Asks the Application pane, which stands above the bottom panel, how high it is drawn; read by {@link replayPanelHeight} and, without the window's height, by {@link replayPanel}. @example await this.readApplicationSize() // => { heightPx: 540, windowPx: 1_080 } */
+  private async readApplicationSize(): Promise<PaneSize | undefined> {
+    return this.app && readWebviewSize(this.app, PANE_HEIGHT_READ_TIMEOUT_MS)
   }
 
   /**
@@ -11137,7 +11138,6 @@ export class StudyWorkspace {
     }[],
     assertCurrent: () => void,
     cancelEntryFocusReturn?: () => void,
-    signal?: AbortSignal,
   ): Promise<{
     group: vscode.TabGroup
     identity: symbol
@@ -11148,7 +11148,6 @@ export class StudyWorkspace {
         mainGroupCount,
         assertCurrent,
         cancelEntryFocusReturn,
-        signal,
       ),
       sourceFocusTookKeyboard = sourceFocus.tookKeyboard
     this.applicationGroupChange = { kind: 'insert' }
@@ -12179,16 +12178,14 @@ export class StudyWorkspace {
    * @param mainCount - The measured main-group count before allocation; a non-text primary is admissible only when this stable grid accounts for every native group.
    * @param assertCurrent - The queue's lifetime/cancellation guard, also checked after accepted native focus drains.
    * @param cancelEntryFocusReturn - Revokes the caller's older foreign focus return after newer input.
-   * @param signal - The cancellation of the entry the group is for, by which {@link ReplayOpening.assertKeyboardMayMove} knows a chat's replay.
    * @returns A native-source guard the caller checks immediately before allocation and disposes after that accepted command settles; its `tookKeyboard` says whether an editor group was focused for it.
-   * @throws When first-group identity, original document or newer native input cannot be preserved safely, and before the focus command when a chat's replay needs the learner's press for it.
+   * @throws When first-group identity, original document or newer native input cannot be preserved safely.
    * @example await this.focusApplicationSourceGroup(grid.groups.length, assertCurrent) // tookKeyboard: false in VS Code with the first group active
    */
   private async focusApplicationSourceGroup(
     mainCount: number,
     assertCurrent: () => void,
     cancelEntryFocusReturn?: () => void,
-    signal?: AbortSignal,
   ): Promise<{
     assertRetained(): void
     dispose(): void
@@ -12214,7 +12211,6 @@ export class StudyWorkspace {
     )
     try {
       if (takesKeyboard) {
-        this.replayOpening.assertKeyboardMayMove(signal)
         this.applicationFocusBorrows++
         this.firstGroupFrontAtBorrow = undefined
         await this.executeEditorCommand(

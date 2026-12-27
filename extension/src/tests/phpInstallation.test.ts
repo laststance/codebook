@@ -7,6 +7,7 @@ import { test, type TestContext } from 'node:test'
 
 import { buildPhpEnvironment } from '../utils/buildPhpEnvironment'
 import { createPhpStatusCheck } from '../utils/createPhpStatusCheck'
+import { readFileIdentity } from '../utils/readFileIdentity'
 import {
   type PhpInstallation,
   type PhpPlaces,
@@ -52,6 +53,10 @@ test('a PHP with Xdebug in its extension folder is found with the folders it rea
   // Assert
   assert.deepEqual(found, {
     php: php.at('bin/php'),
+    binary: {
+      path: php.at('bin/php'),
+      identity: readFileIdentity(php.at('bin/php')),
+    },
     version: '8.5.13',
     xdebug: {
       file: php.at('extensions/xdebug.so'),

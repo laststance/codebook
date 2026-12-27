@@ -16,8 +16,14 @@ type InspectablePane = Pick<vscode.WebviewPanel, 'visible' | 'onDidDispose'> & {
 /** What a pane's document answers of itself. */
 type PaneObservation = Pick<
   z.infer<typeof webviewFocusReceiptSchema>,
-  'focused' | 'height'
+  'focused' | 'height' | 'windowHeight'
 >
+
+/** How high a pane is drawn, and the window it stands in, in the pixels each of them counts. */
+export interface PaneSize {
+  heightPx: number
+  windowPx: number
+}
 
 /**
  * Reads actual owned-document keyboard focus before automatic Application retirement; {@link WorkspaceClosing.closeApplicationPaneOfEndedRun} calls it without revealing the pane.
@@ -41,18 +47,20 @@ export async function readWebviewFocus(
  * Reads how high a pane's document is drawn; {@link StudyWorkspace} asks before and after the bottom panel opens, because no API tells whether that panel was open already.
  * @param panel - The pane; a document that is still loading answers once it runs.
  * @param timeoutMs - The maximum wait for the answer.
- * @returns The height in CSS pixels; `undefined` for a hidden, closed or silent pane, and for a document that still has {@link UNPLACED_IFRAME_HEIGHT_PX}. A pane that is really that high reads as silent too: its caller then claims nothing.
- * @example await readWebviewHeight(panel, 500) // => 620
+ * @returns The height with the window's own; `undefined` for a hidden, closed or silent pane, and for a document that still has {@link UNPLACED_IFRAME_HEIGHT_PX}. A pane that is really that high reads as silent too: its caller then claims nothing.
+ * @example await readWebviewSize(panel, 500) // => { heightPx: 620, windowPx: 1_080 }
  */
-export async function readWebviewHeight(
+export async function readWebviewSize(
   panel: InspectablePane,
   timeoutMs: number,
-): Promise<number | undefined> {
-  const height = (await inspectVisiblePane(panel, timeoutMs))?.height
-  return height === UNPLACED_IFRAME_HEIGHT_PX ? undefined : height
+): Promise<PaneSize | undefined> {
+  const seen = await inspectVisiblePane(panel, timeoutMs)
+  return seen && seen.height !== UNPLACED_IFRAME_HEIGHT_PX
+    ? { heightPx: seen.height, windowPx: seen.windowHeight }
+    : undefined
 }
 
-/** Asks a visible pane's document what it observes; the shared step of {@link readWebviewFocus} and {@link readWebviewHeight}. */
+/** Asks a visible pane's document what it observes; the shared step of {@link readWebviewFocus} and {@link readWebviewSize}. */
 async function inspectVisiblePane(
   panel: InspectablePane,
   timeoutMs: number,
@@ -71,7 +79,7 @@ async function inspectVisiblePane(
  * Owns one scoped receipt and its bounded transport lifetime; {@link inspectVisiblePane} calls it for a visible pane.
  * @param timeoutMs - The shared budget for delivery and document observation.
  * @returns The confirmed observation, or `undefined` for an unconfirmed lifecycle.
- * @example await inspectFocusDocument(panel, 1_000) // => { focused: true, height: 620 } for its focused document
+ * @example await inspectFocusDocument(panel, 1_000) // => { focused: true, height: 620, windowHeight: 1_080 } for its focused document
  */
 async function inspectFocusDocument(
   panel: InspectablePane,
