@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.2.201.0] - 2026-12-27 (development candidate)
+
+Cycle 0213 ([Issue #512](https://github.com/laststance/codebook/issues/512)), a feature cycle. **A replay opens with everything on one screen, in every editor: the application, the source that ran, the recorded values with their call stack, and the Learning summary. A replay that your chat opens takes no key from what you are typing. MCP API stays `1.72`. Every earlier saved study, history and Wiki stays readable.**
+
+### Added
+
+- **The Learning summary in Cursor stands below the application.** You see it together with the values and your chat from the first open on, without moving a view. **Hide** gives the application the whole height, a divider sets the share, and **Codebook: Move Learning Summary…** puts it into a view of its own.
+- **? opens the shortcut list in every pane of Codebook,** also in the Application pane, in the Repository Wiki pane and while the slider has the keyboard. From these places the list names the keys of the open kind of replay and of Codebook's views only. Escape gives the keyboard back to where you pressed **?**.
+
+### Changed
+
+- **A replay you open brings Run and Debug forward once,** with the variables and the call stack of the recorded moment. It never comes back by itself afterwards. `debug.openDebug` at `neverOpen` leaves the side bar alone.
+- **A replay your chat opens changes no side bar,** so a commit message you are writing keeps every letter. **Show Variables** brings the values. Where the editor can place the replay only by taking the keyboard, Codebook waits and asks with **Open Replay**.
+- **A replay that asks you for a guess first** holds the values of the answer back too, until you have guessed.
+- **The controls of a replay are low.** The bottom panel that a replay opens takes at most 180 px instead of about 290 (60 px more with marks of operations) and gets its earlier height back; a panel you opened or resized yourself stays as it is. The strip says what you see (`Recorded state · Before database insert`, `Recorded output`, `Not recorded at this moment`) and shows the time as `0:18 / 3:16`; the exact seconds stand in the tooltip. In the Learning summary the controls take three low rows.
+- **One tooltip for all controls,** with the action's name and each key in a frame, at the pointer and at the keyboard's focus.
+- **The four editor themes** (dark, light, both high contrast) were measured: texts, focus, the marks on the timeline and the present step can be read in each.
+
+### Fixed
+
+- **Codebook: Open Study Workspace** brings a closed replay of every kind back with its values and its controls. Before, only a page's replay came back whole.
+- The last lines a server prints show after about one second. Before, a line could wait for the server's next output.
+- The Repository Wiki opens over a replay without `The editor did not retain the requested Codebook layout`.
+- A value of an earlier answer does not go into a place that another value of the same answer names like a secret.
+- A control sequence of a server that a blank divides is no longer cut in two by a line of the other channel.
+
+### Inside
+
+- Bundled skill stays `1.1.17`.
+
 ## [0.2.200.0] - 2026-12-27 (development candidate)
 
 Cycle 0203 ([Issue #531](https://github.com/laststance/codebook/issues/531)), a feature cycle. **A run of your project's own server can record what the server does without holding it, follow a thing from its creation to its change, and show its output in the order it arrived. MCP API `1.72`. Every earlier saved study, history and Wiki stays readable.**

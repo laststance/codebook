@@ -6,6 +6,7 @@ import {
   describeServerStepAction,
   describeServerStudyStatus,
   NODE_SERVER_REPLAY_TEXT,
+  placeOfServerEvent,
 } from './describeNodeServerReplay'
 import { endedWell } from './endedWell'
 import { labelLearningStepActions } from './labelLearningStepActions'
@@ -64,6 +65,11 @@ export function projectServerSection(
           position:
             describeServerPosition(selected, model) +
             (input.pending ? NODE_SERVER_REPLAY_TEXT.loadingSuffix : ''),
+          moment: placeOfServerEvent(
+            selected,
+            model,
+            !input.selectedStopVerified,
+          ),
         }
       : {}),
     ...momentLines(input, moment),

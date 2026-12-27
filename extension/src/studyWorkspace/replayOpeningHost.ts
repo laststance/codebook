@@ -4,6 +4,8 @@ import type { ApplicationEditorGroup } from './applicationEditorGroup'
 import type { LearningSummaryPlace } from './learningSummaryPlace'
 import type { ManualApplicationLayout } from './manualApplicationLayout'
 import type { NodeReplayMoments } from './nodeReplayMoments'
+import type { OutputTerminalColumn } from './outputTerminalColumn'
+import type { ReplayOpenIntents } from './replayOpenIntents'
 import type { SavedStudyRemoval } from './savedStudyRemoval'
 
 /**
@@ -55,6 +57,7 @@ export interface ReplayOpeningHost {
   readonly nodeExtensionHistoryCatalog: StudyWorkspace['nodeExtensionHistoryCatalog']
   readonly recordOfStudy: SavedStudyRemoval['recordOfStudy']
   readonly supersedeReplayEntries: StudyWorkspace['supersedeReplayEntries']
+  readonly openIntents: ReplayOpenIntents
   readonly replayEntryCancellation: StudyWorkspace['replayEntryCancellation']
   readonly controlRefusals: StudyWorkspace['controlRefusals']
   readonly replayEntryRequest: StudyWorkspace['replayEntryRequest']
@@ -79,6 +82,7 @@ export interface ReplayOpeningHost {
   readonly waitForRecordingWindow: StudyWorkspace['waitForRecordingWindow']
   readonly showLearningSummary: StudyWorkspace['showLearningSummary']
   hostOpeningTestReplay: StudyWorkspace['hostOpeningTestReplay']
+  readonly selectedNodeHistoryProfile: StudyWorkspace['selectedNodeHistoryProfile']
   selectedNodeHistory: StudyWorkspace['selectedNodeHistory']
   nodeHistoryOpenToken: StudyWorkspace['nodeHistoryOpenToken']
   readonly open: StudyWorkspace['open']
@@ -125,6 +129,7 @@ export interface ReplayOpeningHost {
   replayLoadAwaitingReady: StudyWorkspace['replayLoadAwaitingReady']
   readonly retireNodeHistorySelection: StudyWorkspace['retireNodeHistorySelection']
   readonly giveSummaryItsDocument: StudyWorkspace['giveSummaryItsDocument']
+  readonly summarySurfaces: StudyWorkspace['summarySurfaces']
   retiredBrowserReplayTabs: StudyWorkspace['retiredBrowserReplayTabs']
   pendingHistory: StudyWorkspace['pendingHistory']
   readonly activeArchive: StudyWorkspace['activeArchive']
@@ -157,6 +162,8 @@ export interface ReplayOpeningHost {
   replayPaint: StudyWorkspace['replayPaint']
   readonly replayPaintWatchers: StudyWorkspace['replayPaintWatchers']
   readonly app: StudyWorkspace['app']
+  readonly applicationGroup: StudyWorkspace['applicationGroup']
+  readonly isOnlyEditorPart: OutputTerminalColumn['isOnlyEditorPart']
 }
 
 /**
@@ -270,6 +277,11 @@ export function createReplayOpeningHost(
     editorTabName: (...args) => workspace['editorTabName'](...args),
     executeEditorCommand: (...args) =>
       workspace['executeEditorCommand'](...args),
+    get applicationGroup() {
+      return workspace['applicationGroup']
+    },
+    isOnlyEditorPart: (...args) =>
+      workspace['outputTerminalColumn'].isOnlyEditorPart(...args),
     get nodeHistoryCatalog() {
       return workspace['nodeHistoryCatalog']
     },
@@ -298,6 +310,9 @@ export function createReplayOpeningHost(
       workspace['savedStudyRemoval'].recordOfStudy(...args),
     supersedeReplayEntries: (...args) =>
       workspace['supersedeReplayEntries'](...args),
+    get openIntents() {
+      return workspace['openIntents']
+    },
     get replayEntryCancellation() {
       return workspace['replayEntryCancellation']
     },
@@ -365,6 +380,7 @@ export function createReplayOpeningHost(
       workspace['waitForRecordingWindow'](...args),
     showLearningSummary: (...args): Promise<void> =>
       workspace['showLearningSummary'](...args),
+    selectedNodeHistoryProfile: () => workspace['selectedNodeHistoryProfile'](),
     get hostOpeningTestReplay() {
       return workspace['hostOpeningTestReplay']
     },
@@ -557,6 +573,9 @@ export function createReplayOpeningHost(
       workspace['retireNodeHistorySelection'](...args),
     giveSummaryItsDocument: (...args): void =>
       workspace['giveSummaryItsDocument'](...args),
+    get summarySurfaces() {
+      return workspace['summarySurfaces']
+    },
     get retiredBrowserReplayTabs() {
       return workspace['retiredBrowserReplayTabs']
     },

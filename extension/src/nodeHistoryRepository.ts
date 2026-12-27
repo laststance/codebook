@@ -79,6 +79,9 @@ export const NODE_HISTORY_PROFILES = [
 /** The profile of every history store the repository keeps. */
 export type NodeHistoryProfile = (typeof NODE_HISTORY_PROFILES)[number]
 
+/** Which of the saved studies that may share an id is meant: a browser study, or the history of one profile. */
+export type SavedStudyProfile = 'browser' | NodeHistoryProfile
+
 /**
  * Checks whether a value names one of the non-browser history profiles ({@link NODE_HISTORY_PROFILES}).
  * Called by removal and webview helpers that narrow profile strings without casts.

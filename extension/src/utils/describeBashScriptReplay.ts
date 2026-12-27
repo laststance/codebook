@@ -56,7 +56,6 @@ export const BASH_SCRIPT_REPLAY_TEXT = {
     'This Bash script replay is still being recorded in another window. It opens once the recording is sealed or interrupted.',
   recordedTime: 'recorded Bash script time',
   noRecordedTime: 'No recorded Bash script time selected',
-  journalPlayback: 'Bash script journal playback',
   playLabel: 'Play Bash script replay',
   pauseLabel: 'Pause Bash script replay',
   understandingNote:

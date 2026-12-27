@@ -200,3 +200,57 @@ test('an Extension replay tells a missing result and an incomplete capture befor
     partial: true,
   })
 })
+
+// protects=the strip of a Chrome extension's replay says that nothing is recorded while the debugger still shows a stop's values, or names a frame as a stop; fails_when=a frame inside a pause loses the pause's name, or the end of a pause keeps it; no_claim=the words around the names (describeReplayMoment.test.ts)
+test('an Extension replay names the stop its values belong to, also at a frame inside the pause, and no stop after it', async (context) => {
+  // Arrange
+  const { store, learningDirectory } = await openExtensionStore(context)
+  const written = await writeExtensionHistory(
+    learningDirectory,
+    EXTENSION_WORKSPACE_KEY,
+    [
+      { at: 50, type: 'frame', kind: 'stream', salt: 'before' },
+      { at: 100, type: 'open', pauseId: 'p1', stopIndex: 1, context: 'page' },
+      {
+        at: 110,
+        type: 'capture',
+        pauseId: 'p1',
+        stopIndex: 1,
+        context: 'page',
+      },
+      { at: 150, type: 'frame', kind: 'stream', salt: 'inside' },
+      { at: 200, type: 'close', pauseId: 'p1' },
+      { at: 300, type: 'result' },
+    ],
+  )
+  const replay = adaptExtensionReplay(await store.read(written.studyId))
+
+  // Act
+  const places = replay.model.events.map(
+    ({ sequence }) =>
+      projectExtensionReplayViews({
+        replay,
+        selected: replay.history.entries.find(
+          (entry) => entry.sequence === sequence,
+        ),
+        leavingPosition: undefined,
+        opening: false,
+        shownFrame: undefined,
+        memo: undefined,
+        nextGeneration: () => 1,
+        applicationClosed: false,
+        timeline: undefined,
+      }).views.nodeHistorySection?.moment,
+  )
+
+  // Assert
+  const declared = replay.model.header.declaredStops.length,
+    stop = { kind: 'state', name: `page stop 1 of ${declared}` }
+  assert.deepEqual(places, [
+    { kind: 'event', name: 'recorded frame' },
+    stop,
+    stop,
+    { kind: 'missing', name: 'this moment' },
+    { kind: 'event', name: 'recorded result' },
+  ])
+})

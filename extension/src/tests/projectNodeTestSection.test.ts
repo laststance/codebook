@@ -169,6 +169,7 @@ test('at a stop the section shows its locator, its first step and the other step
     status:
       'Test passed · exit code 0 · capture complete · 1 of 2 stops explained',
     position: 'Stop 1 of 2 · 0.42 s',
+    moment: { kind: 'state', name: 'stop 1 of 2' },
     explanation: 'The stop shows the delay of 5,000 ms.',
     pointer: 'Output up to this moment is in the Application pane.',
     applicationClosed: false,

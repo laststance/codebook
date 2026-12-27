@@ -176,6 +176,8 @@ import {
 import { createEnvironment, requireWorkspace } from './environment'
 import { learningItemSchema } from './identitySchemas'
 import {
+  CLOSE_KEYBOARD_SHORTCUTS_COMMAND,
+  closeKeyboardShortcuts,
   SHOW_KEYBOARD_SHORTCUTS_COMMAND,
   showKeyboardShortcuts,
 } from './keyboardShortcutsCommand'
@@ -6265,9 +6267,15 @@ export function activate(
       'codebook.removeManagedAntigravitySetup',
       removeAntigravityChat,
     ),
-    registerCommand(SHOW_KEYBOARD_SHORTCUTS_COMMAND, () =>
-      showKeyboardShortcuts(vscode, process.platform),
+    registerCommand(SHOW_KEYBOARD_SHORTCUTS_COMMAND, (openedBy?: unknown) =>
+      showKeyboardShortcuts(
+        vscode,
+        process.platform,
+        reader?.openReplayProfile(),
+        openedBy,
+      ),
     ),
+    registerCommand(CLOSE_KEYBOARD_SHORTCUTS_COMMAND, closeKeyboardShortcuts),
     registerCommand('codebook.openStudyWorkspace', () => workspace().open()),
     registerCommand('codebook.closeStudyWorkspace', () => reader?.close()),
     registerCommand('codebook.openRepositoryWiki', async (input?: unknown) => {

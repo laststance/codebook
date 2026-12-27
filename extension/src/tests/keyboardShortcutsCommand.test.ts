@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
+  closeKeyboardShortcuts,
   showKeyboardShortcuts,
   type KeyboardShortcutsEditor,
   type KeyboardShortcutsQuickPick,
@@ -270,4 +271,108 @@ test('a call right after a close makes a new list, and the closed list’s late 
   } finally {
     second.fire('hide')
   }
+})
+
+/** The editor's context key that holds Codebook's own Escape. */
+const RETURNS_KEYBOARD = 'codebook.shortcutListReturnsKeyboard'
+/** The strip's own focus command. */
+const STRIP_FOCUS = 'codebook.observedMoments.focus'
+
+// Value: protects=the learner who presses ? on the timeline and closes the list with Escape, its close button or a chosen row: the timeline has the keyboard again; fails_when=the keyboard stays with the active editor, where VS Code 1.151.1 puts it when a view's page had it, or Escape stays the editor's own while such a list is open; why_new=the native check of 0.2.201; seam=the fake QuickPick; no_claim=that the editor prefers Codebook's Escape (native check)
+for (const [way, close] of [
+  ['Escape', (): void => closeKeyboardShortcuts()],
+  ['the close button', (pick): void => pick.fire('button', pick.buttons[0])],
+  ['a chosen shortcut', (pick): void => pick.fire('accept')],
+] as [string, (pick: FakeQuickPick) => void][])
+  test(`the timeline gets the keyboard back when ${way} closes the list it opened`, () => {
+    // Arrange
+    const { editor, picks, commands } = openEditor()
+    showKeyboardShortcuts(editor, 'darwin', undefined, STRIP_FOCUS)
+
+    // Act
+    close(pickAt(picks, 0))
+
+    // Assert
+    assert.equal(pickAt(picks, 0).disposed, true)
+    assert.deepEqual(commands, [
+      ['setContext', RETURNS_KEYBOARD, true],
+      ['setContext', RETURNS_KEYBOARD, false],
+      [STRIP_FOCUS],
+    ])
+  })
+
+// Value: protects=the learner who clicks into the chat or a file while the list is open: the keyboard stays where they clicked; fails_when=every hidden list gives the timeline the keyboard; why_new=the native check of 0.2.201; seam=the fake QuickPick; no_claim=which event the editor sends for a click
+test('a click elsewhere closes the list of the timeline and keeps the keyboard there', () => {
+  // Arrange
+  const { editor, picks, commands } = openEditor()
+  showKeyboardShortcuts(editor, 'darwin', undefined, STRIP_FOCUS)
+
+  // Act: the editor hides the list by itself.
+  pickAt(picks, 0).fire('hide')
+
+  // Assert
+  assert.deepEqual(commands, [
+    ['setContext', RETURNS_KEYBOARD, true],
+    ['setContext', RETURNS_KEYBOARD, false],
+  ])
+})
+
+// Value: protects=every other way to the list (a title control, the Command Palette, a pane in the editor area): the editor itself gives the keyboard back, and an argument of an editor's menu runs no command; fails_when=a value from outside is run as a command, or Escape is taken over; why_new=the native check of 0.2.201; seam=the fake QuickPick; no_claim=what the editor's menus pass
+test('a list that no view’s page opened runs no command when it closes', () => {
+  for (const openedBy of [undefined, 'workbench.action.quit', { id: 'view' }]) {
+    // Arrange
+    const { editor, picks, commands } = openEditor()
+    showKeyboardShortcuts(editor, 'darwin', undefined, openedBy)
+
+    // Act
+    pickAt(picks, 0).fire('accept')
+
+    // Assert
+    assert.deepEqual(commands, [])
+  }
+})
+
+// Value: protects=the learner whose timeline is gone when the list closes: nothing is reported; fails_when=a refused focus command becomes an unhandled rejection; why_new=the native check of 0.2.201; seam=the fake editor's refusing commands; no_claim=when an editor refuses it
+test('a refused return of the keyboard is no error', async () => {
+  // Arrange
+  const { editor, picks, commands, errorMessages } = openEditor({
+    commandError: new Error('no such view'),
+  })
+  showKeyboardShortcuts(editor, 'darwin', undefined, STRIP_FOCUS)
+
+  // Act
+  pickAt(picks, 0).fire('accept')
+  await new Promise((resolve) => setImmediate(resolve))
+
+  // Assert
+  assert.equal(commands.length, 3)
+  assert.deepEqual(errorMessages, [])
+})
+
+// Value: protects=the learner who closes the timeline's list and presses ? in the Learning summary's view at once: the second list keeps its own Escape, and the keyboard is not pulled to the timeline; fails_when=the late end of the first list clears the key of the second one or runs the timeline's focus command; why_new=the review of the repairs of 0.2.201; seam=the fake QuickPick, whose hide event comes later, as the editor's; no_claim=how late an editor tells it
+test('a list opened right after another one keeps its Escape and the keyboard', () => {
+  // Arrange
+  const { editor, picks, commands } = openEditor()
+  const summaryFocus = 'codebook.learningSummary.focus'
+  showKeyboardShortcuts(editor, 'darwin', undefined, STRIP_FOCUS)
+  const first = pickAt(picks, 0)
+  first.deferHideEvent = true
+  closeKeyboardShortcuts()
+
+  // Act
+  showKeyboardShortcuts(editor, 'darwin', undefined, summaryFocus)
+  first.fire('hide')
+  const whileSecondIsOpen = commands.splice(0)
+  closeKeyboardShortcuts()
+
+  // Assert
+  assert.deepEqual(whileSecondIsOpen, [
+    ['setContext', RETURNS_KEYBOARD, true],
+    ['setContext', RETURNS_KEYBOARD, true],
+    ['setContext', RETURNS_KEYBOARD, true],
+  ])
+  assert.deepEqual(commands, [
+    ['setContext', RETURNS_KEYBOARD, false],
+    [summaryFocus],
+  ])
 })

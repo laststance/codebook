@@ -162,8 +162,8 @@ for (const { place, sequence, position } of [
     position: 'Stop 2 of 2 · 0.30 s',
   },
 ])
-  // Value: protects=the learner who had moved the replay behind an answer: the place they left comes back after a restart with its source and values, as in every other replay, while the summary asks again; fails_when=the place is given up because it shows an answer, is taken for Codebook's own opening, or is lost once the chat saves the explanation again; why_new=Replay acceptance 4: after an editor restart the saved playhead and its source and debugger context return; seam=the editor's API is the reader harness
-  test(`a replay that asks returns after a restart to the place the learner left ${place}, also when the chat saved again meanwhile`, async () => {
+  // Value: protects=the learner who had moved the replay behind an answer: the place they left comes back after a restart with its source, as in every other replay, while the summary asks again, and its values follow the guess; fails_when=the place is given up because it shows an answer, is taken for Codebook's own opening, or is lost once the chat saves the explanation again, or Run and Debug tells the answer beside the question; why_new=Replay acceptance 4: after an editor restart the saved playhead and its source and debugger context return; seam=the editor's API is the reader harness
+  test(`a replay that asks returns after a restart to the place the learner left ${place}, whose values wait for the guess, also when the chat saved again meanwhile`, async () => {
     // Arrange
     const harness = await workspaceHarness()
     let reader: Harness['reader'] | undefined
@@ -184,7 +184,15 @@ for (const { place, sequence, position } of [
 
       // Act
       const first = await openAfterRestart(harness, studyId)
-      const presented = harness.historicalDebugPresentations.at(-1)
+      const beforeGuess = harness.historicalDebugPresentations.at(-1)
+      await showExplanation(harness)
+      await waitUntil(
+        () =>
+          harness.historicalDebugPresentations.at(-1)?.snapshot !== undefined,
+        'the values of the stop',
+        READER_RESULT_BOUND_MS,
+      )
+      const afterGuess = harness.historicalDebugPresentations.at(-1)
       await first.reader.dispose()
       await askAlso(harness, studyId, asked)
       const second = await openAfterRestart(harness, studyId)
@@ -193,7 +201,9 @@ for (const { place, sequence, position } of [
       // Assert
       assert.equal(first.view.nodeHistorySection?.position, position)
       assert.equal(first.view.explanationHeld, true)
-      assert.equal(presented?.snapshot?.variables[0]?.value, 'dark')
+      assert.equal(beforeGuess?.label, 'Values wait for your guess')
+      assert.equal(beforeGuess?.snapshot, undefined)
+      assert.equal(afterGuess?.snapshot?.variables[0]?.value, 'dark')
       assert.equal(
         harness.documentTextOf(slotUri(harness)),
         'const nextTheme = "dark";\n',
@@ -206,7 +216,7 @@ for (const { place, sequence, position } of [
     }
   })
 
-// Value: protects=the learner whose run printed nothing before the stop that is asked about: there is no moment to open at that hides the answer; fails_when=the replay opens at that stop, the source loses its column, or Play has nothing to start from; why_new=Cycle 0213; seam=the editor's API is the reader harness
+// Value: protects=the learner whose run printed nothing before the stop that is asked about: there is no moment to open at that hides the answer; fails_when=the replay opens at that stop, the source loses its column, Run and Debug stays behind the library or says nothing, or Play has nothing to start from; why_new=Cycle 0213; seam=the editor's API is the reader harness
 test('a script replay whose first event holds the answer opens in front of it, and Play goes there', async (context) => {
   // Arrange
   const harness = await workspaceHarness()
@@ -241,6 +251,10 @@ test('a script replay whose first event holds the answer opens in front of it, a
     await openServerReplay(harness, studyId)
     const opened = lastView(harness)!
     const source = harness.reader['nodeSourceSlot']?.text ?? ''
+    const debuggerAtOpen = harness.historicalDebugPresentations.map(
+      ({ label, snapshot }) => ({ label, snapshot }),
+    )
+    const revealsAtOpen = harness.variablesViewReveals.length
     harness.receiveContext({
       type: 'node-history-playback',
       revision: opened.revision,
@@ -259,10 +273,149 @@ test('a script replay whose first event holds the answer opens in front of it, a
     assert.equal(opened.nodeHistoryPlayback?.sequence, undefined)
     assert.equal(opened.explanationHeld, true)
     assert.match(source, /Not recorded at this moment/)
+    assert.deepEqual(debuggerAtOpen, [
+      { label: 'Not recorded at this moment', snapshot: undefined },
+    ])
+    assert.equal(revealsAtOpen, 1)
     assert.equal(
       lastView(harness)?.nodeHistoryPosition?.sequence,
       first!.sequence,
     )
+    // Whoever plays on without a guess sees the stop as it was recorded.
+    assert.equal(
+      harness.historicalDebugPresentations.at(-1)?.snapshot?.variables[0]
+        ?.value,
+      '7',
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+/** Opens a saved test replay from the Learning Library over stops that both hold the answer. */
+const windowThatAsks = async () => {
+  const harness = await workspaceHarness()
+  const history = await saveTwoStopNodeHistory(
+    harness.service.nodeHistoryStore!,
+  )
+  const { studyId } = history
+  await explainFirstStop(harness, history)
+  await askAlso(harness, studyId, [betOn('nextTheme', 4, ['light', 'system'])])
+  await openServerReplay(harness, studyId)
+  await selectEvent(harness, studyId, 4)
+  return { harness, studyId }
+}
+
+// protects=the learner whose Run and Debug stands open from the replay before: the values of the place they return to stay out of it until they have guessed; fails_when=only the command that brings the view forward waits, or the values stay away after the guess; no_claim=what a real editor draws
+test('Run and Debug that stands in front already shows no value of the place a replay returns to before the guess', async () => {
+  // Arrange: the learner left this replay at its second stop, and Run and Debug is in front.
+  const { harness, studyId } = await windowThatAsks()
+  try {
+    const revealsBefore = harness.variablesViewReveals.length
+    const shownBefore = harness.historicalDebugPresentations.length
+
+    // Act
+    await harness.reader.savedReplays.open(`node-test:${studyId}`)
+    const atOpen = harness.historicalDebugPresentations.slice(shownBefore)
+    const inspectAtOpen =
+      lastView(harness)?.nodeHistoryPosition?.debuggerAvailable
+    await showExplanation(harness)
+    await waitUntil(
+      () => harness.historicalDebugPresentations.at(-1)?.snapshot !== undefined,
+      'the values of the stop',
+      READER_RESULT_BOUND_MS,
+    )
+
+    // Assert
+    assert.equal(revealsBefore, 1)
+    assert.equal(harness.variablesViewReveals.length, 2)
+    assert.deepEqual(
+      atOpen.map(({ label, snapshot }) => ({ label, snapshot })),
+      [{ label: 'Values wait for your guess', snapshot: undefined }],
+    )
+    assert.equal(inspectAtOpen, false)
+    assert.equal(lastView(harness)?.nodeHistoryPosition?.sequence, 4)
+    assert.equal(
+      harness.historicalDebugPresentations.at(-1)?.snapshot?.variables[0]
+        ?.value,
+      'dark',
+    )
+    // The guess is no open: the view stays where the learner has it.
+    assert.equal(harness.variablesViewReveals.length, 2)
+  } finally {
+    await harness.close()
+  }
+})
+
+for (const { move, message } of [
+  {
+    move: 'goes on to the stop before',
+    message: { type: 'node-history-event', sequence: 2 },
+  },
+  {
+    move: 'asks for the stop in the native debugger',
+    message: { type: 'node-history-stop', sequence: 4 },
+  },
+])
+  // protects=the learner who would rather look than guess: whoever ${move} sees the values there; fails_when=the hold outlives the moment the replay opened at
+  test(`the values wait no longer once the learner ${move}`, async () => {
+    // Arrange
+    const { harness, studyId } = await windowThatAsks()
+    try {
+      await harness.reader.savedReplays.open(`node-test:${studyId}`)
+      const held = harness.historicalDebugPresentations.at(-1)
+
+      // Act
+      harness.receiveContext({
+        ...message,
+        revision: lastView(harness)!.revision,
+        studyId,
+      })
+      await waitUntil(
+        () =>
+          harness.historicalDebugPresentations.at(-1)?.snapshot !== undefined,
+        'the values of the stop',
+        READER_RESULT_BOUND_MS,
+      )
+
+      // Assert
+      assert.equal(held?.label, 'Values wait for your guess')
+      assert.equal(lastView(harness)?.explanationHeld, true)
+      assert.equal(
+        harness.historicalDebugPresentations.at(-1)?.snapshot?.variables[0]
+          ?.value,
+        'dark',
+      )
+    } finally {
+      await harness.close()
+    }
+  })
+
+// protects=a learner whose chat takes the question back while the values wait for it: nothing on the screen asks for a guess any more, so the values come; fails_when=the Call Stack goes on saying that they wait
+test('the values come once the chat saves the explanation again without its question', async () => {
+  // Arrange
+  const { harness, studyId } = await windowThatAsks()
+  try {
+    await harness.reader.savedReplays.open(`node-test:${studyId}`)
+    const held = harness.historicalDebugPresentations.at(-1)
+
+    // Act
+    await askAlso(harness, studyId, [])
+    await waitUntil(
+      () => harness.historicalDebugPresentations.at(-1)?.snapshot !== undefined,
+      'the values of the stop',
+      READER_RESULT_BOUND_MS,
+    )
+
+    // Assert
+    assert.equal(held?.label, 'Values wait for your guess')
+    assert.equal(lastView(harness)?.explanationHeld, undefined)
+    assert.equal(
+      harness.historicalDebugPresentations.at(-1)?.snapshot?.variables[0]
+        ?.value,
+      'dark',
+    )
+    assert.equal(lastView(harness)?.nodeHistoryPosition?.sequence, 4)
   } finally {
     await harness.close()
   }

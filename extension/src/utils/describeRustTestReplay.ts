@@ -60,7 +60,6 @@ export const RUST_TEST_REPLAY_TEXT = {
     'This Rust test replay is still being recorded in another window. It opens once the recording is sealed or interrupted.',
   recordedTime: 'recorded Rust test time',
   noRecordedTime: 'No recorded Rust test time selected',
-  journalPlayback: 'Rust test journal playback',
   playLabel: 'Play Rust test replay',
   pauseLabel: 'Pause Rust test replay',
   understandingNote:

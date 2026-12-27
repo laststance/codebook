@@ -55,7 +55,6 @@ export const SWIFT_TEST_REPLAY_TEXT = {
     'This Swift test replay is still being recorded in another window. It opens once the recording is sealed or interrupted.',
   recordedTime: 'recorded Swift test time',
   noRecordedTime: 'No recorded Swift test time selected',
-  journalPlayback: 'Swift test journal playback',
   playLabel: 'Play Swift test replay',
   pauseLabel: 'Pause Swift test replay',
   understandingNote:

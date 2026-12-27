@@ -1,5 +1,7 @@
 import type { StudyWorkspace } from '../studyWorkspace'
 
+import type { ChosenReplayStep } from './chosenReplayStep'
+import type { ReplayOpening } from './replayOpening'
 import type { SavedStudyRemoval } from './savedStudyRemoval'
 
 /**
@@ -19,6 +21,8 @@ export interface PaneMessagesHost {
   summaryHeldFocus: StudyWorkspace['summaryHeldFocus']
   studyPaneReportsKeyboard: StudyWorkspace['studyPaneReportsKeyboard']
   readonly noteMomentsKeyboard: StudyWorkspace['noteMomentsKeyboard']
+  readonly replayPanelHeight: StudyWorkspace['replayPanelHeight']
+  readonly chosenReplayStep: ChosenReplayStep
   readonly savedReplays: StudyWorkspace['savedReplays']
   lastPublished: StudyWorkspace['lastPublished']
   readonly publish: StudyWorkspace['publish']
@@ -49,7 +53,7 @@ export interface PaneMessagesHost {
   readonly removeSavedStudy: SavedStudyRemoval['removeSavedStudy']
   selection: StudyWorkspace['selection']
   readonly recordings: StudyWorkspace['recordings']
-  readonly openRecording: StudyWorkspace['openRecording']
+  readonly openChosenRecording: ReplayOpening['openChosenRecording']
   readonly browserReplayShown: StudyWorkspace['browserReplayShown']
   readonly leavePlayback: StudyWorkspace['leavePlayback']
   readonly endReplayViews: StudyWorkspace['endReplayViews']
@@ -127,6 +131,12 @@ export function createPaneMessagesHost(
     },
     noteMomentsKeyboard: (...args): void =>
       workspace['noteMomentsKeyboard'](...args),
+    get replayPanelHeight() {
+      return workspace['replayPanelHeight']
+    },
+    get chosenReplayStep() {
+      return workspace['chosenReplayStep']
+    },
     get savedReplays() {
       return workspace['savedReplays']
     },
@@ -209,8 +219,8 @@ export function createPaneMessagesHost(
     get recordings() {
       return workspace['recordings']
     },
-    openRecording: (...args): Promise<void> =>
-      workspace['openRecording'](...args),
+    openChosenRecording: (...args): Promise<void> =>
+      workspace['replayOpening'].openChosenRecording(...args),
     browserReplayShown: (...args) => workspace['browserReplayShown'](...args),
     leavePlayback: (...args): void => workspace['leavePlayback'](...args),
     endReplayViews: (...args): Promise<void> =>

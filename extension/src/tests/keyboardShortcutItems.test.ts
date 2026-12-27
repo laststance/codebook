@@ -24,6 +24,77 @@ test('the list holds the groups Codebook views, Learning replay and DeepWiki rea
   ])
 })
 
+// Value: protects=the learner who opens the list from a replay: it names the keys of Codebook's views and of this replay, ten rows, for each of the eight profiles that step by event; fails_when=the rows of another kind of replay, of the content tabs such a replay does not show or of the Wiki's reader stand beside them, as 48 repeated rows did; why_new=Issue 512, criterion 7; seam=none; no_claim=which replay is open (shortcutListFromPanes.test.ts)
+for (const [profile, timeline, firstKeyAction] of [
+  ['node-test', 'Focused test replay timeline', 'Previous event'],
+  ['node-server', 'Focused server replay timeline', 'Previous event'],
+  ['node-script', 'Focused script replay timeline', 'Previous event'],
+  ['rust-test', 'Focused Rust test replay timeline', 'Previous event'],
+  ['rust-bin', 'Focused Rust binary replay timeline', 'Previous event'],
+  ['swift-test', 'Focused Swift test replay timeline', 'Previous event'],
+  ['bash-script', 'Focused Bash script replay timeline', 'Previous event'],
+  ['chrome-extension', 'Focused Extension replay timeline', 'Previous event'],
+] as const)
+  test(`with an open replay the list names Codebook’s views and the keys under ${timeline} alone`, () => {
+    // Arrange / Act
+    const items = keyboardShortcutItems('linux', profile)
+
+    // Assert
+    assert.deepEqual(separatorLabels(items), [
+      'Codebook views',
+      'Learning replay',
+    ])
+    assert.equal(items[5]?.label, 'Close keyboard shortcuts')
+    assert.equal(items[6]?.label, firstKeyAction)
+    assert.deepEqual(
+      items
+        .slice(6)
+        .map((item) => (item.kind === 'shortcut' ? item.detail : item.kind)),
+      Array(6).fill(`Learning replay · ${timeline}`),
+    )
+  })
+
+// Value: protects=the learner of a page's replay, whose Learning summary keeps the content tabs behind More: the editor's list names their keys beside the timeline's; fails_when=the tabs' keys are left out, so the list and the summary's own disagree; why_new=the review of 0.2.201; seam=none; no_claim=when the summary shows the tabs (shortcutKeyEverywhere.test.ts)
+test('with a page’s replay open the list names Codebook’s views, the recording’s timeline and the content tabs', () => {
+  // Arrange / Act
+  const items = keyboardShortcutItems('linux', 'browser')
+
+  // Assert
+  assert.deepEqual(separatorLabels(items), [
+    'Codebook views',
+    'Learning replay',
+  ])
+  assert.deepEqual(
+    items
+      .slice(6)
+      .map((item) =>
+        item.kind === 'shortcut' ? [item.label, item.detail] : item.kind,
+      ),
+    [
+      [
+        'Seek backward one second',
+        'Learning replay · Focused recording timeline',
+      ],
+      [
+        'Seek forward one second',
+        'Learning replay · Focused recording timeline',
+      ],
+      [
+        'Seek backward 10 seconds',
+        'Learning replay · Focused recording timeline',
+      ],
+      [
+        'Seek forward 10 seconds',
+        'Learning replay · Focused recording timeline',
+      ],
+      ['Seek recording start', 'Learning replay · Focused recording timeline'],
+      ['Seek recording end', 'Learning replay · Focused recording timeline'],
+      ['Previous / next content tab', 'Learning replay · Focused content tabs'],
+      ['First / last content tab', 'Learning replay · Focused content tabs'],
+    ],
+  )
+})
+
 // Value: protects=the key notation the editor's tooltip shows; fails_when=macOS shows Shift+/ or Windows and Linux show the symbol; no_claim=keyboard layouts where ? is not Shift and slash
 test('the native entry reads ⇧/ on macOS and Shift+/ on Windows and Linux', () => {
   // Arrange / Act

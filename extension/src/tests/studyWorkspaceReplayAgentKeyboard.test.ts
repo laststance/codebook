@@ -1634,7 +1634,7 @@ test('in Cursor, an agent’s replay open after the learner’s click into the f
     })
     await harness.controller.settle()
 
-    // Assert: the replay opened; only the measurements' focus commands ran, the chat has no keyboard, and the one sentence told is the summary's placement, not a keyboard sentence.
+    // Assert: the replay opened; only the measurements' focus commands ran, the chat has no keyboard, and no sentence is told.
     assert.deepEqual(
       {
         reason: harness.controller.state().reason,
@@ -1657,9 +1657,7 @@ test('in Cursor, an agent’s replay open after the learner’s click into the f
           'workbench.action.focusFirstEditorGroup',
         ],
         chatHasKeyboard: false,
-        messages: [
-          'Cursor opens the Codebook Learning summary in its primary side bar. To keep it on the right, move it once: choose "New Secondary Side Bar Entry" in the list that opens.',
-        ],
+        messages: [],
       },
     )
   } finally {
@@ -1870,10 +1868,15 @@ test('an agent’s replay open in Cursor while the learner types in the bottom p
     })
     await harness.controller.settle()
 
-    // Assert: only the summary, with its transport, was brought to the front without the keyboard; the terminal stays in front of the panel, and the learner is told that the editor group has the keyboard.
-    assert.deepEqual(harness.viewFocusCommands.slice(viewFocusBefore), [
-      { command: 'codebook.learningSummary.focus', preserveFocus: true },
-    ])
+    // Assert: the summary, with its transport, shows below the application and took no keyboard, and no view was brought to the front; the terminal stays in front of the panel, and the learner is told that the editor group has the keyboard.
+    assert.deepEqual(harness.viewFocusCommands.slice(viewFocusBefore), [])
+    assert.deepEqual(
+      {
+        isShown: harness.isSummaryShown(),
+        keyboardTaken: harness.summaryPart.keyboardTaken,
+      },
+      { isShown: true, keyboardTaken: 0 },
+    )
     assert.equal(harness.terminalInFrontOfPanel(), true)
     assert.deepEqual(
       harness.informationMessages.slice(0, 1).map((message) => message.message),

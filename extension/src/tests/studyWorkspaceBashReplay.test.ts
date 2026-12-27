@@ -1,22 +1,17 @@
 import assert from 'node:assert/strict'
-import { rm } from 'node:fs/promises'
-import { join } from 'node:path'
 import { before, test } from 'node:test'
 
-import type { NodeHistoryRepository } from '../nodeHistoryRepository'
 import { NODE_RECORDED_SOURCE_TEXT } from '../utils/describeNodeRecordedSource'
 import { systemTrashName } from '../utils/systemTrashName'
 
 import { workspaceHarness } from './studyWorkspaceHarness'
 import {
   COUNT_SCRIPT,
-  COUNT_SCRIPT_HASH,
-  recordCountRun,
   recordSourcedRun,
   SECTIONS_SCRIPT,
 } from './utils/bashScriptHarness'
-import { scriptMaterialCiting } from './utils/nodeScriptHistoryFixture'
 import { realProcessStart } from './utils/realProcessStart'
+import { saveBashScriptReplay } from './utils/saveBashScriptReplay'
 import {
   moveTo,
   openServerReplay,
@@ -30,33 +25,6 @@ import { lastView } from './utils/twoStopNodeHistory'
 before(async () => {
   await realProcessStart(process.pid)
 })
-
-/** Runs the script once, saves its history with the chat's explanation of both stops and the end, and removes the script. */
-async function saveBashScriptReplay(
-  repository: NodeHistoryRepository,
-  workspace: string,
-) {
-  const studyId = await recordCountRun(repository, workspace)
-  // not cleanup: the replay has to stand without the script it was recorded from.
-  await rm(join(workspace, 'scripts'), { recursive: true })
-  const { entries } = await repository.bashScriptHistories.read(studyId)
-  const stops = entries.filter((entry) => entry.type === 'stop')
-  const output = entries.find((entry) => entry.type === 'output')!
-  const end = entries.find((entry) => entry.type === 'end')!
-  await repository.bashScriptHistories.saveLearningMaterial(
-    studyId,
-    0,
-    scriptMaterialCiting([
-      ...stops.map(({ sequence }) => ({
-        type: 'stop' as const,
-        sequence,
-        sourceHash: COUNT_SCRIPT_HASH,
-      })),
-      { type: 'end', sequence: end.sequence },
-    ]),
-  )
-  return { studyId, stops, output, end }
-}
 
 // Protects: the learner opens a Bash replay from Saved studies and sees the recorded source, stack, values and output of one moment, and nothing stale between two stops.
 test('a Bash script replay opens from Saved studies with its source, native debugger values and output, also after the script is gone, and runs nothing', async () => {

@@ -2,10 +2,12 @@ import { randomUUID } from 'node:crypto'
 
 import { installWebviewFocus } from '../runtimeSupport/utils/installWebviewFocus'
 import { STUDY_STYLES, STUDY_UI_OPTIONS } from '../ui/constants'
+import { shortcutRequestScript } from '../ui/shortcutHelpScript'
 import type { StudyViewMessage } from '../ui/studyHtml'
 
 import { escapeHtml } from './escapeHtml'
 import type { NodeTestOutputReading } from './installNodeTestOutput'
+import { installPaneHeightReport } from './installPaneHeightReport'
 import { testOutputHtml } from './testOutputHtml'
 
 /**
@@ -43,5 +45,5 @@ export function capturedAppHtml(
     : !message.loading && image?.status === 'captured'
       ? `<img alt="Application pixels captured at the selected ${escapeHtml(message.model.selectedItem.title)} pause" src="data:image/png;base64,${image.base64}">`
       : `<p>${escapeHtml(message.loading ? 'Waiting for the matching source and observation.' : image?.status === 'captured' ? 'Image unavailable' : (image?.reason ?? 'Run the selected scenario to observe this item.'))}</p>`
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'"><style nonce="${nonce}">${STUDY_STYLES}</style></head><body><p class="status">${escapeHtml(label)}</p>${content}<p class="muted">Historical observation. Reading it does not resume execution.</p><script nonce="${nonce}">(${installWebviewFocus.toString()})(acquireVsCodeApi())</script></body></html>`
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'"><style nonce="${nonce}">${STUDY_STYLES}</style></head><body><p class="status">${escapeHtml(label)}</p>${content}<p class="muted">Historical observation. Reading it does not resume execution.</p><script nonce="${nonce}">const api = acquireVsCodeApi();(${installWebviewFocus.toString()})(api);(${installPaneHeightReport.toString()})(api);${shortcutRequestScript()}</script></body></html>`
 }

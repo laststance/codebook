@@ -537,6 +537,8 @@ async function check(page, options, collected) {
     ...replay,
     recording: {
       ...replay.recording,
+      // The host names the step of the shown moment.
+      shownStepId: 'selected',
       studyId:
         '11111111-1111-4111-8111-111111111111_22222222-2222-4222-8222-222222222222',
       learningSummary: {
@@ -687,6 +689,10 @@ async function check(page, options, collected) {
       ...replay.recording,
       studyId: 'played',
       mode: 'playing',
+      // The host names the step of the shown moment; one that still loads, or that no step was recorded at, has none.
+      ...(playedSteps.some(({ id }) => id === stepId) && !isLoading
+        ? { shownStepId: stepId }
+        : {}),
       ...(isLoading ? { readiness: 'loading', cleared: true } : {}),
       presentedMs:
         1000 * (1 + playedSteps.findIndex(({ id }) => id === stepId)),
@@ -921,6 +927,7 @@ async function check(page, options, collected) {
             mode: 'paused',
             presentedMs: 1000 * (1 + index),
             range: { startMs: 0, endMs: 30_000, endKnown: true },
+            ...(isLoading ? {} : { shownStepId: `step-${index}` }),
             learningSummary: {
               ...learningSummary,
               content: {
@@ -1716,7 +1723,10 @@ async function check(page, options, collected) {
   ]
   await render(operationReplay(0, { operations: inGap }))
   await markOf(2).click()
-  await publish(operationReplay(1, { operations: inGap, presentedMs: 5200 }))
+  await publish({
+    ...operationReplay(1, { operations: inGap, presentedMs: 5200 }),
+    replayMoment: 'Not recorded at this moment',
+  })
   await waitUntilRendered(revisionAt(1))
   const gap = await readRow()
   cases.push({
@@ -1727,7 +1737,7 @@ async function check(page, options, collected) {
       gap.caption === '' &&
       gap.focusedMark === '2',
   })
-  // Marks closer than 24 px stack vertically and none overlaps another.
+  // The Learning summary has one line for the marks; what finds no place on it is gathered behind the mark that stands there, so the explanation keeps its room (Cycle 0213). The bottom panel's two lines are checked with its strip (study-bootstrap-qa.mjs).
   const crowded = [
     { ...fourMarks[0], atMs: 1000 },
     { ...fourMarks[1], atMs: 1010 },
@@ -1747,13 +1757,46 @@ async function check(page, options, collected) {
       (mark) => mark.style.left,
     ),
   }))
+  const gathered = page.locator('[data-operation-group]')
+  const gatheredWords = {
+    text: await gathered.textContent(),
+    name: await gathered.getAttribute('aria-label'),
+    tooltip: await gathered.getAttribute('title'),
+  }
   cases.push({
-    name: 'operation marks closer than 24 px stack on separate lines',
-    actual: { tops, crowdedLayout },
+    name: 'operation marks closer than 24 px stay on one line, and a mark with their count and names stands for those that find no place on it',
+    actual: { tops, crowdedLayout, gatheredWords },
     passed:
-      new Set(tops.slice(0, 3)).size === 3 && tops[3] === Math.min(...tops),
+      tops.length === 2 &&
+      tops[1] === tops[0] &&
+      gatheredWords.text === '+3 ✕' &&
+      gatheredWords.name ===
+        '3 operations close together, press to go through them: 1, Customer, done; 2, Amount, done; 3, Pending, failed' &&
+      gatheredWords.tooltip ===
+        '1 · choose · Customer\n2 · text · Amount\n3 · click · Pending',
   })
-  // Value: protects=a fresh page's first replay message places the operation marks on the shown row before the page reports the message rendered, so the host and a case reading the page then see the marks where they stay; fails_when=the marks are placed on the row of no width the still hidden content had (marks 1, 2 and 4 at the row's start on three lines, mark 3 on a fourth, tops 0px|28px|84px|56px) and only the next frame's resize notification moves them; why_new=the case above failed on PR 177's CI and in 1 of 4, 2 of 9 and 1 of 20 local runs when it read the row before that frame; seam=none; no_claim=what the learner sees painted, which the resize observer corrected before the next paint already (stand-ins: the Study messages the host posts)
+  // protects=an operation behind a mark with a count can be reached by it; fails_when=a press always goes to the first of them, or to none; no_claim=the host's seek (stand-ins: the Study messages the host posts)
+  const gatheredSeeks = []
+  for (const [step, presentedMs] of [
+    [1, 1000],
+    [2, 1010],
+    [3, 1020],
+    [4, 1000],
+  ]) {
+    await gathered.press('Enter')
+    gatheredSeeks.push((await sentPlayback()).at(-1).positionMs)
+    await publish(operationReplay(step, { operations: crowded, presentedMs }))
+    await waitUntilRendered(revisionAt(step))
+  }
+  const currentWhileGathered = await gathered.getAttribute('aria-current')
+  cases.push({
+    name: 'each press of a mark with a count goes to the next of its operations and begins again after the last, and the mark is the current one meanwhile',
+    actual: { gatheredSeeks, currentWhileGathered },
+    passed:
+      gatheredSeeks.join() === '1000,1010,1020,1000' &&
+      currentWhileGathered === 'true',
+  })
+  // Value: protects=a fresh page's first replay message places the operation marks on the shown row before the page reports the message rendered, so the host and a case reading the page then see the marks where they stay; fails_when=the marks are placed on the row of no width the still hidden content had (every mark at the row's start) and only the next frame's resize notification moves them; why_new=the case above failed on PR 177's CI and in 1 of 4, 2 of 9 and 1 of 20 local runs when it read the row before that frame; seam=none; no_claim=what the learner sees painted, which the resize observer corrected before the next paint already (stand-ins: the Study messages the host posts)
   // Arrange: a fresh page whose host stand-in reads the marks in the task that reports a message rendered.
   await page.goto(options.url)
   await page.evaluate(() => {
@@ -1792,8 +1835,7 @@ async function check(page, options, collected) {
     name: 'a fresh page places the crowded operation marks on the shown row before it reports its first replay message rendered',
     actual: { marksAtRendered, marksAfterFrames },
     passed:
-      (marksAtRendered ?? []).map((mark) => mark.top).join('|') ===
-        '0px|28px|56px|0px' &&
+      (marksAtRendered ?? []).map((mark) => mark.top).join('|') === '0px|0px' &&
       JSON.stringify(marksAtRendered) === JSON.stringify(marksAfterFrames),
   })
   // Below 480 px the labels hide and the numbers stay.
@@ -2557,15 +2599,15 @@ async function check(page, options, collected) {
     ),
   })
 
-  // Cycle 0138 T1: the timeline's width follows the position label's width, so it must not change when the presented time gains a digit.
-  // protects=a learner's click aimed at a stop's tick on the timeline lands on that tick while a replay plays past 10 s and 100 s, because the timeline keeps its width; fails_when=the slider is narrower or wider at 10.00 s than at 9.99 s, or at 100.00 s than at 99.99 s, by more than 0.5 px, in either pane at either width, the slider is hidden or under 40 px at any time, or a label's text changes; no_claim=native webview fonts and zoom (stand-ins: Chromium with the product's own styles and a simulated host message)
+  // Cycle 0138 T1: the timeline's width follows the position label's width, so it must not change when the time gains a digit, which it does at ten minutes since Cycle 0213.
+  // protects=a learner's click aimed at a stop's tick on the timeline lands on that tick while a replay plays past ten minutes, because the timeline keeps its width; fails_when=the slider is narrower or wider at 10:00 than at 9:59, or at 0:10 than at 0:09, by more than 0.5 px, in either pane at either width, the slider is hidden or under 40 px at any time, or a label's text changes; no_claim=native webview fonts and zoom (stand-ins: Chromium with the product's own styles and a simulated host message)
   const longReplay = (step, presentedMs) =>
     operationReplay(step, {
       presentedMs,
-      range: { startMs: 0, endMs: 155820, endKnown: true },
+      range: { startMs: 0, endMs: 955820, endKnown: true },
       historyTimeline: {
         status: 'mapped',
-        gaps: [{ startMs: 155450, endMs: 155820 }],
+        gaps: [{ startMs: 955450, endMs: 955820 }],
         recordedPoints: [2000, 60000],
       },
     })
@@ -2579,7 +2621,7 @@ async function check(page, options, collected) {
       await page.setViewportSize({ width, height: 640 })
       await render(longReplay(0, 9990), pageHtml)
       let step = 0
-      for (const presentedMs of [9990, 10000, 99990, 100000]) {
+      for (const presentedMs of [9990, 10000, 599990, 600000]) {
         await publish(longReplay(step + 1, presentedMs))
         await waitUntilRendered(revisionAt(step + 1))
         step += 1
@@ -2605,20 +2647,20 @@ async function check(page, options, collected) {
       (width) =>
         Math.abs(trackAt(pane, width, 9990) - trackAt(pane, width, 10000)) <=
           0.5 &&
-        Math.abs(trackAt(pane, width, 99990) - trackAt(pane, width, 100000)) <=
+        Math.abs(trackAt(pane, width, 599990) - trackAt(pane, width, 600000)) <=
           0.5,
     ),
   )
   cases.push({
-    name: 'the timeline keeps its width when the presented time gains a digit at 10 s and 100 s, in both panes at 420 and 960 px',
+    name: 'the timeline keeps its width when the time gains a digit at ten minutes, in both panes at 420 and 960 px',
     actual: { timelineWidths, timelineTexts },
     passed:
       steady &&
       timelineTexts.length === 16 &&
-      timelineTexts.includes('Presented 99.99 s / 155.82 s') &&
-      timelineTexts.includes('Presented 100.00 s / 155.82 s') &&
-      timelineTexts.includes('Presented 9.99 s / 155.82 s') &&
-      timelineTexts.includes('Presented 10.00 s / 155.82 s') &&
+      timelineTexts.includes('9:59 / 15:55') &&
+      timelineTexts.includes('10:00 / 15:55') &&
+      timelineTexts.includes('0:09 / 15:55') &&
+      timelineTexts.includes('0:10 / 15:55') &&
       timelineWidths.every((entry) => entry.track > 40),
   })
 }

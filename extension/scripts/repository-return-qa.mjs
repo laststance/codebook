@@ -793,6 +793,13 @@ async function check(page, options, collected) {
   ]) {
     // Arrange: the learner leaves a recording control in the original article.
     await openPane(undefined)
+    // The two names have the same letter widths on a Mac and on the runner, whose own font is wider than those of the editors and wraps the toolbar of the short title too.
+    await page.evaluate(() =>
+      document.documentElement.style.setProperty(
+        '--vscode-font-family',
+        'Arial, "Liberation Sans"',
+      ),
+    )
     // These are the actual C21 native Wiki viewport sizes, not a reduced whole-editor acceptance target.
     await page.setViewportSize({
       width: scenario.width,

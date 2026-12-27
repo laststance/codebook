@@ -62,7 +62,6 @@ export const NODE_TEST_REPLAY_TEXT = {
     'Only your explicit choice is saved; test success never marks understanding.',
   recordedTime: 'recorded test time',
   noRecordedTime: 'No recorded test time selected',
-  journalPlayback: 'Test journal playback',
   playLabel: 'Play test replay',
   pauseLabel: 'Pause test replay',
   /** The label of the sequence diagram's group. */

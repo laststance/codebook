@@ -73,8 +73,12 @@ async function continueToTheAnswer(
   run: NodeServerRuntime,
 ): Promise<NodeServerView> {
   for (;;) {
-    const view = await untilView(run, ({ state }) =>
-      ['paused', 'responded', 'request-failed'].includes(state),
+    // A response that is still open reads responded too; the next request waits for its end.
+    const view = await untilView(
+      run,
+      ({ state, response }) =>
+        ['paused', 'request-failed'].includes(state) ||
+        (state === 'responded' && !response?.stillOpen),
     )
     if (!view.pause) return view
     await run.continue(view.pause)

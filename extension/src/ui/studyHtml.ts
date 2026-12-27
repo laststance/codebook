@@ -31,7 +31,7 @@ import type { PauseNameParts } from '../utils/describePauseName'
 import type { StudyDescriptor } from '../utils/describeStudy'
 import { escapeHtml } from '../utils/escapeHtml'
 import { installPaneFocusMemory } from '../utils/installPaneFocusMemory'
-import { installShortcutHelp } from '../utils/installShortcutHelp'
+import { installShortcutKey } from '../utils/installShortcutKey'
 import { presentedInHistoryGap } from '../utils/presentedInHistoryGap'
 import type { projectLearningSummary } from '../utils/projectLearningSummary'
 import type { NodeLearningSummaryProjection } from '../utils/projectNodeLearningSummary'
@@ -41,12 +41,18 @@ import type { ShownInterpretation } from '../utils/projectRecording'
 import type { OpenRequestSettled } from '../utils/readOpenRequest'
 import { savedLaterNote } from '../utils/savedLaterNote'
 import { savedStudyLabel } from '../utils/savedStudyLabel'
-import { selectedLearningStep } from '../utils/selectedLearningStep'
 
 import { STUDY_STYLES, STUDY_UI_OPTIONS, STUDY_SHORTCUTS } from './constants'
 import { installReplayFigures, REPLAY_FIGURE_STYLES } from './replayFigures'
+import { shortcutHelpScript, shortcutTooltipScript } from './shortcutHelpScript'
 import { breakWideWord } from './utils/breakWideWord'
+import { clockTime } from './utils/clockTime'
+import { installStripReport } from './utils/installStripReport'
 import { oneLineText } from './utils/oneLineText'
+import {
+  placeOperationMarks,
+  type OperationMarkPlace,
+} from './utils/placeOperationMarks'
 import { sequenceColumns } from './utils/sequenceColumns'
 
 /**
@@ -238,6 +244,8 @@ export interface StudyViewMessage {
   replayFigures?: ReplayFiguresView
   /** Set while the explanation waits behind the questions it asks first ({@link HeldExplanation}): the summary then shows those and one control that opens the rest. */
   explanationHeld?: true
+  /** The name of the shown moment, the same in every pane: `Recorded state · ` with the step or the stop, `Not recorded at this moment`, `Recorded output` ({@link describeReplayMoment}); absent outside a replay and before a recording shows anything. */
+  replayMoment?: string
   /** The host's sentence for the last test replay move it refused or that failed, so the shared transport's status line reads it with the summary hidden too (DS-G); absent once a move commits. */
   nodeHistoryRefusal?: string
   contentTab?: 'overview' | 'live' | 'recording'
@@ -253,6 +261,8 @@ export interface StudyViewMessage {
       'pauseConfirmed' | 'rendererConfirmed' | 'laterInterpretations'
     > & {
       learningSummary?: ReturnType<typeof projectLearningSummary>
+      /** The step the shown moment stands for ({@link selectedLearningStep}); absent where none does. */
+      shownStepId?: string
       nativeValuesUninspected?: boolean
       /** Another tab is in front of the recorded application: the moment is recorded and only hidden, and `loading` is not raised for it. */
       applicationCovered?: boolean
@@ -296,7 +306,11 @@ export function studyHtml(
   const nonce = randomUUID()
   // The values hint and its button stand where their arrival moves no transport control: above the controls in the summary, whose transport is fixed to the bottom and grows upward, and below them in the bottom panel, whose transport starts at the top.
   const valuesHint =
-    '<p id="playback-hint" class="muted" role="status" aria-live="polite"></p><button id="playback-show-variables" type="button" data-action="show-variables" hidden>Show Variables</button>'
+      '<p id="playback-hint" class="muted" role="status" aria-live="polite"></p>',
+    showVariables =
+      '<button id="playback-show-variables" type="button" data-action="show-variables" hidden>Show Variables</button>',
+    // Names the striped part of the timeline, in the line of the moment's name: neither pane has a line to spare for it.
+    coverageLegend = `<span id="history-coverage-label" class="muted">${STUDY_UI_OPTIONS.coverage.unknownLegend}</span>`
   // 5A's Learning summary button stands in the bottom panel's transport, the one shown while the summary is hidden; the summary's own transport shows only with the summary, which the button would bring back (Cycle 0051, DS-E).
   const learningSummaryButton = `<button id="show-learning-summary" type="button" data-action="focus-context" title="${STUDY_UI_OPTIONS.showLearningSummary}" aria-label="${STUDY_UI_OPTIONS.showLearningSummary}">${STUDY_UI_OPTIONS.learningSummaryButton}</button>`
   // Stands behind the questions of an explanation in each family's summary; the page shows it while the rest waits.
@@ -328,9 +342,9 @@ export function studyHtml(
 <section id="observed-moments"><h2>Observed moments</h2><p class="muted" id="moments-caption">Select a captured observation or open Recording to follow its time.</p><div id="moments" class="moments"></div></section>
 <section id="saved-studies"><h2>Saved studies</h2><select id="studies" aria-label="Saved study"><option value="">No saved study yet</option></select><p id="study-unopenable" class="muted" hidden></p><p id="study-newer" class="muted" hidden></p><p id="study-repairable" class="muted" hidden></p><div id="delete-study-row" class="row" hidden><button id="repair-study" class="primary" type="button" data-action="retry" aria-describedby="study-repairable" hidden>Repair saved study</button><button id="delete-study" type="button" aria-describedby="delete-study-reason delete-study-status">Delete saved study…</button></div><p id="delete-study-reason" class="muted" hidden></p><p id="delete-study-status" role="status" aria-live="polite"></p><details id="study-files" hidden><summary>Remove by hand</summary><p id="study-files-note" role="status" aria-live="polite"></p><ul id="study-files-list" class="muted" aria-label="Files of the chosen saved study"></ul><div class="row"><button id="copy-study-files" type="button">Copy paths</button><button type="button" data-action="retry">Retry storage / refresh</button></div><p id="copy-study-files-status" role="status" aria-live="polite"></p></details><details id="removed-replays" hidden><summary id="removed-replays-summary"></summary><p class="muted">${STUDY_UI_OPTIONS.removedReplays.note}</p><ul id="removed-replays-list" class="muted" aria-label="Folders of deleted replays"></ul><div class="row"><button type="button" data-action="retry">Retry storage / refresh</button></div></details></section>
 <details id="replay-more" hidden><summary>${STUDY_UI_OPTIONS.replayMore}</summary></details>
-<section id="recording-transport">${markupOnlyIn(kind, 'context', valuesHint)}<div class="playback-row"><button type="button" data-shortcut-help aria-label="Keyboard shortcuts" aria-keyshortcuts="?">?</button><button data-playback="start" title="Replay from start" aria-label="Replay from start">↤</button><button id="previous-moment" data-playback="previous" title="Previous recorded stop" aria-label="Previous recorded stop">◀|</button><button class="primary" id="playback-toggle" data-playback="play">Play</button><button id="next-moment" data-playback="next" title="Next recorded stop" aria-label="Next recorded stop">|▶</button><label for="playhead" class="visually-hidden">Recorded position</label><div class="timeline-track"><div id="operation-row" class="operation-row" role="group" aria-label="${STUDY_UI_OPTIONS.operations.groupName}" hidden></div><input id="playhead" type="range" min="0" max="0" step="1" value="0"><div id="history-coverage" role="img" aria-label="${STUDY_UI_OPTIONS.coverage.unknownName}" hidden></div><span id="history-coverage-label" class="muted">History coverage unknown</span></div><span id="playback-position"></span><span id="playback-events" class="playback-events" role="group" aria-label="${STUDY_UI_OPTIONS.testReplay.eventsGroup}" hidden><button id="previous-event" type="button" title="${STUDY_UI_OPTIONS.testReplay.previousEvent}" disabled>${STUDY_UI_OPTIONS.testReplay.previousEvent}</button><button id="next-event" type="button" title="${STUDY_UI_OPTIONS.testReplay.nextEvent}" disabled>${STUDY_UI_OPTIONS.testReplay.nextEvent}</button><button id="previous-operation" type="button" title="${STUDY_UI_OPTIONS.operations.previous}" hidden disabled>${STUDY_UI_OPTIONS.operations.previous}</button><button id="next-operation" type="button" title="${STUDY_UI_OPTIONS.operations.next}" hidden disabled>${STUDY_UI_OPTIONS.operations.next}</button></span></div><p id="operation-caption" class="muted" hidden></p><div id="first-execution-note" class="first-execution-note" hidden><span id="first-execution-text">${STUDY_UI_OPTIONS.pauses.firstExecutionNote}</span> <details id="first-execution-details"><summary>${STUDY_UI_OPTIONS.pauses.firstExecutionDetailsSummary}</summary><p>${STUDY_UI_OPTIONS.pauses.firstExecutionDetails}</p></details></div><span id="pause-announcement" class="visually-hidden" role="status" aria-live="polite"></span><span id="operation-status" class="visually-hidden" role="status" aria-live="polite"></span><div class="playback-status-row"><span id="recording-status" role="status" aria-live="polite"></span><span id="application-covered-remedy" class="${markupOnlyIn(kind, 'context', 'visually-hidden')}${markupOnlyIn(kind, 'moments', 'muted')}" role="status" aria-live="polite"></span><details id="playback-options"><summary>Playback details</summary><button data-action="reload-recording">Reload saved recording</button><p>Recorded history only. Playback does not run application code or mark understanding.</p><details id="playback-diagnostics" hidden><summary>Recording error details</summary><p id="playback-diagnostic" class="error"></p></details></details>${markupOnlyIn(kind, 'moments', learningSummaryButton)}</div><p id="playback-pending" class="muted"></p><p id="playback-reason" class="error"></p>${markupOnlyIn(kind, 'moments', valuesHint)}</section>
+<section id="recording-transport">${markupOnlyIn(kind, 'context', valuesHint + showVariables)}<div class="playback-row"><button type="button" data-shortcut-help aria-label="Keyboard shortcuts" aria-keyshortcuts="?">?</button><button data-playback="start" title="Replay from start" aria-label="Replay from start">↤</button><button id="previous-moment" data-playback="previous" title="Previous recorded stop" aria-label="Previous recorded stop">◀|</button><button class="primary" id="playback-toggle" data-playback="play">Play</button><button id="next-moment" data-playback="next" title="Next recorded stop" aria-label="Next recorded stop">|▶</button><label for="playhead" class="visually-hidden">Recorded position</label><div class="timeline-track"><div id="operation-row" class="operation-row" role="group" aria-label="${STUDY_UI_OPTIONS.operations.groupName}" hidden></div><input id="playhead" type="range" min="0" max="0" step="1" value="0"><div id="history-coverage" role="img" aria-label="${STUDY_UI_OPTIONS.coverage.unknownName}" hidden></div></div><span id="playback-position"></span><span id="playback-events" class="playback-events" role="group" aria-label="${STUDY_UI_OPTIONS.testReplay.eventsGroup}" hidden><button id="previous-event" type="button" title="${STUDY_UI_OPTIONS.testReplay.previousEvent}" disabled>${STUDY_UI_OPTIONS.testReplay.previousEvent}</button><button id="next-event" type="button" title="${STUDY_UI_OPTIONS.testReplay.nextEvent}" disabled>${STUDY_UI_OPTIONS.testReplay.nextEvent}</button><button id="previous-operation" type="button" title="${STUDY_UI_OPTIONS.operations.previous}" hidden disabled>${STUDY_UI_OPTIONS.operations.previous}</button><button id="next-operation" type="button" title="${STUDY_UI_OPTIONS.operations.next}" hidden disabled>${STUDY_UI_OPTIONS.operations.next}</button></span></div><p id="operation-caption" class="muted" hidden></p><div id="first-execution-note" class="first-execution-note" hidden><span id="first-execution-text">${STUDY_UI_OPTIONS.pauses.firstExecutionNote}</span> <details id="first-execution-details"><summary>${STUDY_UI_OPTIONS.pauses.firstExecutionDetailsSummary}</summary><p>${STUDY_UI_OPTIONS.pauses.firstExecutionDetails}</p></details></div><span id="pause-announcement" class="visually-hidden" role="status" aria-live="polite"></span><span id="operation-status" class="visually-hidden" role="status" aria-live="polite"></span><div class="playback-status-row"><span id="recorded-moment"></span><span id="recording-status" role="status" aria-live="polite"></span>${coverageLegend}${markupOnlyIn(kind, 'moments', showVariables)}<span id="application-covered-remedy" class="${markupOnlyIn(kind, 'context', 'visually-hidden')}${markupOnlyIn(kind, 'moments', 'muted')}" role="status" aria-live="polite"></span><details id="playback-options"><summary>Playback details</summary><button data-action="reload-recording">Reload saved recording</button><p>Recorded history only. Playback does not run application code or mark understanding.</p><details id="playback-diagnostics" hidden><summary>Recording error details</summary><p id="playback-diagnostic" class="error"></p></details></details>${markupOnlyIn(kind, 'moments', learningSummaryButton)}</div><p id="playback-pending" class="muted"></p><p id="playback-reason" class="error"></p>${markupOnlyIn(kind, 'moments', valuesHint)}</section>
 </main>
-<script nonce="${nonce}">(${installShortcutHelp.toString()})(${JSON.stringify(STUDY_SHORTCUTS)}, '#study-content');(${studyClient.toString()})(${JSON.stringify(STUDY_UI_OPTIONS)}, ${kind === 'context' ? installWebviewFocus.toString() : 'undefined'}, ${savedStudyLabel.toString()}, ${savedLaterNote.toString()}, ${installPaneFocusMemory.toString()}, ${selectedLearningStep.toString()}, ${presentedInHistoryGap.toString()}, ${oneLineText.toString()}, ${installReplayFigures.toString()}, ${sequenceColumns.toString()}, ${breakWideWord.toString()})</script></body></html>`
+<script nonce="${nonce}">${kind === 'context' ? shortcutHelpScript(STUDY_SHORTCUTS, '#study-content') : shortcutTooltipScript(STUDY_SHORTCUTS)}(${studyClient.toString()})(${JSON.stringify(STUDY_UI_OPTIONS)}, ${kind === 'context' ? installWebviewFocus.toString() : 'undefined'}, ${savedStudyLabel.toString()}, ${savedLaterNote.toString()}, ${installPaneFocusMemory.toString()}, ${presentedInHistoryGap.toString()}, ${oneLineText.toString()}, ${installReplayFigures.toString()}, ${sequenceColumns.toString()}, ${breakWideWord.toString()}, ${kind === 'moments' ? installShortcutKey.toString() : 'undefined'}, ${clockTime.toString()}, ${placeOperationMarks.toString()}, ${kind === 'moments' ? installStripReport.toString() : 'undefined'})</script></body></html>`
 }
 
 /** Keeps control DOM stable on state updates so native webview messages do not discard keyboard focus. @example studyClient() */
@@ -340,16 +354,26 @@ function studyClient(
   studyLabel: typeof savedStudyLabel,
   savedNote: typeof savedLaterNote,
   installFocusMemory: typeof installPaneFocusMemory,
-  pickLearningStep: typeof selectedLearningStep,
   isInHistoryGap: typeof presentedInHistoryGap,
   oneLine: typeof oneLineText,
   installFigures: typeof installReplayFigures,
   columnsOf: typeof sequenceColumns,
   breakWord: typeof breakWideWord,
+  installShortcutKeyOfStrip: typeof installShortcutKey | undefined,
+  clock: typeof clockTime,
+  placeMarks: typeof placeOperationMarks,
+  installSizeReport: typeof installStripReport | undefined,
 ): void {
   const api = acquireVsCodeApi(),
     visited = new Set(api.getState()?.visited)
-  installFocus?.(api)
+  /** Starts what one kind of page alone has: the summary proves its keyboard focus, and the strip, which has no room for a list of its own, asks for the editor's shortcut list. Called once, while the page loads. @example installPartsOfThisPage() */
+  const installPartsOfThisPage = (): void => {
+    installFocus?.(api)
+    installShortcutKeyOfStrip?.(() =>
+      api.postMessage({ type: 'keyboard-shortcuts' }),
+    )
+  }
+  installPartsOfThisPage()
   let current: StudyViewMessage | undefined
   // A saved study that cannot be opened is chosen in this pane only; the host hears of it when the learner deletes it or opens Remove by hand.
   let unopenableChoice: ChoiceTarget | undefined
@@ -549,36 +573,50 @@ function studyClient(
   }
   const seconds = (elapsed: number) =>
     `${(elapsed / options.secondMs).toFixed(2)} s`
+  /** Gives elements what the page's one tooltip says of them ({@link installShortcutTooltip}), or takes it away with an empty text. @example tellMore([element('recorded-moment')], 'Recorded state · stop 2 of 4') */
+  const tellMore = (elements: readonly HTMLElement[], words: string): void => {
+    for (const { dataset } of elements)
+      if (words) dataset.tooltip = words
+      else delete dataset.tooltip
+  }
   /**
-   * Writes the browser replay's position label ("Presented 96.39 s / 155.82 s") with the presented time in a span as wide as the end time, so the label, and the timeline beside it, keep their width while the time gains a digit at 10 s and 100 s (a click aimed at a stop's tick then lands on it).
-   *
-   * Called by the browser replay's render on every Study message; the label's text is the same as one written by {@link text}.
-   * @param presented - The presented time as {@link seconds} words it, or undefined before any position is presented (no span then: that state ends once per opening).
-   * @param end - The end time's words with any suffix, or undefined without a range.
-   * @param reservedChars - The character count of the end time alone, the width the presented time keeps.
+   * Writes the time beside the timeline as a video's controls do (`0:18 / 3:16`), with the exact seconds in its tooltip. The shown time stands in a span as wide as the end's, so the label, and the timeline beside it, keep their width while the time gains a digit at ten minutes (a click aimed at a stop's tick then lands on it).
+   * Called by the renderers of both transports for every Study message.
+   * @param shownMs - The shown time; absent before any moment is shown.
+   * @param endMs - The end of the replay; absent while its range is not known.
+   * @param endNote - What the end lacks, for a recording that broke off.
+   * @example writeReadout(18_400, 196_020) // '0:18 / 3:16', whose tooltip, and the slider's, reads '18.40 s of 196.02 s'
    */
-  const positionReadout = (
-    presented: string | undefined,
-    end: string | undefined,
-    reservedChars: number,
+  const writeReadout = (
+    shownMs: number | undefined,
+    endMs: number | undefined,
+    endNote = '',
   ): void => {
     const target = element('playback-position')
-    const key = JSON.stringify([presented, end, reservedChars])
-    const rest = end === undefined ? '' : ` / ${end}`
-    const expected = `${presented === undefined ? 'No position presented' : `Presented ${presented}`}${rest}`
-    // An unchanged label keeps its nodes; a label another renderer wrote as plain text is written again.
-    if (target.dataset.readout === key && target.textContent === expected)
-      return
-    target.dataset.readout = key
-    if (presented === undefined) {
-      target.textContent = expected
+    if (endMs === undefined) {
+      target.replaceChildren()
+      tellMore([target, playheadInput], '')
       return
     }
+    const isShort = endMs < options.shortReplayMs,
+      shown =
+        shownMs === undefined ? options.noTimeYet : clock(shownMs, isShort),
+      end = clock(endMs, isShort),
+      rest = ` / ${end}${endNote}`
+    // The slider's tooltip names its keys below the time.
+    tellMore(
+      [target, playheadInput],
+      shownMs === undefined
+        ? `${seconds(endMs)}${endNote}`
+        : `${seconds(shownMs)} of ${seconds(endMs)}${endNote}`,
+    )
+    // An unchanged label keeps its nodes.
+    if (target.textContent === shown + rest) return
     const time = document.createElement('span')
     time.className = 'playback-presented'
-    time.style.minWidth = `${reservedChars}ch`
-    time.textContent = presented
-    target.replaceChildren('Presented ', time, rest)
+    time.style.minWidth = `${end.length}ch`
+    time.textContent = shown
+    target.replaceChildren(time, rest)
   }
   /** The range a transport's coverage strip draws: its gaps where source and debugger were not recorded and its recorded stops. */
   type CoverageMarks = {
@@ -592,17 +630,23 @@ function studyClient(
    * @param coverage - The strip element, hidden when there is nothing to mark.
    * @param label - The legend element beside the slider.
    * @param marks - The range with its gaps and recorded stops, or `undefined` when no coverage is known.
-   * @param legend - The legend its caller words for these marks: {@link browserCoverageLegend} for the browser transport, the test replay's one legend (its strip marks the whole range as not recorded) or nothing when no test replay is shown.
-   * @example renderTimelineCoverage(strip, legend, { startMs: 0, endMs: 900, gaps: [{ startMs: 0, endMs: 900 }], recordedPoints: [420] }, 'Striped: …')
+   * @param legend - The legend its caller words for these marks: {@link browserCoverageLegend} for the browser transport, the name of the striped part for a test replay (its strip marks the whole range) or nothing when no test replay is shown.
+   * @param detail - What the stripes and ticks mean, for the legend's tooltip.
+   * @example renderTimelineCoverage(strip, legend, { startMs: 0, endMs: 900, gaps: [{ startMs: 0, endMs: 900 }], recordedPoints: [420] }, 'Unrecorded interval', 'Ticks mark …')
    */
   const renderTimelineCoverage = (
     coverage: HTMLElement,
     label: HTMLElement,
     marks: CoverageMarks | undefined,
     legend: string,
+    detail: string,
   ): void => {
     coverage.hidden = !marks
     label.textContent = legend
+    // The name of the striped part stands beside a field with the same stripes, and says more to the pointer.
+    const hasStripes = Boolean(marks?.gaps.length)
+    label.classList.toggle('names-stripes', hasStripes)
+    tellMore([label], hasStripes ? detail : '')
     // Without known coverage the strip is emptied and says so.
     if (!marks) {
       coverage.replaceChildren()
@@ -614,22 +658,20 @@ function studyClient(
     drawCoverageMarks(coverage, marks)
   }
   /**
-   * Words the browser transport's coverage legend: the stripes and ticks for a range with gaps, the recorded range without them, or unknown coverage; called with {@link renderTimelineCoverage} for the browser transport.
+   * Words the browser transport's coverage legend: the name of the striped parts, nothing for a recording without them, or that they are not known; called with {@link renderTimelineCoverage} for the browser transport.
    * @param marks - The recording's mapped range with its gaps and recorded stops, or `undefined` when its coverage is not known.
-   * @returns The legend beside the slider.
-   * @example browserCoverageLegend(undefined) // => 'Historical source/debugger coverage unknown'
+   * @returns The legend.
+   * @example browserCoverageLegend(marksWithOneGap) // => 'Unrecorded interval'
    */
   const browserCoverageLegend = (marks: CoverageMarks | undefined): string => {
-    if (!marks) return 'Historical source/debugger coverage unknown'
-    return marks.gaps.length
-      ? 'Striped: source/debugger not recorded · ticks: recorded stops'
-      : 'Source/debugger history recorded across this range'
+    if (!marks) return options.coverage.unknownLegend
+    return marks.gaps.length ? options.coverage.legend : ''
   }
   /**
    * Names a coverage strip for assistive technology: how many gaps and recorded stops it marks, with their times; called by {@link renderTimelineCoverage}.
    * @param marks - The range with its gaps and recorded stops.
    * @returns The strip's accessible name.
-   * @example describeCoverageMarks({ startMs: 0, endMs: 900, gaps: [{ startMs: 0, endMs: 900 }], recordedPoints: [420] }) // => '1 source/debugger history gap: 0.00 s–0.90 s; 1 recorded stop: 0.42 s'
+   * @example describeCoverageMarks({ startMs: 0, endMs: 900, gaps: [{ startMs: 0, endMs: 900 }], recordedPoints: [420] }) // => '1 unrecorded interval: 0.00 s–0.90 s; 1 recorded stop: 0.42 s'
    */
   const describeCoverageMarks = (marks: CoverageMarks): string => {
     const gapTimes = marks.gaps
@@ -686,10 +728,6 @@ function studyClient(
       coverage.append(mark)
     }
   }
-  // The summary step the learner last activated in the sequence and the position its seek went to; in memory only. The selected-step block counts it while that position is presented, and a reopened replay or another replay starts with none.
-  let chosenStep:
-    | { stepId: string; positionMs: number; studyId: string | undefined }
-    | undefined
   // The operation the learner last moved to from the operation row, Previous or Next operation, or a summary step; any other playback control forgets it, so the caption never outlives its moment.
   // It belongs to the replay it was set in: opening another saved replay in the same page forgets it.
   let soughtOperation:
@@ -711,9 +749,6 @@ function studyClient(
     // A sought operation of another replay is dropped as soon as the page shows a different one.
     if (soughtOperation?.studyId !== message.recording?.studyId)
       soughtOperation = undefined
-    // The chosen summary step belongs to its replay in the same way.
-    if (chosenStep?.studyId !== message.recording?.studyId)
-      chosenStep = undefined
   }
   /**
    * The sought operation while the replay still presents its moment, read by {@link captionedOperation} and {@link operationStep}; a move made elsewhere (another pane's Learning summary) leaves this page's sought operation set but presents another moment, so it no longer counts.
@@ -733,10 +768,15 @@ function studyClient(
       ? sought
       : undefined
   }
+  /** What a seek of the learner's goes to beside its time: an operation of the row, or a step of the summary, which the host then names in every pane. */
+  type PlaybackAim = {
+    operation?: { index: number; atMs: number }
+    stepId?: string
+  }
   const playback = (
     action: 'play' | 'pause' | 'seek',
     positionMs?: number,
-    operation?: { index: number; atMs: number },
+    { operation, stepId }: PlaybackAim = {},
   ): void => {
     soughtOperation = operation && {
       ...operation,
@@ -748,6 +788,7 @@ function studyClient(
         action,
         expectedRevision: current.recording.revision,
         ...(positionMs === undefined ? {} : { positionMs }),
+        ...(stepId === undefined ? {} : { stepId }),
       })
   }
   /**
@@ -771,7 +812,7 @@ function studyClient(
       'operation-status',
       options.operations.moved.replace('{n}', String(index)),
     )
-    playback('seek', mark.atMs, { index, atMs: mark.atMs })
+    playback('seek', mark.atMs, { operation: { index, atMs: mark.atMs } })
   }
   /**
    * The recorded position a Learning summary step stands for, read by {@link seekToMarkedMoment} while the browser replay is ready to move.
@@ -800,6 +841,20 @@ function studyClient(
       recording?.readiness === 'ready' || recording?.readiness === 'loading'
     if (canMove && recording?.range) playback('seek', recordedMs)
   }
+  /** Reads the operations a mark stands for: one, or those gathered where the row has no line left. @example operationsOfMark({ operationMark: '2', operationGroup: '2 3 4' }) // => [2, 3, 4] */
+  const operationsOfMark = ({
+    operationGroup,
+    operationMark = '',
+  }: DOMStringMap): number[] =>
+    (operationGroup ?? operationMark).split(' ').map(Number)
+  /** Gives the operation a press of a mark goes to: its own; of several gathered ones the one after the operation shown now, and the first again after the last. @example operationOfPress({ operationMark: '2', operationGroup: '2 3 4' }) // => 3 while operation 2 is shown */
+  const operationOfPress = (mark: DOMStringMap): number => {
+    const operations = operationsOfMark(mark),
+      shown = current?.recording && soughtMomentShown(current.recording)
+    return (
+      operations[operations.indexOf(shown?.index ?? NaN) + 1] ?? operations[0]!
+    )
+  }
   /**
    * Moves the replay to the moment a clicked mark stands for: an operation mark, or a summary step linked to an operation, to that operation's moment, any other summary step to its recorded position, and a press in a figure to the recorded time it carries; called by {@link followPress}.
    * @param target - The clicked button, carrying `data-operation-mark`, `data-summary-step` or `data-recorded-ms`.
@@ -808,7 +863,7 @@ function studyClient(
   const seekToMarkedMoment = (target: HTMLElement): void => {
     // An operation mark, or a summary step linked to one, moves the replay to that operation's moment.
     if (target.dataset.operationMark) {
-      seekToOperation(Number(target.dataset.operationMark))
+      seekToOperation(operationOfPress(target.dataset))
       return
     }
     if (target.dataset.recordedMs) {
@@ -818,12 +873,7 @@ function studyClient(
     const stepId = target.dataset.summaryStep ?? ''
     const position = readySummaryStepPosition(stepId)
     if (position === undefined) return
-    chosenStep = {
-      stepId,
-      positionMs: position,
-      studyId: current?.recording?.studyId,
-    }
-    playback('seek', position)
+    playback('seek', position, { stepId })
   }
   /**
    * Picks the moment nearest to the replay's position on one side of it; called by {@link operationStep} and {@link recordedStep}, whose controls step from moment to moment.
@@ -874,56 +924,6 @@ function studyClient(
       element(id).hidden = showEvents
   }
   /**
-   * Places the operation marks on lines: by time on the row's width, an operation never sent at the end, and each mark on the first line where it is at least the stack distance from the previous mark of that line.
-   * @param marks - The replay's operation marks.
-   * @param range - The recording's range.
-   * @param rowWidth - The row's width in pixels.
-   * @returns Each mark's pixel place and line, by the mark's number, and how many lines the marks use.
-   * @example placeOperationMarks(marks, { startMs: 0, endMs: 8000 }, 400).lineCount // => 1
-   */
-  const placeOperationMarks = (
-    marks: NonNullable<StudyViewMessage['recording']>['operations'],
-    range: { startMs: number; endMs: number },
-    rowWidth: number,
-  ) => {
-    const duration = Math.max(1, range.endMs - range.startMs)
-    const showsLabels = window.innerWidth >= options.operations.labelsMinWidthPx
-    // A mark is at least the stack distance wide; a mark not done carries a symbol, and a failed one its word while labels show.
-    const widthOf = (mark: (typeof marks)[number]): number =>
-      options.operations.stackPx +
-      (mark.state === 'done' ? 0 : options.operations.symbolWidthPx) +
-      (mark.state === 'failed' && showsLabels
-        ? options.operations.labelWidthPx
-        : 0)
-    const placed = marks
-      .map((mark) => {
-        const half = widthOf(mark) / 2
-        const x =
-          mark.atMs === undefined
-            ? rowWidth
-            : ((mark.atMs - range.startMs) / duration) * rowWidth
-        // A mark stays inside the row, so it never widens the page.
-        return {
-          mark,
-          half,
-          x: Math.min(Math.max(x, half), Math.max(half, rowWidth - half)),
-        }
-      })
-      .sort(
-        (left, right) => left.x - right.x || left.mark.index - right.mark.index,
-      )
-    const lineEnds: { x: number; half: number }[] = []
-    const places = new Map<number, { x: number; line: number }>()
-    for (const { mark, x, half } of placed) {
-      // The first line where this mark clears the previous mark of that line.
-      let line = lineEnds.findIndex((end) => x - end.x >= end.half + half)
-      if (line < 0) line = lineEnds.length
-      lineEnds[line] = { x, half }
-      places.set(mark.index, { x, line })
-    }
-    return { places, lineCount: lineEnds.length }
-  }
-  /**
    * Names an operation's kind for its mark's tooltip and accessible name: a press names its key beside the kind ("press Control+k"), a text typed key by key its pace ("text, one key every 120 ms"); every other kind is its word alone.
    * Called by {@link createOperationMark}.
    * @param mark - The operation.
@@ -939,44 +939,88 @@ function studyClient(
     if (mark.typing !== undefined) return `${mark.kind}, ${mark.typing}`
     return mark.key === undefined ? mark.kind : `${mark.kind} ${mark.key}`
   }
+  /** An operation of a browser replay, as its mark shows it. */
+  type OperationMark = NonNullable<
+    StudyViewMessage['recording']
+  >['operations'][number]
+  // The number alone means done; the sign says what is not.
+  const operationSigns = { done: '', failed: ' ✕', pending: ' ?', unseen: ' ?' }
+  /** Says when an operation's input was sent: one that was has a moment, one that never was has none. @example momentPhraseOf(mark) // => 'at 1.50 s' */
+  const momentPhraseOf = ({ atMs }: OperationMark): string =>
+    atMs === undefined ? options.operations.notSent : `at ${seconds(atMs)}`
   /**
-   * Builds one operation mark: a button with the operation's number (a cross and the word failed for a failed one, a question mark for one not finished), its tooltip and its accessible name.
-   * @param mark - The operation.
-   * @param place - Its pixel place and line.
-   * @example createOperationMark(marks[0], { x: 120, line: 0 })
+   * Words a mark: an operation's number, or how many are gathered behind it, with the texts for the pointer and a screen reader.
+   * Called by {@link createOperationMark}.
+   * @param marks - The operations the mark stands for.
+   * @returns The mark's text, its state, its tooltip and its accessible name.
+   * @example wordOperationMark([second, third, fourth]).text // => '+3'
    */
-  const createOperationMark = (
-    mark: NonNullable<StudyViewMessage['recording']>['operations'][number],
-    place: { x: number; line: number } | undefined,
-  ): HTMLButtonElement => {
-    const control = document.createElement('button')
-    const stateWord = options.operations.stateWords[mark.state]
+  const wordOperationMark = (
+    marks: readonly OperationMark[],
+  ): {
+    state: OperationMark['state']
+    text: string
+    title: string
+    name: string
+  } => {
+    const [mark] = marks,
+      titles = marks.map(
+        (each) =>
+          `${each.index} · ${operationKindPhrase(each)} · ${each.title}`,
+      )
+    if (marks.length === 1)
+      return {
+        state: mark!.state,
+        text: `${mark!.index}${operationSigns[mark!.state]}`,
+        title: titles[0]!,
+        name: `Operation ${mark!.index} of ${mark!.total}, ${operationKindPhrase(mark!)}, ${mark!.title}, ${momentPhraseOf(mark!)}, ${options.operations.stateWords[mark!.state]}`,
+      }
+    const state =
+      ['failed' as const, 'pending' as const, 'unseen' as const].find((each) =>
+        marks.some((gathered) => gathered.state === each),
+      ) ?? 'done'
+    return {
+      state,
+      text: `+${marks.length}${state === 'failed' ? operationSigns.failed : ''}`,
+      title: titles.join('\n'),
+      name: `${marks.length} operations close together, press to go through them: ${marks
+        .map(
+          (each) =>
+            `${each.index}, ${each.title}, ${options.operations.stateWords[each.state]}`,
+        )
+        .join('; ')}`,
+    }
+  }
+  /**
+   * Builds one operation mark: a button with the operation's number (a cross and the word failed for a failed one, a question mark for one not finished) or with the count of several that stand too close, its tooltip and its accessible name.
+   * @param place - Its operations with their pixel place and line, and whether a failed one has room for its word.
+   * @example createOperationMark({ operations: [first], x: 120, line: 0, hasWord: false })
+   */
+  const createOperationMark = ({
+    operations: marks,
+    x,
+    line,
+    hasWord,
+  }: OperationMarkPlace<OperationMark>): HTMLButtonElement => {
+    const control = document.createElement('button'),
+      { state, text: words, title, name } = wordOperationMark(marks)
     control.type = 'button'
     control.className = 'operation-mark'
-    control.dataset.operationMark = String(mark.index)
-    control.dataset.state = mark.state
-    control.style.left = `${place?.x ?? 0}px`
-    control.style.top = `${(place?.line ?? 0) * options.operations.lineHeightPx}px`
-    const kindPhrase = operationKindPhrase(mark)
-    control.title = `${mark.index} · ${kindPhrase} · ${mark.title}`
-    // A sent operation has a moment ("at 1.50 s"); one never sent has none, so its name says "not sent" alone.
-    const momentPhrase =
-      mark.atMs === undefined
-        ? options.operations.notSent
-        : `at ${seconds(mark.atMs)}`
-    control.setAttribute(
-      'aria-label',
-      `Operation ${mark.index} of ${mark.total}, ${kindPhrase}, ${mark.title}, ${momentPhrase}, ${stateWord}`,
-    )
+    control.dataset.operationMark = String(marks[0]!.index)
+    if (marks.length > 1)
+      control.dataset.operationGroup = marks.map(({ index }) => index).join(' ')
+    control.dataset.state = state
+    control.style.left = `${x}px`
+    control.style.top = `${line * options.operations.lineHeightPx}px`
+    control.title = title
+    control.setAttribute('aria-label', name)
     const number = document.createElement('span')
-    // The number alone means done.
-    const sign = { done: '', failed: ' ✕', pending: ' ?', unseen: ' ?' }
-    number.textContent = `${mark.index}${sign[mark.state]}`
+    number.textContent = words
     control.append(number)
-    if (mark.state === 'failed') {
+    if (hasWord) {
       const label = document.createElement('span')
       label.className = 'operation-mark-label'
-      label.textContent = ` ${stateWord}`
+      label.textContent = ` ${options.operations.stateWords.failed}`
       control.append(label)
     }
     return control
@@ -1016,7 +1060,7 @@ function studyClient(
         'aria-current',
         String(
           captioned !== undefined &&
-            control.dataset.operationMark === String(captioned.index),
+            operationsOfMark(control.dataset).includes(captioned.index),
         ),
       )
   }
@@ -1072,7 +1116,7 @@ function studyClient(
       ?.focus({ preventScroll: true })
   }
   /**
-   * Draws the browser replay's operation row above the playhead: one numbered button per operation at its moment (filled when done, with a cross and the word failed when failed, outlined with a question mark otherwise), marks closer than the stack distance on further lines, the caption of the last move, and Previous and Next operation. A replay without operations draws no row.
+   * Draws the browser replay's operation row above the playhead: one numbered button per operation at its moment (filled when done, with a cross and the word failed when failed, outlined with a question mark otherwise), marks closer than the stack distance on a second line in the bottom panel, and behind one mark with their count where the last line is taken too, the caption of the last move, and Previous and Next operation. A replay without operations draws no row.
    * @param recording - The browser replay's state.
    * @param isTransportShown - Whether this pane shows the transport.
    * @param selectedHistoryGap - Whether the shown moment lies in an unrecorded interval, where the transport's own "Not recorded at this moment" text stays and no caption is shown.
@@ -1105,14 +1149,21 @@ function studyClient(
       selectedHistoryGap,
       rowWidthPx: Math.round(rowWidth),
     }
-    const { places, lineCount } = placeOperationMarks(marks, range, rowWidth)
+    const { places, lineCount } = placeMarks(marks, range, rowWidth, {
+      ...options.operations,
+      maxLines: isBottomPanel
+        ? options.operations.maxLines
+        : options.operations.maxLinesInSummary,
+      // A narrow pane hides the word of a failed mark.
+      labelWidthPx:
+        window.innerWidth >= options.operations.labelsMinWidthPx
+          ? options.operations.labelWidthPx
+          : 0,
+    })
     row.style.height = `${lineCount * options.operations.lineHeightPx}px`
     const focusedIndex = focusedOperationMark()
-    replace(
-      'operation-row',
-      [marks, Math.round(rowWidth), [...places.values()]],
-      () =>
-        marks.map((mark) => createOperationMark(mark, places.get(mark.index))),
+    replace('operation-row', [marks, Math.round(rowWidth), places], () =>
+      places.map(createOperationMark),
     )
     keepOperationMarkFocus(row, focusedIndex)
     renderOperationCaption(recording, selectedHistoryGap)
@@ -1566,11 +1617,10 @@ function studyClient(
   let replayWords: Readonly<Record<keyof typeof options.testReplay, string>> =
     options.testReplay
   const transport = element('recording-transport')
-  // The shared slider of both replay families (DS-C), and the tooltip the shortcut help gave it for a recording, which it gets back when it leaves a test replay.
+  // The shared slider of both replay families (DS-C).
   const playheadInput = element('playhead') as HTMLInputElement
-  const browserPlayheadTitle = playheadInput.title
   // The slider says it presents no position from the start: its accessible value is the attribute the first replay message writes, before anything else may add one (the browser transport's markup, which the golden pins, keeps its order).
-  playheadInput.setAttribute('aria-valuetext', 'No recorded position presented')
+  playheadInput.setAttribute('aria-valuetext', options.noPositionYet)
   // Reserve the actual footer height, including expanded recovery details, so reading controls remain reachable; a transport this pane does not show is rendered with nothing in it and has no height.
   new ResizeObserver(() =>
     document.documentElement.style.setProperty(
@@ -4816,8 +4866,10 @@ function studyClient(
     const section = message.nodeHistorySection,
       playbackState = message.nodeHistoryPlayback
     const playing = playbackState?.mode === 'playing'
-    if (isTransportShown)
+    if (isTransportShown) {
+      nameTestReplayMoment(message)
       text('recording-status', testReplayTransportStatus(message, playing))
+    }
     hideBrowserRecovery()
     element('playback-events').hidden = false
     showTransportMoves(true)
@@ -4834,7 +4886,21 @@ function studyClient(
       element('history-coverage'),
       element('history-coverage-label'),
       section?.timeline,
-      section?.timeline ? replayWords.timelineLegend : '',
+      section?.timeline ? options.coverage.legend : '',
+      replayWords.timelineLegend,
+    )
+  }
+  /**
+   * Writes the shown moment's name for a test replay into the line of the transport, beside the status region and not into it: the summary's own live region tells a screen reader each moment already. The region's text is seen only when it holds a refusal, because Play and Pause show the rest.
+   * Called by {@link renderTestReplaySharedTransport}.
+   * @param message - The current Study message.
+   * @example nameTestReplayMoment(message) // 'Recorded state · stop 1 of 2'
+   */
+  const nameTestReplayMoment = (message: StudyViewMessage): void => {
+    text('recorded-moment', message.replayMoment ?? options.loadingRecording)
+    element('recording-status').classList.toggle(
+      'visually-hidden',
+      !message.nodeHistoryRefusal,
     )
   }
   /**
@@ -5030,30 +5096,15 @@ function studyClient(
     return playing || hasEventAhead(playbackState, message.loading)
   }
   /**
-   * Names the shown replay's profile on the shared slider and gives it that family's tooltip, so the shortcut list and the tooltip say server or Extension replay for those replays; called by {@link renderTestReplayPlayhead}.
+   * Names the shown replay's profile on the shared slider, by which its tooltip and the shortcut list name the keys as those of a server or Extension replay; called by {@link renderTestReplayPlayhead}.
    * @param profile - The shown replay's profile, `undefined` for a test replay.
-   * @example markPlayheadProfile('chrome-extension') // the slider reads the Extension replay timeline title
+   * @example markPlayheadProfile('chrome-extension')
    */
   const markPlayheadProfile = (
     profile: StudyViewMessage['nodeReplayProfile'],
   ): void => {
     if (profile) playheadInput.dataset.replayProfile = profile
     else delete playheadInput.dataset.replayProfile
-    const titles: Record<
-      NonNullable<StudyViewMessage['nodeReplayProfile']>,
-      string
-    > = {
-      'node-server': options.serverReplayTimelineTitle,
-      'node-script': options.scriptReplayTimelineTitle,
-      'rust-test': options.rustTestReplayTimelineTitle,
-      'rust-bin': options.rustBinReplayTimelineTitle,
-      'swift-test': options.swiftTestReplayTimelineTitle,
-      'bash-script': options.bashScriptReplayTimelineTitle,
-      'chrome-extension': options.extensionReplayTimelineTitle,
-    }
-    playheadInput.title = profile
-      ? titles[profile]
-      : options.testReplayTimelineTitle
   }
   /**
    * Places the shared slider at a test replay's selected time, unless the learner drags it, and names its keys for this family (DS-C, D035); called by {@link renderTestReplaySharedTransport}.
@@ -5088,14 +5139,13 @@ function studyClient(
     )
   }
   /**
-   * Gives the shared slider back to a browser recording: its family mark, its keys and its tooltip as the shortcut help set them; called by {@link renderFamilyTransport} whenever the summary composition does not show a test replay.
+   * Gives the shared slider back to a browser recording: its family mark and its keys; called by {@link renderFamilyTransport} whenever the summary composition does not show a test replay.
    * @example releaseTestReplayPlayhead()
    */
   const releaseTestReplayPlayhead = (): void => {
     if (playheadInput.dataset.replayFamily !== 'test') return
     delete playheadInput.dataset.replayFamily
     delete playheadInput.dataset.replayProfile
-    playheadInput.title = browserPlayheadTitle
     playheadInput.removeAttribute('aria-keyshortcuts')
     element('playback-events').hidden = true
     setDisabled('previous-event', true)
@@ -5130,7 +5180,7 @@ function studyClient(
     }
   }
   /**
-   * Words the end of the time readout: the loading words while the shown time is a moment the selection is still going to (F388); called by {@link renderTestReplayPlayhead}.
+   * Words the end of the spoken time: the loading words while the shown time is a moment the selection is still going to (F388); called by {@link renderTestReplayPlayhead}.
    * @param playbackState - The test replay's playback state.
    * @returns The catalog's loading suffix, or an empty string.
    * @example testReplayLoadingSuffix({ pending: true, loading: false, mode: 'paused' }) // => ' · loading…'
@@ -5139,9 +5189,9 @@ function studyClient(
     playbackState: StudyViewMessage['nodeHistoryPlayback'],
   ): string => (playbackState?.pending ? replayWords.loadingSuffix : '')
   /**
-   * Says the selected test time to assistive technology and in the shared readout (`<t> s / <total> s`), never the raw millisecond value; called by {@link renderTestReplayPlayhead} and while the learner drags the slider.
+   * Says the selected test time to assistive technology with its exact seconds, and in the shared readout as a clock ({@link writeReadout}), never the raw millisecond value; called by {@link renderTestReplayPlayhead} and while the learner drags the slider.
    * @param positionMs - The selected time, if any.
-   * @param suffix - What both texts end with: the loading words while the time is a moment still being selected, else nothing (F388).
+   * @param suffix - What the spoken text ends with: the loading words while the time is a moment still being selected, else nothing (F388). The moment's name says it to the eye, so the readout keeps its width.
    * @param endMs - The history's last time, for the readout's total.
    * @example describeTestReplayPlayhead(420, ' · loading…', 900)
    */
@@ -5156,12 +5206,7 @@ function studyClient(
         ? replayWords.noRecordedTime
         : `${seconds(positionMs)} of ${replayWords.recordedTime}${suffix}`,
     )
-    text(
-      'playback-position',
-      positionMs === undefined
-        ? replayWords.journalPlayback
-        : `${seconds(positionMs)} / ${seconds(endMs ?? positionMs)}${suffix}`,
-    )
+    writeReadout(positionMs, endMs ?? positionMs)
   }
   /**
    * Says whether the page's heading reads the learning title already, as it does for a replay that is no test with a name of its own; read by {@link renderTestReplayLearning}, which then shows the title once.
@@ -5583,35 +5628,6 @@ function studyClient(
   }
   wireStepCheck('learning-step-understood')
   wireStepCheck('node-step-understood')
-  /**
-   * Picks the browser replay's selected step for the step block; called by {@link renderLearningStep}.
-   * @param message - The current Study message.
-   * @param learning - The browser replay's learning summary, if any.
-   * @param recording - The browser replay's state, if any.
-   * @returns The chosen step's id, or `undefined` when no step is shown.
-   * @example pickShownLearningStep(message, recording.learningSummary, recording)
-   */
-  const pickShownLearningStep = (
-    message: StudyViewMessage,
-    learning: NonNullable<StudyViewMessage['recording']>['learningSummary'],
-    recording: StudyViewMessage['recording'],
-  ): string | undefined => {
-    if (!learning || !recording) return undefined
-    return pickLearningStep({
-      steps: learning.content.steps.map((step) => ({
-        id: step.id,
-        ...(step.reference && 'snapshotUri' in step.reference
-          ? { snapshotUri: step.reference.snapshotUri }
-          : {}),
-      })),
-      positions: learning.positions,
-      presentedSnapshotUri: message.model.observation?.snapshotUri,
-      presentedMs: recording.presentedMs,
-      chosen:
-        chosenStep?.studyId === recording.studyId ? chosenStep : undefined,
-      toleranceMs: options.operations.momentToleranceMs,
-    })
-  }
   /** Names a selected step's link after the file its moment paused in, as region 2 of the approved image does; a press brings the recorded source to the front. A moment without a recorded source has no such link. Called by {@link linkShownStep} and {@link renderTestReplayStep}. @example linkToSource('node-step-link', 'app/lib/actions.ts') */
   const linkToSource = (linkId: string, path: string | undefined): void => {
     const link = element(linkId)
@@ -5649,7 +5665,7 @@ function studyClient(
     )
   }
   /**
-   * Draws a browser replay's selected-step block below the sequence: `Step <n> · <label>`, the evidence word, the step's explanation, its links and its check. The step is the learner's chosen one while its position is presented, else the first step with a recorded position that matches the presented observation; with none a line says so in its place. The diagram marks the same step. Called by {@link renderBrowserLearning} for every message.
+   * Draws a browser replay's selected-step block below the sequence: `Step <n> · <label>`, the evidence word, the step's explanation, its links and its check. The host says which step it is ({@link shownStepField}), as it does for the strip's name of the moment; with none a line says so in its place. The diagram marks the same step. Called by {@link renderBrowserLearning} for every message.
    * @param message - The current Study message.
    * @param learning - The browser replay's learning summary, if any.
    * @param recording - The browser replay's state, if any.
@@ -5660,7 +5676,7 @@ function studyClient(
     learning: NonNullable<StudyViewMessage['recording']>['learningSummary'],
     recording: StudyViewMessage['recording'],
   ): void => {
-    const stepId = pickShownLearningStep(message, learning, recording)
+    const stepId = recording?.shownStepId
     const step = learning?.content.steps.find(({ id }) => id === stepId)
     element('learning-step').hidden = !step
     // While a moment loads, whether it has a step is not known yet.
@@ -6076,6 +6092,7 @@ function studyClient(
     }
     transport.removeAttribute('aria-label')
     for (const regionId of [
+      'recorded-moment',
       'recording-status',
       'application-covered-remedy',
       'playback-hint',
@@ -6102,6 +6119,21 @@ function studyClient(
     }
   }
   window.addEventListener('resize', offerClampedTitles)
+  /** Gives the name of the shown moment whole in a tooltip where the strip has no room for it, and none where it is seen; called after every Study message and when the pane is resized. @example tellCutMoment() */
+  const tellCutMoment = (): void => {
+    for (const line of [
+      element('recorded-moment'),
+      element('recording-status'),
+    ])
+      tellMore(
+        [line],
+        line.scrollWidth > line.clientWidth &&
+          !line.classList.contains('visually-hidden')
+          ? (line.textContent ?? '')
+          : '',
+      )
+  }
+  window.addEventListener('resize', tellCutMoment)
   /**
    * Says whether the test replay section is in the page for a message, so an open's scroll token is spent only on a section that can be scrolled to (F371); called by {@link revealNodeHistoryOnOpen}.
    * @param message - The current Study message.
@@ -6236,24 +6268,22 @@ function studyClient(
   /**
    * Words the shared transport's status line for a browser replay; called by {@link renderBrowserTransport}.
    * @param recording - The browser replay's state.
-   * @param isUnrecorded - Whether the shown moment lies in an unrecorded interval.
+   * @param moment - The host's name of the shown moment; absent while the recording still loads.
    * @returns
    * - A failed replay, or a requested moment that is not shown yet: that alone
-   * - Otherwise: playing or paused, the recording's status, and what the moment lacks
-   * @example browserTransportStatus(recording, true) // => 'Paused · finalized · Not recorded at this moment'
+   * - Otherwise: the moment's name, and that another tab covers the recorded application
+   * @example browserTransportStatus(recording, 'Not recorded at this moment') // => 'Not recorded at this moment'
    */
   const browserTransportStatus = (
     recording: BrowserReplay,
-    isUnrecorded: boolean,
+    moment = options.loadingRecording,
   ): string => {
     if (recording.readiness === 'failed')
       return 'Playback stopped — presentation unavailable'
     if (isMomentPending(recording))
       return 'Loading matching image, source and values…'
     return [
-      recording.mode === 'playing' ? 'Playing' : 'Paused',
-      recording.recordingStatus ?? 'Loading recording',
-      ...(isUnrecorded ? ['Not recorded at this moment'] : []),
+      moment,
       ...(recording.applicationCovered
         ? [options.applicationCovered.label]
         : []),
@@ -6268,15 +6298,13 @@ function studyClient(
         : seconds(recording.requestedMs)
     return `Requested ${requested}. Waiting for a matching presentation.`
   }
-  /** Writes a browser replay's presented and requested time beside the timeline; called by {@link renderBrowserTransport}. @example renderPresentedPosition(recording) // 'Presented 1.50 s / 8.00 s' */
+  /** Writes a browser replay's shown and requested time beside the timeline; called by {@link renderBrowserTransport}. @example renderPresentedPosition(recording) // '0:18 / 3:16' */
   const renderPresentedPosition = (recording: BrowserReplay): void => {
     const { presentedMs, range } = recording
-    positionReadout(
-      presentedMs === undefined ? undefined : seconds(presentedMs),
-      range
-        ? `${seconds(range.endMs)}${range.endKnown ? '' : ' — last verified time; end unknown'}`
-        : undefined,
-      range ? seconds(range.endMs).length : 0,
+    writeReadout(
+      presentedMs,
+      range?.endMs,
+      range?.endKnown === false ? options.endUnknown : '',
     )
     text('playback-pending', pendingMomentLine(recording))
   }
@@ -6362,8 +6390,8 @@ function studyClient(
     playheadInput.setAttribute(
       'aria-valuetext',
       presentedMs === undefined
-        ? 'No recorded position presented'
-        : `${seconds(presentedMs)} presented${range?.endKnown === false ? '; recording end unknown' : ''}`,
+        ? options.noPositionYet
+        : `${seconds(presentedMs)} of ${seconds(endMs)}${range?.endKnown === false ? options.endUnknown : ''}`,
     )
   }
   /** Gives the range, gaps and stops of a browser replay whose source and debugger history is known, for {@link renderTimelineCoverage}; `undefined` for an unknown history or a recording without a duration. @example browserCoverageMarks(recording)?.recordedPoints // => [420] */
@@ -6395,7 +6423,13 @@ function studyClient(
       coverageMarks = browserCoverageMarks(recording)
     // The transport's status regions carry text only in the pane that shows the transport; in the other pane they stay as empty as {@link offerTransport} left them.
     if (isTransportShown) {
-      text('recording-status', browserTransportStatus(recording, isUnrecorded))
+      // A page's replay has no other live region that names the moment, so this one does.
+      text('recorded-moment', '')
+      text(
+        'recording-status',
+        browserTransportStatus(recording, message.replayMoment),
+      )
+      element('recording-status').classList.remove('visually-hidden')
       text(
         'application-covered-remedy',
         coveredAnnouncement(recording, message.loading),
@@ -6413,6 +6447,7 @@ function studyClient(
       element('history-coverage-label'),
       coverageMarks,
       browserCoverageLegend(coverageMarks),
+      options.coverage.legendDetail,
     )
     renderOperationRow(recording, isTransportShown, isUnrecorded)
   }
@@ -7141,6 +7176,7 @@ function studyClient(
     // Every control is in its state for this message now; a pane without the focus (the learner is in Run and Debug) waits for its next focus event.
     if (document.hasFocus()) payTransportFocus()
     offerClampedTitles()
+    tellCutMoment()
     // Each open of a test replay starts with every clamped text collapsed; moves inside it keep the learner's expanded texts (Cycle 0052 task 20).
     collapseShowMoreOnOpen(message)
     // Measured once the content is shown: a hidden page has no lines to count.
@@ -7150,8 +7186,26 @@ function studyClient(
     keepReadingPlace(places)
     revealFollowedPause(message)
     revealNodeHistoryOnOpen(message)
+    reportStripSize?.()
     reportRendered(message)
   }
+  /** Says whether the shown replay finished loading, so all of its controls stand in the transport: a page's replay that is ready or failed, any other with its events. @example isReplayLoaded(message) // => false while its first moment loads */
+  const isReplayLoaded = (message: StudyViewMessage): boolean => {
+    if (message.loading || !showsTransport(message)) return false
+    return message.recording
+      ? ['ready', 'failed'].includes(message.recording.readiness)
+      : message.nodeHistory !== undefined
+  }
+  // Only the bottom panel's page has this: the host fits that panel to its controls.
+  const reportStripSize = installSizeReport?.(
+    api,
+    transport,
+    options.strip,
+    () => {
+      const open = current && isReplayLoaded(current) && openedReplayOf(current)
+      return open === undefined || open === false ? undefined : String(open)
+    },
+  )
   /** Gives each kind of message the host posts to the part of the page that takes it; a message of any other kind is not for this page. Called by the page's message listener. @example followHostMessage({ type: 'open-request-settled', openRequest: 3 }) */
   const followHostMessage = (
     message:

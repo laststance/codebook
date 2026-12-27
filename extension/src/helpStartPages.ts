@@ -62,7 +62,7 @@ function nodeOptionsLookUp(profile: 'node-server' | 'node-script'): string {
 }
 
 /** Makes a chat look for the fields that let one run show what a plain request cannot; the section holds their rules. */
-const SERVER_REQUESTS_LOOK_UP = `When the answer turns on a header (Accept-Language, If-None-Match, Origin), a variable the server reads (a limit), a second request while the first is open (a stream), or one that needs an earlier one's cookie, token or id (create, then archive), declare request.headers, env or additionalRequests (API ${SERVER_REQUESTS_API}): read codebook://help/node-server/requests first.`
+const SERVER_REQUESTS_LOOK_UP = `When the answer turns on a header (Accept-Language, If-None-Match, Origin), a variable the server reads (a limit), a second request beside a stream, or one that needs an earlier one's cookie, token or id (create, then archive), declare request.headers, env or additionalRequests (API ${SERVER_REQUESTS_API}; an id ${RECORDING_STOPS_AND_VALUES_API}): read codebook://help/node-server/requests first.`
 
 /** Makes a chat look for the stop that does not hold the server, before its first run fails only because a stop held it; when to use it stands in the section. */
 const RECORDING_STOP_LOOK_UP = `When the source limits the work around a stop in time (AbortSignal.timeout, statement_timeout, a transaction), declare hold: "record" on it (API ${RECORDING_STOPS_AND_VALUES_API}): see codebook://help/node-server/recordedStops.`

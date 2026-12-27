@@ -292,6 +292,57 @@ test('a browser recording that asks opens before its answer, and at the place th
   assert.equal(returned.explanationHeld, true)
 })
 
+// protects=the learner of a browser recording who returns to a place behind the answer: Run and Debug keeps its values until they have guessed; fails_when=the debugger is given the stop at the open, the values stay away after the guess, or a tab that covers the Application for a moment brings them; why_new=Issue 512; seam=the fake editor and runtime of recordedReaderHarness
+test('a browser recording that asks keeps the values of the place it returns to out of Run and Debug until the guess', async (context) => {
+  // Arrange: the learner left the replay at its stop, whose value answers the question.
+  const { harness, openInNewWindow } = await explainedRecording(context, [
+    {
+      id: 'guess',
+      kind: 'place-your-bets',
+      title: 'Before the click',
+      point: 'Nobody switched it on.',
+      question: 'Is the control on when the click begins?',
+      stop: 1,
+      fact: 'enabled',
+      guesses: ['true'],
+    },
+  ])
+  const first = await openInNewWindow()
+  const firstController = harness.service.playbackController!
+  firstController.command({
+    action: 'seek',
+    studyId: harness.studyId,
+    expectedRevision: firstController.state().revision,
+    positionMs: 100,
+  })
+  await firstController.settle()
+  await first.dispose()
+  const shownBefore = harness.historicalDebugPresentations.length
+
+  // Act
+  const fresh = await openInNewWindow()
+  const controller = harness.service.playbackController!
+  // A tab covers the Application and goes away again: the same moment is presented once more.
+  controller.hide()
+  controller.reveal()
+  await controller.settle()
+  const beforeGuess = harness.historicalDebugPresentations.slice(shownBefore)
+  await fresh.action('show-explanation')
+  await controller.settle()
+  const afterGuess = harness.historicalDebugPresentations.at(-1)
+
+  // Assert
+  assert.ok(beforeGuess.length >= 2)
+  assert.deepEqual(
+    new Set(beforeGuess.map(({ label }) => label)),
+    new Set(['Values wait for your guess']),
+  )
+  assert.ok(beforeGuess.every(({ snapshot }) => snapshot === undefined))
+  assert.equal(controller.state().presentedMs, 100)
+  assert.equal(afterGuess?.label, 'Recorded pause · 0.10 s')
+  assert.equal(afterGuess?.snapshot?.variables[0]?.value, 'dark')
+})
+
 // Value: protects=the learner who lets a browser recording play and reads its figure: inside one recorded pause the figure stands still, as the debugger does; fails_when=each tick of Play tells “Loading…” and puts out the lit step, which also turns a Scenario Switch back from what the learner chose; why_new=review of 0.2.198; seam=the fake editor and runtime of recordedReaderHarness, whose stop is paused from 100 to 900 ms; no_claim=drawing (Reader DOM)
 test('the lit step of a figure stays lit while a browser recording plays inside one pause', async (context) => {
   // Arrange
@@ -734,4 +785,58 @@ test('a row of a browser recording is lit inside its recorded pause and out afte
     selected: 6000,
   })
   assert.deepEqual(elsewhere, {})
+})
+
+// protects=a learner who pressed Stop on the recorded session before they guessed: the guess shows the values, and the recorded application stays on the screen; fails_when=the guess presents the moment to the stopped debugger, which fails the whole replay until Retry; seam=the fake editor and runtime of recordedReaderHarness
+test('a guess after the learner stopped the recorded session shows the values in a new one', async (context) => {
+  // Arrange: the learner returns to the stop that answers the question, and presses Stop in the debug toolbar.
+  const { harness, openInNewWindow } = await explainedRecording(context, [
+    {
+      id: 'guess',
+      kind: 'place-your-bets',
+      title: 'Before the click',
+      point: 'Nobody switched it on.',
+      question: 'Is the control on when the click begins?',
+      stop: 1,
+      fact: 'enabled',
+      guesses: ['true'],
+    },
+  ])
+  const first = await openInNewWindow()
+  const firstController = harness.service.playbackController!
+  firstController.command({
+    action: 'seek',
+    studyId: harness.studyId,
+    expectedRevision: firstController.state().revision,
+    positionMs: 100,
+  })
+  await firstController.settle()
+  await first.dispose()
+  const fresh = await openInNewWindow()
+  const controller = harness.service.playbackController!
+  const held = harness.historicalDebugPresentations.at(-1)
+  harness.endHistoricalDebugSession()
+
+  // Act
+  await fresh.action('show-explanation')
+  await controller.settle()
+
+  // Assert
+  assert.equal(held?.label, 'Values wait for your guess')
+  assert.deepEqual(
+    {
+      readiness: controller.state().readiness,
+      isCleared: controller.state().cleared,
+      reason: controller.state().reason,
+      value:
+        harness.historicalDebugPresentations.at(-1)?.snapshot?.variables[0]
+          ?.value,
+    },
+    {
+      readiness: 'ready',
+      isCleared: false,
+      reason: undefined,
+      value: 'dark',
+    },
+  )
 })

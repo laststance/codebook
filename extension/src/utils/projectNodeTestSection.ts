@@ -9,6 +9,7 @@ import {
   describeNodeTestResult,
   type NodeTestVerdict,
 } from './describeNodeTestResult'
+import type { ReplayMomentPlace } from './describeReplayMoment'
 import { nodeTestResultKind } from './nodeTestResultKind'
 import { ownTimeoutText } from './ownTimeoutFact'
 import { projectNodeHistoryTimeline } from './projectNodeHistoryTimeline'
@@ -25,6 +26,8 @@ export type NodeTestSectionView = {
   isStatusFirst?: true
   /** The selected event's locator (`Stop <n> of <m> · <t> s`, `Output · <t> s`, `Result · <verdict> · <t> s`), absent before a selection. */
   position?: string
+  /** Where the replay stands, for the strip of controls ({@link describeReplayMoment}); absent before a selection. */
+  moment?: ReplayMomentPlace
   /** That the selected stop counts by its timing, so the learner does not read it as called by the test; absent for every other event and replay. */
   attribution?: string
   /** The selected step's explanation, or the line that no step explains the selected stop or result; absent for an output without a step. */
@@ -112,7 +115,10 @@ export function projectNodeTestSection(
     ...captureReasonLine(history),
     ...(ownTimeout && { timeoutNote: ownTimeoutText(ownTimeout) }),
     ...(selected
-      ? { position: positionLine(selected, stops.length, pendingMoment) }
+      ? {
+          position: positionLine(selected, stops.length, pendingMoment),
+          moment: placeOfTestEvent(selected, stops.length, unverifiedStop),
+        }
       : {}),
     ...attributionLine(selected, pendingMoment),
     ...(explanation === undefined ? {} : { explanation }),
@@ -299,6 +305,23 @@ function positionLine(
     elapsedMs: selected.elapsedMs,
   })
   return pending ? line + NODE_TEST_REPLAY_TEXT.loadingSuffix : line
+}
+
+/** Names where a test replay stands: at a stop, at a line of output or at the result. Called by {@link projectNodeTestSection}. @example placeOfTestEvent(output, 2, false) // => { kind: 'event', name: 'recorded output' } */
+function placeOfTestEvent(
+  selected: HistoryEvent,
+  stopCount: number,
+  isUnverified: boolean,
+): ReplayMomentPlace {
+  if (selected.type === 'stop')
+    return {
+      kind: isUnverified ? 'missing' : 'state',
+      name: `stop ${selected.index + 1} of ${stopCount}`,
+    }
+  return {
+    kind: 'event',
+    name: selected.type === 'result' ? 'recorded result' : 'recorded output',
+  }
 }
 
 /**

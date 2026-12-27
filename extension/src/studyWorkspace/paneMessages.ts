@@ -8,6 +8,8 @@ import {
   SUMMARY_CHOICE_DROPPED_REASON_COMPOSITION_LEFT,
 } from '../constants'
 import { StudyError } from '../errors'
+import { SHORTCUT_LIST_VIEWS } from '../keyboardShortcutsCommand'
+import { answerShortcutListRequest } from '../utils/answerShortcutListRequest'
 import { nodeHistoryStepTarget } from '../utils/nodeHistoryStepTarget'
 import { extensionStepTarget } from '../utils/projectExtensionReplayViews'
 import { replayNoStep } from '../utils/replayRefusals'
@@ -20,6 +22,7 @@ import {
   type ReaderAction,
 } from './paneMessageSchemas'
 import type { PaneMessagesHost } from './paneMessagesHost'
+import type { PaneMessageOwner } from './summarySurfaces'
 import { NODE_HISTORY_READER_PAGE_SIZE } from './support'
 
 /** What a pane reports by itself: that its document is there and what it shows. A report changes no study, so it is taken whatever the reader does. */
@@ -30,11 +33,12 @@ type PaneReport = PaneMessageOf<
   | 'presentation-pose-invalidated'
   | 'rendered'
 >
-/** What the learner, or a pane for them, asks the reader to do. */
-type PaneControl = Exclude<
-  PaneMessage,
-  PaneReport | PaneMessageOf<'codebook-focus-receipt' | 'pane-focus'>
+/** What a page tells of itself and not of a study: its keyboard and its size. It is taken before the reader is initialized. */
+type PageReport = PaneMessageOf<
+  'codebook-focus-receipt' | 'pane-focus' | 'strip-size'
 >
+/** What the learner, or a pane for them, asks the reader to do. */
+type PaneControl = Exclude<PaneMessage, PaneReport | PageReport>
 /** The controls that name the study the pane shows; one of an earlier revision is refused. */
 type StudyControl = Exclude<
   PaneControl,
@@ -101,21 +105,20 @@ export class PaneMessages {
   async receive(
     value: unknown,
     origin: 'context' | 'moments',
-    owner?: vscode.WebviewPanel | vscode.WebviewView,
+    owner?: PaneMessageOwner,
   ): Promise<void> {
     if (this.isMessageOwnerRetired(origin, owner)) {
       this.noteDroppedSummaryChoice(value, owner)
       return
     }
+    // The list changes nothing, so it is shown whatever the reader does.
+    const openedBy =
+      origin === 'moments' ? SHORTCUT_LIST_VIEWS.strip : undefined
+    if (answerShortcutListRequest(vscode.commands, value, openedBy)) return
     const parsed = messageSchema.safeParse(value)
     if (!parsed.success) throw new Error('Unsupported reader message.')
     const message = parsed.data
-    // Only an operation-local listener can accept these validated receipts; they never acknowledge rendering or a learner action.
-    if (message.type === 'codebook-focus-receipt') return
-    if (message.type === 'pane-focus') {
-      this.notePaneFocus(message.focused, owner)
-      return
-    }
+    if (this.takesPageReport(message, origin, owner)) return
     await this.host.initialize()
     // Initialization can outlive a panel handoff; retired renderers never acknowledge or control its successor.
     if (this.isMessageOwnerRetired(origin, owner)) {
@@ -135,7 +138,7 @@ export class PaneMessages {
    */
   private isMessageOwnerRetired(
     origin: 'context' | 'moments',
-    owner?: vscode.WebviewPanel | vscode.WebviewView,
+    owner?: PaneMessageOwner,
   ): boolean {
     return Boolean(
       owner &&
@@ -161,7 +164,7 @@ export class PaneMessages {
    */
   private noteDroppedSummaryChoice(
     value: unknown,
-    owner?: vscode.WebviewPanel | vscode.WebviewView,
+    owner?: PaneMessageOwner,
   ): void {
     if (!owner || owner !== this.host.summaryView) return
     const parsed = messageSchema.safeParse(value)
@@ -199,7 +202,7 @@ export class PaneMessages {
    */
   private notePaneFocus(
     focused: boolean,
-    owner: vscode.WebviewPanel | vscode.WebviewView | undefined,
+    owner: PaneMessageOwner | undefined,
   ): void {
     if (owner === undefined) return
     // Kept for the moment the summary's view is hidden.
@@ -209,6 +212,35 @@ export class PaneMessages {
       this.host.studyPaneReportsKeyboard = focused
     // Only the currently registered bottom document can establish recording-entry input ownership.
     if (owner === this.host.moments) this.host.noteMomentsKeyboard(focused)
+  }
+
+  /**
+   * Takes what a page tells of itself; the first thing {@link receive} asks of a valid message.
+   * @param message - The message.
+   * @param origin - The pane family that sent it.
+   * @param owner - The panel or view that sent it.
+   * @returns Whether it was such a report, and is dealt with.
+   * @example this.takesPageReport({ type: 'pane-focus', focused: true }, 'context', summaryView) // => true
+   */
+  private takesPageReport(
+    message: PaneMessage,
+    origin: 'context' | 'moments',
+    owner: PaneMessageOwner | undefined,
+  ): message is PageReport {
+    switch (message.type) {
+      case 'pane-focus':
+        this.notePaneFocus(message.focused, owner)
+        return true
+      case 'strip-size': {
+        const { type: _type, ...size } = message
+        // Only the page of the bottom panel stands in a panel.
+        if (origin === 'moments') this.host.replayPanelHeight.noteStrip(size)
+        return true
+      }
+      default:
+        // Only an operation-local listener can accept a validated receipt; it never acknowledges rendering or a learner action.
+        return message.type === 'codebook-focus-receipt'
+    }
   }
 
   /**
@@ -318,7 +350,7 @@ export class PaneMessages {
    */
   private async control(
     message: PaneControl,
-    owner: vscode.WebviewPanel | vscode.WebviewView | undefined,
+    owner: PaneMessageOwner | undefined,
   ): Promise<void> {
     if (message.type === 'presentation') {
       // Layout recovery owns its diagnostic; generic controls keep their separate failure receipt.
@@ -370,7 +402,7 @@ export class PaneMessages {
    */
   private carryOut(
     message: StudyControl,
-    owner: vscode.WebviewPanel | vscode.WebviewView | undefined,
+    owner: PaneMessageOwner | undefined,
   ): Promise<void> | void {
     switch (message.type) {
       case 'action':
@@ -451,7 +483,7 @@ export class PaneMessages {
         (await this.host.recordings!.readPreference())?.studyId
       if (!studyId)
         throw new Error('Select a saved study before opening its recording.')
-      await this.host.openRecording(studyId)
+      await this.host.openChosenRecording(studyId)
     } else {
       // A same-study Reload that is loading or failed shows its browser replay too: leaving it arranges the reader again (Cycle 0052 task 32).
       const wasRecording = this.host.browserReplayShown()
@@ -492,6 +524,12 @@ export class PaneMessages {
         action: 'seek',
         positionMs: message.positionMs,
       })
+      if (message.stepId)
+        this.host.chosenReplayStep.note({
+          studyId: identity.studyId,
+          stepId: message.stepId,
+          positionMs: message.positionMs,
+        })
     } else {
       if (message.positionMs !== undefined)
         throw new Error('Only Seek accepts a position.')

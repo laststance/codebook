@@ -4,17 +4,21 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { resolve } from 'node:path'
 
+import { viewportHtml } from '../dist/runtimeSupport/utils/viewportHtml.js'
 import { projectStudy } from '../dist/studyModel.js'
 import { createConfiguredStudy } from '../dist/tests/utils/createConfiguredStudy.js'
 import { repositoryHtml } from '../dist/ui/repositoryHtml.js'
 import { studyHtml } from '../dist/ui/studyHtml.js'
+import { summaryFrameHtml, withSummaryPart } from '../dist/ui/summaryPart.js'
 import { citationLearningState } from '../dist/utils/citationLearningState.js'
 import { decodeLearnerProgress } from '../dist/utils/decodeLearnerProgress.js'
 import { selectStudy } from '../dist/utils/selectStudy.js'
+import { testOutputHtml } from '../dist/utils/testOutputHtml.js'
 
 import { readerDomCommandOptions } from './utils/readerDomCommandOptions.mjs'
 import { readerDomFlowText } from './utils/readerDomFlowText.mjs'
 import { readerDomSessionName } from './utils/readerDomSessionName.mjs'
+import { summaryPartFlow, summaryPartPage } from './utils/summaryPartFlow.mjs'
 
 // Real Chromium verifies focus and default checkbox activation of the understanding checkbox in the Study pane and in the Repository Wiki pane, and of the per-step check (I understand this step) in a browser replay's selected-step block and in a Node family's replay section; the serialized host bridge is intentionally simulated.
 const [mode = 'verify', outputPath = 'artifacts/understanding-dom'] =
@@ -133,6 +137,8 @@ const browserStepMessage = {
     presentedMs: 2000,
     range: { startMs: 0, endMs: 8000, endKnown: true },
     recordingStatus: 'finalized',
+    // The host names the step of the shown moment.
+    shownStepId: 'select',
     learningSummary: {
       explanationId: '44444444-4444-4444-8444-444444444444',
       createdAt: '2026-11-10T00:00:00.000Z',
@@ -578,14 +584,15 @@ async function check(page, options, collected) {
         },
       )
     }
-    // The browser replay picks the step the learner activated in the sequence while its position is presented, and falls back to the first step matching the observation.
+    // A press of a step tells the host which one it was, and the summary shows the step the host names, as the strip of controls does. Which one that is, is checked where the host decides it (selectedLearningStep.test.ts, studyWorkspaceStepUnderstanding.test.ts).
     if (stepPane && pane.headingId) {
       const steps = pane.message.recording.learningSummary.content.steps
       const [first, second] = [steps[0].id, steps[1].id]
-      const atPosition = (presentedMs) => ({
+      const atStep = (shownStepId, presentedMs) => ({
         ...pane.message,
         recording: {
           ...pane.message.recording,
+          shownStepId,
           presentedMs,
           learningSummary: {
             ...pane.message.recording.learningSummary,
@@ -602,23 +609,29 @@ async function check(page, options, collected) {
           return block.hidden ? null : document.getElementById(id).textContent
         }, pane.headingId)
       await render()
-      await publish(atPosition(2000))
-      const beforeClick = await headingNow()
+      await publish(atStep(first, 2000))
+      const beforePress = await headingNow()
       await page.click(`button[data-summary-step="${second}"]`)
-      await publish(atPosition(4000))
-      const chosen = await headingNow()
-      await publish(atPosition(4000.5))
-      const nearby = await headingNow()
-      await publish(atPosition(5000))
-      const elsewhere = await headingNow()
+      const pressed = await page.evaluate(() => {
+        const { action, positionMs, stepId } = window.sent.findLast(
+          ({ type }) => type === 'playback',
+        )
+        return { action, positionMs, stepId }
+      })
+      await publish(atStep(second, 4000))
+      const afterPress = await headingNow()
       collected.cases.push({
-        name: `${pane.name}: activating the second of two steps that share an observation shows that step while its position is presented, within the tolerance, and the first match elsewhere`,
-        actual: { beforeClick, chosen, nearby, elsewhere },
+        name: `${pane.name}: a press of the second of two steps names that step to the host, and the step the host names is shown`,
+        actual: { beforePress, pressed, afterPress },
         passed:
-          beforeClick === `Step 1 · Step ${first}` &&
-          chosen === `Step 2 · Step ${second}` &&
-          nearby === `Step 2 · Step ${second}` &&
-          elsewhere === `Step 1 · Step ${first}`,
+          beforePress === `Step 1 · Step ${first}` &&
+          JSON.stringify(pressed) ===
+            JSON.stringify({
+              action: 'seek',
+              positionMs: 4000,
+              stepId: second,
+            }) &&
+          afterPress === `Step 2 · Step ${second}`,
       })
     }
     if (stepPane)
@@ -661,6 +674,166 @@ async function check(page, options, collected) {
   }
 }
 
+/**
+ * Makes the replays whose controls stand at the foot of the Learning summary, each with the most height those controls may take in a pane of 446 × 372 px.
+ * @returns The replays by what is special about each.
+ * @example summaryTransports()[0].mostPx // => 100
+ */
+function summaryTransports() {
+  const replay = {
+    ...browserStepMessage,
+    revision: browserStepMessage.revision + 1,
+    replayFamily: 'browser',
+    replayMoment: 'Recorded state · Before the database gets the new invoice',
+    recording: {
+      ...browserStepMessage.recording,
+      revision: browserStepMessage.recording.revision + 1,
+      presentedMs: 74_650,
+      range: { startMs: 0, endMs: 108_000, endKnown: true },
+      historyTimeline: {
+        status: 'mapped',
+        gaps: [{ startMs: 1_000, endMs: 90_000 }],
+        recordedPoints: [74_650],
+      },
+    },
+  }
+  const operations = Array.from({ length: 9 }, (_, index) => ({
+    index: index + 1,
+    total: 9,
+    kind: 'click',
+    title: `Press ${index + 1}`,
+    state: index === 2 ? 'failed' : 'done',
+    atMs: 60_000 + index * 500,
+  }))
+  return [
+    { name: 'without operations', mostPx: 100, message: replay },
+    {
+      name: 'with nine quick operations',
+      mostPx: 130,
+      message: { ...replay, recording: { ...replay.recording, operations } },
+    },
+    {
+      name: 'with nine quick operations and a first run that was not seen',
+      mostPx: 156,
+      message: {
+        ...replay,
+        recording: {
+          ...replay.recording,
+          operations,
+          firstExecutionNote: true,
+        },
+      },
+    },
+  ]
+}
+
+/** Makes a test's replay before and after a move the host refused, as its transport shows it in the Learning summary. @example refusedMove()[1].nodeHistoryRefusal // => 'There is no next stop in this test replay.' */
+function refusedMove() {
+  const paused = {
+    ...nodeStepMessage,
+    revision: browserStepMessage.revision + 2,
+    replayMoment: 'Recorded state · stop 1 of 1',
+    nodeHistoryEventCount: 6,
+    nodeHistoryPlayback: {
+      mode: 'paused',
+      sequence: 2,
+      positionMs: 420,
+      startMs: 0,
+      endMs: 900,
+      loading: false,
+      firstSequence: 1,
+      lastSequence: 6,
+    },
+  }
+  return [
+    paused,
+    {
+      ...paused,
+      revision: paused.revision + 1,
+      nodeHistoryRefusal: 'There is no next stop in this test replay.',
+    },
+  ]
+}
+
+/** The pages of the Application pane with the Learning summary's part, as Codebook writes them in Cursor, for {@link summaryPartFlow}. @example summaryPartOptions('http://127.0.0.1:4100/') */
+function summaryPartOptions(url) {
+  const frameNonce = 'summary-frame'
+  const output = testOutputHtml(
+    {
+      generation: 1,
+      time: 'Recorded test output · 1.20 s',
+      test: 'src/jobs.test.ts › runs a delayed job',
+      name: 'Recorded test output',
+      region: 'Recorded test output up to 1.20 s',
+      lines: Array.from({ length: 80 }, (_, number) => ({
+        channel: 'stdout',
+        text: `line ${number}`,
+        number,
+      })),
+      end: 'Test passed · exit code 0',
+    },
+    'output-page',
+    STEP_STUDY_ID,
+  )
+  // The tallest page: a server's replay has the request, the response and the output one above the other.
+  const serverOutput = testOutputHtml(
+    {
+      generation: 1,
+      profile: 'node-server',
+      time: 'Recorded server output · 1.20 s',
+      test: '',
+      name: 'Recorded server output',
+      region: 'Recorded server output up to 1.20 s',
+      lines: Array.from({ length: 40 }, (_, number) => ({
+        channel: 'stdout',
+        text: `line ${number}`,
+        number,
+      })),
+      request: {
+        line: 'GET http://127.0.0.1:4100/api/items?page=2',
+        claim:
+          'The request the run sent, as recorded. The replay sends no request.',
+      },
+      response: {
+        state: 'Response 200 · 0.90 s',
+        body: Array.from({ length: 60 }, (_, id) => `item ${id}`).join('\n'),
+      },
+    },
+    'server-page',
+    STEP_STUDY_ID,
+  )
+  // The page whose picture shrinks into the room it gets: 1,280 by 800, larger than the part.
+  const extensionPage = testOutputHtml(
+    {
+      generation: 1,
+      profile: 'chrome-extension',
+      time: 'Recorded extension · 1.20 s',
+      test: 'popup.html',
+      name: 'Recorded extension page',
+      frame: {
+        src: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800"><rect width="1280" height="800" fill="teal"/></svg>')}`,
+        width: 1280,
+        height: 800,
+        label: 'Recorded page · 1.20 s',
+      },
+      lines: [],
+    },
+    'extension-page',
+    STEP_STUDY_ID,
+  )
+  return {
+    url,
+    serverPage: withSummaryPart(serverOutput, frameNonce),
+    extensionPage: withSummaryPart(extensionPage, frameNonce),
+    summary: summaryFrameHtml(frameNonce),
+    message: browserStepMessage,
+    pages: {
+      'a recorded page': withSummaryPart(viewportHtml('recording'), frameNonce),
+      'a recorded output': withSummaryPart(output, frameNonce),
+    },
+  }
+}
+
 const report = {
   mode,
   qualification:
@@ -668,9 +841,12 @@ const report = {
   cases: [],
 }
 // A loopback address gives the Study pane the secure context its script needs (`crypto.randomUUID`); on `about:blank` the pane's script stops at its first line.
-const server = createServer((_request, response) => {
+const server = createServer((request, response) => {
   response.setHeader('Content-Type', 'text/html')
-  response.end('<!doctype html><title>Codebook understanding check</title>')
+  response.end(
+    summaryPartPage(request.url, server.address().port) ??
+      '<!doctype html><title>Codebook understanding check</title>',
+  )
 })
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 // The check and both panes' pages reach `run-code` as one function in a file it loads itself (`--filename`): handed over as one command argument, the Study pane's page alone exceeds the size the system allows for one argument, and the script could not start (Cycle 0046 row 333).
@@ -728,6 +904,24 @@ try {
     report,
     JSON.parse(result.split('### Result\n')[1].split('\n###')[0]),
   )
+  // The same step where the Learning summary stands in Cursor: in the Application pane, below the application.
+  const partFlowPath = `${output}/flow-summary-part.js`
+  await writeFile(
+    partFlowPath,
+    readerDomFlowText(summaryPartFlow, {
+      ...summaryPartOptions(`http://127.0.0.1:${server.address().port}/`),
+      transports: summaryTransports(),
+      refusedMove: refusedMove(),
+      output,
+    }),
+  )
+  const partResult = await command(
+    ['run-code', `--filename=${partFlowPath}`],
+    'flow-summary-part',
+  )
+  const part = JSON.parse(partResult.split('### Result\n')[1].split('\n###')[0])
+  report.cases.push(...part.cases)
+  report.errors.push(...part.errors)
   assert.deepEqual(report.errors, [])
   assert.equal(
     report.cases.every((entry) => entry.passed),

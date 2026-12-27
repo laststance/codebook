@@ -56,7 +56,7 @@ export function compositionOf(harness: Harness) {
   return {
     studyPane: harness.panelColumn('codebook.studyContext') !== undefined,
     application: harness.panelColumn('codebook.scopedBrowser') !== undefined,
-    summary: harness.summary.visible,
+    summary: harness.isSummaryShown(),
     family: lastView(harness)?.replayFamily,
   }
 }

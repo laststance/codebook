@@ -15,6 +15,7 @@ import {
   OPEN_REPLAY_RESULT_WAIT_MS,
   RECORDED_APPLICATION_PANE_TITLE,
   RECORDING_WINDOW_FOCUS_WAIT_MS,
+  REPLAY_VALUES_HELD_LABEL,
   REPLAY_VIEWPORT_RECEIPT_LIMIT,
   REPLAY_YIELDED_TO_LIVE_RUN_MESSAGE,
   REPOSITORY_BROWSER_PROFILE,
@@ -28,6 +29,7 @@ import {
   NODE_HISTORY_PROFILES,
   type NodeHistoryProfile,
   type ResolvedNodeHistory,
+  type SavedStudyProfile,
 } from '../nodeHistoryRepository'
 import type { NodeScriptHistoryTypes } from '../nodeScriptHistoryTypes'
 import type { NodeServerHistoryTypes } from '../nodeServerHistoryTypes'
@@ -37,7 +39,7 @@ import {
 } from '../nodeTestHistorySchemas'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import { type PlaybackBundle, type PlaybackData } from '../playbackController'
-import { type ReplayInspection } from '../replayDebugger'
+import { type ReplayDebugger, type ReplayInspection } from '../replayDebugger'
 import {
   asksForGuess,
   isPlaceOfLearner,
@@ -129,8 +131,10 @@ import { testReplayHistoryOf } from '../utils/testReplayHistoryOf'
 import { untilAborted } from '../utils/untilAborted'
 import { withoutErrorName } from '../utils/withoutErrorName'
 
+import { letLearnerPlaceReplay } from './chatOpenPlace'
 import type { PresentationStepTiming } from './formatPresentationTiming'
 import { PresentationStopwatch } from './presentationStopwatch'
+import type { ReaderEntryRequest } from './readerEntry'
 import type { ReplayOpeningHost } from './replayOpeningHost'
 import {
   type NodeHistoryOpening,
@@ -208,9 +212,6 @@ const TEST_REPLAY_OPEN_IDENTITY = {
   surface: 'open:test-replay',
   profile: NODE_TEST_PROFILE,
 } as const
-
-/** Which of the saved studies that may share an id is meant: a browser study, or the history of one profile. */
-export type SavedStudyProfile = 'browser' | NodeHistoryProfile
 
 /**
  * The surface and profile of the Output › Codebook entry a failed replay open writes.
@@ -299,6 +300,8 @@ export class ReplayOpening {
       : (this.host.playback?.state().studyId ?? this.host.selection.studyId)
     if (!this.host.browserReplayShown() || !studyId)
       throw new Error('Select a recording first.')
+    // The same replay read again is no open: an open that failed before this Reload or Retry brings nothing forward any more.
+    this.host.openIntents.end()
     // What openRecording would refuse is refused before the replay is left, so a refused Reload changes nothing: a presentation change that began while Retry read the storage keeps the replay and its failure as they were (Cycle 0052 task 39). After these checks openRecording only awaits the reader's finished initialization.
     this.host.assertPresentationIdle()
     this.host.assertStudyNotMoving(studyId)
@@ -310,8 +313,27 @@ export class ReplayOpening {
   }
 
   /**
+   * Opens the recording the learner chose in the Study pane, with its Recording tab or, during a browser replay, a row of Saved studies: a genuine open, whose values come forward once ({@link ReplayOpenIntents}).
+   * @param studyId - The saved study whose recording opens.
+   * @throws What {@link openRecording} throws; the refused open then brings nothing forward.
+   * @example await this.openChosenRecording(studyId)
+   */
+  async openChosenRecording(studyId: string): Promise<void> {
+    const intent = this.host.openIntents.begin({
+      studyId,
+      profile: 'browser',
+    })
+    try {
+      await this.host.openRecording(studyId)
+    } catch (error) {
+      this.host.openIntents.drop(intent)
+      throw error
+    }
+  }
+
+  /**
    * Opens a validated local recording through the same revisioned controller used by MCP; no application operation is dispatched.
-   * Called by the learning library's Open replay ({@link openLearningReplay}), the Study pane's Recording tab and saved-study choice, and a Reload; an agent's open reaches the controller through the service and never comes here.
+   * Called by the learning library's Open replay ({@link openLearningReplay}), the Study pane's Recording tab and saved-study choice ({@link openChosenRecording}), and a Reload; an agent's open reaches the controller through the service and never comes here.
    * @param studyId - The saved study whose recording opens.
    * @param signal - Cancels an obsolete entry before the controller is asked.
    * @param origin - `study` for the learner's own open, which places the recorded source again when its tab is gone ({@link sendForLearner}); `repository` for the Wiki's evidence open, which keeps the background rules.
@@ -370,7 +392,12 @@ export class ReplayOpening {
     else openCommand()
     // The open was accepted, so an earlier refused replay control no longer describes the replay.
     if (this.host.errors.delete('replay-control')) this.host.publish()
-    if (origin !== 'study') return
+    if (origin !== 'study') {
+      // The Wiki shows the moment an article cites, with its values: an open that still waits for its first moment is not carried there.
+      this.host.openIntents.end()
+      this.host.heldExplanation.endHold()
+      return
+    }
     this.retryLearnerOpenIfPendingMoveFails(id, revision)
     // A command that started no reload leaves the replay as it was: its source and summary are placed here, since no load's entry does it.
     if (this.host.playback!.state().revision === revision)
@@ -517,6 +544,8 @@ export class ReplayOpening {
       false,
       true,
     )
+    // No presentation spends the open of a replay that stands already.
+    await this.host.openIntents.spendOnShownMoment()
   }
 
   /**
@@ -609,16 +638,30 @@ export class ReplayOpening {
    * A learner's entry also presents a failed recording's committed moment again, so the replay is ready for the next Play; an agent's or a presentation change's reveal never retries a failure.
    * @param origin - The entry's origin: `study` is the learner's own Open Study Workspace, Recording or selection entry; `repository` (the Wiki) and `presentation` (a layout change) keep the background rules.
    * @param forAgent - `true` for an entry an agent asked for ({@link StudyWorkspace.open}); its reveal never places a source the learner closed.
-   * @example this.revealPlaybackForEntry('study', false) // the learner's Open Study Workspace after Close All Editor Groups, after closing only the source tab, or after a move that the closed source refused
+   * @param opensReader - Whether the reader was closed: the learner's click in the Learning Outline or Open Study Workspace then opens the replay the reader kept, and its values come forward once ({@link ReplayOpenIntents}).
+   * @example this.revealPlaybackForEntry('study', false, false) // the learner's Open Study Workspace after Close All Editor Groups, after closing only the source tab, or after a move that the closed source refused
    */
   revealPlaybackForEntry(
     origin: 'study' | 'repository' | 'presentation',
     forAgent: boolean,
+    opensReader: boolean,
   ): void {
     const isLearnersEntry = origin === 'study' && !forAgent
     const reveal = (): void => this.host.playback?.reveal(isLearnersEntry)
-    if (isLearnersEntry) this.sendForLearner(reveal)
-    else reveal()
+    if (!isLearnersEntry) return reveal()
+    const shownBefore = this.host.playback?.state().presentationRevision
+    this.sendForLearner(reveal)
+    const { studyId } = this.host.selection
+    // A load arranges the reader through this path as well, and the entry that asked for it made its own intent: the reveal then queues nothing.
+    if (
+      opensReader &&
+      studyId &&
+      this.host.playback?.state().presentationRevision !== shownBefore
+    )
+      this.host.openIntents.begin({
+        studyId,
+        profile: 'browser',
+      })
   }
 
   /**
@@ -678,24 +721,33 @@ export class ReplayOpening {
     }
     const entry = this.host.supersedeReplayEntries(),
       overtaken = this.host.replayEntryCancellation.signal
-    /** Ends a load that shows nothing yet; a recording that is shown already is left as a newer entry finds it. */
-    const cancelLoad = (): void => {
-      const playback = this.host.playback
-      if (
-        !this.host.recordingActive &&
-        playback?.state().studyId === studyId &&
-        playback.state().readiness === 'loading'
-      )
-        playback.leave()
-    }
+    const cancelLoad = (): void => this.leaveUnshownLoad(studyId)
     overtaken.addEventListener('abort', cancelLoad, { once: true })
     this.browserEntriesInProgress++
+    const intent = this.host.openIntents.begin({
+      studyId,
+      profile: 'browser',
+    })
     try {
       return await this.openBrowserReplay(studyId, entry, overtaken)
     } finally {
       this.browserEntriesInProgress--
       overtaken.removeEventListener('abort', cancelLoad)
+      // A load that outlasts the command still brings the values it was opened for; an open that failed leaves nothing for a later seek.
+      if (this.host.playback?.state().readiness !== 'loading')
+        this.host.openIntents.drop(intent)
     }
+  }
+
+  /** Ends a load that shows nothing yet, because something newer took over; a recording that is shown already is left as a newer entry finds it. @example this.leaveUnshownLoad(studyId) */
+  private leaveUnshownLoad(studyId: string): void {
+    const playback = this.host.playback
+    if (
+      !this.host.recordingActive &&
+      playback?.state().studyId === studyId &&
+      playback.state().readiness === 'loading'
+    )
+      playback.leave()
   }
 
   /**
@@ -935,6 +987,10 @@ export class ReplayOpening {
     const entry = this.host.supersedeReplayEntries(),
       overtaken = this.host.replayEntryCancellation.signal
     this.nodeHistoryEntriesInProgress++
+    const intent = this.host.openIntents.begin({
+      studyId,
+      profile,
+    })
     // A control refused while this open is under way is newer than the open and keeps its line.
     const refusalsBefore = this.host.controlRefusals
     try {
@@ -999,27 +1055,35 @@ export class ReplayOpening {
       )
         return this.host.openNodeHistoryFromHost(studyId, undefined, profile)
     } finally {
-      // The closed reader's replay held back for the entries is drawn again, by the next Open Study Workspace if no entry replaced it; a newer entry still in progress keeps the hold, so the views never draw the retained replay while it loads (Cycle 0056 task 32).
+      this.host.openIntents.drop(intent)
       this.nodeHistoryEntriesInProgress--
-      if (this.nodeHistoryEntriesInProgress === 0 && this.host.heldBackReplay) {
-        // Republish only when the held selection is still the selected replay; an entry that adopted a history posted it already.
-        const isStillHeld = this.host.isHeldBackSelection()
-        this.host.heldBackReplay = undefined
-        if (
-          isStillHeld &&
-          this.host.opened &&
-          !this.host.closing &&
-          !this.host.disposed
-        ) {
-          this.host.lastPublished = undefined
-          // A failing publish is reported and never replaces the entry's own result.
-          try {
-            this.host.publish()
-          } catch (error) {
-            this.host.report('control', error)
-          }
-        }
-      }
+      this.releaseHeldBackReplay()
+    }
+  }
+
+  /**
+   * Lets the closed reader's replay that was held back for the entries be drawn again, by the next Open Study Workspace if no entry replaced it; a newer entry still in progress keeps the hold, so the views never draw the retained replay while it loads (Cycle 0056 task 32). Called by {@link openNodeHistoryFromHost} as each entry ends.
+   * @example this.releaseHeldBackReplay()
+   */
+  private releaseHeldBackReplay(): void {
+    if (this.nodeHistoryEntriesInProgress > 0 || !this.host.heldBackReplay)
+      return
+    // Republish only when the held selection is still the selected replay; an entry that adopted a history posted it already.
+    const isStillHeld = this.host.isHeldBackSelection()
+    this.host.heldBackReplay = undefined
+    if (
+      !isStillHeld ||
+      !this.host.opened ||
+      this.host.closing ||
+      this.host.disposed
+    )
+      return
+    this.host.lastPublished = undefined
+    // A failing publish is reported and never replaces the entry's own result.
+    try {
+      this.host.publish()
+    } catch (error) {
+      this.host.report('control', error)
     }
   }
 
@@ -1310,6 +1374,42 @@ export class ReplayOpening {
   }
 
   /**
+   * Opens the replay of a run without a page again that a closed reader kept; {@link StudyWorkspace.open} calls it after each entry, and only the learner's own into a closed reader has such a replay to open. A page's replay comes back through {@link revealPlaybackForEntry}.
+   * Why it is read again: a Close ends its debugger and its transport, so what the reader kept could be read, but neither played nor inspected. It returns to the place the learner left, as from the Learning Library, and its values come forward once.
+   * @param entry - The entry that has just run to its end.
+   * @returns Once the replay stands again, or its failure is told in the reader; at once for every other entry, and when the reader kept no such replay.
+   * @example await this.reopenKeptHistory(request) // Codebook: Open Study Workspace after a Close during a script's replay
+   */
+  async reopenKeptHistory(entry: ReaderEntryRequest): Promise<void> {
+    const { firstOpen, origin, forAgent } = entry
+    const isLearnersOpen = firstOpen && origin === 'study' && !forAgent
+    const kept = isLearnersOpen ? this.keptHistory(entry) : undefined
+    if (!kept) return
+    const { studyId } = kept.header
+    const profile = this.host.selectedNodeHistoryProfile()
+    const intent = this.host.openIntents.begin({
+      studyId,
+      profile,
+    })
+    await this.host.openNodeHistory(studyId, this.host.revision, {
+      profile,
+      countChoice: false,
+    })
+    this.host.openIntents.drop(intent)
+  }
+
+  /** Finds the history a reader that was closed still shows; none while it opens for another entry's replay, for a page's, or once the learner chose another study during the entry. @example this.keptHistory(entry)?.header.studyId */
+  private keptHistory({
+    historyRequest,
+  }: ReaderEntryRequest): NodeTestHistoryIndex | undefined {
+    return this.host.hostOpeningTestReplay ||
+      this.host.recordingActive ||
+      this.host.historyRequest !== historyRequest
+      ? undefined
+      : this.host.selectedNodeHistory
+  }
+
+  /**
    * Opens a saved test history in the Study pane, the Application pane and the replay debugger at its saved reader position, or without one on its first stop whose source verifies, or on its first event when none does (DS1); the open the Study pane's `node-history` message and {@link openNodeHistoryFromHost} share.
    * Each open takes a request token from the same counter as the pane's history requests (EN19), so a host open and a pane open never interleave their writes: a later request supersedes this one.
    * @param studyId - The test history's study id.
@@ -1377,7 +1477,7 @@ export class ReplayOpening {
       this.host.selectedNodeHistoryLearningDecision = learningDecision
       this.host.selectedNodeHistoryLearningMaterial = learningMaterial
       this.host.selectedNodeHistoryFigures = figures
-      this.host.heldExplanation.reset()
+      this.host.heldExplanation.reset(studyId)
       for (const saved of this.savedWhileOpening)
         this.host.takeSavedExplanation(...saved)
       this.host.selectedNodeHistoryPage = 0
@@ -1464,8 +1564,14 @@ export class ReplayOpening {
         keepOpenWithoutDebugger: true,
         keepSavedPlace: true,
       })
-    else if (history.entries.length > 0)
-      await this.host.showNodeHistoryStart(history)
+    else {
+      // In front of its first event the replay shows nothing that has to wait; whoever goes on from here wants to see the answer.
+      this.host.heldExplanation.endHold()
+      if (history.entries.length > 0)
+        await this.host.showNodeHistoryStart(history)
+    }
+    // A moment without a stop selects nothing in a debugger that runs already, which reads "Not recorded at this moment" since the replay before it was left.
+    await this.host.openIntents.spendOnShownMoment()
   }
 
   /**
@@ -1972,7 +2078,7 @@ export class ReplayOpening {
   }
 
   /**
-   * Takes the agent's mark of the recording open that started this load, if any; asked once by {@link loadPlayback} before it arranges the reader.
+   * Takes the agent's mark of the recording open that started this load, if any; asked once by {@link loadPlayback} before it arranges the reader. A chat's open makes no open of {@link ReplayOpenIntents}: it changes no side bar.
    * @param studyId - The study whose recording loads.
    * @returns `true` when an agent asked for this open ({@link markAgentRecordingOpen}); `false` for the learner's own open.
    * @example const forAgent = this.takeAgentRecordingOpen(studyId)
@@ -2043,6 +2149,29 @@ export class ReplayOpening {
     return opened
   }
 
+  /**
+   * Waits for the learner's press where a chat's open would take the keyboard ({@link letLearnerPlaceReplay}). They look at the replay then, so its values come forward too, as after their own open; for the rest the open stays the chat's. Asked by {@link loadPlayback} for a chat's load.
+   * Whatever the learner chooses meanwhile is newer: another replay, a Return, a Close or a run leaves the recording, so a late press of the old notice opens nothing, and the chat hears that its open was replaced.
+   * @param studyId - The study whose recording loads.
+   * @param signal - The load's cancellation.
+   * @throws When the learner closed the notice, and the cancellation's reason.
+   * @example if (forAgent) await this.awaitPlaceForChatsReplay(studyId, signal)
+   */
+  private async awaitPlaceForChatsReplay(
+    studyId: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const overtaken = this.host.replayEntryCancellation.signal
+    const leave = (): void => this.leaveUnshownLoad(studyId)
+    overtaken.addEventListener('abort', leave, { once: true })
+    try {
+      if (await letLearnerPlaceReplay(this.host, signal))
+        this.host.openIntents.begin({ studyId, profile: 'browser' })
+    } finally {
+      overtaken.removeEventListener('abort', leave)
+    }
+  }
+
   /** Notes for the load that begins what its origin decides: an agent's or the Wiki's load of a recording whose source the learner closed may not place that source again ({@link loadKeepsClosedSourceClosed}), the learner's own may; and a chat's waits for the learner without a limit ({@link windowWaitMs}). Called by {@link loadPlayback}. @example this.noteLoad('study', true, signal) */
   private noteLoad(
     origin: LoadOrigin['origin'],
@@ -2072,6 +2201,7 @@ export class ReplayOpening {
     this.noteLoad(origin, forAgent, signal)
     // An agent's open reaches this loader without openRecording; the same study on its way to the Trash is refused here too.
     this.host.assertStudyNotMoving(studyId)
+    if (forAgent) await this.awaitPlaceForChatsReplay(studyId, signal)
     this.host.replayLoadAwaitingReady = true
     await this.host.replayDebuggers.replaceUnavailable(signal)
     signal.throwIfAborted()
@@ -2145,7 +2275,7 @@ export class ReplayOpening {
       throw new Error(
         'Configured recording article context is unavailable. Reload its saved context.',
       )
-    this.holdExplanationOfOpen(restartsHiddenLoad)
+    if (!restartsHiddenLoad) this.holdExplanationOfOpen(studyId, origin)
     const opening = await this.openingOfLoad(origin, {
       index,
       context,
@@ -2197,12 +2327,59 @@ export class ReplayOpening {
   }
 
   /**
-   * Holds the explanation of a recording back again when a new open loads it; asked by {@link loadPlayback}.
-   * @param restartsHiddenLoad - `true` for a load that a hidden pane restarts: that is no new open, so an explanation the learner opened stays open.
-   * @example this.holdExplanationOfOpen(false)
+   * Holds the explanation of a recording back again when a new open loads it; asked by {@link loadPlayback}, but for a load that a hidden pane restarts: that is no new open, so an explanation the learner opened stays open.
+   * @param studyId - The study whose recording loads.
+   * @param origin - Who asked for the load: the moment a Wiki article cites shows its values whatever the replay asks.
+   * @example this.holdExplanationOfOpen(studyId, 'study')
    */
-  private holdExplanationOfOpen(restartsHiddenLoad: boolean): void {
-    if (!restartsHiddenLoad) this.host.heldExplanation.reset()
+  private holdExplanationOfOpen(
+    studyId: string,
+    origin: LoadOrigin['origin'],
+  ): void {
+    this.host.heldExplanation.reset(origin === 'study' ? studyId : undefined)
+  }
+
+  /**
+   * Presents the shown moment again, now with its values in the debugger: the learner has guessed, or asked for the explanation. Called by {@link ReaderControls} when {@link HeldExplanation.show} says that they were held back.
+   * @throws The presentation's failure, which the pane that asked tells.
+   * @example await this.showHeldValues()
+   */
+  async showHeldValues(): Promise<void> {
+    const { selectedNodeHistory: history, selectedNodeHistorySequence } =
+      this.host
+    if (this.host.recordingActive) {
+      // The learner asks for the values: a recorded session they stopped starts again for them, as in every other kind of replay.
+      await this.host.replayDebuggers.replaceUnavailable()
+      // The controller presents nothing again while the moment is still on its way to the screen.
+      await this.host.playback
+        ?.settle(undefined, OPEN_REPLAY_RESULT_WAIT_MS)
+        .catch(() => undefined)
+      this.host.playback?.reveal()
+    } else if (history && selectedNodeHistorySequence !== undefined) {
+      // An Extension replay repaints its native surfaces only for a moment they do not show yet.
+      this.host.extensionNativeShown = undefined
+      await this.host.requestNodeHistoryEvent(
+        history,
+        selectedNodeHistorySequence,
+        { keepSavedPlace: true },
+      )
+    }
+  }
+
+  /**
+   * Shows the values that waited for a guess when the chat has saved the explanation again without its question; {@link StudyWorkspace.nodeHistoryLearningMaterialSaved} calls it once the new explanation stands.
+   * @example this.showValuesNobodyAsksFor()
+   */
+  showValuesNobodyAsksFor(): void {
+    const { heldExplanation, selectedNodeHistoryFigures } = this.host
+    if (
+      heldExplanation.fieldFor(selectedNodeHistoryFigures).explanationHeld ||
+      !heldExplanation.endHold()
+    )
+      return
+    void this.showHeldValues().catch((error: unknown) =>
+      this.host.report('node-history-control', error),
+    )
   }
 
   /**
@@ -2350,6 +2527,7 @@ export class ReplayOpening {
         released() {},
         assertCanReveal: (current) =>
           this.host.assertApplicationReveal(current),
+        completePage: (page) => this.host.summarySurfaces.completePage(page),
       },
       undefined,
       'recording',
@@ -2385,15 +2563,13 @@ export class ReplayOpening {
     signal.throwIfAborted()
     // Each step's duration feeds the playback timing journal; an earlier presentation's record never stands for this one.
     this.lastPresentationTiming = undefined
-    const watch = new PresentationStopwatch()
+    const watch = new PresentationStopwatch(),
+      snapshot = this.snapshotToShow(bundle)
     // Reading a replay keeps an attached live run's held pause, which would otherwise expire while the learner studies.
     for (const record of this.host.service?.records.values() ?? [])
       record.runtime?.renewPauseHold?.()
     // Retire the previous native Variables tree before publishing another recorded source or frame.
-    await this.host.replayDebuggers.current?.retire(
-      bundle.projection.debugger,
-      signal,
-    )
+    await this.host.replayDebuggers.current?.retire(snapshot, signal)
     signal.throwIfAborted()
     watch.lap('retire')
     this.host.playbackPending = bundle
@@ -2440,16 +2616,11 @@ export class ReplayOpening {
       await this.host.replayDebuggers.retired(signal)
       signal.throwIfAborted()
       watch.lap('debuggerOwner')
-      inspection = await this.host.replayDebuggers.ensure().present(
-        bundle.projection.debugger,
-        recordedStopLabel(bundle.projection),
+      inspection = await this.presentStop(
+        this.host.replayDebuggers.ensure(),
+        bundle,
+        snapshot,
         signal,
-        this.shownSourceIdentity(bundle),
-        // The stop's recorded inspections, so a declared value outside the captured scopes stays inspectable; one array per stop, so presenting it again is no new selection.
-        recordedInspectionsOfObservation(
-          bundle.projection.observation,
-          stopInspectionsOfReplay(bundle),
-        ),
       )
       watch.lap('debugger')
     }
@@ -2506,6 +2677,57 @@ export class ReplayOpening {
       signal.removeEventListener('abort', endSupersededPaint)
       this.endReplayPaint(paint)
     }
+  }
+
+  /**
+   * Gives what the debugger may show of a moment; asked once for each presentation by {@link presentPlayback}.
+   * @param bundle - The recorded moment.
+   * @returns The recorded stop; `undefined` for a moment without one, and while the replay asks for a guess that its values answer ({@link HeldExplanation.holdsValuesAt}).
+   * @example this.snapshotToShow(bundle) // => undefined at a place the learner left behind the answer, until they guessed
+   */
+  private snapshotToShow({
+    studyId,
+    figures,
+    projection,
+  }: PlaybackBundle): PlaybackBundle['projection']['debugger'] {
+    return this.host.heldExplanation.holdsValuesAt(
+      studyId,
+      projection.positionMs,
+      figures,
+    )
+      ? undefined
+      : projection.debugger
+  }
+
+  /**
+   * Presents the recorded stop of a moment in the native debugger; the debugger step of {@link presentPlayback}.
+   * @param debuggerView - The replay's debugger.
+   * @param bundle - The recorded moment.
+   * @param snapshot - What the debugger may show of it ({@link snapshotToShow}); a stop that is left out waits for the learner's guess, and the debugger says so.
+   * @param signal - The controller's cancellation for a superseded request.
+   * @returns Whether the editor loaded the values.
+   * @throws What {@link ReplayDebugger.present} throws.
+   * @example inspection = await this.presentStop(this.host.replayDebuggers.ensure(), bundle, snapshot, signal)
+   */
+  private presentStop(
+    debuggerView: ReplayDebugger,
+    bundle: PlaybackBundle,
+    snapshot: PlaybackBundle['projection']['debugger'],
+    signal: AbortSignal,
+  ): Promise<ReplayInspection> {
+    if (snapshot !== bundle.projection.debugger)
+      return debuggerView.present(undefined, REPLAY_VALUES_HELD_LABEL, signal)
+    return debuggerView.present(
+      snapshot,
+      recordedStopLabel(bundle.projection),
+      signal,
+      this.shownSourceIdentity(bundle),
+      // The stop's recorded inspections, so a declared value outside the captured scopes stays inspectable; one array per stop, so presenting it again is no new selection.
+      recordedInspectionsOfObservation(
+        bundle.projection.observation,
+        stopInspectionsOfReplay(bundle),
+      ),
+    )
   }
 
   /**

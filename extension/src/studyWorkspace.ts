@@ -45,6 +45,7 @@ import {
   BASH_SCRIPT_PROFILE,
   MILLISECONDS_PER_SECOND,
   PANE_HEIGHT_READ_TIMEOUT_MS,
+  PANEL_HEIGHT_RETURN_TIMEOUT_MS,
   NODE_HISTORY_POSITION_DRAIN_MS,
   NODE_HISTORY_SLOT_DEADLINE_MS,
   NODE_HISTORY_TRANSITION_BOUND_MS,
@@ -91,6 +92,7 @@ import {
   NodeHistoryRepository,
   isNodeHistoryProfile,
   type NodeHistoryProfile,
+  type SavedStudyProfile,
 } from './nodeHistoryRepository'
 import { NodeLearningSave, type NodeLearningSaveHost } from './nodeLearningSave'
 import type {
@@ -189,6 +191,7 @@ import { ArticleLayout } from './studyWorkspace/articleLayout'
 import { createArticleLayoutHost } from './studyWorkspace/articleLayoutHost'
 import { CapturedSourceReturn } from './studyWorkspace/capturedSourceReturn'
 import { createCapturedSourceReturnHost } from './studyWorkspace/capturedSourceReturnHost'
+import { ChosenReplayStep } from './studyWorkspace/chosenReplayStep'
 import { formatPresentationTiming } from './studyWorkspace/formatPresentationTiming'
 import { KeptRunOutputs } from './studyWorkspace/keptRunOutputs'
 import { LearningSummaryPlace } from './studyWorkspace/learningSummaryPlace'
@@ -250,9 +253,12 @@ import { replayInvalidationLabel } from './studyWorkspace/replayInvalidationLabe
 import {
   ReplayOpening,
   type ReplayOpenDiagnosticIdentity,
-  type SavedStudyProfile,
 } from './studyWorkspace/replayOpening'
 import { createReplayOpeningHost } from './studyWorkspace/replayOpeningHost'
+import { ReplayOpenIntents } from './studyWorkspace/replayOpenIntents'
+import { createReplayOpenIntentsHost } from './studyWorkspace/replayOpenIntentsHost'
+import { ReplayPanelHeight } from './studyWorkspace/replayPanelHeight'
+import { createReplayPanelHeightHost } from './studyWorkspace/replayPanelHeightHost'
 import { RunStopFiles } from './studyWorkspace/runStopFiles'
 import { createRunStopFilesHost } from './studyWorkspace/runStopFilesHost'
 import { RunStopPreviews } from './studyWorkspace/runStopPreviews'
@@ -286,6 +292,13 @@ import { createStudyArrangementHost } from './studyWorkspace/studyArrangementHos
 import { StudyMessages } from './studyWorkspace/studyMessages'
 import { createStudyMessagesHost } from './studyWorkspace/studyMessagesHost'
 import {
+  type PaneMessageOwner,
+  type SummarySurface,
+  SummarySurfaces,
+  isSummaryHere,
+} from './studyWorkspace/summarySurfaces'
+import { createSummarySurfacesHost } from './studyWorkspace/summarySurfacesHost'
+import {
   type WorkspaceContext,
   FIRST_REPLAY_POSITION_WARNING,
   type NodeHistoryOpening,
@@ -311,6 +324,7 @@ import { studyHtml, type StudyViewMessage } from './ui/studyHtml'
 import { type ExtensionReplayPresentation } from './utils/adaptExtensionReplay'
 import type { ServerReplayPresentation } from './utils/adaptServerReplay'
 import { adoptWikiGroupReturn } from './utils/adoptWikiGroupReturn'
+import { answerShortcutListRequest } from './utils/answerShortcutListRequest'
 import { awaitDocumentSettled } from './utils/awaitDocumentSettled'
 import { bookObservationHash } from './utils/bookObservationHash'
 import { canonicalFsPath } from './utils/canonicalFsPath'
@@ -356,6 +370,7 @@ import type {
   NodeTestOutputReading,
   NodeTestOutputUpdate,
 } from './utils/installNodeTestOutput'
+import { isPaneHeightReport } from './utils/installPaneHeightReport'
 import type { isApplicationGroupMarkerProven } from './utils/isApplicationGroupMarkerProven'
 import { isBalancedEditorLayout } from './utils/isBalancedEditorLayout'
 import { isChatEditorTabInput } from './utils/isChatEditorTabInput'
@@ -758,6 +773,8 @@ export class StudyWorkspace {
   private selectedNodeHistoryFigures?: readonly SavedFigure[]
   /** Whether the explanation of the shown replay, of either family, waits behind the questions it asks first; begun again by each open. */
   private readonly heldExplanation = new HeldExplanation()
+  /** The step of a page's replay the learner pressed last, which every pane names. */
+  private readonly chosenReplayStep = new ChosenReplayStep()
   /** The learner's per-step understanding checks of the shown replay: their file's decisions, saves in flight and failures. */
   private readonly stepUnderstanding = new StepUnderstandingSessions(
     () => {
@@ -1037,8 +1054,21 @@ export class StudyWorkspace {
     stopped: boolean
   }
   private summaryComposition = false
-  private summaryView?: vscode.WebviewView
-  private summaryDocumentActive = false
+  /** The places the Learning summary can stand in, and the one that shows it now. */
+  private readonly summarySurfaces = new SummarySurfaces(
+    createSummarySurfacesHost(this),
+  )
+
+  /** The place that shows the Learning summary now ({@link SummarySurfaces.current}): the only one whose messages the reader takes. */
+  private get summaryView(): SummarySurface | undefined {
+    return this.summarySurfaces.current()
+  }
+
+  /** Whether that place holds the summary's page. */
+  private get summaryDocumentActive(): boolean {
+    return this.summarySurfaces.holdsDocument()
+  }
+
   // What the Learning summary's document last reported about the keyboard focus; the editor gives a webview view no focus state to read.
   private summaryHeldFocus = false
   /** Whether the Study pane's own document last reported that it has the keyboard (`pane-focus`, sent at its window's focus and blur events and once at load); `false` until a report, after a blur, and for a newly bound pane. {@link focusPaneForGridCommand} reads it to leave a pane alone that has the keyboard already. */
@@ -1210,16 +1240,21 @@ export class StudyWorkspace {
   /** How wide the editor area was as the last replay's Learning summary came to the front of its side bar; `undefined` before and where the editor gave no width ({@link hasSideBarClosedSinceSummary}). */
   private widthBesideSummaryPx?: number
   /** Whether a replay opened the bottom panel for its controls, so the next run may close it. */
-  private readonly replayPanel = new ReplayBottomPanel({
+  private readonly replayPanel: ReplayBottomPanel = new ReplayBottomPanel({
     isShown: () => Boolean(this.moments?.visible),
     // Only a page can answer: a pane nobody wrote one for ({@link giveNewPaneItsPage}) is not asked.
     hasPane: () => Boolean(this.app?.visible && this.app.webview.html),
-    readPaneHeight: async () =>
-      this.app && readWebviewHeight(this.app, PANE_HEIGHT_READ_TIMEOUT_MS),
+    readPaneHeight: () => this.readApplicationHeight(),
     hasKeptClaim: () =>
       this.context.workspaceState.get<unknown>(REPLAY_PANEL_CLAIM_KEY) === true,
     keepClaim: (isReplays) => this.keepReplayPanelClaim(isReplays),
+    heightSettled: () => this.replayPanelHeight.settled(),
+    claimed: () => this.replayPanelHeight.noteClaimed(),
   })
+  /** How low that panel is made for the replay's controls, and the height it gets back. */
+  private readonly replayPanelHeight = new ReplayPanelHeight(
+    createReplayPanelHeightHost(this, this.replayPanel),
+  )
   /** Empty right-hand stop-destination groups created by `createOutputTerminalStopDestination` whose main-editor membership transfers to their fresh replacement identity when Cursor replaces wrappers on first file open. */
   private readonly outputTerminalStopDestinationIdentities = new Set<symbol>()
   /** Borrowed Column-2+ text editor focused during main-editor grid measurement beside an owned Column-1 output terminal so `retainForeignTabFocus` recognizes it across column shifts and returns keyboard focus to Cursor Agent chat. */
@@ -1503,6 +1538,10 @@ export class StudyWorkspace {
   /** The place of the Learning summary: its own entry of the side bar, and what stands in front of it. */
   private readonly learningSummaryPlace = new LearningSummaryPlace(
     createLearningSummaryPlaceHost(this),
+  )
+  /** The replays that were opened and still bring their recorded values to the front. */
+  private readonly openIntents = new ReplayOpenIntents(
+    createReplayOpenIntentsHost(this),
   )
   /** A layout the learner gave the Application and its source by hand. */
   private readonly manualApplicationLayout = new ManualApplicationLayout(
@@ -4519,8 +4558,10 @@ export class StudyWorkspace {
     if (
       !this.closing &&
       this.takeSavedExplanation(studyId, material, profile, figures)
-    )
+    ) {
       this.publish()
+      this.replayOpening.showValuesNobodyAsksFor()
+    }
   }
 
   /**
@@ -4592,7 +4633,7 @@ export class StudyWorkspace {
    * @param signal - Cancels an obsolete reader entry, also while it waits for a run's Application preparation ({@link waitForApplicationPreparations}).
    * @param origin - Identifies the existing navigation/placement contract for this entry.
    * @param preserveRecordingKeyboard - Keeps the native keyboard owned before a recording load while revealing its views.
-   * @param forAgent - `true` for an entry an agent asked for (a selection through codebook_presentation, a recording's open through codebook_playback, a source reveal through codebook_reveal, a Live Return through codebook_return_current, the reader's own Live entry of a run codebook_start started): its Application preparation gives the keyboard to no place it cannot prove beside a chat view (row 613), and in VS Code a Learning summary that is not shown yet stays behind the chat in the secondary side bar ({@link showLearningSummary}).
+   * @param forAgent - `true` for an entry an agent asked for (a selection through codebook_presentation, a recording's open through codebook_playback, a source reveal through codebook_reveal, a Live Return through codebook_return_current, the reader's own Live entry of a run codebook_start started): its Application preparation gives the keyboard to no place it cannot prove beside a chat view (row 613), a Learning summary whose own view is not shown yet stays behind the view in front of its side bar ({@link showLearningSummary}), and no replay brings Run and Debug forward ({@link ReplayOpenIntents}).
    * @example await workspace.open(signal, 'study', true)
    */
   async open(
@@ -4619,7 +4660,7 @@ export class StudyWorkspace {
       firstOpen = !this.opened
     // A closed reader opens on the run that started since its recording became the reader's, never on that recording.
     if (firstOpen) this.yieldHiddenRecordingToNewerRun()
-    const entry = new ReaderEntry(this.readerEntryHost, {
+    const request = {
       signal,
       origin,
       preserveRecordingKeyboard,
@@ -4628,8 +4669,9 @@ export class StudyWorkspace {
       number,
       historyRequest,
       firstOpen,
-    })
-    await entry.run()
+    }
+    await new ReaderEntry(this.readerEntryHost, request).run()
+    await this.replayOpening.reopenKeptHistory(request)
   }
 
   /**
@@ -5182,8 +5224,9 @@ export class StudyWorkspace {
   private revealPlaybackForEntry(
     origin: NonNullable<Parameters<StudyWorkspace['open']>[1]>,
     forAgent: boolean,
+    opensReader: boolean,
   ): void {
-    this.replayOpening.revealPlaybackForEntry(origin, forAgent)
+    this.replayOpening.revealPlaybackForEntry(origin, forAgent, opensReader)
   }
 
   /** Forwards to {@link ReplayOpening.sourceReturnOfEntry}, which {@link ReaderEntry} asks for the recorded source. */
@@ -6399,6 +6442,13 @@ export class StudyWorkspace {
    * @example await workspace.dispose()
    */
   async dispose(): Promise<void> {
+    // A disposed reader sends the editor nothing more.
+    if (this.replayPanelHeight.isOwed())
+      await settledWithin(
+        // The record of a height that did not go back is there for the next window.
+        this.givePanelHeightBack().catch(() => undefined),
+        PANEL_HEIGHT_RETURN_TIMEOUT_MS,
+      )
     this.disposed = true
     clearInterval(this.timer)
     // The terminals close now; the Close below retires the columns they leave.
@@ -6412,6 +6462,13 @@ export class StudyWorkspace {
         this.releaseRegistrations()
       }
     }
+  }
+
+  /** Gives the bottom panel the height it had before the replay, as the window closes or another folder opens; called by {@link dispose}. A chat keeps the keyboard. @example await this.givePanelHeightBack() */
+  private async givePanelHeightBack(): Promise<void> {
+    await this.replayPanelHeight.giveBackAtEnd(
+      await this.chatFocusBesidePanel(),
+    )
   }
 
   /** Releases what this reader registered with the editor (its citation watchers, its views, providers and listeners, its highlight and its outline's change event); called by {@link dispose} whatever closing the panes did. @example this.releaseRegistrations() */
@@ -6542,10 +6599,9 @@ export class StudyWorkspace {
         readerOpen: () => this.replayReaderOpen,
         // A Play tick over a source the learner closed is presented, so the source's refusal reaches the replay (Cycle 0161 review).
         sourceShown: () => !this.recordedSourceInputHidden(),
-        // A debugger that was never created is started by the next presentation; only one that ended needs the reload.
+        // A debugger that was never created is started by the next presentation; only one that ended, or that a new one is to replace, needs the reload.
         presentable: () =>
-          this.replayReaderOpen &&
-          this.replayDebuggers.current?.available !== false,
+          this.replayReaderOpen && !this.replayDebuggers.needsReplacement,
         invalidate: (keepPixels, next, loadsHistory) => {
           this.replayDebuggers.current?.invalidate(
             replayInvalidationLabel(
@@ -7890,6 +7946,8 @@ export class StudyWorkspace {
       new Error('A newer replay entry, a Return, a Close or a run took over.'),
     )
     this.replayEntryCancellation = new AbortController()
+    // An open that has not brought its values forward yet no longer does.
+    this.openIntents.end()
     return ++this.replayEntryRequest
   }
 
@@ -9395,6 +9453,16 @@ export class StudyWorkspace {
   }
 
   /**
+   * Names the profile of the replay that is open, so that the Keyboard shortcuts list names its keys and no other replay's; read by the command {@link SHOW_KEYBOARD_SHORTCUTS_COMMAND} each time the list opens.
+   * @returns The profile, `browser` for a page's recording, or `undefined` while no replay is open or one is still loading.
+   * @example workspace.openReplayProfile() // => 'rust-test'
+   */
+  openReplayProfile(): SavedStudyProfile | undefined {
+    const family = this.shownReplayFamily()
+    return family === 'test' ? this.selectedNodeHistoryProfile() : family
+  }
+
+  /**
    * Says whether the selected replay is the closed reader's replay held back for another replay's entry; read by {@link postToReplayViews} and by the release in {@link openNodeHistoryFromHost}.
    * @returns `true` while a hold stands and the selection is still the one it was taken on (the same open token); `false` once any history was adopted, the same replay again included.
    * @example if (this.isHeldBackSelection()) return
@@ -10457,6 +10525,7 @@ export class StudyWorkspace {
       await this.open()
     }
     this.revealPane(this.app, undefined, false)
+    this.summarySurfaces.giveKeyboardToApplication()
   }
 
   /**
@@ -10543,9 +10612,13 @@ export class StudyWorkspace {
    */
   private applicationHtml(message: StudyViewMessage): string {
     const studyId = message.nodeHistory?.header.studyId
-    return capturedAppHtml(
-      message,
-      studyId === undefined ? undefined : this.nodeOutputReadings.get(studyId),
+    return this.summarySurfaces.completePage(
+      capturedAppHtml(
+        message,
+        studyId === undefined
+          ? undefined
+          : this.nodeOutputReadings.get(studyId),
+      ),
     )
   }
 
@@ -10830,6 +10903,11 @@ export class StudyWorkspace {
       .then(undefined, () => undefined)
   }
 
+  /** Asks the Application pane, which stands above the bottom panel, how high it is drawn; read by {@link replayPanel} and {@link replayPanelHeight}. @example await this.readApplicationHeight() // => 540 */
+  private async readApplicationHeight(): Promise<number | undefined> {
+    return this.app && readWebviewHeight(this.app, PANE_HEIGHT_READ_TIMEOUT_MS)
+  }
+
   /**
    * Notes whether the bottom panel's Codebook view has the keyboard, as its page reports; called by {@link PaneMessages.notePaneFocus}. A replay's panel that a reload brought back becomes the learner's once they work in it while no replay is shown, so no later run or return closes it.
    * @param isFocused - What the page reported.
@@ -10841,7 +10919,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Closes the bottom panel a replay opened for its controls; every other panel stays, as goal version 16 asks.
+   * Closes the bottom panel a replay opened for its controls; every other panel stays, as goal version 16 asks. The height Codebook gave the panel goes back first ({@link ReplayPanelHeight}), also in a panel that stays.
    * The editor gives its active group the keyboard when it hides the panel, and a key typed for the chat would then change the learner's file. So a chat gets the keyboard back in the same batch of editor commands, and the panel stays where nothing tells which command that is ({@link chatFocusBesidePanel}). A learner who leaves the replay by a control of their own is in the editor already.
    * @param leaver - Who leaves the replay.
    * @returns Once the panel is closed or stays; never rejects, as the replay is left under an open panel too.
@@ -10851,13 +10929,17 @@ export class StudyWorkspace {
     leaver: PresentationRequester | 'run',
   ): Promise<void> {
     try {
-      if (this.disposed || !(await this.replayPanel.isStillReplays())) return
+      if (this.disposed) return
+      const closes = await this.replayPanel.isStillReplays()
+      if (!closes && !this.replayPanelHeight.isOwed()) return
       const chatFocus =
         leaver === 'learner' ? [] : await this.chatFocusBesidePanel()
-      if (chatFocus === 'unknown') return
-      await this.executeEditorCommand('runCommands', {
-        commands: [CLOSE_BOTTOM_PANEL_COMMAND, ...chatFocus],
-      })
+      if (closes && chatFocus !== 'unknown')
+        await this.replayPanelHeight.giveBack([
+          CLOSE_BOTTOM_PANEL_COMMAND,
+          ...chatFocus,
+        ])
+      else await this.replayPanelHeight.giveBackAtEnd(chatFocus)
     } catch (error) {
       this.report('layout', error)
     }
@@ -10923,6 +11005,18 @@ export class StudyWorkspace {
   }
 
   /**
+   * Notes that width again once an open has brought Run and Debug forward, which opens a side bar the learner had closed; called by {@link ReplayOpenIntents}. Without it, the width of the bar the learner closes later is measured against an editor area that was wider.
+   * @example this.renewWidthBesideSummary()
+   */
+  private renewWidthBesideSummary(): void {
+    if (this.widthBesideSummaryPx === undefined) return
+    // The replay's moment does not wait for it.
+    void this.noteWidthBesideSummary(Boolean(this.summaryView?.visible)).catch(
+      (error: unknown) => this.report('layout', error),
+    )
+  }
+
+  /**
    * Says whether a side bar closed since the replay's Learning summary stood in one: no API names the open bars, but the editor area gets as much wider as the bar was ({@link MaximizedRead.hasSideBarGain}). Asked by {@link chatFocusBesidePanel}.
    * @returns `false` without a measured width, as after a window reload.
    * @example await this.hasSideBarClosedSinceSummary() // => true after View: Hide Secondary Side Bar
@@ -10949,18 +11043,24 @@ export class StudyWorkspace {
   }
 
   /**
-   * Writes the loading page into an Application pane that has no page yet; called by {@link giveColumnToShownReplay} as soon as a replay's pane has its place.
+   * Writes the loading page into an Application pane that has no page yet, or in Cursor a page without room for the Learning summary; called by {@link giveColumnToShownReplay} as soon as a replay's pane has its place.
    * Why: the replay's own page is written only once its history is read, after the bottom panel came. The panel's proof asks the pane above for its height before that ({@link replayPanel}), and an empty pane cannot answer: the controls came 1.5 s late, and the panel stayed open after the replay (measured in VS Code 1.151.1). Written this early, the page loads while the rest of the replay is arranged.
-   * A pane that stood already keeps its page, whose script answers as well. {@link lastApplicationKey} is left alone, so the replay's page replaces this one.
+   * Any other pane keeps its page, whose script answers as well.
    * @example this.giveNewPaneItsPage() // the pane reads "Loading selected observation…" until the replay's output comes
    */
   private giveNewPaneItsPage(): void {
-    if (!this.app || this.app.webview.html) return
-    this.app.webview.html = this.applicationHtml({
+    if (!this.app || !this.summarySurfaces.needsPage(this.app.webview.html))
+      return
+    const page = this.applicationHtml({
       ...this.message(),
       nodeHistoryApplication: undefined,
       loading: true,
     })
+    // Whatever is shown next is written again, also when the replay does not open.
+    this.lastApplicationKey = undefined
+    // The viewport of a run whose page still stands keeps what it wrote last, so the page goes through it.
+    if (this.viewport && this.app.webview.html) this.viewport.showHistory(page)
+    else this.app.webview.html = page
   }
 
   /**
@@ -12631,12 +12731,22 @@ export class StudyWorkspace {
    */
   private bindApplicationPanel(panel: vscode.WebviewPanel): void {
     this.app = panel
+    this.summarySurfaces.notePane(panel)
     this.lastApplicationKey = undefined
     // A pane exists again, so the line about the closed one no longer describes the reader.
     if (this.errors.delete('application')) this.publish()
-    panel.webview.onDidReceiveMessage((message) =>
-      this.receiveApplicationMessage(panel, message),
-    )
+    // Another pane may be drawn at another height over the same bottom panel.
+    this.replayPanelHeight.forgetPane()
+    panel.webview.onDidReceiveMessage((message) => {
+      // Only the current pane counts; a retired one is no longer the learner's.
+      if (
+        this.app !== panel ||
+        answerShortcutListRequest(vscode.commands, message)
+      )
+        return
+      if (isPaneHeightReport(message)) this.replayPanelHeight.notePaneHeight()
+      else this.receiveApplicationMessage(panel, message)
+    })
     panel.onDidDispose(() => {
       // A closed pane reports nothing more, so the reveals that waited for its report are answered now.
       this.placementReport.answerPaneFocus(panel)
@@ -12673,6 +12783,8 @@ export class StudyWorkspace {
       this.confirmInitialAppRegistration()
       if (visible === panel.visible) return
       visible = panel.visible
+      // A pane that was covered tells of no height it got meanwhile.
+      this.replayPanelHeight.notePaneHeight()
       this.followReplaySurfaceVisibility(panel, visible)
     })
   }
@@ -13098,7 +13210,7 @@ export class StudyWorkspace {
    * @param signal - Cancels an obsolete Summary entry.
    * @param revealPlayback - Reveals the bottom controls for explicit recording entry only.
    * @param preserveFocus - Reveals both native views without taking the current keyboard; an explicit Summary command keeps its default focus behavior.
-   * @param keepsViewsInFront - `true` for an entry an agent asked for ({@link open} with `forAgent`): Observed moments comes to the front of the bottom panel only where it is shown already ({@link LearningSummaryPlace.revealsObservedMoments}, row 621), and in VS Code a summary that is not shown yet stays behind the view in front of the secondary side bar, where VS Code puts its chat, because opening either container removes the element in front with the keyboard inside even when the focus is kept; the summary's document is made ready, and the learner is told once where the replay's controls wait ({@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE}; in Antigravity and Devin Desktop a sentence of {@link SUMMARY_KEPT_BEHIND_AGENT_MESSAGES} with a button that brings the summary to the front).
+   * @param keepsViewsInFront - `true` for an entry an agent asked for ({@link open} with `forAgent`): Observed moments comes to the front of the bottom panel only where it is shown already ({@link LearningSummaryPlace.revealsObservedMoments}, row 621), and a summary whose own view is not shown yet stays behind the view in front of its side bar ({@link LearningSummaryPlace.keepsSummaryBehindSideBarFront}), because opening either container removes the element in front with the keyboard inside even when the focus is kept; the summary's document is made ready, and the learner is told once where the replay's controls wait ({@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE}; in Antigravity and Devin Desktop a sentence of {@link SUMMARY_KEPT_BEHIND_AGENT_MESSAGES} with a button that brings the summary to the front).
    * @param isLearnersOwnEntry - Whether the entry is the learner's own replay entry (a Learning Outline click, the library's or the status bar's Open replay, the Activity Bar entry, the Recording tab), the only one that may give the summary a tab of its own in the secondary side bar ({@link LearningSummaryPlace.moveSummaryToOwnSideBarEntryOnce}) and ask about it. A caller that names no entry is an action that only shows the summary (Show Learning Summary, Focus Explanation, Read Explanation, the Study pane's button) and moves nothing: the editor's showing of the view then records `shown` in the profile ({@link LearningSummaryPlace.noteSummaryShown}) and the learner's own first replay open offers the move instead of making it (Issue 405, O9). {@link open} names the answer for every load, so the Wiki's evidence open, which keeps the agent flag off, neither moves the summary nor spends the profile's first move ({@link LearningSummaryPlace.isLearnersOwnReplayEntry}).
    * @example await workspace.showLearningSummary() // Show Learning Summary: the summary shows and nothing moves
    * @example await workspace.showLearningSummary(signal, true, true, false, true) // the learner's Open replay of a replay that stands already
@@ -13177,28 +13289,17 @@ export class StudyWorkspace {
         )
       // Only a summary that may come in front of the chat's bar stays where it is; any other is brought to the front and awaited.
       if (!keptBehind) {
-        await this.executeEditorCommand(
-          'codebook.learningSummary.focus',
-          focusOptions,
-        )
-        assertCurrent()
-        await waitUntil(
-          () => {
-            assertCurrent()
-            return Boolean(this.summaryView?.visible)
-          },
-          'learning summary sidebar',
-          PRESENTATION_READY_TIMEOUT_MS,
+        await this.summarySurfaces.bringForward(
+          preserveFocus,
+          assertCurrent,
           signal,
         )
-        assertCurrent()
       }
       // A summary view resolved earlier holds the closed replay's placeholder; it gets the reader's document even while it waits behind the chat.
       this.giveSummaryItsDocument()
       this.lastPublished = undefined
       this.publish()
       if (keptBehind) this.learningSummaryPlace.tellSummaryKeptBehindChat()
-      else this.offerSummaryPlacement('summary-shown')
       await this.noteWidthBesideSummary(!keptBehind)
     } catch (error) {
       // A newer selection superseded this reveal: its own reveal answers the learner, so this one ends without an error (Cycle 0052 task 16).
@@ -13214,8 +13315,13 @@ export class StudyWorkspace {
     }
   }
 
+  /** Forwards to {@link SummarySurfaces.returnKeyboard} for {@link ReplayOpenIntents}, which borrowed the keyboard. @example await this.returnKeyboardToSummary() */
+  private returnKeyboardToSummary(): Promise<void> {
+    return this.summarySurfaces.returnKeyboard()
+  }
+
   /**
-   * Tells whether the editor is Cursor, where the Learning summary shares the primary side bar with Run and Debug; {@link installReaders} turns the Move Learning Summary… control on and {@link LearningSummaryPlace.offerSummaryPlacement} acts only there.
+   * Tells whether the editor is Cursor, where the Learning summary stands in the Application pane ({@link SummarySurfaces}); {@link installReaders} turns the Move Learning Summary… control on only there.
    *
    * The answer comes from {@link editorHost}, the one editor identity the rest of the extension reads, so Devin Desktop and Antigravity are explicit cases that take the VS Code layout path here.
    * @returns `true` in Cursor, `false` in VS Code, Devin Desktop, Antigravity and in a host that does not name itself.
@@ -13225,18 +13331,15 @@ export class StudyWorkspace {
     return editorHost(vscode.env) === 'cursor'
   }
 
-  /** Forwards to {@link LearningSummaryPlace.offerSummaryPlacement}, where this member's body stands; the tests read, call or replace it here. */
-  private offerSummaryPlacement(
-    ...args: Parameters<LearningSummaryPlace['offerSummaryPlacement']>
-  ): ReturnType<LearningSummaryPlace['offerSummaryPlacement']> {
-    return this.learningSummaryPlace.offerSummaryPlacement(...args)
-  }
-
-  /** Forwards to {@link LearningSummaryPlace.moveLearningSummary}, where this member's body stands; other modules and the tests call it here. */
-  moveLearningSummary(
-    ...args: Parameters<LearningSummaryPlace['moveLearningSummary']>
-  ): ReturnType<LearningSummaryPlace['moveLearningSummary']> {
-    return this.learningSummaryPlace.moveLearningSummary(...args)
+  /**
+   * Lets the learner place the Learning summary: in Cursor by a choice of Codebook's own ({@link SummarySurfaces.askPlace}), elsewhere in the editor's Move View list ({@link LearningSummaryPlace.moveLearningSummary}). The command "Codebook: Move Learning Summary…" and the notices of {@link LearningSummaryPlace} call it.
+   * @throws Whatever the profile state or the editor's Move View command rejects with.
+   * @example await workspace.moveLearningSummary()
+   */
+  moveLearningSummary(): Promise<void> {
+    return this.isCursorHost()
+      ? this.summarySurfaces.askPlace()
+      : this.learningSummaryPlace.moveLearningSummary()
   }
 
   /**
@@ -13267,14 +13370,11 @@ export class StudyWorkspace {
 
   /** Withdraws replay controls on explicit departure or close while leaving the native sidebar and other chat containers intact. @example this.clearLearningSummary() */
   private clearLearningSummary(): void {
-    this.summaryDocumentActive = false
     // The document that reported the focus is replaced; its successor reports for itself.
     this.summaryHeldFocus = false
     clearTimeout(this.summaryFocusRelease)
     this.lastRendered = undefined
-    if (this.summaryView)
-      this.summaryView.webview.html =
-        '<!DOCTYPE html><html><body><p>Open a replay from the Learning Library to view its summary.</p></body></html>'
+    this.summarySurfaces.clear()
   }
 
   /**
@@ -13282,9 +13382,57 @@ export class StudyWorkspace {
    * @example this.giveSummaryItsDocument()
    */
   private giveSummaryItsDocument(): void {
-    if (!this.summaryView || this.summaryDocumentActive) return
-    this.summaryDocumentActive = true
-    this.summaryView.webview.html = studyHtml('context')
+    this.summarySurfaces.giveDocument()
+  }
+
+  /**
+   * Listens to a place of the Learning summary: its messages, its coming and going, and its end; called once for the summary's own view and for each Application pane that can hold it ({@link SummarySurfaces.notePane}).
+   * What a place says counts only while it is the one that shows the summary.
+   * @param surface - The place.
+   * @example this.bindSummarySurface(view)
+   */
+  private bindSummarySurface(surface: SummarySurface): void {
+    surface.webview.onDidReceiveMessage((message: unknown) => {
+      // The press that moves the summary into its view is answered there.
+      if (isSummaryHere(message)) return
+      void this.receivePaneMessage(message, 'context', surface).catch(
+        (error) => {
+          if (this.summaryView === surface)
+            this.report(this.panelFailureKind(message), error)
+        },
+      )
+    })
+    surface.onDidDispose(() => {
+      if (this.summaryView !== surface) return
+      this.summaryHeldFocus = false
+      clearTimeout(this.summaryFocusRelease)
+      this.lastRendered = undefined
+    })
+    surface.onDidChangeVisibility(() => {
+      // Collapsing the summary never moves the playhead or borrows a live debugger.
+      if (this.learningSummaryPlace.isSummaryViewInState(surface, true)) {
+        this.learningSummaryPlace.noteSummaryShown(true)
+        // The Study panel is visible again: the step decisions are read again (another window may have changed them).
+        this.stepUnderstanding.refresh()
+        this.lastPublished = undefined
+        this.publish()
+      }
+      if (this.learningSummaryPlace.isSummaryViewInState(surface, false))
+        this.releaseHiddenSummaryFocus()
+    })
+  }
+
+  /**
+   * Gives a replay's Learning summary to the place that shows it from now on; {@link SummarySurfaces} calls it when an Application pane came or closed in Cursor, and when the learner chose another place.
+   * The place answers with `ready` once its page runs, and gets the replay then.
+   * @example this.summaryPlaceChanged()
+   */
+  private summaryPlaceChanged(): void {
+    if (!this.summaryComposition) return
+    this.summaryHeldFocus = false
+    clearTimeout(this.summaryFocusRelease)
+    this.lastRendered = undefined
+    this.giveSummaryItsDocument()
   }
 
   /**
@@ -13444,47 +13592,21 @@ export class StudyWorkspace {
         'codebook.learningSummary',
         {
           resolveWebviewView: (view) => {
-            this.summaryView = view
-            this.lastPublished = undefined
-            this.lastRendered = undefined
             view.webview.options = {
               enableScripts: true,
               localResourceRoots: [],
             }
-            view.webview.onDidReceiveMessage((message) => {
-              void this.receivePaneMessage(message, 'context', view).catch(
-                (error) => {
-                  if (this.summaryView === view)
-                    this.report(this.panelFailureKind(message), error)
-                },
-              )
-            })
-            view.onDidDispose(() => {
-              if (this.summaryView === view) {
-                this.summaryView = undefined
-                this.summaryDocumentActive = false
-                this.summaryHeldFocus = false
-                clearTimeout(this.summaryFocusRelease)
-                this.lastRendered = undefined
-              }
-            })
-            view.onDidChangeVisibility(() => {
-              // Collapsing the summary never moves the playhead or borrows a live debugger.
-              if (this.learningSummaryPlace.isSummaryViewInState(view, true)) {
-                this.learningSummaryPlace.noteSummaryShown(true)
-                // The Study panel is visible again: the step decisions are read again (another window may have changed them).
-                this.stepUnderstanding.refresh()
-                this.lastPublished = undefined
-                this.publish()
-              }
-              if (this.learningSummaryPlace.isSummaryViewInState(view, false))
-                this.releaseHiddenSummaryFocus()
-            })
+            this.summarySurfaces.noteView(view)
+            this.bindSummarySurface(view)
+            view.onDidDispose(() => this.summarySurfaces.forgetView(view))
+            // The summary stands in the Application pane; the view says so.
+            if (this.summaryView !== view) return
+            this.lastPublished = undefined
+            this.lastRendered = undefined
             // The editor resolves a view when it first shows it, and sends no visibility event for that first showing.
             this.learningSummaryPlace.noteSummaryShown(Boolean(view.visible))
             if (this.summaryComposition) {
-              this.summaryDocumentActive = true
-              view.webview.html = studyHtml('context')
+              this.giveSummaryItsDocument()
               this.publish()
             } else this.clearLearningSummary()
           },
@@ -13502,6 +13624,7 @@ export class StudyWorkspace {
           resolveWebviewView: async (view) => {
             this.moments = view
             this.momentsReportsKeyboard = false
+            this.replayPanelHeight.forgetStrip()
             this.replayPanel.noteFirstShown()
             view.webview.options = {
               enableScripts: true,
@@ -13539,6 +13662,7 @@ export class StudyWorkspace {
                 if (!view.visible) {
                   this.momentsReportsKeyboard = false
                   this.replayPanel.forget()
+                  this.replayPanelHeight.noteHidden()
                 }
                 this.lastPublished = undefined
                 this.publish()
@@ -14968,7 +15092,7 @@ export class StudyWorkspace {
   private async receivePaneMessage(
     value: unknown,
     origin: 'context' | 'moments',
-    owner: vscode.WebviewPanel | vscode.WebviewView,
+    owner: PaneMessageOwner,
   ): Promise<void> {
     const reply = this.openReplyOwedTo(value, owner)
     const refusalsBefore = this.controlRefusals
@@ -14998,7 +15122,7 @@ export class StudyWorkspace {
    */
   private openReplyOwedTo(
     value: unknown,
-    owner: vscode.WebviewPanel | vscode.WebviewView,
+    owner: PaneMessageOwner,
   ):
     | {
         webview: Pick<vscode.Webview, 'postMessage'>
@@ -15108,7 +15232,7 @@ export class StudyWorkspace {
   private receive(
     value: unknown,
     origin: 'context' | 'moments',
-    owner?: vscode.WebviewPanel | vscode.WebviewView,
+    owner?: PaneMessageOwner,
   ): Promise<void> {
     return this.paneMessages.receive(value, origin, owner)
   }
@@ -15134,7 +15258,7 @@ export class StudyWorkspace {
   ): Promise<void> {
     // A same-study Reload that is loading or failed still shows its browser replay: the choice opens the chosen recording as it does during the replay, and supersedes the Reload (Cycle 0052 task 18).
     if (this.browserReplayShown()) {
-      await this.openRecording(message.studyId)
+      await this.replayOpening.openChosenRecording(message.studyId)
       return
     }
     const request = ++this.historyRequest
@@ -15893,6 +16017,7 @@ export class StudyWorkspace {
       vscode,
       (reason) => this.replayDebuggerChanged(reason),
       (error) => this.report('replay-debugger', error),
+      (isCurrent) => this.openIntents.spend(isCurrent),
     )
   }
 
@@ -16235,7 +16360,7 @@ export class StudyWorkspace {
     request: number,
     keepOpenWithoutDebugger: boolean,
     isCurrent?: () => boolean,
-    extension?: ExtensionMomentPresentation,
+    extension?: Pick<ExtensionMomentPresentation, 'momentInput'>,
   ): Promise<boolean> {
     try {
       const moment = await presentNodeHistoryMoment(this.replayDebuggers, {

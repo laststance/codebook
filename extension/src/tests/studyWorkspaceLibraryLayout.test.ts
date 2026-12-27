@@ -134,7 +134,16 @@ for (const host of ['VS Code', 'Cursor'] as const)
           ['codebook · Repository Wiki', 'actions.ts', source],
         ])
         assert.deepEqual(widths(harness), [650, 650])
-        assert.equal(keyboard.at(-1), 'codebook.learningSummary.focus')
+        // In Cursor the summary stands below the application, and its page takes the keyboard itself.
+        assert.deepEqual(
+          {
+            lastAsker: keyboard.at(-1),
+            inPane: harness.summaryPart.keyboardTaken,
+          },
+          host === 'Cursor'
+            ? { lastAsker: 'codebook.observedMoments.focus', inPane: 1 }
+            : { lastAsker: 'codebook.learningSummary.focus', inPane: 0 },
+        )
         assert.equal(reader.presentationState().layoutConfirmed, true)
       } finally {
         await reader.dispose()

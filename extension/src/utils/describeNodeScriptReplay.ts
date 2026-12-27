@@ -59,7 +59,6 @@ export const NODE_SCRIPT_REPLAY_TEXT = {
     'This script replay is still being recorded in another window. It opens once the recording is sealed or interrupted.',
   recordedTime: 'recorded script time',
   noRecordedTime: 'No recorded script time selected',
-  journalPlayback: 'Script journal playback',
   playLabel: 'Play script replay',
   pauseLabel: 'Pause script replay',
   understandingNote:

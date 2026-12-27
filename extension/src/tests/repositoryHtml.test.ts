@@ -45,7 +45,10 @@ test('the Repository Wiki pane says it is ready once as it loads and once more a
       },
     }),
     document: {
-      body: {},
+      // The tooltip of the pane's Keyboard shortcuts control is made as the page loads.
+      body: { append: (): void => {} },
+      createElement: () => ({ setAttribute: (): void => {} }),
+      querySelector: (): null => null,
       activeElement: undefined,
       hasFocus: (): boolean => false,
       getElementById: (): Record<string, unknown> => ({}),
@@ -60,6 +63,7 @@ test('the Repository Wiki pane says it is ready once as it loads and once more a
       },
     },
     HTMLElement: class {},
+    MutationObserver: class {},
   })
   const postedAtLoad = [...posted]
 

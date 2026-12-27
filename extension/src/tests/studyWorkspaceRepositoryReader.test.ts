@@ -9,7 +9,10 @@ import type { RepositorySelection } from '../learnerSchemas'
 import { RepositoryBookStore } from '../repositoryBook'
 import { RepositorySourceService } from '../repositorySource'
 
-import { workspaceHarness } from './studyWorkspaceHarness'
+import {
+  recordedReaderHarness,
+  workspaceHarness,
+} from './studyWorkspaceHarness'
 
 const git = promisify(execFile)
 
@@ -1562,6 +1565,30 @@ test("an agent's cold Wiki open with an empty first group while a text editor of
         ],
       },
     )
+  } finally {
+    await books.dispose()
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner who opens the Repository Wiki while a replay is open: the Wiki takes the source's column, the replay reports nothing; fails_when=the layout check waits for three columns while a replay has two, and "The editor did not retain the requested Codebook layout … Timed out waiting for settled reader grid" stands in the summary and the strip; why_new=seen on 0.2.199 in VS Code 1.151.1, since the side-by-side default; seam=the reader harness's editor; no_claim=how the Wiki's page looks
+test('Open Repository Wiki over an open replay shows the Wiki beside the application and leaves the replay without an error', async () => {
+  // Arrange: a window with one editor column, which the replay splits into two.
+  const harness = await recordedReaderHarness(true, true)
+  await harness.reader.close()
+  harness.useNativeLayout({ orientation: 0, groups: [{}] })
+  const { selection, books } = await publishTwoCitationWiki(harness)
+  const wiki = harness.createRepositoryWikiReader()
+  try {
+    await harness.reader.savedReplays.open(`browser:${harness.studyId}`)
+
+    // Act
+    await wiki.open(selection)
+
+    // Assert
+    assert.equal(harness.groups.length, 2)
+    assert.deepEqual(wiki.inspect().view.selection, selection)
+    assert.deepEqual([...harness.reader.inspect().view!.errors], [])
   } finally {
     await books.dispose()
     await harness.close()

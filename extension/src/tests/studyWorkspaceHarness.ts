@@ -12,8 +12,10 @@ import {
   APPLICATION_GROUP_MARKER_KEY,
   CURSOR_FOCUS_AGENT_COMMAND,
   NATIVE_DEBUG_FOCUS_SESSION_COMMAND,
-  type ReaderErrorKind,
+  OPEN_REPLAY_ACTION,
   REPLAY_PANEL_CLAIM_KEY,
+  REPLAY_PANEL_HEIGHT_KEY,
+  type ReaderErrorKind,
 } from '../constants'
 import type { RepositorySelection } from '../learnerSchemas'
 import type { NodeTestHistoryStore } from '../nodeTestHistoryStore'
@@ -46,6 +48,10 @@ import type { OpenRequestSettled } from '../utils/readOpenRequest'
 import { registerPlainCommand } from '../utils/registerPlainCommand'
 
 import { ControlledRuntime, createHarness } from './helpers'
+import {
+  type FakeSummaryPart,
+  answerAsSummaryPart,
+} from './utils/answerAsSummaryPart'
 import { ControlledConfiguredRuntime } from './utils/configuredServiceHarness'
 import { createConfiguredStudy } from './utils/createConfiguredStudy'
 import {
@@ -166,12 +172,30 @@ export async function workspaceHarness(
     items: string[],
   ) => Promise<string | undefined> = async () => undefined
   const informationMessages: { message: string; items: string[] }[] = []
+  /** Whether the learner presses Open Replay as soon as a chat's open asks for it; see `keepChatsReplayWaiting`. */
+  let isReadyForChatsReplay = true
+  /** The rows of every list the reader showed, by their labels. */
+  const quickPicks: string[][] = []
+  /** The row the learner presses in the reader's next lists; without one they close the list. */
+  let chosenQuickPickRow: string | undefined
   let answerInformationMessage: (
     items: string[],
   ) => Promise<string | undefined> = async () => undefined
   /** The text of every native error notification the reader showed. */
   const errorMessages: string[] = []
   let hostAppName = 'Visual Studio Code'
+  /** What the lower part of the Application pane shows in Cursor ({@link answerAsSummaryPart}). */
+  const summaryPart: FakeSummaryPart = {
+    html: '',
+    documentsGiven: 0,
+    withdrawals: 0,
+    isHidden: false,
+    keyboardTaken: 0,
+    applicationKeyboard: 0,
+    staysSilent: false,
+    say: () => {},
+    report: () => {},
+  }
   /** The URI scheme the fake editor reports, which tells Devin Desktop and Antigravity IDE apart from VS Code; none until a test names one, as before. */
   let hostUriScheme: string | undefined
   /** Native commands the fake editor answers `getCommands` with: the ones the reader asks the host about before it runs them. */
@@ -201,12 +225,23 @@ export async function workspaceHarness(
     treeHoldsStop: boolean
     firstScopeFocused: boolean
     valuesListed: boolean
+    /** Whether a view that missed the stop came to the front before a stop was selected: it then opens the first scope of the next one by itself, without the keyboard (VS Code 1.152 `variablesView.ts`, `onDidFocusStackFrame` of a visible body). */
+    waitsForStop?: boolean
   } = {
     scopesRetrieved: true,
     treeHoldsStop: true,
     firstScopeFocused: false,
     valuesListed: true,
   }
+  /** Each time Run and Debug was brought forward with Variables: whether the keyboard was to stay where it was, and how many moments the historical debugger had been given by then. */
+  const variablesViewReveals: {
+    preserveFocus: boolean
+    presentedMoments: number
+  }[] = []
+  /** The debug sessions beside the recorded one that live now: from their first stop in `pauseDebugger` until `endDebugSession`. */
+  const otherDebugSessions = new Set<string>()
+  /** The editor's setting `debug.openDebug`; see `setOpenDebug`. */
+  let openDebug = 'openOnDebugBreak'
   /** Which list of the fake host holds the keyboard focus, and so takes the list commands: its Variables view, or another list the learner clicked (the Explorer). See `clickAnotherList`. */
   let focusedList: 'variables' | 'another-list' = 'variables'
   /** What the list commands did to the other list while it held the focus. */
@@ -1065,6 +1100,9 @@ export async function workspaceHarness(
         reason: 'values-loaded' | 'session-ended',
       ) => void = () => {},
       readonly failed: (error: unknown) => void = () => {},
+      private readonly beforeSelecting: (
+        isCurrent: () => boolean,
+      ) => Promise<void> = async () => {},
     ) {
       if (registeredHistoricalDebuggers > 0)
         throw new Error(
@@ -1072,6 +1110,35 @@ export async function workspaceHarness(
         )
       registeredHistoricalDebuggers++
       historicalDebuggers.push(this)
+    }
+    /** As the real owner (`nativeSessionsObservedFromEmptyContext`): the editor names its active session alone, so an owner made beside one never counts on being alone, also after that session ended. */
+    private readonly beganBesideAnotherSession = otherDebugSessions.size > 0
+    /** Whether another session ended since; `endDebugSession` tells every owner. */
+    hasSeenOtherSessionEnd = false
+    /** As the real owner: the next explicit open does better with a new one. @example historicalDebugger.isOutdated // => true once the session it began beside has ended */
+    get isOutdated(): boolean {
+      return this.beganBesideAnotherSession && this.hasSeenOtherSessionEnd
+    }
+    /** Whether a stop with values is selected now, which a view that comes to the front late finds focused. @example historicalDebugger.presentsValues // => false right after an invalidation */
+    get presentsValues(): boolean {
+      return this.available && holdsValues(this.selection?.snapshot)
+    }
+    /** Counts the selections and invalidations, as the real owner's `revision` does. */
+    private revision = 0
+    /** As the real owner: no other debug session runs or is paused, and none did when this owner was made. @example historicalDebugger.canShowItsMoment // => false from `pauseDebugger` until `endDebugSession`, and afterwards for an owner made in between */
+    get canShowItsMoment(): boolean {
+      return (
+        this.available &&
+        !activeStackItem &&
+        !this.beganBesideAnotherSession &&
+        otherDebugSessions.size === 0
+      )
+    }
+    /** As the real owner: a check that ends with the next selection, an invalidation, the cancellation or the session. @example const isCurrent = historicalDebugger.selectionCheck() */
+    selectionCheck(signal?: AbortSignal): () => boolean {
+      const { revision } = this
+      return () =>
+        !signal?.aborted && this.available && revision === this.revision
     }
     async present(
       snapshot: ReplayDebugSnapshot | undefined,
@@ -1088,6 +1155,11 @@ export async function workspaceHarness(
         )
       const pendingFailure = pendingHistoricalDebugFailures.shift()
       if (pendingFailure) throw pendingFailure
+      const revision = ++this.revision
+      await this.beforeSelecting(this.selectionCheck(signal))
+      signal.throwIfAborted()
+      if (!this.available || revision !== this.revision)
+        throw new Error('Historical debugger presentation was superseded.')
       historicalDebugPresentations.push({
         snapshot,
         label,
@@ -1119,6 +1191,13 @@ export async function workspaceHarness(
           sourceDocument.uri,
           this.selection,
         )
+      // A Variables view that stands in front already opens the first scope of the stop that gets the focus.
+      if (nativeVariables.waitsForStop && holdsValues(snapshot)) {
+        nativeVariables.waitsForStop = false
+        nativeVariables.scopesRetrieved = true
+        nativeVariables.treeHoldsStop = true
+        listNativeValues()
+      }
       // A held presentation models native Run and Debug still loading the recorded values.
       const held = nextHistoricalDebugPresentation
       // A hold reserved for a recorded stop lets earlier gap presentations pass and stays armed.
@@ -1246,6 +1325,7 @@ export async function workspaceHarness(
       }
     }
     invalidate(label = 'Not recorded at this moment'): void {
+      this.revision++
       historicalDebugInvalidations++
       historicalDebugInvalidationLabels.push(label)
       // As for the real owner, the emptied session shows no stop, so the next presentation is a new selection.
@@ -1277,10 +1357,23 @@ export async function workspaceHarness(
     for (const debuggerView of historicalDebuggers)
       debuggerView.changed('values-loaded')
   }
+  /** Says whether a recorded stop has values for Variables to list. @example holdsValues(undefined) // => false at a moment without a stop */
+  const holdsValues = (snapshot: ReplayDebugSnapshot | undefined): boolean =>
+    Boolean(snapshot?.frames.some((frame) => frame.scopes.length))
   /** Shows the fake host's Variables view as its focus command does; what the view then loads, and when, depends on how it missed the stop. @example showNativeVariablesView() */
   const showNativeVariablesView = (): void => {
     const hiding = nativeVariables.hiding
     nativeVariables.hiding = undefined
+    // The recorded session runs and has no stop selected yet: the view stands ready for the next one.
+    if (
+      hiding &&
+      hiding !== 'shows-another-session' &&
+      historicalDebuggers.some(({ available }) => available) &&
+      !historicalDebuggers.some(({ presentsValues }) => presentsValues)
+    ) {
+      nativeVariables.waitsForStop = true
+      return
+    }
     if (hiding === 'never-opened') {
       // The view asks for the scopes while it renders, but its tree takes list commands only a moment later.
       nativeVariables.scopesRetrieved = true
@@ -1448,10 +1541,29 @@ export async function workspaceHarness(
   let keyboardInView = false
   /** Says that the view with the keyboard is VS Code's chat in front of the secondary side bar, where the Learning summary's container also stands; see `focusChatInSecondarySideBar`. */
   let viewInSecondarySideBar = false
+  /** What the learner has typed into the commit message of Source Control while it stands in front of the primary side bar, where Run and Debug also stands; `undefined` before `typeInSourceControl`. */
+  let commitMessage: { text: string; hasKeyboard: boolean } | undefined
+  /** As both editors do when another container takes the place of the one in front of the primary side bar: its element goes with the keyboard inside, also when the focus is kept, and the next keys reach nothing. */
+  const replaceSourceControl = (): void => {
+    if (!commitMessage?.hasKeyboard) return
+    commitMessage.hasKeyboard = false
+    keyboardInView = false
+    keyboardOnBody = true
+  }
   /** Says that the learner's terminal stands in front of the bottom panel, where the Observed moments' container also stands; see `focusTerminalInBottomPanel`. */
   let terminalInFrontOfPanel = false
   /** How high the open bottom panel is, whatever view stands in front of it; `0` while it is closed. */
   let bottomPanelHeightPx = 0
+  /** The height the editor opens the bottom panel at: the one it had when it was closed. */
+  let panelHeightAtOpenPx = 260
+  /** How high the page of the replay's controls says it has to be; `undefined` for a page that reports nothing, see `drawStrip`. */
+  let stripNeedPx: number | undefined
+  /** How high that page was drawn last; it keeps this height while its view is hidden. */
+  let stripPageHeightPx = 0
+  /** Says that a floating window is the active one, where the editor's view height commands do nothing (VS Code 1.152 `BaseResizeViewAction.resizePart`), see `useFloatingWindow`. */
+  let floatingWindowActive = false
+  /** Tells of a new height, one for each pane above the bottom panel whose page runs. */
+  const paneHeightReports = new Set<() => void>()
   /** The reader's debug adapter tracker factories; `pauseDebugger` sends each of them the adapter's `stopped` event, as the editor does before it opens the paused file. */
   const debugAdapterTrackerFactories = new Set<{
     createDebugAdapterTracker(session: {
@@ -1484,6 +1596,7 @@ export async function workspaceHarness(
     'codebook.savedStudyLimit': savedStudyCapacity,
     'debug.focusEditorOnBreak':
       focusEditorOnBreak ?? contributedFocusEditorOnBreak,
+    'debug.openDebug': openDebug,
     'workbench.editor.closeEmptyGroups':
       closeDisposedPanelTabsLater || closeEmptyGroupsOnMove,
   })
@@ -3570,6 +3683,17 @@ export async function workspaceHarness(
       groups.length === 1 &&
       !groups[0]?.tabs.length &&
       Boolean(groups[0]?.locked)
+    let toldHeightPx: number | undefined
+    /** Tells of the pane's height when it is another than last time, as the page of the Application pane does; a covered pane is not laid out anew and tells nothing. */
+    const reportPaneHeight = (): void => {
+      const heightPx = 800 - bottomPanelHeightPx
+      if (!value.webview.html || !value.visible || heightPx === toldHeightPx)
+        return
+      toldHeightPx = heightPx
+      emit({ type: 'pane-height', heightPx })
+    }
+    if (kind === 'codebook.scopedBrowser')
+      paneHeightReports.add(reportPaneHeight)
     let registered = delayedPanelKind !== kind && !opensBesideLockedOnlyGroup
     // The extension host names a new pane active until the editor's first report of it (Issue 398 Task 15); see `holdNewPaneFirstReport`.
     let firstReportHeld = newPaneFirstReportHeld === kind
@@ -4183,6 +4307,7 @@ export async function workspaceHarness(
       },
       dispose(): void {
         isDisposed = true
+        paneHeightReports.delete(reportPaneHeight)
         if (!panels.delete(value)) return
         // A disposed pane that had the keyboard leaves it to no editor.
         if (
@@ -4288,6 +4413,14 @@ export async function workspaceHarness(
       },
     }
     if (kind === 'codebook.repositoryWiki') answerAsWikiDocument(value)
+    if (kind === 'codebook.scopedBrowser')
+      answerAsSummaryPart(value, summaryPart, (message: SummaryMessage) =>
+        answerSummaryMessage(
+          message,
+          value.visible && !summaryPart.isHidden,
+          (answer) => summaryPart.say(answer),
+        ),
+      )
     /**
      * Registers the panel's tab as the tab its column's group shows; both hosts initialize optimistic panel flags before the native tab/view-state acknowledgement arrives. Called at the panel's creation, by a delayed registration and by {@link registerBesideLockedOnlyGroup}.
      * @param column - The view column whose group receives the tab.
@@ -4432,12 +4565,15 @@ export async function workspaceHarness(
         comesWithoutKeyboard?(): Promise<boolean>
         keepsPaneOpen?(signal: AbortSignal): Promise<void>
         tookKeyboardFromEditor?(): void
+        completePage?(page: string): string
       },
       _observer?: unknown,
       readonly mode = 'live',
     ) {
       this.panel = lease.panel
-      this.rendererDocument = `<codebook-viewport ${mode} ${randomUUID()}>`
+      const page = `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-page'; script-src 'nonce-page'"><style nonce="page"></style></head><body><codebook-viewport ${mode} ${randomUUID()}></body></html>`
+      // As the real viewport writes it: the pane's owner adds its part of the page.
+      this.rendererDocument = lease.completePage?.(page) ?? page
       // Like the real constructor, a new viewport replaces whatever document the leased panel held.
       this.panel.webview.html = this.rendererDocument
       viewportInstances.push(this)
@@ -4714,6 +4850,8 @@ export async function workspaceHarness(
   const summaryListeners = new Set<(message: unknown) => void>()
   const summaryVisibilityListeners = new Set<() => void>()
   const viewFocusCommands: { command: string; preserveFocus: boolean }[] = []
+  /** What each request for the Keyboard shortcuts list named as the view that gets the keyboard back; `undefined` for a pane in the editor area. */
+  const shortcutListOpeners: unknown[] = []
   /** The reader the extension holds now; its Show Learning Summary command is answered by it, as `workspace().showLearningSummary()` in `extension.ts` looks the reader up when the command runs. {@link createReader} makes each new reader the current one, as the extension keeps the reader it made after a change of the workspace's folders. */
   let currentReader: { showLearningSummary(): Promise<void> } | undefined
   /** The commands the extension registers that the fake editor answers by their handlers, by command id. */
@@ -4731,6 +4869,50 @@ export async function workspaceHarness(
     'codebook.showLearningSummary',
     () => currentReader?.showLearningSummary(),
   )
+  /** Delivers a message as the Learning summary's own view posts it. */
+  const sayFromSummaryView = (message: unknown): void => {
+    for (const listener of summaryListeners) listener(message)
+  }
+  type SummaryMessage = StudyViewMessage | OpenRequestSettled | StudyFilesCopied
+  /**
+   * Answers a message as the Learning summary's page does, wherever that page stands: it notes the replies it gets and says which study it rendered.
+   * @param message - The reader's message.
+   * @param isShown - Whether the learner can see the page.
+   * @param say - Sends the page's own message to the reader.
+   * @returns `true`: the page took it.
+   */
+  async function answerSummaryMessage(
+    message: SummaryMessage,
+    isShown: boolean,
+    say: (message: unknown) => void,
+  ): Promise<boolean> {
+    if (message.type === 'open-request-settled') {
+      openRequestReplies.push({
+        webview: 'summary',
+        openRequest: message.openRequest,
+      })
+      return true
+    }
+    if (message.type === 'study-files-copied') {
+      studyFilesCopyAnswers.push({ webview: 'summary', answer: message })
+      return true
+    }
+    postedMessages.push(message)
+    if (
+      isShown &&
+      automaticContextReceipt &&
+      message.type === 'study' &&
+      !message.loading
+    )
+      say({
+        type: 'rendered',
+        revision: message.revision,
+        itemId: message.model.selection.itemId,
+        snapshotUri: message.model.observation?.snapshotUri,
+        presentationRevision: message.recording?.presentationRevision,
+      })
+    return true
+  }
   const summary = {
     visible: false,
     webview: {
@@ -4744,37 +4926,12 @@ export async function workspaceHarness(
           },
         }
       },
-      async postMessage(
-        message: StudyViewMessage | OpenRequestSettled | StudyFilesCopied,
-      ) {
-        if (message.type === 'open-request-settled') {
-          openRequestReplies.push({
-            webview: 'summary',
-            openRequest: message.openRequest,
-          })
-          return true
-        }
-        if (message.type === 'study-files-copied') {
-          studyFilesCopyAnswers.push({ webview: 'summary', answer: message })
-          return true
-        }
-        postedMessages.push(message)
-        if (
-          summary.visible &&
-          automaticContextReceipt &&
-          message.type === 'study' &&
-          !message.loading
-        ) {
-          for (const listener of summaryListeners)
-            listener({
-              type: 'rendered',
-              revision: message.revision,
-              itemId: message.model.selection.itemId,
-              snapshotUri: message.model.observation?.snapshotUri,
-              presentationRevision: message.recording?.presentationRevision,
-            })
-        }
-        return true
+      async postMessage(message: SummaryMessage): Promise<boolean> {
+        return answerSummaryMessage(
+          message,
+          summary.visible,
+          sayFromSummaryView,
+        )
       },
     },
     onDidDispose: disposable,
@@ -4824,6 +4981,8 @@ export async function workspaceHarness(
           return true
         }
         playbackPanelMessages.push(message)
+        // The page reports its size once it drew the message.
+        queueMicrotask(reportStrip)
         return true
       },
     },
@@ -4835,6 +4994,40 @@ export async function workspaceHarness(
       playbackPanelVisibilityListeners.add(callback)
       return disposable()
     },
+  }
+  /** Sends what the page of the replay's controls reports of its size after a message and at a resize; a page nobody asked to draw them (`drawStrip`) reports nothing. A hidden one keeps its last size and answers messages all the same (`retainContextWhenHidden`; seen in Chrome with a hidden frame). @example reportStrip() */
+  const reportStrip = (): void => {
+    // The editor's own title row stands above the page.
+    if (playbackPanel.visible && bottomPanelHeightPx)
+      stripPageHeightPx = bottomPanelHeightPx - 33
+    if (stripNeedPx === undefined || !stripPageHeightPx) return
+    const shown = playbackPanelMessages.at(-1),
+      open =
+        shown?.nodeHistoryScrollToken ??
+        shown?.recording?.studyId ??
+        shown?.nodeHistory?.header.studyId,
+      isLoaded = open !== undefined && !shown?.loading
+    const report = {
+      type: 'strip-size',
+      heightPx: stripPageHeightPx,
+      widthPx: 1300,
+      ...(isLoaded
+        ? {
+            replay: {
+              open: String(open),
+              neededPx: stripNeedPx,
+              roomyPx: stripNeedPx + 22,
+              limitPx: 145,
+            },
+          }
+        : {}),
+    }
+    for (const listener of playbackPanelListeners) listener(report)
+  }
+  /** Lets the pages on both sides of the bottom panel's border report the heights they are drawn at now. @example reportHeights() */
+  const reportHeights = (): void => {
+    if (playbackPanel.visible) reportStrip()
+    for (const report of paneHeightReports) report()
   }
   let playbackPanelProvider:
     | { resolveWebviewView(view: typeof playbackPanel): void | Promise<void> }
@@ -4980,6 +5173,8 @@ export async function workspaceHarness(
             contextKeys.set(String(layout), contextValue)
             return
           }
+          if (name === 'codebook.showKeyboardShortcuts')
+            shortcutListOpeners.push(layout)
           // Visibility alone did not expose the native focus handoff that leaves a replay control behind.
           if (
             name === 'codebook.observedMoments.focus' ||
@@ -5005,12 +5200,13 @@ export async function workspaceHarness(
             }
             playbackPanel.visible = true
             // An open panel keeps its height when another view comes in front of it.
-            bottomPanelHeightPx ||= 260
+            bottomPanelHeightPx ||= panelHeightAtOpenPx
             if (!playbackPanelResolved) {
               playbackPanelResolved = true
               await playbackPanelProvider.resolveWebviewView(playbackPanel)
             }
             for (const listener of playbackPanelVisibilityListeners) listener()
+            reportHeights()
           }
           if (name === 'codebook.learningSummary.focus') {
             assert.ok(summaryProvider)
@@ -5024,6 +5220,11 @@ export async function workspaceHarness(
               keyboardInView = false
               keyboardOnBody = true
             }
+            if (
+              !summary.visible &&
+              hostAppName.toLowerCase().includes('cursor')
+            )
+              replaceSourceControl()
             summary.visible = true
             if (!summaryResolved) {
               summaryResolved = true
@@ -5034,6 +5235,7 @@ export async function workspaceHarness(
           commands.push(name)
           // Hiding the panel gives the main editor's active group the keyboard, whoever had it (VS Code 1.151.1 `setPanelHidden`).
           if (name === 'workbench.action.closePanel') {
+            panelHeightAtOpenPx = bottomPanelHeightPx || panelHeightAtOpenPx
             bottomPanelHeightPx = 0
             terminalInFrontOfPanel = false
             playbackPanel.visible = false
@@ -5041,12 +5243,36 @@ export async function workspaceHarness(
             keyboardInSideBar = false
             keyboardOnBody = false
             for (const listener of playbackPanelVisibilityListeners) listener()
+            reportHeights()
+          }
+          // The editor area gets 60 px higher or lower, whatever has the keyboard; a closed panel follows nothing (VS Code 1.151.1, Cursor 3.36.4 and Devin Desktop 3.18.13, measured).
+          if (
+            bottomPanelHeightPx > 0 &&
+            !floatingWindowActive &&
+            (name === 'workbench.action.increaseViewHeight' ||
+              name === 'workbench.action.decreaseViewHeight')
+          ) {
+            bottomPanelHeightPx +=
+              name === 'workbench.action.increaseViewHeight' ? -60 : 60
+            reportHeights()
           }
           // The historical session's frame comes to the front of its group, which becomes the active one, without the keyboard (row 721).
           if (name === NATIVE_DEBUG_FOCUS_SESSION_COMMAND)
             revealHistoricalStopSource()
           if (name === 'workbench.debug.action.focusVariablesView') {
-            focusedList = 'variables'
+            const preserveFocus =
+              typeof layout === 'object' &&
+              layout !== null &&
+              'preserveFocus' in layout &&
+              layout.preserveFocus === true
+            variablesViewReveals.push({
+              preserveFocus,
+              presentedMoments: historicalDebugPresentations.length,
+            })
+            replaceSourceControl()
+            if (!preserveFocus) focusedList = 'variables'
+            // The view's side bar opens when the learner had closed it.
+            if (sideBars) sideBars.primary = true
             showNativeVariablesView()
             // Run and Debug opens in the side bar the summary shares with it and takes its place.
             if (summarySharesSideBarWithRunAndDebug && summary.visible) {
@@ -5940,7 +6166,10 @@ export async function workspaceHarness(
         get activeTextEditor() {
           return focusedSourceEditor()
         },
-        showQuickPick: async () => undefined,
+        showQuickPick: async (rows: { label: string }[]) => {
+          quickPicks.push(Array.from(rows, (row) => row.label))
+          return rows.find((row) => row.label === chosenQuickPickRow)
+        },
         showWarningMessage: (
           title: string,
           options: unknown,
@@ -5950,6 +6179,9 @@ export async function workspaceHarness(
           return answerWarningDialog(items)
         },
         showInformationMessage: (message: string, ...items: string[]) => {
+          // A test about what follows a chat's open has a learner who is ready for it.
+          if (isReadyForChatsReplay && items.includes(OPEN_REPLAY_ACTION))
+            return Promise.resolve(OPEN_REPLAY_ACTION)
           informationMessages.push({ message, items })
           return answerInformationMessage(items)
         },
@@ -6571,6 +6803,10 @@ export async function workspaceHarness(
         '../studyWorkspace/support.js',
       ),
       './support': resolve(__dirname, '../studyWorkspace/support.js'),
+      './chatOpenPlace': resolve(
+        __dirname,
+        '../studyWorkspace/chatOpenPlace.js',
+      ),
       './studyWorkspace/measurementBorrow': resolve(
         __dirname,
         '../studyWorkspace/measurementBorrow.js',
@@ -6582,6 +6818,18 @@ export async function workspaceHarness(
       './studyWorkspace/learningSummaryPlace': resolve(
         __dirname,
         '../studyWorkspace/learningSummaryPlace.js',
+      ),
+      './studyWorkspace/summarySurfaces': resolve(
+        __dirname,
+        '../studyWorkspace/summarySurfaces.js',
+      ),
+      './summaryInApplicationPane': resolve(
+        __dirname,
+        '../studyWorkspace/summaryInApplicationPane.js',
+      ),
+      './summaryPlaceChoice': resolve(
+        __dirname,
+        '../studyWorkspace/summaryPlaceChoice.js',
       ),
       './studyWorkspace/maximizedRead': resolve(
         __dirname,
@@ -6638,6 +6886,10 @@ export async function workspaceHarness(
       './studyWorkspace/replayOpening': resolve(
         __dirname,
         '../studyWorkspace/replayOpening.js',
+      ),
+      './studyWorkspace/replayOpenIntents': resolve(
+        __dirname,
+        '../studyWorkspace/replayOpenIntents.js',
       ),
       './studyWorkspace/presentationState': resolve(
         __dirname,
@@ -6703,7 +6955,9 @@ export async function workspaceHarness(
   const applicationGroupMarkers = new Map<string, unknown>()
   /** Says whether a key of the workspace state is a record for the window after a reload, which {@link applicationGroupMarkers} holds. */
   const isReloadRecord = (key: string): boolean =>
-    key === APPLICATION_GROUP_MARKER_KEY || key === REPLAY_PANEL_CLAIM_KEY
+    key === APPLICATION_GROUP_MARKER_KEY ||
+    key === REPLAY_PANEL_CLAIM_KEY ||
+    key === REPLAY_PANEL_HEIGHT_KEY
   let preferenceFailure = false
   let nextPreference: { wait: Promise<void>; entered(): void } | undefined
   const workspaceState = {
@@ -6801,6 +7055,9 @@ export async function workspaceHarness(
     repositoryWikiReaders.push(wiki)
     return wiki
   }
+  /** Delivers a message as the Learning summary's page posts it from where it stands: the Application pane in Cursor, else its own view. */
+  const sayFromSummary = (message: unknown): void =>
+    summaryPart.html ? summaryPart.say(message) : sayFromSummaryView(message)
   /** Says whether the reader last published a replay's summary composition, in which the Study pane is closed and the Learning summary view shows the study's content (Cycle 0051, DS-A). @example isSummaryCompositionShown() // => true while a test replay is selected */
   const isSummaryCompositionShown = (): boolean =>
     Boolean(postedMessages.at(-1)?.replayFamily)
@@ -6839,6 +7096,26 @@ export async function workspaceHarness(
       await playbackPanelProvider.resolveWebviewView(playbackPanel)
     },
     summary,
+    /** The Learning summary in the lower part of the Application pane, where it stands in Cursor. */
+    summaryPart,
+    /** Delivers a message as the Learning summary's own view posts it, whatever place shows the summary. @example harness.summaryViewSays({ type: 'summary-here' }) */
+    summaryViewSays: sayFromSummaryView,
+    /** The Application pane that stands now. @example harness.applicationPane().webview.html */
+    applicationPane() {
+      const pane = [...panels].find(
+        (candidate) => candidate.kind === 'codebook.scopedBrowser',
+      )
+      assert.ok(pane)
+      return pane
+    },
+    /** Says whether a learner can see the Learning summary, wherever it stands. @example harness.isSummaryShown() // => true below the application in Cursor */
+    isSummaryShown: (): boolean =>
+      summaryPart.html
+        ? !summaryPart.isHidden &&
+          [...panels].some(
+            (pane) => pane.kind === 'codebook.scopedBrowser' && pane.visible,
+          )
+        : summary.visible,
     hideSummary(): void {
       summary.visible = false
       for (const listener of summaryVisibilityListeners) listener()
@@ -6870,8 +7147,18 @@ export async function workspaceHarness(
     warningDialogs,
     /** Every native information message the reader showed, with its buttons. @example harness.informationMessages[0].message */
     informationMessages,
+    /** The rows of every list the reader showed. @example harness.quickPicks.at(-1) // => ['Below the application', 'In a view of its own…'] */
+    quickPicks,
+    /** Presses a row of the reader's next lists; `undefined` closes them. @example harness.chooseQuickPickRow('Below the application') */
+    chooseQuickPickRow(label: string | undefined): void {
+      chosenQuickPickRow = label
+    },
     /** The text of every native error notification the reader showed. @example harness.errorMessages[0] */
     errorMessages,
+    /** From now on the question a chat's open asks before it takes the keyboard is a message as any other, which `answerInformationMessages` answers; until then the learner presses Open Replay at once. @example harness.keepChatsReplayWaiting() */
+    keepChatsReplayWaiting(): void {
+      isReadyForChatsReplay = false
+    },
     /** Decides how the learner answers the reader's next information messages; unanswered ones are dismissed. @example harness.answerInformationMessages(async ([move]) => move) */
     answerInformationMessages(
       answer: (items: string[]) => Promise<string | undefined>,
@@ -6993,6 +7280,7 @@ export async function workspaceHarness(
     outline,
     commands,
     viewFocusCommands,
+    shortcutListOpeners,
     /** The ids of the extension's own commands the fake editor ran to their end, answered or rejected, in order; see `registeredCommands`. @example await waitUntil(() => harness.settledExtensionCommands.includes('codebook.showLearningSummary'), 'the press to end', 5_000) */
     settledExtensionCommands,
     /** What the reader told the Learning Library, in order. @example harness.savedReplaysChanges.at(-1) // => 'understanding' */
@@ -7002,7 +7290,7 @@ export async function workspaceHarness(
     /** Delivers a message as the pane that shows the study's content posts it: the Study pane, or the Learning summary view while a replay holds the summary composition and the Study pane is closed (Cycle 0051, DS-A). @example harness.receiveContext({ type: 'node-history-step', studyId, direction: 'next', unit: 'stop' }) */
     receiveContext: (message: unknown): void => {
       if (isSummaryCompositionShown()) {
-        for (const listener of summaryListeners) listener(message)
+        sayFromSummary(message)
       } else receivers.get('codebook.studyContext')!(message)
     },
     /** Delivers a message to the host as the Application pane's webview posts it (its test replay document's reports). @example harness.receiveApplication({ type: 'node-history-output-ready', history, generation: 1, follow: true }) */
@@ -7013,7 +7301,7 @@ export async function workspaceHarness(
         reader.inspect().view?.contentTab === 'recording' ||
         isSummaryCompositionShown()
       ) {
-        for (const listener of summaryListeners) listener(message)
+        sayFromSummary(message)
       } else receivers.get('codebook.studyContext')!(message)
     },
     counts: () => ({ panels: panels.size, outlineUpdates }),
@@ -7100,6 +7388,12 @@ export async function workspaceHarness(
     nativePanels: () => [...panels],
     maximizedEditorGroup: () => maximizedEditorGroup,
     historicalDebugPresentations,
+    /** Each time Run and Debug was brought forward with Variables, in order. @example harness.variablesViewReveals // => [{ preserveFocus: true, presentedMoments: 0 }] after the first open of a replay */
+    variablesViewReveals,
+    /** Sets the editor's setting `debug.openDebug`, which decides whether its debug view comes forward by itself. @example harness.setOpenDebug('neverOpen') */
+    setOpenDebug(value: 'neverOpen' | 'openOnDebugBreak'): void {
+      openDebug = value
+    },
     historicalDebuggers,
     historicalDebugInvalidations: () => historicalDebugInvalidations,
     /** What each invalidation told the historical debugger its emptied session reads in Run and Debug, in order. @example harness.historicalDebugInvalidationLabels().at(-1) // => 'Not recorded at this moment' */
@@ -7974,6 +8268,7 @@ export async function workspaceHarness(
       } = {},
     ): void {
       const session = { id: options.session ?? 'live-next-server' }
+      otherDebugSessions.add(session.id)
       // The adapter's `stopped` event passes the trackers before the editor selects the frame; a session that started before the reader has none.
       if (!options.startedBeforeTheReader) {
         for (const tracker of trackersOf(session))
@@ -8424,6 +8719,7 @@ export async function workspaceHarness(
      * harness.showStopWithoutFrame('learner-node')
      */
     showStopWithoutFrame(sessionId: string): void {
+      otherDebugSessions.add(sessionId)
       activeStackItem = { session: { id: sessionId }, threadId: 1 }
       for (const listener of [...activeStackItemListeners]) listener()
     },
@@ -8435,6 +8731,9 @@ export async function workspaceHarness(
      * harness.endDebugSession()
      */
     endDebugSession(sessionId = 'live-next-server'): void {
+      if (otherDebugSessions.delete(sessionId))
+        for (const debuggerView of historicalDebuggers)
+          debuggerView.hasSeenOtherSessionEnd = true
       const trackers = debugAdapterTrackers.get(sessionId) ?? []
       debugAdapterTrackers.delete(sessionId)
       for (const tracker of trackers) {
@@ -8545,6 +8844,23 @@ export async function workspaceHarness(
       leaveChatForView()
     },
     /**
+     * Types into the commit message of Source Control, in front of the primary side bar, as the learner does while the chat works: the first letters click into it, later ones reach it only while it still has the keyboard.
+     * @param letters - What the learner types next.
+     * @returns The whole commit message as Source Control shows it.
+     * @example
+     * harness.typeInSourceControl('fix: ')
+     * harness.typeInSourceControl('login') // => 'fix: login', or 'fix: ' once another view took its place
+     */
+    typeInSourceControl(letters: string): string {
+      if (!commitMessage) {
+        this.focusView()
+        commitMessage = { text: '', hasKeyboard: true }
+      }
+      if (commitMessage.hasKeyboard && keyboardInView)
+        commitMessage.text += letters
+      return commitMessage.text
+    },
+    /**
      * Gives VS Code's chat view the keyboard where that editor puts it by default: in front of the secondary side bar, the bar the Learning summary's container stands in too. The editor reports it as `focusView` does; showing the summary's container in that bar then removes the chat's element with the keyboard inside.
      * @example harness.focusChatInSecondarySideBar()
      */
@@ -8564,17 +8880,39 @@ export async function workspaceHarness(
       keyboardInView = true
       viewInSecondarySideBar = false
       terminalInFrontOfPanel = true
-      bottomPanelHeightPx ||= 260
+      bottomPanelHeightPx ||= panelHeightAtOpenPx
       keyboardOnBody = false
       innerFocusedPanel = undefined
       leaveChatForView()
+      reportHeights()
     },
     /** How high the bottom panel is now, `0` while it is closed; the panes above it are that much lower than 800 px. @example harness.bottomPanelHeightPx() // => 260 after a replay showed its controls */
     bottomPanelHeightPx: (): number => bottomPanelHeightPx,
     /** Drags the border of the open bottom panel, as a learner does. @example harness.resizeBottomPanel(400) */
     resizeBottomPanel(heightPx: number): void {
       bottomPanelHeightPx = heightPx
+      reportHeights()
     },
+    /** Lets the page of the replay's controls report its size from now on, and says how high the controls need it. @example harness.drawStrip(76) */
+    drawStrip(neededPx: number): void {
+      stripNeedPx = neededPx
+      reportStrip()
+    },
+    /** Hides the bottom panel as the learner's View: Hide Panel does; the editor opens it at the same height again. @example harness.hideBottomPanel() */
+    hideBottomPanel(): void {
+      panelHeightAtOpenPx = bottomPanelHeightPx || panelHeightAtOpenPx
+      bottomPanelHeightPx = 0
+      playbackPanel.visible = false
+      for (const listener of playbackPanelVisibilityListeners) listener()
+      reportHeights()
+    },
+    /** Lets a floating window be the active one, or no longer: the editor's view height commands then do nothing. @example harness.useFloatingWindow(true) */
+    useFloatingWindow(isActive: boolean): void {
+      floatingWindowActive = isActive
+    },
+    /** The height at which the learner's terminal would open: the open panel's, else the one it was closed at. @example harness.panelHeightForTerminalPx() // => 260 */
+    panelHeightForTerminalPx: (): number =>
+      bottomPanelHeightPx || panelHeightAtOpenPx,
     /** Says whether the learner's terminal still stands in front of the bottom panel; see `focusTerminalInBottomPanel`. @example harness.terminalInFrontOfPanel() // => false after the moments' container replaced it */
     terminalInFrontOfPanel: () => terminalInFrontOfPanel,
     /** Says whether a view that is no editor still has the keyboard; see `focusView`. @example harness.keyboardInView() // => false after the reader showed a document with the focus */

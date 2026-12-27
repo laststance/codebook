@@ -1,3 +1,4 @@
+import type { SavedStudyProfile } from '../nodeHistoryRepository'
 import { DEEP_WIKI_SHORTCUTS, STUDY_SHORTCUTS } from '../ui/constants'
 
 import type { ShortcutHelpEntry } from './installShortcutHelp'
@@ -32,29 +33,46 @@ interface ShortcutGroup {
  * Builds the native list's groups in feature order.
  *
  * @param platform - The editor host's `process.platform`; decides the notation of the native entry's key.
- * @returns The Codebook views, Learning replay and DeepWiki reader groups.
+ * @param openReplay - The profile of the replay that is open.
+ * @returns
+ * - The Codebook views, Learning replay and DeepWiki reader groups
+ * - With an open replay: the Codebook views and that replay's keys alone, so a learner need not look for them among those of eight others
  * @example
  * ```ts
  * shortcutGroups('linux').map(({ heading }) => heading) // ['Codebook views', 'Learning replay', 'DeepWiki reader']
  * ```
  */
-function shortcutGroups(platform: NodeJS.Platform): ShortcutGroup[] {
+function shortcutGroups(
+  platform: NodeJS.Platform,
+  openReplay?: SavedStudyProfile,
+): ShortcutGroup[] {
+  const views: ShortcutGroup = {
+    heading: 'Codebook views',
+    entries: [
+      {
+        action: KEYBOARD_SHORTCUTS_TITLE,
+        keys: platform === 'darwin' ? DARWIN_HELP_KEYS : OTHER_HELP_KEYS,
+        context: NATIVE_HELP_CONTEXT,
+      },
+      {
+        action: 'Close keyboard shortcuts',
+        keys: 'Esc',
+        context: NATIVE_CLOSE_CONTEXT,
+      },
+    ],
+  }
+  if (openReplay)
+    return [
+      views,
+      {
+        heading: 'Learning replay',
+        entries: STUDY_SHORTCUTS.filter(
+          ({ during }) => !during || during.includes(openReplay),
+        ),
+      },
+    ]
   return [
-    {
-      heading: 'Codebook views',
-      entries: [
-        {
-          action: KEYBOARD_SHORTCUTS_TITLE,
-          keys: platform === 'darwin' ? DARWIN_HELP_KEYS : OTHER_HELP_KEYS,
-          context: NATIVE_HELP_CONTEXT,
-        },
-        {
-          action: 'Close keyboard shortcuts',
-          keys: 'Esc',
-          context: NATIVE_CLOSE_CONTEXT,
-        },
-      ],
-    },
+    views,
     { heading: 'Learning replay', entries: STUDY_SHORTCUTS },
     { heading: 'DeepWiki reader', entries: DEEP_WIKI_SHORTCUTS },
   ]
@@ -102,6 +120,7 @@ function dedupedShortcuts(
  * The same tuple in two groups stays in both, because it belongs to each feature.
  *
  * @param platform - The editor host's `process.platform`.
+ * @param openReplay - The profile of the replay that is open, whose keys the list then names alone.
  * @returns A separator per group followed by that group's shortcuts.
  * @example
  * ```ts
@@ -110,8 +129,9 @@ function dedupedShortcuts(
  */
 export function keyboardShortcutItems(
   platform: NodeJS.Platform,
+  openReplay?: SavedStudyProfile,
 ): ShortcutListItem[] {
-  return groupedShortcutItems(shortcutGroups(platform))
+  return groupedShortcutItems(shortcutGroups(platform, openReplay))
 }
 
 /**

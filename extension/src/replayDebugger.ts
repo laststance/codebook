@@ -89,6 +89,8 @@ export class ReplayDebugger {
   private readonly inspectionWaiters = new Set<() => void>()
   /** Default native model resolution is allowed only for an observed launch cohort that began without another active debugger. */
   private nativeSessionsObservedFromEmptyContext = false
+  /** Whether a debug session of somebody else ended since this owner began to watch ({@link isOutdated}). */
+  private hasSeenOtherSessionEnd = false
   /** Other sessions observed by {@link trackNativeSessionOwnership}; they may pause without taking the selected frame. */
   private readonly competingNativeSessions = new Set<string>()
 
@@ -97,7 +99,8 @@ export class ReplayDebugger {
    * @param editor - VS Code API surface used to start, observe and stop the owned session.
    * @param changed - Runs {@link REPLAY_DEBUG_VALUES_PAINT_ALLOWANCE_MS} after native Run and Debug loaded the selected stop's values, and when the learner ends the owned session, so the reader can drop a stale hint and re-enable Node Inspect.
    * @param failed - Receives an error the `changed` listener throws, while handling a values-loaded notification or while this owner gives up, and the host's refusal of a native model selection, which fails no frame (Cycle 0046 AD25); the native session never sees it.
-   * @example new ReplayDebugger(vscode, (reason) => this.replayDebuggerChanged(reason), (error) => this.report('replay-debugger', error))
+   * @param beforeSelecting - Awaited by each presentation once the session runs and before its moment is selected, so that Run and Debug can come forward in time ({@link ReplayOpenIntents.spend}): the editor opens the first scope by itself only for a frame that is focused while Variables is visible. It gets {@link selectionCheck}'s answer for the presentation, never rejects and bounds its own waits.
+   * @example new ReplayDebugger(vscode, (reason) => this.replayDebuggerChanged(reason), (error) => this.report('replay-debugger', error), (isCurrent) => this.openIntents.spend(isCurrent))
    */
   constructor(
     private readonly editor: Pick<
@@ -126,6 +129,9 @@ export class ReplayDebugger {
     },
     private readonly changed: (reason: ReplayDebuggerChange) => void = () => {},
     private readonly failed: (error: unknown) => void = () => {},
+    private readonly beforeSelecting: (
+      isCurrent: () => boolean,
+    ) => Promise<void> = async () => {},
   ) {
     this.trackNativeSessionOwnership()
     this.disposables.push(
@@ -191,7 +197,11 @@ export class ReplayDebugger {
     this.disposables.push(
       this.editor.debug.onDidTerminateDebugSession((session) => {
         this.competingNativeSessions.delete(session.id)
-        if (session.id !== this.session?.id) return
+        if (session.id !== this.session?.id) {
+          // The recorded session of an earlier owner says nothing of the learner's programs.
+          this.hasSeenOtherSessionEnd ||= session.type !== REPLAY_DEBUG_TYPE
+          return
+        }
         this.forgetEndedSession()
         // Codebook retiring its own session to change stops keeps the learner's Run and Debug layout, so values stay unrequested and the hint stays.
         if (session.id === this.retiringSessionId) {
@@ -206,11 +216,12 @@ export class ReplayDebugger {
     )
   }
 
-  /** Watches public native starts for {@link selectNativeInspectionModel}; the constructor treats an already active debugger as an unknown cohort and keeps its native choices. @example this.trackNativeSessionOwnership() // competing starts disable default historical selection */
+  /** Watches public native starts for {@link selectNativeInspectionModel}; the constructor treats an already active debugger as an unknown cohort and keeps its native choices. A recorded session that an earlier owner is just ending counts as none. @example this.trackNativeSessionOwnership() // competing starts disable default historical selection */
   private trackNativeSessionOwnership(): void {
-    const started = this.editor.debug.onDidStartDebugSession
+    const started = this.editor.debug.onDidStartDebugSession,
+      active = this.editor.debug.activeDebugSession
     this.nativeSessionsObservedFromEmptyContext = Boolean(
-      started && !this.editor.debug.activeDebugSession,
+      started && (!active || active.type === REPLAY_DEBUG_TYPE),
     )
     if (!started) return
     this.disposables.push(
@@ -306,6 +317,46 @@ export class ReplayDebugger {
   /** Reports whether playback may still present history; false after the learner stops the owned session or a startup or presentation bound expired, so the next explicit replay open, or an explicit selection or Inspect of a test replay's stop, replaces this owner ({@link ReplayDebuggerSlot.replaceUnavailable}); a seek or Play never does. @example if (!debuggerView.available) await debuggerView.dispose() */
   get available(): boolean {
     return !this.closed && !this.detached
+  }
+
+  /**
+   * Whether this owner was made beside another debug session and one has ended since, so that the next explicit open does better with a new owner ({@link ReplayDebuggerSlot.replaceUnavailable}).
+   * Why not simply go on: the editor names only its active session, so an owner that began beside one never knows what else runs, and could show another program's values as recorded. A new owner looks again.
+   * @returns `false` for an owner that began alone, however many sessions came and went.
+   * @example debuggerView.isOutdated // => true once the learner stopped the server that ran when the first replay opened
+   */
+  get isOutdated(): boolean {
+    return (
+      !this.nativeSessionsObservedFromEmptyContext &&
+      this.hasSeenOtherSessionEnd
+    )
+  }
+
+  /**
+   * Whether Run and Debug would show this owner's moment if it came forward now; asked by {@link ReplayOpenIntents} before it brings the view to the front.
+   * These are the terms of {@link canSelectNativeInspectionModel} without the active session, which is this owner's or none under them: a presentation asks before its first stop, when the editor may not have reported the new session yet.
+   * @returns `false` without a running session, while another session's pause holds the focus, and beside a session of the learner's own: Variables would show its values, or none.
+   * @example if (!debuggerView.canShowItsMoment) return // the learner's own program is paused in Run and Debug
+   */
+  get canShowItsMoment(): boolean {
+    return Boolean(
+      this.available &&
+      this.session &&
+      !this.foreignPauseFocused() &&
+      this.nativeSelectionIsExclusive(),
+    )
+  }
+
+  /**
+   * Gives a check for work that belongs to the moment selected now, or about to be selected by the running {@link present}, and that waits in between; {@link ReplayOpenIntents} asks it after each wait.
+   * @param signal - The presentation's cancellation, when the work belongs to one.
+   * @returns A function that answers `false` from the moment another selection, an invalidation, the cancellation or the session's end took over.
+   * @example const isCurrent = debuggerView.selectionCheck() // isCurrent() => false after the learner's next step
+   */
+  selectionCheck(signal?: AbortSignal): () => boolean {
+    const { revision } = this
+    return () =>
+      !signal?.aborted && this.available && revision === this.revision
   }
 
   /**
@@ -540,7 +591,10 @@ export class ReplayDebugger {
     const revision = ++this.revision
     // A newer presentation supersedes any older wait at once.
     this.wakeInspection()
+    // Read before the first wait: a newer presentation counts on from here.
+    const isCurrent = this.selectionCheck(signal)
     await this.awaitSession(signal)
+    await this.beforeSelecting(isCurrent)
     signal.throwIfAborted()
     if (this.closed || this.detached || revision !== this.revision)
       throw new Error(HISTORICAL_PRESENTATION_SUPERSEDED)
