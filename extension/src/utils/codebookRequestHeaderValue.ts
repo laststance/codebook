@@ -1,4 +1,5 @@
 import { NODE_SERVER_REQUEST_LIMIT } from '../constants'
+import type { RunId } from '../domainTypes'
 
 /** Which request of a node-server run one request is: the sign-in that precedes the declared request, the declared request itself, or one of the requests declared after it (`declared-2` is the first of them). */
 export type CodebookRequestRole = 'sign-in' | 'declared' | `declared-${number}`
@@ -26,7 +27,7 @@ export function declaredRequestRole(
  * @example codebookRequestHeaderValue('run-1', 'declared') // => 'run-1/declared'
  */
 export function codebookRequestHeaderValue(
-  runId: string,
+  runId: RunId,
   role: CodebookRequestRole,
 ): `${string}/${CodebookRequestRole}` {
   return `${runId}/${role}`
@@ -42,7 +43,7 @@ export function codebookRequestHeaderValue(
  */
 export function declaredRequestNumberOf(
   value: string | null,
-  runId: string,
+  runId: RunId,
 ): number | undefined {
   for (let number = 1; number <= NODE_SERVER_REQUEST_LIMIT; number += 1)
     if (

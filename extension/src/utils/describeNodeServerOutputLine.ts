@@ -1,3 +1,5 @@
+import type { RunId } from '../domainTypes'
+
 import { describeHold } from './longHold'
 
 /** One plain entry for the Output › Codebook channel: its text and whether it reports a failure. */
@@ -13,7 +15,7 @@ export type NodeServerOutputLine = { level: 'info' | 'error'; text: string }
  * @example describeNodeServerFailureLine('r1', 'SERVER_EXITED', 'exit code 1') // => { level: 'error', text: 'Run r1 failed: SERVER_EXITED: exit code 1' }
  */
 export function describeNodeServerFailureLine(
-  runId: string,
+  runId: RunId,
   code: string,
   cause: string,
 ): NodeServerOutputLine {
@@ -22,7 +24,7 @@ export function describeNodeServerFailureLine(
 
 /** Words what became of a stop that goes on by itself: it did, or it waits for somebody all the same. @example describeRecordedStop('r1', 'node-server.stop-recorded', { stopNumber: 1, heldMs: 130 }) */
 function describeRecordedStop(
-  runId: string,
+  runId: RunId,
   type: string,
   detail: Record<string, unknown>,
 ): NodeServerOutputLine | undefined {
@@ -51,7 +53,7 @@ function describeRecordedStop(
  * // => { level: 'info', text: 'Run r1: sent GET /api/healthz to 127.0.0.1:4100 (0 body bytes).' }
  */
 export function describeNodeServerOutputLine(
-  runId: string,
+  runId: RunId,
   type: string,
   detail: Record<string, unknown>,
 ): NodeServerOutputLine | undefined {

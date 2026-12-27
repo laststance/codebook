@@ -12,6 +12,7 @@ import {
   REPOSITORY_CAPTURED_TYPES,
   VITE_SERVER_STUDY_VERSION,
 } from '../constants'
+import type { DebugSessionId, WorkspaceKey } from '../domainTypes'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
 import { afterOperationOf } from './afterOperationOf'
@@ -250,9 +251,9 @@ function assertLibraryFacts(study: Omit<ConfiguredStudy, 'captures'>): void {
  * @example new PauseSessions().accept(study.observations[0], undefined) // the first pause is always in order
  */
 class PauseSessions {
-  private readonly owners = new Map<string, string>()
+  private readonly owners = new Map<DebugSessionId, string>()
   private readonly sessionOfParticipant = new Map<string, string>()
-  private readonly generations = new Map<string, number>()
+  private readonly generations = new Map<DebugSessionId, number>()
 
   /**
    * Takes the next pause of the study.
@@ -546,7 +547,7 @@ function assertOperationReceipts(
 /** Validates sealed configured facts for archive and recording readers without requiring current files or granting runtime authority. @example validateConfiguredStudyEvidence(study, workspaceKey) // rejects altered source or pause */
 export function validateConfiguredStudyEvidence(
   study: Omit<ConfiguredStudy, 'captures'>,
-  workspaceKey: string,
+  workspaceKey: WorkspaceKey,
 ): void {
   const { configuration, descriptor } = study
   assertFormatOfDeclaration(study)

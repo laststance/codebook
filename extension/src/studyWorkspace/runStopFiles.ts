@@ -6,6 +6,7 @@ import {
   PAUSED_SOURCE_MOVE_ATTEMPTS,
   PRESENTATION_READY_TIMEOUT_MS,
 } from '../constants'
+import type { DebugSessionId } from '../domainTypes'
 import { codebookStopLedger } from '../runtimeSupport/codebookStopLedger'
 import { awaitResponse } from '../runtimeSupport/utils/awaitResponse'
 import { WaitTimeoutError } from '../runtimeSupport/utils/waitTimeoutError'
@@ -66,7 +67,7 @@ export class RunStopFiles {
    * @param sessionId - The session that stopped.
    * @example this.noteApplicationFrontAtStop('library-tests') // the kept view fronts its group when Vitest stops
    */
-  noteApplicationFrontAtStop(sessionId: string): void {
+  noteApplicationFrontAtStop(sessionId: DebugSessionId): void {
     if (this.host.app && this.host.applicationFrontsItsGroup(this.host.app))
       this.host.sessionsStoppedBehindApplication.add(sessionId)
     else this.host.sessionsStoppedBehindApplication.delete(sessionId)
@@ -112,7 +113,7 @@ export class RunStopFiles {
    * @param sessionId - The session that stopped.
    * @example this.noteTabsAtStop('bash-run')
    */
-  noteTabsAtStop(sessionId: string): void {
+  noteTabsAtStop(sessionId: DebugSessionId): void {
     this.host.runStopPreviews.noteStop(sessionId, vscode.window.tabGroups.all)
   }
 
@@ -134,7 +135,7 @@ export class RunStopFiles {
    * @param sessionId - The session.
    * @example this.settleStopPreviews('bash-run')
    */
-  settleStopPreviews(sessionId: string): void {
+  settleStopPreviews(sessionId: DebugSessionId): void {
     this.host.runStopPreviews.settleStop(
       sessionId,
       codebookStopLedger.isCodebookCausedStop(sessionId),

@@ -2,6 +2,7 @@ import { rm } from 'node:fs/promises'
 
 import { z } from 'zod'
 
+import type { StudyId } from '../domainTypes'
 import { studyIdSchema } from '../legacyStudySchemas'
 import { atomicPrivateWrite } from '../utils/atomicPrivateWrite'
 import { maskLearnerSecretData } from '../utils/maskLearnerSecretData'
@@ -41,7 +42,7 @@ const STUDY_FIGURES_FILE_LIMIT_BYTES = 8 * REPLAY_FIGURE_LIMITS.bytes
  */
 async function readSummaries(
   path: string,
-  studyId: string,
+  studyId: StudyId,
 ): Promise<SummaryFigures[]> {
   let bytes: Buffer | undefined
   try {
@@ -61,7 +62,7 @@ async function readSummaries(
 /** Writes the file whole. Called by {@link addSummaryFigures} and {@link keepSummaryFigures}. @example await writeSummaries(path, studyId, summaries) */
 const writeSummaries = (
   path: string,
-  studyId: string,
+  studyId: StudyId,
   summaries: readonly SummaryFigures[],
 ): Promise<void> =>
   atomicPrivateWrite(
@@ -82,7 +83,7 @@ const writeSummaries = (
  */
 export async function readStudyFigures(
   path: string,
-  studyId: string,
+  studyId: StudyId,
   explanationId: string,
 ): Promise<SavedExplainers | undefined> {
   const found = (await readSummaries(path, studyId)).find(
@@ -115,7 +116,7 @@ export async function addSummaryFigures(
     explanationId,
     records,
   }: {
-    studyId: string
+    studyId: StudyId
     explanationId: string
     records: readonly SavedRecord[]
   },
@@ -144,7 +145,7 @@ export async function addSummaryFigures(
  */
 export async function keepSummaryFigures(
   path: string,
-  studyId: string,
+  studyId: StudyId,
   kept: readonly string[],
 ): Promise<void> {
   try {

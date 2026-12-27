@@ -1,4 +1,5 @@
 import { EXPLAIN_STOP_BEFORE_CONTINUING } from '../constants'
+import type { InstanceId, LearningItemId, RunId } from '../domainTypes'
 import type {
   RustTestCapture,
   RustTestHeldPause,
@@ -30,10 +31,10 @@ type RustProjectionCommonView<TState extends string> = {
 
 /** Shared input to {@link projectRustCommonState}. */
 type RustProjectionCommonInput<TState extends string> = {
-  instanceId: string
-  runId: string
+  instanceId: InstanceId
+  runId: RunId
   view: RustProjectionCommonView<TState> | undefined
-  itemId: string | undefined
+  itemId: LearningItemId | undefined
   controllable: boolean
   stopped: boolean
   ending: boolean

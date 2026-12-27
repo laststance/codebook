@@ -5,6 +5,7 @@ import {
   NODE_TEST_HISTORY_STOPS_NOT_REACHED_HEADER_VERSION,
   NODE_TEST_HISTORY_VERSION,
 } from './constants'
+import type { StudyId } from './domainTypes'
 import type { HistoryWriterRules } from './historyStorageDescriptor'
 import { HistoryJournalWriter } from './nodeHistoryJournalWriter'
 import {
@@ -144,7 +145,7 @@ class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
   }
 
   buildSeal(input: {
-    studyId: string
+    studyId: StudyId
     status: 'complete' | 'partial'
     reason?: string
     journal: Buffer

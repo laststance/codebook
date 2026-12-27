@@ -18,6 +18,7 @@ import {
   EXTENSION_HISTORY_TERMINAL_RESERVE_ENTRIES,
   RECORDING_TERMINAL_RESERVE_BYTES,
 } from './constants'
+import type { StudyId } from './domainTypes'
 import type { HistoryWriterRules } from './historyStorageDescriptor'
 import { HistoryJournalWriter } from './nodeHistoryJournalWriter'
 import { cutHistoryReason } from './utils/cutHistoryReason'
@@ -121,7 +122,7 @@ class ExtensionWriterRules implements HistoryWriterRules<ExtensionHistoryTypes> 
   assertSealable(): void {}
 
   buildSeal(input: {
-    studyId: string
+    studyId: StudyId
     journal: Buffer
     entryCount: number
     endedAt: string

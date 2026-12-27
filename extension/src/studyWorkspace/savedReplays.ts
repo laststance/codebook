@@ -6,6 +6,7 @@ import {
   SAVED_REPLAY_WITHOUT_RECORDING_MESSAGE,
   SAVED_STUDY_NAMES_WAIT_MS,
 } from '../constants'
+import type { StudyId } from '../domainTypes'
 import {
   NODE_HISTORY_PROFILES,
   type NodeHistoryProfile,
@@ -40,7 +41,7 @@ import type { StepDecisionStore } from './stepUnderstandingSessions'
 export type SavedReplay = {
   /** Names the row across refreshes: the profile (or `browser`) and the study id, so two profiles that share an id stay two rows. */
   key: string
-  studyId: string
+  studyId: StudyId
   /** The history profile; absent for a browser study. */
   profile?: NodeHistoryProfile
   /** What the learner recognizes it by ({@link savedReplayLabel}). */
@@ -69,7 +70,7 @@ export type SavedReplayList = {
 }
 
 /** Names a row: its profile, or `browser`, and its study id. @example keyOf('a_b', 'rust-test') // => 'rust-test:a_b' */
-function keyOf(studyId: string, profile?: NodeHistoryProfile): string {
+function keyOf(studyId: StudyId, profile?: NodeHistoryProfile): string {
   return `${profile ?? 'browser'}:${studyId}`
 }
 
@@ -195,7 +196,7 @@ export class SavedReplays {
   /** Whether the workspace listed its studies by itself after a listing here missed a part (as Retry storage / refresh does): the next read asks the storage whether the cause is gone. */
   private isFailureStale = false
   /** The browser studies that had no recording at the last listing from disk; one saved since then is not judged. */
-  private withoutRecording: ReadonlySet<string> = new Set()
+  private withoutRecording: ReadonlySet<StudyId> = new Set()
   /** Whether the workspace is gone: a list or a name that arrives afterwards has nobody to be told. */
   private isDisposed = false
   /** How many listings of this class run; the workspace's notes of them are its own echo. */
@@ -588,7 +589,7 @@ export class SavedReplays {
    * @example this.replayStateOf(studyId, false) // => { state: 'openable' }
    */
   private replayStateOf(
-    studyId: string,
+    studyId: StudyId,
     isRecording: boolean,
   ): Pick<SavedReplay, 'state' | 'reason'> {
     if (isRecording)
@@ -709,7 +710,7 @@ export class SavedReplays {
 
   /** Reads the state of a browser replay's recording; `undefined` without one, and when the recordings cannot be listed. @example await this.recordingStatusOf(studyId) // => 'finalized' */
   private async recordingStatusOf(
-    studyId: string,
+    studyId: StudyId,
   ): Promise<RecordingCatalogEntry['status'] | undefined> {
     const recordings = await this.host.recordings?.list().catch(() => [])
     return recordings?.find((recording) => recording.studyId === studyId)
@@ -726,7 +727,7 @@ export class SavedReplays {
    */
   private async marksOf(
     store: StepDecisionStore | undefined,
-    studyId: string,
+    studyId: StudyId,
     steps: readonly { id: string; reference?: unknown }[] | undefined,
     readReplayMark?: () => Promise<boolean>,
   ): Promise<UnderstandingMarks | 'unreadable'> {

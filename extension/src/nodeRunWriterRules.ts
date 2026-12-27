@@ -3,6 +3,7 @@ import {
   NODE_SERVER_HISTORY_MAX_ENTRIES,
   NODE_SERVER_HISTORY_SEAL_LIMIT_BYTES,
 } from './constants'
+import type { StudyId } from './domainTypes'
 import type {
   HistoryTypes,
   HistoryWriterRules,
@@ -117,7 +118,7 @@ export class NodeRunWriterRules<
   assertSealable(): void {}
 
   buildSeal(input: {
-    studyId: string
+    studyId: StudyId
     journal: Buffer
     entryCount: number
     endedAt: string

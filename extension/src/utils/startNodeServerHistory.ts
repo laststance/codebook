@@ -1,4 +1,5 @@
 import type { ConfiguredDescriptor } from '../configuredStudySchemas'
+import type { InstanceId, RunId } from '../domainTypes'
 import type { NodeHistoryRepository } from '../nodeHistoryRepository'
 import type { NodeServerConfiguration } from '../nodeServerConfigSchemas'
 import {
@@ -15,8 +16,8 @@ type StartNodeServerHistoryInput = {
   /** The workspace's history repository; `undefined` when learning storage is unavailable in this editor. */
   repository: NodeHistoryRepository | undefined
   workspace: string
-  instanceId: string
-  runId: string
+  instanceId: InstanceId
+  runId: RunId
   createdAtMs: number
   prepared: {
     configuration: NodeServerConfiguration

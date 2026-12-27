@@ -22,6 +22,13 @@ import {
   REPOSITORY_BROWSER_PROFILE,
   REPOSITORY_OPERATION_LIMIT,
 } from './constants'
+import type {
+  InstanceId,
+  RunId,
+  RuntimeId,
+  StudyId,
+  WorkspaceKey,
+} from './domainTypes'
 import { studyIdSchema } from './legacyStudySchemas'
 import { capturePhaseSchema, profileSchema } from './studySchemas'
 
@@ -150,7 +157,15 @@ export const retainedRecordingSealSchema = z.discriminatedUnion('version', [
   configuredRecordingSealSchema,
   crossRuntimeRecordingSealSchema,
 ])
-export type RecordingBinding = z.infer<typeof retainedRecordingBindingSchema>
+/** The ids a recording belongs to: the service's id of its run and the id of the object that drove it stand side by side. */
+export type RecordingBinding = z.infer<
+  typeof retainedRecordingBindingSchema
+> & {
+  workspaceKey: WorkspaceKey
+  instanceId: InstanceId
+  runId: RunId
+  runtimeId: RunId | RuntimeId
+}
 export type RecordingHeader = z.infer<typeof retainedRecordingHeaderSchema>
 export type RecordingFrame = z.infer<typeof recordingFrameSchema>
 export type RecordingEntry = z.infer<typeof recordingEntrySchema>
@@ -168,7 +183,7 @@ export type RecordingCatalogEntry = Pick<
   RecordingIndex,
   'status' | 'reason' | 'endMs' | 'lastVerifiedMs'
 > & {
-  studyId: string
+  studyId: StudyId
   profile?: RecordingHeader['profile']
   createdAt?: string
 }

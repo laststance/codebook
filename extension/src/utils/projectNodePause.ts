@@ -1,3 +1,4 @@
+import type { InstanceId, LearningItemId, RunId } from '../domainTypes'
 import type { NodeServerCapture, NodeServerPause } from '../runtime'
 import type { PauseIdentity } from '../runtimeSupport/pauseGate'
 
@@ -55,7 +56,7 @@ export function projectNodePause(
  * @example nodeContinueArguments({ instanceId, runId }, pause, true)?.generation // => 3
  */
 export function nodeContinueArguments(
-  run: { instanceId: string; runId: string },
+  run: { instanceId: InstanceId; runId: RunId },
   pause: PauseIdentity | undefined,
   isResumable: boolean,
 ) {
@@ -83,7 +84,7 @@ export function nodeContinueArguments(
  * @example projectServerParticipant('repository/interface/theme', true, true, args).phase // => 'paused'
  */
 export function projectServerParticipant(
-  itemId: string | undefined,
+  itemId: LearningItemId | undefined,
   isPaused: boolean,
   isResumable: boolean,
   continueArguments: ReturnType<typeof nodeContinueArguments>,
@@ -114,9 +115,9 @@ export function projectServerParticipant(
  */
 export function projectPauseControl(
   input: {
-    instanceId: string
-    runId: string
-    itemId: string | undefined
+    instanceId: InstanceId
+    runId: RunId
+    itemId: LearningItemId | undefined
     stopped: boolean
   },
   pause: PauseIdentity | undefined,

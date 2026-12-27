@@ -1,5 +1,7 @@
+import type { DebugSessionId } from '../domainTypes'
+
 export interface PauseIdentity {
-  sessionId: string
+  sessionId: DebugSessionId
   threadId: number
   generation: number
 }
@@ -12,7 +14,7 @@ export class PauseGate {
   conflict = false
 
   /** Assigns a fresh identity when the owned target emits a real stop. @example gate.stop('page', 3).generation // 1 */
-  stop(sessionId: string, threadId: number): PauseIdentity {
+  stop(sessionId: DebugSessionId, threadId: number): PauseIdentity {
     this.current = { sessionId, threadId, generation: ++this.generation }
     this.phase = 'paused'
     return this.current

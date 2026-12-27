@@ -1,3 +1,5 @@
+import type { RunId } from '../domainTypes'
+
 import type {
   AppCookieKind,
   SavedSessionState,
@@ -63,7 +65,7 @@ export type SavedSessionEntry = {
 /** What a removal did. */
 export type SavedSessionRemoval =
   | { outcome: 'removed' }
-  | { outcome: 'run-in-this-window'; runId: string }
+  | { outcome: 'run-in-this-window'; runId: RunId }
   | { outcome: 'in-use-elsewhere' }
   | { outcome: 'setup-open' }
   | { outcome: 'refused-path'; reason: string }

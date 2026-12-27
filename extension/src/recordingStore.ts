@@ -48,6 +48,7 @@ import {
   READABLE_STUDY_VERSION,
   STUDY_STORAGE_FORMATS,
 } from './constants'
+import type { StudyId, WorkspaceKey } from './domainTypes'
 import {
   CorruptRecordingContextError,
   EvidenceIntegrityError,
@@ -424,7 +425,7 @@ function assertFirstWriteContextPrivacy(
 export class RecordingStore {
   readonly directory: string
   readonly limits: RecordingLimits
-  private readonly active = new Map<string, RecordingWriter>()
+  private readonly active = new Map<StudyId, RecordingWriter>()
   private readonly sessionId = randomUUID()
   private writes: Promise<unknown> = Promise.resolve()
   /** Active lock-held context writes that bypass `this.writes` to prevent deadlock with concurrent `start()`; awaited only by {@link flush}. */
@@ -446,7 +447,7 @@ export class RecordingStore {
    */
   constructor(
     readonly learningDirectory: string,
-    readonly workspaceKey: string,
+    readonly workspaceKey: WorkspaceKey,
     limits: Partial<RecordingLimits> = {},
     private readonly io: RecordingIo = recordingDiskIo,
     private readonly capacity: () => unknown = () =>
@@ -499,7 +500,7 @@ export class RecordingStore {
    * @example
    * await store.admitsStudy(`${instanceId}_${runId}`) // => false on a full study library
    */
-  admitsStudy(studyId: string): Promise<boolean> {
+  admitsStudy(studyId: StudyId): Promise<boolean> {
     return new LearningLibrary(
       this.learningDirectory,
       this.workspaceKey,
@@ -682,7 +683,7 @@ export class RecordingStore {
    * @param writer - When given, only this writer is dropped, so a newer recording under the same id keeps its own.
    * @example store.release(studyId)
    */
-  release(studyId: string, writer?: RecordingWriter): void {
+  release(studyId: StudyId, writer?: RecordingWriter): void {
     if (writer && this.active.get(studyId) !== writer) return
     this.active.delete(studyId)
   }
@@ -717,7 +718,7 @@ export class RecordingStore {
    * @example await this.catalogEntryOf(studyId, new Map()) // => { studyId, status: 'unfinalized', … }
    */
   private async catalogEntryOf(
-    studyId: string,
+    studyId: StudyId,
     starts: ProcessStartsOfList,
   ): Promise<RecordingCatalogEntry> {
     try {
@@ -749,7 +750,7 @@ export class RecordingStore {
   }
 
   /** Verifies journal order, sealed bytes and every referenced PNG once when opening playback. @example const index = await store.read(studyId) */
-  async read(studyId: string): Promise<RecordingIndex> {
+  async read(studyId: StudyId): Promise<RecordingIndex> {
     const header = await this.header(studyId),
       disk = await this.inventory(studyId, header.version),
       seal = await this.seal(studyId, header.version)
@@ -801,7 +802,7 @@ export class RecordingStore {
   }
 
   /** Pins one sealed index for resource paging after current header/seal/journal validation; returned PNGs still require {@link readFrame}, and playback uses fresh {@link read}. @example await store.readResourceIndex(studyId) */
-  async readResourceIndex(studyId: string): Promise<RecordingIndex> {
+  async readResourceIndex(studyId: StudyId): Promise<RecordingIndex> {
     const header = await this.header(studyId),
       seal = await this.seal(studyId, header.version)
     // Growing/interrupted prefixes cannot borrow a previously sealed verification.
@@ -839,7 +840,7 @@ export class RecordingStore {
 
   /** Reads one canonical hash-named PNG with independent content validation; no arbitrary path reaches disk. @example await store.readFrame(studyId, hash) */
   async readFrame(
-    studyId: string,
+    studyId: StudyId,
     hash: string,
     expectedVersion?: RecordingHeader['version'],
   ): Promise<Buffer> {
@@ -861,7 +862,7 @@ export class RecordingStore {
    * @param studyId - Validated study id.
    */
   async readContextFileUnderLock(
-    studyId: string,
+    studyId: StudyId,
   ): Promise<{ hash: string; context: RecordingContext } | undefined> {
     const header = await this.header(studyId).catch((error) => {
       if (
@@ -962,7 +963,7 @@ export class RecordingStore {
 
   /** Resolves the prior persisted context when callers did not explicitly pass `options.priorContext`. */
   private async resolvePriorContextUnderLock(
-    studyId: string,
+    studyId: StudyId,
     recordingDir: string,
     options?: SaveContextOptions,
   ): Promise<RecordingContext | undefined> {
@@ -1031,7 +1032,7 @@ export class RecordingStore {
 
   /** Reads the saved study archive for standalone `saveContext` callers that did not pass `expectedArchive`. */
   private async readSavedArchiveForContext(
-    studyId: string,
+    studyId: StudyId,
   ): Promise<RetainedStudy> {
     const checkpoint = await new LearningLibrary(
       this.learningDirectory,
@@ -1053,7 +1054,7 @@ export class RecordingStore {
    * @example await store.readContext(studyId, expectedHash)
    */
   async readContext(
-    studyId: string,
+    studyId: StudyId,
     expectedHash?: string,
   ): Promise<{ hash: string; context: RecordingContext }> {
     const { hash, context } = await this.readContextAsRecorded(
@@ -1070,7 +1071,7 @@ export class RecordingStore {
    * @example await store.readContextAsRecorded(studyId, expectedHash)
    */
   async readContextAsRecorded(
-    studyId: string,
+    studyId: StudyId,
     expectedHash?: string,
   ): Promise<{ hash: string; context: RecordingContext }> {
     return readWithCommitConsistency({
@@ -1086,7 +1087,7 @@ export class RecordingStore {
 
   /** Resolves the highest existing study archive and recording context paths for drift detection. */
   private async resolveContextAndArchivePaths(
-    studyId: string,
+    studyId: StudyId,
   ): Promise<{ archivePath?: string; auxPath?: string }> {
     let archivePath: string | undefined
     for (const storage of STUDY_STORAGE_FORMATS) {
@@ -1126,7 +1127,7 @@ export class RecordingStore {
 
   /** Reads and validates context + matching verified archive directly from an active `<studyId>.commit.json` pointer. */
   private async readContextFromPointer(
-    studyId: string,
+    studyId: StudyId,
     pointer: StudyCommitPointer,
     expectedHash?: string,
   ): Promise<{ hash: string; context: RecordingContext }> {
@@ -1186,7 +1187,7 @@ export class RecordingStore {
   /** Validates raw context bytes against expected hash and recording header identity. */
   private parseContextBytesForHeader(
     bytes: Buffer,
-    studyId: string,
+    studyId: StudyId,
     header: RecordingHeader,
     expectedHash?: string,
   ): { hash: string; context: RecordingContext } {
@@ -1210,7 +1211,7 @@ export class RecordingStore {
 
   /** Resolves context bytes from the pointer's context member after verifying real directory identity and header format alignment. */
   private async readContextFromPointerMember(
-    studyId: string,
+    studyId: StudyId,
     header: RecordingHeader,
     pointer: StudyCommitPointer,
     expectedHash?: string,
@@ -1254,7 +1255,7 @@ export class RecordingStore {
 
   /** Canonical read path when no `<studyId>.commit.json` pointer exists; enforces sidecar validation and never swallows `NewerStudyFormatError` or integrity errors. */
   private async readContextCanonical(
-    studyId: string,
+    studyId: StudyId,
     expectedHash?: string,
   ): Promise<{ hash: string; context: RecordingContext }> {
     const saved = await this.readContextFile(studyId, expectedHash)
@@ -1281,7 +1282,7 @@ export class RecordingStore {
 
   /** Checks whether `candidate` matches `context.study` and `context.studyHash` for `studyId`. */
   private archiveMatchesContext(
-    studyId: string,
+    studyId: StudyId,
     context: RecordingContext,
     candidate: RetainedStudy,
   ): boolean {
@@ -1295,7 +1296,7 @@ export class RecordingStore {
 
   /** Checks whether an optional candidate archive matches `context` and forms a valid monotonic checkpoint ancestor of `primary`. */
   private isVerifiedAncestorForContext(
-    studyId: string,
+    studyId: StudyId,
     context: RecordingContext,
     primary: RetainedStudy,
     candidate: RetainedStudy | undefined,
@@ -1312,7 +1313,7 @@ export class RecordingStore {
 
   /** Matches `context.studyHash` against the verified primary archive, or a verified monotonic checkpoint ancestor (`verified-archive.json` or a retained strictly-older-format archive of `studyId`). */
   private async matchArchiveForContext(
-    studyId: string,
+    studyId: StudyId,
     recordingVersion: RecordingHeader['version'],
     context: RecordingContext,
     primary: RetainedStudy,
@@ -1360,7 +1361,7 @@ export class RecordingStore {
 
   /** Reads `verified-archive.json` from the recording directory if present and valid. */
   private async readVerifiedArchiveCandidate(
-    studyId: string,
+    studyId: StudyId,
     recordingVersion: RecordingHeader['version'],
     expectedHash?: string,
   ): Promise<RetainedStudy | undefined> {
@@ -1382,7 +1383,7 @@ export class RecordingStore {
   /** Attempts to read and decode one retained older-format archive file candidate, returning `undefined` on ENOENT, identity/version mismatch, or decode error. */
   private async readArchiveCandidateFile(
     path: string,
-    expectedStudyId: string,
+    expectedStudyId: StudyId,
     expectedVersion: number,
   ): Promise<RetainedStudy | undefined> {
     const stat = await lstat(path).catch(() => undefined)
@@ -1405,7 +1406,7 @@ export class RecordingStore {
 
   /** Reads context structure for public verification or append-only upgrades after the archive advances; callers qualify checkpoint equality separately. @example await this.readContextFile(studyId) */
   private async readContextFile(
-    studyId: string,
+    studyId: StudyId,
     expectedHash?: string,
   ): Promise<{ hash: string; context: RecordingContext }> {
     if (expectedHash) recordingHashSchema.parse(expectedHash)
@@ -1444,7 +1445,7 @@ export class RecordingStore {
    * @example (await store.readPlaceOfLearner(studyId))?.positionMs // => 5_000
    */
   async readPlaceOfLearner(
-    studyId: string,
+    studyId: StudyId,
   ): Promise<PlaybackPreference | undefined> {
     const place = await this.readPreferenceFile(
       `${studyIdSchema.parse(studyId)}${PLAYBACK_PLACE_SUFFIX}`,
@@ -1516,7 +1517,7 @@ export class RecordingStore {
 
   /** Reads bounded regular recording files for metadata/resources after canonical directory validation. @example await store.file(studyId, RECORDING_CONTEXT_FILE, limit) */
   async file(
-    studyId: string,
+    studyId: StudyId,
     name: string,
     limit: number,
     expectedVersion?: RecordingHeader['version'],
@@ -1550,7 +1551,7 @@ export class RecordingStore {
    * @example await store.inventory(studyId) // => { pngBytes: 35812, totalBytes: 36400, frameBytes: Map { '<hash>' => 35812 } }
    */
   async inventory(
-    studyId: string,
+    studyId: StudyId,
     expectedVersion?: RecordingHeader['version'],
   ): Promise<{
     pngBytes: number
@@ -1689,7 +1690,7 @@ export class RecordingStore {
 
   /** Gives writers an explicit format destination; readers use {@link location} to honor newer-file presence. @example store.path(studyId, 2) */
   path(
-    studyId: string,
+    studyId: StudyId,
     version: RecordingHeader['version'] = CONFIGURED_RECORDING_VERSION,
   ): string {
     const storage = RECORDING_STORAGE_FORMATS.find(
@@ -1703,7 +1704,7 @@ export class RecordingStore {
   }
 
   /** Validates immutable recording provenance on discovery and replay. @example await store.header(studyId) */
-  async header(studyId: string): Promise<RecordingHeader> {
+  async header(studyId: StudyId): Promise<RecordingHeader> {
     const location = await this.location(studyId)
     const header = retainedRecordingHeaderSchema.parse(
       JSON.parse(
@@ -1730,7 +1731,7 @@ export class RecordingStore {
 
   /** Treats only absent seals as unfinished; unreadable/corrupt finalization cannot fall back silently. @example await this.seal(studyId) */
   private async seal(
-    studyId: string,
+    studyId: StudyId,
     version: RecordingHeader['version'],
   ): Promise<RecordingSeal | undefined> {
     const { directory } = await this.location(studyId, version)
@@ -1771,7 +1772,7 @@ export class RecordingStore {
    * @example const writer = seal ? undefined : this.ownWriter(studyId, header)
    */
   private ownWriter(
-    studyId: string,
+    studyId: StudyId,
     header: RecordingHeader,
   ): RecordingWriter | undefined {
     return header.owner.sessionId === this.sessionId
@@ -1807,7 +1808,7 @@ export class RecordingStore {
 
   /** Selects the highest existing recording directory and pins multi-file reads to that format; its device and inode, read exactly from the same look, let {@link inventory} tell that a rescan reads the same folder. @example await this.location(studyId, 2) */
   private async location(
-    studyId: string,
+    studyId: StudyId,
     expectedVersion?: RecordingHeader['version'],
   ) {
     studyIdSchema.parse(studyId)

@@ -5,6 +5,7 @@ import {
   UNANNOUNCED_PAUSE_UNKNOWN_PLACE,
   UNANNOUNCED_PAUSE_UNKNOWN_SCRIPT,
 } from '../constants'
+import type { CdpScriptId } from '../domainTypes'
 
 import type { PauseStopTarget } from './isPauseAtStop'
 
@@ -31,7 +32,7 @@ export type PausePlaceStop = Omit<PauseStopTarget, 'acceptsBoundLine'> & {
 export function pausePlace(
   event: Protocol.Debugger.PausedEvent,
   stops: readonly PausePlaceStop[],
-  scriptUrls: ReadonlyMap<string, string>,
+  scriptUrls: ReadonlyMap<CdpScriptId, string>,
 ): string {
   const location = event.callFrames[0]?.location
   if (!location) return UNANNOUNCED_PAUSE_UNKNOWN_PLACE

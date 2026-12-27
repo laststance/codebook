@@ -6,6 +6,7 @@ import {
   RUST_TEST_RUN_TIMEOUT_MS,
   RUST_TEST_VERDICT_OUTPUT_MAX_BYTES,
 } from './constants'
+import type { RunId } from './domainTypes'
 import type {
   OutputTerminalEditor,
   PrepareOutputTerminalPlace,
@@ -47,7 +48,7 @@ import type { RustTestDebugger } from './vscodeRustLldbDebugger'
 
 /** Dependencies injectable into {@link OwnedRustTestRun} for full offline unit testing. */
 export type OwnedRustTestRunDependencies = {
-  runId: string
+  runId: RunId
   workspace: string
   configuration: RustTestConfiguration
   citedSources: ConfiguredDescriptor['sources']

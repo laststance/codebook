@@ -45,6 +45,7 @@ import type {
   PHP_TEST_PROFILE,
 } from './constants'
 import type { DevelopmentServerAdapterName } from './developmentServerAdapter'
+import type { DebugSessionId, RunId, RuntimeId } from './domainTypes'
 import type { ErrorCode, StudyError } from './errors'
 import type { NodeScriptConfiguration } from './nodeScriptConfigSchemas'
 import type { NodeScriptHistorySink } from './nodeScriptHistorySink'
@@ -237,7 +238,7 @@ export type NodeServerHeldPause = {
   kind: 'learner' | 'unattributed'
   /** The debug adapter's stopped reason, such as `breakpoint`, `exception` or `pause`. */
   reason: string
-  sessionId: string
+  sessionId: DebugSessionId
   threadId: number
   path?: string
   line?: number
@@ -528,7 +529,7 @@ export interface ChromeExtensionRuntime {
 /** What {@link StudyEnvironment.createChromeExtensionRun} is given. */
 export type ChromeExtensionRunInput = {
   /** The service's run id, named in the debug session and the journal. */
-  runId: string
+  runId: RunId
   /** The strictly parsed declaration. */
   configuration: ChromeExtensionConfiguration
   /** `codebook_start`'s `acknowledgedPermissions`, matched exactly against the manifest's permissions that reach outside the test profile (ER5). */
@@ -690,7 +691,7 @@ export type RuntimeControl = Readonly<{
   deadlineAt: number
   preparationDeadlineAt: number
   /** The service's id of the run, which an operation's log id (`<runId>#<operationIndex>`) and Output > Codebook lines name; the run's own id when absent. */
-  runId?: string
+  runId?: RunId
   /** Receives one plain Output > Codebook line per operation event of a version 3 run (dispatch, receipt, effect, refusal); the lines never hold a secret. */
   outputLog?: (line: { level: 'info' | 'error'; text: string }) => void
   /** Reads, read-only, the secrets the learner typed in any run of the service as they stand at each read (the service's {@link StudyService.learnerSecretsOfRuns}), so the run's request facts cut a kept path at a secret of an earlier run too; absent for a run no service started, which then knows only its own. */
@@ -721,7 +722,7 @@ export type RuntimeSource = {
 }
 export type Participant = 'server' | 'browser'
 export type RuntimeParticipant = {
-  sessionId?: string
+  sessionId?: DebugSessionId
   pause: PauseIdentity | undefined
   phase: PauseGate['phase']
   snapshot: ConfiguredRuntimeSnapshot | undefined
@@ -729,7 +730,7 @@ export type RuntimeParticipant = {
   conflict: boolean
 }
 export type ConfiguredRuntimeView = {
-  runId: string
+  runId: RuntimeId
   /** The origin the owned app listens on (the project's own port), once it is ready. */
   applicationOrigin?: string
   /** Where the app's port was declared (D67): the `dev` script's own `-p`/`--port`, a `PORT=` that the script assigns (also in a script it delegates to), or Next's default 3000; the text also says when 3000 was taken because the script has a form Codebook does not read. `.env*` files are not read. */
@@ -868,7 +869,7 @@ export type ConfiguredRuntimeView = {
 export type RuntimeView = ConfiguredRuntimeView
 /** Shares owned repository runtime control with the service and recording pipeline. @example const runtime = await environment.createRuntime(directory, definition) */
 export interface StudyRuntime {
-  readonly id: string
+  readonly id: RunId | RuntimeId
   readonly evidence: Pick<
     Evidence,
     | 'save'
@@ -1079,7 +1080,7 @@ export interface StudyEnvironment {
     configuration: NodeServerConfiguration,
     record: (type: string, detail?: unknown) => unknown,
     citedSources: ConfiguredDescriptor['sources'],
-    runId: string,
+    runId: RunId,
     history?: NodeServerHistorySink,
     privateRoots?: CauseRoots,
     registerLearnerSecrets?: (values: Iterable<string>) => Promise<number>,
@@ -1099,7 +1100,7 @@ export interface StudyEnvironment {
     configuration: NodeScriptConfiguration,
     record: (type: string, detail?: unknown) => unknown,
     citedSources: ConfiguredDescriptor['sources'],
-    runId: string,
+    runId: RunId,
     history?: NodeScriptHistorySink,
     privateRoots?: CauseRoots,
     traceUri?: string,
@@ -1184,7 +1185,7 @@ export interface StudyEnvironment {
    */
   askLearnerSecret?(
     question: {
-      runId: string
+      runId: RunId
       repository: string
       title: string
       minChars?: number

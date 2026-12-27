@@ -1,3 +1,5 @@
+import type { StudyId } from '../domainTypes'
+
 import type { PlaceYourBetsFigure } from './placeYourBets'
 import type { SavedFigure } from './resolveExplainer'
 import type { SavedRecord } from './savedExplainers'
@@ -77,7 +79,7 @@ const questionKeyOf = ({
 
 /** The moment a replay opened at, as {@link HeldExplanation} watches it. */
 interface OpeningMoment {
-  studyId: string
+  studyId: StudyId
   /** Its event or its time; `undefined` until the replay shows its first moment. */
   moment?: number
   /** Whether the debugger was left without its values when it was shown last. */
@@ -125,7 +127,7 @@ export class HeldExplanation {
    * @returns `true` for the opening moment while a question is open and the moment stands at or behind an answer ({@link isBehindAnswer}).
    * @example held.holdsValuesAt(studyId, 4, [betOnStop4]) // => true, until the learner has guessed or moved
    */
-  holdsValuesAt(studyId: string, moment: number, figures: Figures): boolean {
+  holdsValuesAt(studyId: StudyId, moment: number, figures: Figures): boolean {
     const { opening } = this
     if (opening?.studyId !== studyId) return false
     opening.moment ??= moment

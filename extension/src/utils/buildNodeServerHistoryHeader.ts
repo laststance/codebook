@@ -1,5 +1,6 @@
 import type { ConfiguredDescriptor } from '../configuredStudySchemas'
 import { MAX_EXPLANATION_CHARS } from '../constants'
+import type { InstanceId, RunId, WorkspaceKey } from '../domainTypes'
 import type { NodeServerConfiguration } from '../nodeServerConfigSchemas'
 import type { NodeServerHistoryHeader } from '../nodeServerHistorySchemas'
 
@@ -7,9 +8,9 @@ import { maskNodeServerConfiguration } from './maskNodeServerConfiguration'
 
 /** What {@link buildNodeServerHistoryHeader} reads of the run. */
 type NodeServerHistoryHeaderInput = {
-  workspaceKey: string
-  instanceId: string
-  runId: string
+  workspaceKey: WorkspaceKey
+  instanceId: InstanceId
+  runId: RunId
   /** The run's creation time in milliseconds. */
   createdAtMs: number
   configuration: NodeServerConfiguration

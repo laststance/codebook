@@ -1,6 +1,7 @@
 import type { ExtensionHistoryEntry } from '../chromeExtensionHistorySchemas'
 import type { ExtensionHistoryTypes } from '../chromeExtensionHistoryTypes'
 import { CHROME_EXTENSION_PROFILE } from '../constants'
+import type { StudyId } from '../domainTypes'
 import { StudyError } from '../errors'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import { citationsOfHistory } from '../replayFigures/citationsOfHistory'
@@ -149,7 +150,7 @@ function extensionHistoryVerdicts(
 
 export async function readExtensionHistoryResource(
   store: NodeHistoryStore<ExtensionHistoryTypes>,
-  studyId: string,
+  studyId: StudyId,
   suffix: string | undefined,
   service?: StudyService,
 ): Promise<ResourceContent> {

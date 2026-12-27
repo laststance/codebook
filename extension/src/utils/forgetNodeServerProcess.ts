@@ -1,4 +1,5 @@
 import { NODE_SERVER_ORPHANS_STORAGE_KEY } from '../constants'
+import type { RunId } from '../domainTypes'
 
 import {
   readNodeServerOrphanRecords,
@@ -14,7 +15,7 @@ import {
  */
 export async function forgetNodeServerProcess(
   store: NodeServerOrphanStore,
-  runId: string,
+  runId: RunId,
 ): Promise<void> {
   const remaining = readNodeServerOrphanRecords(store).filter(
     (record) => record.runId !== runId,

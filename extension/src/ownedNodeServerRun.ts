@@ -8,6 +8,7 @@ import {
   NODE_SERVER_REQUEST_WALL_LIMIT_MS,
   NODE_SERVER_STOP_DEADLINE_MS,
 } from './constants'
+import type { RunId } from './domainTypes'
 import { StudyError } from './errors'
 import {
   NodeProcessRun,
@@ -312,7 +313,7 @@ type NodeServerRunInput = {
   /** The article's text of every source the selected node cites (the debugger refuses a start while the editor holds other text). */
   citedSources: ConfiguredDescriptor['sources']
   /** The service's run id: sent as `x-codebook-run` and, with each request's role, as `x-codebook-request`; named in the debug session and the orphan record. */
-  runId: string
+  runId: RunId
   /** Where the run reports what a saved server replay records; absent when no history started. It is told synchronously and never awaited, and nothing it does reaches the run. */
   history?: NodeServerHistorySink
   /** The private roots the service hides everywhere (storage, learning directory, workspace, home), frozen for this run: used for the server's output and the response body, so both read the same placeholders as the history, which hides with the same snapshot; absent in tests, where the workspace and the home directory are used. */

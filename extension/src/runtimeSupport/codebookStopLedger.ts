@@ -1,3 +1,5 @@
+import type { DebugSessionId } from '../domainTypes'
+
 /**
  * Records which debugger stops a live Codebook run or an owned Node test run caused, for the reader that decides who gets the keyboard at a stop.
  * The configured run and the owned Node test run write it while they read the adapter's messages; {@link StudyWorkspace} reads it when the editor shows the stop. The causal window of a session is open while the run has an input, a continuation or its own resume in flight for the stop that session reports next; the run closes it when it accepts that stop, and a learner's resume or pause, the run's failure and its cleanup close it too, so a stop the learner starts is not Codebook's.
@@ -10,11 +12,11 @@
  */
 export class CodebookStopLedger {
   /** Sessions whose next reported stop is inside a causal window and has no verdict yet. */
-  private readonly openWindows = new Set<string>()
+  private readonly openWindows = new Set<DebugSessionId>()
   /** The verdict of each session's latest stop: `true` when Codebook caused it, kept until that session's next stop or {@link forget}. */
-  private readonly causedStops = new Map<string, boolean>()
+  private readonly causedStops = new Map<DebugSessionId, boolean>()
   /** Sessions of owned Node test runs, whose every stop belongs to the run. */
-  private readonly ownedSessions = new Set<string>()
+  private readonly ownedSessions = new Set<DebugSessionId>()
 
   /**
    * Opens the causal window of the sessions whose next stop the run expects; called when an input is accepted, when a continuation starts and when the run resumes a page pause itself.
@@ -40,7 +42,7 @@ export class CodebookStopLedger {
    * @returns `true` while the window is open: opened and not yet closed by an accepted stop, a learner's request, a failure or cleanup.
    * @example codebookStopLedger.isWindowOpen('live-next-browser') // => true after openWindow
    */
-  isWindowOpen(sessionId: string): boolean {
+  isWindowOpen(sessionId: DebugSessionId): boolean {
     return this.openWindows.has(sessionId)
   }
 
@@ -50,7 +52,7 @@ export class CodebookStopLedger {
    * @param caused - Whether Codebook caused the stop ({@link isStopCausedByCodebook}).
    * @example codebookStopLedger.recordStop('live-next-browser', false) // an adapter refresh
    */
-  recordStop(sessionId: string, caused: boolean): void {
+  recordStop(sessionId: DebugSessionId, caused: boolean): void {
     this.causedStops.set(sessionId, caused)
   }
 
@@ -59,7 +61,7 @@ export class CodebookStopLedger {
    * @param sessionId - The debug session the owned Node test run started.
    * @example codebookStopLedger.ownSession('node-test-session')
    */
-  ownSession(sessionId: string): void {
+  ownSession(sessionId: DebugSessionId): void {
     this.ownedSessions.add(sessionId)
   }
 
@@ -69,7 +71,7 @@ export class CodebookStopLedger {
    * @returns `true` for an owned Node test session, and for a session whose latest stop the run recorded as caused; `false` for any other session, including every session of a debugger the learner started.
    * @example codebookStopLedger.isCodebookCausedStop('learner-own-session') // => false
    */
-  isCodebookCausedStop(sessionId: string): boolean {
+  isCodebookCausedStop(sessionId: DebugSessionId): boolean {
     return (
       this.ownedSessions.has(sessionId) ||
       this.causedStops.get(sessionId) === true
@@ -81,7 +83,7 @@ export class CodebookStopLedger {
    * @param sessionId - The debug session that ended.
    * @example codebookStopLedger.forget('live-next-browser')
    */
-  forget(sessionId: string): void {
+  forget(sessionId: DebugSessionId): void {
     this.openWindows.delete(sessionId)
     this.causedStops.delete(sessionId)
     this.ownedSessions.delete(sessionId)

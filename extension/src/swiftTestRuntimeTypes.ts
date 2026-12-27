@@ -1,3 +1,4 @@
+import type { RunId } from './domainTypes'
 import type { StudyError } from './errors'
 import type {
   ConfirmedLldbRunState,
@@ -24,7 +25,7 @@ export const SWIFT_TEST_ENDED_STATES: ReadonlySet<SwiftTestState> = new Set([
 
 /** What the learner is asked before the project's command starts. */
 export type SwiftTestRunQuestion = {
-  runId: string
+  runId: RunId
   /** Repository-relative path of the project's command. */
   command: string
   testName: string

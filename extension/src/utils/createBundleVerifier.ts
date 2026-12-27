@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 
 import type { Protocol } from 'devtools-protocol'
 
+import type { CdpScriptId } from '../domainTypes'
 import {
   bundleSchemaOf,
   mapSchema,
@@ -224,7 +225,7 @@ export function createBundleVerifier(
       executed: string,
       local: string,
       location: Protocol.Debugger.Location,
-      scriptId: string,
+      scriptId: CdpScriptId,
       frameLine: number,
       frameColumn: number,
       options: { lineOnly?: boolean } = {},

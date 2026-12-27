@@ -4,6 +4,7 @@ import {
   NODE_SERVER_STOP_DEADLINE_MS,
   RUST_TEST_FAILED_RUN_TERMINAL_CLOSE_MS,
 } from './constants'
+import type { RunId } from './domainTypes'
 import { StudyError } from './errors'
 import type {
   LldbRunCapture,
@@ -69,7 +70,7 @@ export type BaseLldbHistorySink = {
 
 /** The constructor inputs every `codebook-lldb` run shares. */
 export type SharedLldbRunInput = {
-  runId: string
+  runId: RunId
   workspace: string
   configuration: {
     source: { path: string; line: number }

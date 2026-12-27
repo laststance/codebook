@@ -1,3 +1,4 @@
+import type { StudyId } from '../domainTypes'
 import type { NodeLearningSaveHost } from '../nodeLearningSave'
 
 import {
@@ -19,7 +20,7 @@ export function offerOpenReplay(
   host: Pick<NodeLearningSaveHost, 'notify' | 'open'>,
   severity: 'information' | 'warning',
   notice: NodeLearningSaveText,
-  studyId: string,
+  studyId: StudyId,
   report: (error: unknown) => void,
 ): void {
   void host

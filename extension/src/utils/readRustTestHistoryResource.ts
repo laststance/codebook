@@ -1,4 +1,5 @@
 import { RUST_TEST_PROFILE } from '../constants'
+import type { StudyId } from '../domainTypes'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import type { ResourceContent } from '../resources'
 import type { RustTestHistoryTypes } from '../rustTestHistoryTypes'
@@ -37,7 +38,7 @@ const RUST_TEST_RESOURCE_PROFILE: NodeRunResourceProfile<RustTestHistoryTypes> =
  */
 export function readRustTestHistoryResource(
   store: NodeHistoryStore<RustTestHistoryTypes>,
-  studyId: string,
+  studyId: StudyId,
   suffix: string | undefined,
   service?: StudyService,
 ): Promise<ResourceContent> {

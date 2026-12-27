@@ -14,6 +14,7 @@ import {
   REPLAY_DEBUG_VALUES_PAINT_ALLOWANCE_MS,
   REPLAY_DEBUG_TYPE,
 } from './constants'
+import type { DebugSessionId } from './domainTypes'
 import { ReplayDebuggerStartError } from './errors'
 import {
   ReplayDebugAdapter,
@@ -92,7 +93,7 @@ export class ReplayDebugger {
   /** Whether a debug session of somebody else ended since this owner began to watch ({@link isOutdated}). */
   private hasSeenOtherSessionEnd = false
   /** Other sessions observed by {@link trackNativeSessionOwnership}; they may pause without taking the selected frame. */
-  private readonly competingNativeSessions = new Set<string>()
+  private readonly competingNativeSessions = new Set<DebugSessionId>()
 
   /**
    * Registers the owned historical debug adapter for {@link StudyWorkspace}.

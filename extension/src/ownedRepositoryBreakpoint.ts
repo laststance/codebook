@@ -5,6 +5,7 @@ import * as vscode from 'vscode'
 import { z } from 'zod'
 
 import { ACTIVE_TIMEOUT_MS } from './constants'
+import type { DebugSessionId } from './domainTypes'
 import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
 import { WaitTimeoutError } from './runtimeSupport/utils/waitTimeoutError'
 import { waitUntil } from './runtimeSupport/utils/waitUntil'
@@ -111,7 +112,7 @@ const breakpointEventSchema = z.object({
   }),
 })
 type RegistrationReceipt = {
-  sessionId: string
+  sessionId: DebugSessionId
   requestSequence: number
   breakpointId: number
   status: 'pending' | 'bound'
@@ -140,7 +141,7 @@ type Registration = {
 
 /** The removal of the breakpoint from the session it is acknowledged in, until that session's adapter confirms it. */
 type Retirement = {
-  sessionId: string
+  sessionId: DebugSessionId
   ownedBreakpointId?: number
   requestSequence?: number
   confirmed: boolean
@@ -245,12 +246,12 @@ function retirementWaitState(
 /** Removes only one installed breakpoint and requires its selected adapter's replacement ACK before continuation. @example await owned.retire(selected, signal) */
 export class OwnedRepositoryBreakpoint {
   readonly breakpoint: vscode.SourceBreakpoint
-  private readonly registrations = new Map<string, Registration>()
+  private readonly registrations = new Map<DebugSessionId, Registration>()
   /** Every id each session's adapter gave this breakpoint in a registration reply that identified it, whether its owner accepted the place or refused it, kept across later registrations until the breakpoint is removed or retired; read by {@link wasAnsweredWith} and {@link answeredIds}. An adapter that numbers its breakpoints upward (js-debug) never gives another breakpoint an id kept here. */
-  private readonly answeredIdsBySession = new Map<string, Set<number>>()
+  private readonly answeredIdsBySession = new Map<DebugSessionId, Set<number>>()
   /** Where this breakpoint stands in each registration request a session's adapter has not answered yet, by session id and request sequence ({@link keepRequestedPosition}): the answer to an earlier request can arrive after the editor sent a later one for the same file, and it is read at the index and count of its own request ({@link rememberEarlierAnswer}). Forgotten with the answer, and by the removal or retirement. */
   private readonly requestedPositions = new Map<
-    string,
+    DebugSessionId,
     Map<number, { index: number; count: number }>
   >()
   /** `ownedBreakpointId` is the adapter id acknowledged for this breakpoint; with it, a learner breakpoint left on the same line is told apart from the owned one. */
@@ -682,7 +683,7 @@ export class OwnedRepositoryBreakpoint {
   }
 
   /** Keeps an id a session's adapter gave this breakpoint, for {@link answerRegistration}. @example this.rememberAnsweredId('page-session', 9) */
-  private rememberAnsweredId(sessionId: string, id: number): void {
+  private rememberAnsweredId(sessionId: DebugSessionId, id: number): void {
     const ids = this.answeredIdsBySession.get(sessionId) ?? new Set<number>()
     ids.add(id)
     this.answeredIdsBySession.set(sessionId, ids)
@@ -696,7 +697,7 @@ export class OwnedRepositoryBreakpoint {
    * @example this.keepRequestedPosition('page-session', { requestSequence: 41, index: 1, count: 2, failure: undefined })
    */
   private keepRequestedPosition(
-    sessionId: string,
+    sessionId: DebugSessionId,
     registration: {
       requestSequence: number
       index: number
@@ -725,7 +726,7 @@ export class OwnedRepositoryBreakpoint {
    * @example this.rememberEarlierAnswer('page-session', answerToRequest41, 43) // its breakpoint at this breakpoint's index in request 41 has id 8: 8 is kept
    */
   private rememberEarlierAnswer(
-    sessionId: string,
+    sessionId: DebugSessionId,
     response: DebugProtocol.Response,
     latestSequence: number | undefined,
   ): void {
@@ -755,7 +756,7 @@ export class OwnedRepositoryBreakpoint {
    * owned.registrationStates() // => [{ sessionId: 'server', state: 'acknowledged', breakpointId: 9, answeredIds: [9] }, { sessionId: 'page', state: 'refused', answeredIds: [9] }]
    */
   registrationStates(): {
-    sessionId: string
+    sessionId: DebugSessionId
     state: 'acknowledged' | 'awaiting' | 'refused'
     breakpointId?: number
     answeredIds: number[]

@@ -1,12 +1,23 @@
+import type { Named } from '../domainTypes'
+
+/**
+ * The id of one writer of recordings, which every header it writes names as `owner.sessionId`.
+ * Made by {@link RecordingStore} for itself, at random, so no other process has it.
+ * @example 'b1f6d0b4-2c0a-4a58-8f7e-3d9a5c1e7b20'
+ */
+type RecordingSessionId = Named<string, 'RecordingSessionId'>
+
 /** The writer sessions of this process's recording stores ({@link RecordingStore}), each a random id that no other process has; kept for as long as this process runs. */
-const sessionsOfThisProcess = new Set<string>()
+const sessionsOfThisProcess = new Set<RecordingSessionId>()
 
 /**
  * Remembers a recording store's writer session as one of this process, so that the judgement of a recording's writer tells this window's own recordings by what this window knows; called by {@link RecordingStore} when it is made, before it writes any header with that session.
  * @param sessionId - The store's session id, which every header it writes names as `owner.sessionId`.
  * @example rememberOwnRecordingSession(randomUUID())
  */
-export function rememberOwnRecordingSession(sessionId: string): void {
+export function rememberOwnRecordingSession(
+  sessionId: RecordingSessionId,
+): void {
   sessionsOfThisProcess.add(sessionId)
 }
 
@@ -19,7 +30,7 @@ export function rememberOwnRecordingSession(sessionId: string): void {
  */
 export function isOwnRecording(owner: {
   pid: number
-  sessionId: string
+  sessionId: RecordingSessionId
 }): boolean {
   return owner.pid === process.pid && sessionsOfThisProcess.has(owner.sessionId)
 }

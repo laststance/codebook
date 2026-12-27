@@ -13,6 +13,7 @@ import {
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
   REPOSITORY_RUN_TIMEOUT_MS,
 } from './constants'
+import type { RunId } from './domainTypes'
 import { StudyError } from './errors'
 import { LibraryPackageCancelled, type LibraryPackage } from './libraryPackage'
 import {
@@ -94,7 +95,7 @@ import {
 
 /** What the editor's confirmation dialog names, so the learner decides on exactly this script. */
 export type NodeScriptRunQuestion = {
-  runId: string
+  runId: RunId
   /** The script file, repository-relative to the package root. */
   entry: string
   /** The package folder the script runs in, repository-relative. */
@@ -163,7 +164,7 @@ type NodeScriptRunInput = {
   /** The article's text of every source the selected node cites. */
   citedSources: ConfiguredDescriptor['sources']
   /** The service's run id: named in the dialog, the debug session and the orphan record. */
-  runId: string
+  runId: RunId
   /** Where the run reports what a saved script replay records; absent when no history started or when started lazily through {@link onConfirmed}. */
   history?: NodeScriptHistorySink
   /** Optional lazy post-confirmation history starter called only after the learner clicks **Run once**, so Cancel / timeout / pre-confirmation refusal leaves zero `node-scripts.v1/` directory on disk. */

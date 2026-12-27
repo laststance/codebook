@@ -1,4 +1,5 @@
 import { SECRET_FRAME_VALUE_COPY_MIN_CHARS } from '../constants'
+import type { RunId } from '../domainTypes'
 
 /** What the editor's input box needs to ask for a secret: masked, titled, and kept open when the focus moves. */
 type LearnerSecretBoxOptions = {
@@ -41,7 +42,7 @@ export function createLearnerSecretAsker<Token>(
 ) {
   return async (
     question: {
-      runId: string
+      runId: RunId
       repository: string
       title: string
       minChars?: number

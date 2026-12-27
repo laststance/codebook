@@ -1,3 +1,5 @@
+import type { CdpScriptId } from '../domainTypes'
+
 import type {
   PagesAsyncCallFrame,
   PagesSyncCallFrame,
@@ -9,7 +11,7 @@ export type PagesStackFrame = {
   /** Only a synchronous frame has one; `Debugger.evaluateOnCallFrame` needs it. */
   callFrameId: string | undefined
   functionName: string
-  scriptId: string
+  scriptId: CdpScriptId
   /** The script address; `''` when no source of the run announced the script. */
   url: string
   /** 0-based, as V8 reports it. */
@@ -36,7 +38,7 @@ type PagesStackFrameSource =
  */
 export function pagesStackFramesOf(
   source: PagesStackFrameSource,
-  scriptUrlOf: (scriptId: string) => string | undefined,
+  scriptUrlOf: (scriptId: CdpScriptId) => string | undefined,
 ): PagesStackFrame[] {
   if (source.origin === 'sync')
     return source.callFrames.map((frame) => ({

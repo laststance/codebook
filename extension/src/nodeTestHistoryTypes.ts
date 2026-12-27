@@ -1,3 +1,4 @@
+import type { StudyId } from './domainTypes'
 import type {
   NodeTestHistoryEntry,
   NodeTestHistoryHeader,
@@ -21,7 +22,7 @@ import type { JournalProgress } from './utils/recordingJournalScan'
  * A history whose journal does not verify reads `unavailable` with its header's identity and the reason; its learning fields then say nothing was checked.
  */
 export type NodeTestHistorySummary = {
-  studyId: string
+  studyId: StudyId
   createdAt: string
   profile: 'node-test'
   status: NodeTestHistoryIndex['status']

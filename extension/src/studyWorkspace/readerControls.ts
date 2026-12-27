@@ -2,6 +2,7 @@ import { join } from 'node:path'
 
 import * as vscode from 'vscode'
 
+import type { StudyId } from '../domainTypes'
 import type { StudyRecord, StudyService } from '../service'
 import type { StudyWorkspace } from '../studyWorkspace'
 import { configuredObservationPosition } from '../utils/configuredObservationPosition'
@@ -389,7 +390,7 @@ export class ReaderControls {
   }
 
   /** Reads the selected study's archive again; Retry may finish after navigation, so only the unchanged selection accepts it. @example await this.readSelectedArchive(studyId) */
-  private async readSelectedArchive(studyId: string): Promise<void> {
+  private async readSelectedArchive(studyId: StudyId): Promise<void> {
     const { revision } = this.host
     const archive = await this.host.readSavedArchive(studyId)
     if (
@@ -466,7 +467,7 @@ export class ReaderControls {
   private failedSeekOf(failed: PlaybackState | undefined):
     | {
         action: 'seek'
-        studyId: string
+        studyId: StudyId
         expectedRevision: number
         positionMs: number
       }

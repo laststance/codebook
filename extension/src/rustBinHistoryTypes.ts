@@ -1,3 +1,4 @@
+import type { StudyId } from './domainTypes'
 import type {
   NodeScriptLearningMaterial,
   NodeScriptLearningMaterialContent,
@@ -19,7 +20,7 @@ import type { NodeServerJournalProgress } from './utils/nodeServerJournalRules'
  * Built by {@link rustBinStorageDescriptor}'s `summarize`.
  */
 export type RustBinHistorySummary = {
-  studyId: string
+  studyId: StudyId
   createdAt: string
   profile: 'rust-bin'
   status: 'recording' | 'complete' | 'partial' | 'interrupted'

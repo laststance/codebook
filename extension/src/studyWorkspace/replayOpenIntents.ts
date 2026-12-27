@@ -6,6 +6,7 @@ import {
   SHOW_NATIVE_VARIABLES_COMMANDS,
   SHOW_NATIVE_VARIABLES_SCOPES_TIMEOUT_MS,
 } from '../constants'
+import type { StudyId } from '../domainTypes'
 import type { SavedStudyProfile } from '../nodeHistoryRepository'
 import { sanitizeCause } from '../utils/sanitizeCause'
 import { settledWithin } from '../utils/settledWithin'
@@ -14,7 +15,7 @@ import type { ReplayOpenIntentsHost } from './replayOpenIntentsHost'
 
 /** That the learner opened a saved replay: the right to bring its recorded values to the front once. A chat's open, a seek, a step, Play, a figure, Retry, Reload, a window reload and the Wiki's evidence open have none. */
 interface ReplayOpenIntent {
-  readonly studyId: string
+  readonly studyId: StudyId
   /** Another kind of replay can share the study id. `undefined` for an id nothing here knows, whose open fails. */
   readonly profile: SavedStudyProfile | undefined
 }

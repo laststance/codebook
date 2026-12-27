@@ -17,6 +17,7 @@ import {
   EXTENSION_HISTORY_RESULT_UNREAD_CAUSE,
   EXTENSION_HISTORY_START_BOUND_MS,
 } from './constants'
+import type { StudyId } from './domainTypes'
 import { HistoryLimitReachedError } from './nodeHistoryJournalWriter'
 import type { ChromeExtensionObserved } from './runtime'
 import type { ViewportRecordingObserver } from './runtimeSupport/browserViewport'
@@ -40,7 +41,7 @@ type ExtensionHistoryBeginInput = {
   /** The start's bound; {@link EXTENSION_HISTORY_START_BOUND_MS} unless a test names its own. */
   startBoundMs?: number
   /** Reads the sealed history's summary for the verdicts; `undefined` when it cannot be read. */
-  summarize: (studyId: string) => Promise<ExtensionHistorySummary | undefined>
+  summarize: (studyId: StudyId) => Promise<ExtensionHistorySummary | undefined>
   /** Told once with the first fault of an append or a frame (the service writes it to Output › Codebook); the history is already marked failed. */
   onFault?: (error: unknown) => void
   /** The frame budget; the production budget unless a test names a smaller one to reach it. */

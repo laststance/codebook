@@ -42,6 +42,7 @@ import {
   REPOSITORY_RUN_TIMEOUT_MS,
   REPOSITORY_SETUP_TIMEOUT_MS,
 } from './constants'
+import type { CdpSessionId, RunId } from './domainTypes'
 import { StudyError } from './errors'
 import type { ExtensionSource } from './extensionSource'
 import type { resolveChromeExtensionRun } from './resolveChromeExtensionRun'
@@ -120,7 +121,7 @@ export type ChromeExtensionRunDependencies = {
   /** Makes the check of ER20 for one resolved run: refuses with `SOURCE_CHANGED` while the disk or an open editor document differs from the pinned bytes. */
   createSourceCheck(run: ResolvedExtensionRun): () => void | Promise<void>
   /** Tells once when the learner (or the editor) ended the run's root debug session; returns the unsubscribe. */
-  watchDebugSessionEnd(runId: string, listener: () => void): { dispose(): void }
+  watchDebugSessionEnd(runId: RunId, listener: () => void): { dispose(): void }
   chromeExecutable: string
   profileRoot: string
   readOwner(): Promise<StorageOwnerIdentity>
@@ -1019,7 +1020,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   /** Waits for the initial host-page document (never a pre-commit empty or `about:blank` document) to reach `complete` and settle one post-load idle turn so default `document_idle` content scripts inject before `beforeRead` and `ready`. */
   private async waitInitialDocumentComplete(
     browser: OwnedExtensionBrowser,
-    sessionId: string,
+    sessionId: CdpSessionId,
   ): Promise<void> {
     const boundMs = Math.min(5_000, this.timings.boundMs ?? 5_000)
     const pollMs = Math.min(50, this.timings.pollMs ?? 50)
@@ -1421,7 +1422,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   /** Captures one PNG screenshot of the surface within the pin timeout, registering its timer so cleanup cancels it. */
   private async capturePauseScreenshot(
     browser: OwnedExtensionBrowser,
-    sessionId: string,
+    sessionId: CdpSessionId,
   ): Promise<string> {
     let cancelTimer: (() => void) | undefined
     try {
@@ -1484,7 +1485,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   private activePinTarget():
     | {
         browser: OwnedExtensionBrowser
-        sessionId: string
+        sessionId: CdpSessionId
         viewport: ChromeExtensionViewport
       }
     | undefined {
@@ -2169,7 +2170,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
 /** Reads `frame.loaderId` from `Page.getFrameTree` on the surface session, returning `undefined` on transient CDP errors or missing frames. */
 async function readMainFrameLoaderId(
   cdp: OwnedExtensionBrowser['cdp'],
-  sessionId: string,
+  sessionId: CdpSessionId,
   timeoutMs = 250,
 ): Promise<string | undefined> {
   try {
@@ -2210,7 +2211,7 @@ function samePauseSnapshot(
 /** True when the surface session has finished loading a committed non-blank document. */
 async function isCommittedDocumentComplete(
   cdp: OwnedExtensionBrowser['cdp'],
-  sessionId: string,
+  sessionId: CdpSessionId,
 ): Promise<boolean> {
   const docState = await readDocumentReadyState(cdp, sessionId)
   return (
@@ -2223,7 +2224,7 @@ async function isCommittedDocumentComplete(
 /** Reads `document.readyState` and `location.href` on the surface session, returning `undefined` on transient CDP errors. */
 async function readDocumentReadyState(
   cdp: OwnedExtensionBrowser['cdp'],
-  sessionId: string,
+  sessionId: CdpSessionId,
 ): Promise<{ readyState: string; href: string } | undefined> {
   const answer = await cdp
     .request(

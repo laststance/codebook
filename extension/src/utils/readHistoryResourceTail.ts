@@ -1,3 +1,4 @@
+import type { StudyId } from '../domainTypes'
 import type { ResourceContent } from '../resources'
 
 import { describeHistoryHeadline } from './describeHistoryHeadline'
@@ -12,7 +13,7 @@ import { withKnownNodeHistory } from './withKnownNodeHistory'
 
 /** What {@link readHistoryResourceTail} needs of a profile's store. */
 type TailStore<Summary> = Parameters<typeof readLearningMaterialResource>[0] & {
-  summarize(studyId: string): Promise<Summary | undefined>
+  summarize(studyId: StudyId): Promise<Summary | undefined>
 }
 
 /**
@@ -25,7 +26,7 @@ type TailStore<Summary> = Parameters<typeof readLearningMaterialResource>[0] & {
  */
 export async function readHistoryResourceTail<Summary>(input: {
   store: TailStore<Summary>
-  studyId: string
+  studyId: StudyId
   history: Parameters<typeof describeHistoryHeadline>[0]
   suffix: string | undefined
   verdicts: (summary: Summary | undefined) => Record<string, unknown>

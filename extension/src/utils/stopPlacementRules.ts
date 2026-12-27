@@ -5,6 +5,7 @@ import type { Protocol } from 'devtools-protocol'
 import type * as vscode from 'vscode'
 import type { z } from 'zod'
 
+import type { CdpScriptId } from '../domainTypes'
 import type { Participant } from '../runtime'
 
 import { boundColumnOfInstance } from './boundColumnOfInstance'
@@ -439,7 +440,7 @@ export function isSealedAsAnotherScript(
 /** Tells whether a script id names the sealed script of a stop's module or an accepted instance of it for another webpack layer. @example isScriptOfModule(stop, '1904') // true for the accepted (middleware) instance */
 export function isScriptOfModule(
   stop: PreparedStop,
-  scriptId: string,
+  scriptId: CdpScriptId,
 ): boolean {
   return scriptId === stop.script?.scriptId || stop.instances.has(scriptId)
 }
@@ -535,7 +536,10 @@ export function isCoexistingModule(
  * moduleOf(stop, '1904').verifier // the map of the (middleware) instance
  * ```
  */
-export function moduleOf(stop: PreparedStop, scriptId?: string): StopModule {
+export function moduleOf(
+  stop: PreparedStop,
+  scriptId?: CdpScriptId,
+): StopModule {
   return (
     (scriptId === undefined ? undefined : stop.instances.get(scriptId)) ?? stop
   )

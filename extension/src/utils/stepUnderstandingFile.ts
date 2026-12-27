@@ -1,6 +1,7 @@
 import type { FileHandle } from 'node:fs/promises'
 
 import { STEP_UNDERSTANDING_LIMIT_BYTES } from '../constants'
+import type { StudyId } from '../domainTypes'
 import {
   stepUnderstandingFileSchema,
   type StepUnderstandingDecision,
@@ -75,7 +76,7 @@ function notBoundedFile(): Error {
  */
 export async function readStepUnderstandingFile(
   path: string,
-  studyId: string,
+  studyId: StudyId,
   limitBytes: number = STEP_UNDERSTANDING_LIMIT_BYTES,
 ): Promise<StepUnderstandingFile | undefined> {
   let bytes: Buffer
@@ -106,7 +107,7 @@ export async function readStepUnderstandingFile(
  */
 export async function updateStepUnderstandingFile(
   path: string,
-  studyId: string,
+  studyId: StudyId,
   change: StepUnderstandingDecision,
   currentSteps: readonly CurrentStepHash[],
   limitBytes: number = STEP_UNDERSTANDING_LIMIT_BYTES,

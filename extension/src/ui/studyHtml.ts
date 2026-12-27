@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { BashScriptHistorySummary } from '../bashScriptHistoryTypes'
 import type { ExtensionHistorySummary } from '../chromeExtensionHistoryTypes'
 import { STUDY_RESTORE_CONTROL_LABEL } from '../constants'
+import type { LearningItemId, LearningStepId, StudyId } from '../domainTypes'
 import type { NodeHistoryProfile } from '../nodeHistoryRepository'
 import type { NodeScriptHistorySummary } from '../nodeScriptHistoryTypes'
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
@@ -62,7 +63,7 @@ import { sequenceColumns } from './utils/sequenceColumns'
  */
 export interface StudyRemovalView {
   status: 'confirming' | 'moving' | 'moved' | 'refused' | 'failed'
-  studyId: string
+  studyId: StudyId
   /** Non-browser profile when this removal targets a non-browser history; absent for browser studies. */
   profile?: NodeHistoryProfile
   text?: string
@@ -79,7 +80,7 @@ export interface StudyRemovalView {
 export type StudyFilesCopied =
   | {
       type: 'study-files-copied'
-      studyId: string
+      studyId: StudyId
       profile?: NodeHistoryProfile
       status: 'copied'
       /** The number of paths written to the clipboard, one a line. */
@@ -87,7 +88,7 @@ export type StudyFilesCopied =
     }
   | {
       type: 'study-files-copied'
-      studyId: string
+      studyId: StudyId
       profile?: NodeHistoryProfile
       status: 'failed'
     }
@@ -136,7 +137,7 @@ export interface StudyViewMessage {
   profiles: Pick<StudyDescriptor, 'id' | 'title' | 'description'>[]
   moments: {
     id: string
-    itemId: string
+    itemId: LearningItemId
     title: string
     /** A server pause's name in the pieces the pane lays out by priority (task 3a); absent for a browser pause. */
     pauseName?: PauseNameParts
@@ -394,7 +395,7 @@ function studyClient(
   // In a window without a Trash: this pane's last request for the files of the entry its "Remove by hand" disclosure is offered for. The host echoes `request` in the removal state that answers it, and it answers under the revision the request was sent with (its revision changes only with a render, a navigation or a close), so the number says that an answer is this request's, not the revision. `refusal` is the sentence of an answer that listed no files; it is kept here because the next pane's request replaces the host's removal state.
   let filesRequest:
     | {
-        studyId: string
+        studyId: StudyId
         profile?: NodeHistoryProfile
         request: number
         revision: number
@@ -403,7 +404,7 @@ function studyClient(
     | undefined
   // In a window without a Trash: the entry the "Remove by hand" disclosure is offered for; another entry, or none, closes it.
   let filesDisclosureTarget:
-    { studyId: string; profile?: NodeHistoryProfile } | undefined
+    { studyId: StudyId; profile?: NodeHistoryProfile } | undefined
   let scrubbing = false
   // A Show Variables button that left while it held this pane's focus, and where that focus goes: paid when the Study message is rendered if this document has the focus, else at its next focus event, so a pane the learner left for Run and Debug takes no focus back.
   let transportFocusOwed:
@@ -735,12 +736,12 @@ function studyClient(
   // The operation the learner last moved to from the operation row, Previous or Next operation, or a summary step; any other playback control forgets it, so the caption never outlives its moment.
   // It belongs to the replay it was set in: opening another saved replay in the same page forgets it.
   let soughtOperation:
-    { index: number; atMs: number; studyId: string | undefined } | undefined
+    { index: number; atMs: number; studyId: StudyId | undefined } | undefined
   // The operation a press named last although it was never sent: the replay stayed at the moment it showed, and the press counts as long as it stays there.
   let namedUnsentOperation:
     | {
         index: number
-        studyId: string | undefined
+        studyId: StudyId | undefined
         presentedMs: number | undefined
       }
     | undefined
@@ -801,7 +802,7 @@ function studyClient(
   /** What a seek of the learner's goes to beside its time: an operation of the row, or a step of the summary, which the host then names in every pane. */
   type PlaybackAim = {
     operation?: { index: number; atMs: number }
-    stepId?: string
+    stepId?: LearningStepId
   }
   const playback = (
     action: 'play' | 'pause' | 'seek',
@@ -856,7 +857,9 @@ function studyClient(
    * @returns The step's elapsed milliseconds, or `undefined` when the replay is not ready or the step has no recorded position.
    * @example readySummaryStepPosition('result') // => 1250 in a ready replay, undefined while it loads
    */
-  const readySummaryStepPosition = (stepId: string): number | undefined => {
+  const readySummaryStepPosition = (
+    stepId: LearningStepId,
+  ): number | undefined => {
     const recording = current?.recording
     return recording?.readiness === 'ready' && recording.learningSummary
       ? positionOfStep(stepId, recording.learningSummary)
@@ -1261,7 +1264,7 @@ function studyClient(
    * @example operationOfStep('amount', learning, recording)?.title // => 'Amount'
    */
   const operationOfStep = (
-    stepId: string,
+    stepId: LearningStepId,
     learning: ReplayLearningSummary,
     recording: StudyViewMessage['recording'],
   ) => {
@@ -1284,7 +1287,7 @@ function studyClient(
   }
   /** Finds the recorded position a Learning summary step stands for; a step without one cannot be selected. @example positionOfStep('submit', learning) // => 2000 */
   const positionOfStep = (
-    stepId: string,
+    stepId: LearningStepId,
     { positions }: ReplayLearningSummary,
   ): number | undefined =>
     positions.find((value) => value.stepId === stepId)?.elapsedMs
@@ -2473,11 +2476,11 @@ function studyClient(
   }
   type SavedStudyEntry = StudyViewMessage['studies'][number]
   type StudyRemoval = StudyViewMessage['studyRemoval']
-  type RemovalTarget = { studyId: string; profile?: NodeHistoryProfile }
+  type RemovalTarget = { studyId: StudyId; profile?: NodeHistoryProfile }
   /** Discriminated selection target so duplicate `studyId` values across browser studies and non-browser profiles stay distinct across re-renders. */
   type ChoiceTarget =
-    | { kind: 'browser'; studyId: string }
-    | { kind: 'node'; studyId: string; profile: NodeHistoryProfile }
+    | { kind: 'browser'; studyId: StudyId }
+    | { kind: 'node'; studyId: StudyId; profile: NodeHistoryProfile }
   /** The history profiles whose replays Saved studies lists beside the browser studies. */
   const nodeProfiles: readonly NodeHistoryProfile[] = [
     'node-test',
@@ -2519,7 +2522,7 @@ function studyClient(
     target: RemovalTarget | undefined,
   ):
     | {
-        studyId: string
+        studyId: StudyId
         profile?: NodeHistoryProfile
         targetKind?: 'browser' | 'node'
       }
@@ -2617,7 +2620,7 @@ function studyClient(
     if (current) renderStudyRemoval(current)
   }
   /** Follows the learner's choice in the Saved studies list: an entry that cannot be opened is only chosen, any other is opened by the host and remembered until the host shows it. @example chooseSavedStudy(entry.id) */
-  const chooseSavedStudy = (studyId: string): void => {
+  const chooseSavedStudy = (studyId: StudyId): void => {
     const entry = current ? chosenStudy(current) : undefined
     openingChoice = undefined
     if (entry && cannotBeOpened(entry)) {
@@ -2752,7 +2755,7 @@ function studyClient(
   ): boolean => {
     const catalogs: Record<
       NodeHistoryProfile,
-      readonly { studyId: string; status: string }[] | undefined
+      readonly { studyId: StudyId; status: string }[] | undefined
     > = {
       'node-test': message.nodeHistoryCatalog,
       'node-server': message.nodeServerHistoryCatalog,
@@ -4108,7 +4111,10 @@ function studyClient(
    * @param stepId - The selected step, if any.
    * @example markSequence('learning-sequence', 'submit')
    */
-  const markSequence = (placeId: string, stepId: string | undefined): void => {
+  const markSequence = (
+    placeId: string,
+    stepId: LearningStepId | undefined,
+  ): void => {
     const drawn = drawnSequences.get(placeId)
     if (!drawn) return
     drawn.markedStepId = stepId
@@ -4446,7 +4452,7 @@ function studyClient(
   let askedStep:
     | {
         control: HTMLElement
-        stepId: string
+        stepId: LearningStepId
         sequenceId: string
         headingId: string
       }
@@ -4670,9 +4676,9 @@ function studyClient(
   }
   const titleFromCatalog = (
     entries:
-      | readonly { studyId: string; title?: string; question: string }[]
+      | readonly { studyId: StudyId; title?: string; question: string }[]
       | undefined,
-    studyId: string,
+    studyId: StudyId,
   ): string | undefined => {
     const entry = entries?.find((candidate) => candidate.studyId === studyId)
     return entry?.title ?? entry?.question
@@ -4680,7 +4686,7 @@ function studyClient(
 
   const catalogTitleByProfile: Record<
     NodeHistoryProfile,
-    (message: StudyViewMessage, studyId: string) => string | undefined
+    (message: StudyViewMessage, studyId: StudyId) => string | undefined
   > = {
     'node-test': (message, studyId) => {
       const entry = message.nodeHistoryCatalog?.find(
@@ -4711,7 +4717,7 @@ function studyClient(
   const profileReplayCatalogTitle = (
     message: StudyViewMessage,
     profile: NodeHistoryProfile,
-    studyId: string | undefined,
+    studyId: StudyId | undefined,
   ): string | undefined =>
     studyId ? catalogTitleByProfile[profile](message, studyId) : undefined
   /**
@@ -5478,10 +5484,11 @@ function studyClient(
    * @example testReplayStepEvent('stop-1', learning, section)?.label // => 'Inspect stop 1 · 0.30 s'
    */
   const testReplayStepEvent = (
-    stepId: string,
+    stepId: LearningStepId,
     learning: StudyViewMessage['nodeHistoryLearningSummary'],
     section: StudyViewMessage['nodeHistorySection'],
-  ): { stepId: string; sequence: number; label: string } | undefined => {
+  ):
+    { stepId: LearningStepId; sequence: number; label: string } | undefined => {
     const position = learning?.positions.find(
       (value) => value.stepId === stepId,
     )
@@ -5585,7 +5592,7 @@ function studyClient(
    */
   const findStepEntry = (
     view: StudyViewMessage['stepUnderstanding'],
-    stepId: string | undefined,
+    stepId: LearningStepId | undefined,
   ):
     | NonNullable<StudyViewMessage['stepUnderstanding']>['steps'][number]
     | undefined =>
@@ -5636,7 +5643,7 @@ function studyClient(
   const drawStepCheck = (
     ids: { check: string; state: string; progress: string },
     message: StudyViewMessage,
-    stepId: string | undefined,
+    stepId: LearningStepId | undefined,
   ): void => {
     const view = message.stepUnderstanding
     const entry = findStepEntry(view, stepId)
@@ -6966,7 +6973,9 @@ function studyClient(
     recording: StudyViewMessage['recording'],
   ): void => {
     const isReady = recording?.readiness === 'ready'
-    const positionOf = (stepId: string | undefined): number | undefined =>
+    const positionOf = (
+      stepId: LearningStepId | undefined,
+    ): number | undefined =>
       stepId && learning ? positionOfStep(stepId, learning) : undefined
     const shownMs = positionOf(selectedStepId)
     const titles = element('learning-steps')

@@ -1,3 +1,10 @@
+import type {
+  InstanceId,
+  LearningStepId,
+  RunId,
+  StudyId,
+  WorkspaceKey,
+} from './domainTypes'
 import type { CitationReference } from './utils/assertNodeLearningCitations'
 import type { NodeLearningNeeds } from './utils/listMissingNodeExplanations'
 import type { CitableEvent } from './utils/recordingJournalScan'
@@ -5,10 +12,10 @@ import type { CitableEvent } from './utils/recordingJournalScan'
 /** The fields every history header has, whatever its profile. */
 export type HistoryHeaderBase = {
   profile: string
-  workspaceKey: string
-  studyId: string
-  instanceId: string
-  runId: string
+  workspaceKey: WorkspaceKey
+  studyId: StudyId
+  instanceId: InstanceId
+  runId: RunId
   createdAt: string
 }
 
@@ -21,7 +28,7 @@ export type HistoryEntryBase = {
 
 /** The fields every seal has, whatever its profile. */
 export type HistorySealBase = {
-  studyId: string
+  studyId: StudyId
   entryCount: number
   journalBytes: number
   journalHash: string
@@ -32,7 +39,7 @@ export type HistorySealBase = {
 
 /** The fields every summary has, whatever its profile. */
 export type HistorySummaryBase = {
-  studyId: string
+  studyId: StudyId
   createdAt: string
   profile: string
   status: 'recording' | 'complete' | 'partial' | 'interrupted'
@@ -42,7 +49,7 @@ export type HistorySummaryBase = {
 
 /** The fields every saved learning material has, whatever its profile. */
 type HistoryMaterialBase = {
-  studyId: string
+  studyId: StudyId
   revision: number
   updatedAt: string
   content: { steps: readonly { id: string; reference?: CitationReference }[] }
@@ -98,7 +105,7 @@ export type HistoryWriterRules<Types extends HistoryTypes> = {
   assertSealable(status: 'complete' | 'partial', failed: boolean): void
   /** Builds and validates the seal from the journal as written. */
   buildSeal(input: {
-    studyId: string
+    studyId: StudyId
     status: 'complete' | 'partial'
     reason?: string
     journal: Buffer
@@ -140,7 +147,7 @@ export type HistoryLearningMaterialCodec<Types extends HistoryTypes> = {
   parseContent(value: unknown): Types['MaterialContent']
   /** Builds the saved material of a content at its revision. */
   buildMaterial(input: {
-    studyId: string
+    studyId: StudyId
     revision: number
     updatedAt: string
     content: Types['MaterialContent']
@@ -149,7 +156,7 @@ export type HistoryLearningMaterialCodec<Types extends HistoryTypes> = {
   assertCitations(
     content: Types['MaterialContent'],
     citable: ReadonlyMap<number, CitableEvent>,
-    lead?: (stepId: string) => string,
+    lead?: (stepId: LearningStepId) => string,
   ): void
 }
 

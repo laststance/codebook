@@ -1,4 +1,5 @@
 import { NODE_SERVER_MODAL_RUN_ID_CHARS } from '../constants'
+import type { RuntimeId } from '../domainTypes'
 
 import { askRunConfirmation } from './askRunConfirmation'
 import type { ShowModalQuestion } from './askToSendStateChangingRequest'
@@ -8,7 +9,7 @@ export const BUILD_AND_RUN_LABEL = 'Build and run'
 
 /** What the editor's confirmation dialog of a Vite library run names, so the learner decides on exactly this build and run. */
 export type ViteLibraryRunQuestion = {
-  runId: string
+  runId: RuntimeId
   /** The library's package name. */
   package: string
   /** The declared `library.packageRoot`. */

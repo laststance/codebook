@@ -8,6 +8,7 @@ import {
   STOP_OWN_FOCUS_BOUND_MS,
   STUDY_SOURCE_SCHEME,
 } from '../constants'
+import type { DebugSessionId } from '../domainTypes'
 import { codebookStopLedger } from '../runtimeSupport/codebookStopLedger'
 import { isStackFrameItem } from '../runtimeSupport/utils/isStackFrameItem'
 import { isStopKeyboardHandOverDue } from '../runtimeSupport/utils/isStopKeyboardHandOverDue'
@@ -68,7 +69,7 @@ export class PauseKeyboard {
    * @returns `true` less than {@link EDITOR_FOCUS_PASS_DELAY_MS} after that session was last seen to go on, and for a session this reader does not follow; `false` from that delay on, and while that session has not gone on since its own stop.
    * @example this.cameBeforeFocusPass('live-next-server') // => true 467 ms after the server session went on, false 800 ms after it
    */
-  private cameBeforeFocusPass(otherSessionId: string): boolean {
+  private cameBeforeFocusPass(otherSessionId: DebugSessionId): boolean {
     if (!this.host.followedSessions.has(otherSessionId)) return true
     const wentOnAtMs = this.host.sessionsWentOnAtMs.get(otherSessionId)
     return (
@@ -531,7 +532,7 @@ export class PauseKeyboard {
    * @returns `true` while the stop's note waits for its frame and says its own handling brings it; `false` for a stop read behind another session's focused frame that is still paused or past the editor's pass of the focus, and once the frame was reported.
    * @example this.stopShownNow('learner-node') // => false for a stop read behind a paused Codebook run's frame
    */
-  private stopShownNow(sessionId: string): boolean {
+  private stopShownNow(sessionId: DebugSessionId): boolean {
     const note = this.host.announcedStops.get(sessionId)
     return note !== undefined && this.wasShownByItsStop(note)
   }
@@ -543,7 +544,7 @@ export class PauseKeyboard {
    * @example this.giveStopKeyboard({ sessionId: 'learner-node', editor })
    */
   giveStopKeyboard(paused: {
-    sessionId: string
+    sessionId: DebugSessionId
     editor: vscode.TextEditor
   }): void {
     this.host.stopHandOver.markDone(paused.sessionId)
@@ -562,7 +563,7 @@ export class PauseKeyboard {
    * @returns `true` when Codebook hands that stop's keyboard to the paused file; `false` at a stop Codebook caused, while a recording is open, and when the editor or the learner's own setting decides the focus.
    * @example this.isStopHandOverDue('live-next-browser') // => false at a stop the run's continue caused
    */
-  isStopHandOverDue(sessionId: string): boolean {
+  isStopHandOverDue(sessionId: DebugSessionId): boolean {
     const debugSettings = vscode.workspace.getConfiguration('debug')
     return isStopKeyboardHandOverDue({
       recordingActive: this.host.recordingActive,

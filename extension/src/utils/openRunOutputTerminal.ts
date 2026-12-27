@@ -7,6 +7,7 @@ import {
   RUN_OUTPUT_FOCUSED_REFUSAL_LIMIT,
   RUN_OUTPUT_RETRY_DELAY_MS,
 } from '../constants'
+import type { RunId, RuntimeId } from '../domainTypes'
 import {
   NodeTestOutputReceipts,
   OutputTerminalFocusLostError,
@@ -229,7 +230,7 @@ export type NodeTestOutputSurface = Pick<
 /** Input to {@link openNodeTestOutputTerminal} for strict test runs. */
 interface OpenNodeTestOutputTerminalInput {
   /** The owning run, whose first eight characters name a terminal that opens later. */
-  readonly runId: string
+  readonly runId: RunId | RuntimeId
   /** Opens a terminal that had to wait for its column. */
   readonly editor?: OutputTerminalEditor
   readonly signal: AbortSignal
@@ -407,7 +408,7 @@ export async function openBestEffortOutputTerminal(
  */
 export function openNodeProcessOutputTerminal(input: {
   readonly kind: 'Binary' | 'Script' | 'Server' | 'Test'
-  readonly runId: string
+  readonly runId: RunId | RuntimeId
   readonly editor?: OutputTerminalEditor
   readonly preparePlace?: PrepareOutputTerminalPlace
   readonly signal?: AbortSignal

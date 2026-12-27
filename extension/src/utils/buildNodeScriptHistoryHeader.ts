@@ -1,4 +1,5 @@
 import { MAX_EXPLANATION_CHARS } from '../constants'
+import type { InstanceId, RunId, WorkspaceKey } from '../domainTypes'
 import type { NodeOptionsDeclaration } from '../nodeOptionsSchema'
 import type {
   NodeScriptHistoryHeader,
@@ -8,9 +9,9 @@ import type {
 
 /** What {@link buildNodeScriptHistoryHeader} reads of the run. */
 export type NodeScriptHistoryHeaderInput = {
-  workspaceKey: string
-  instanceId: string
-  runId: string
+  workspaceKey: WorkspaceKey
+  instanceId: InstanceId
+  runId: RunId
   /** The run's creation time in milliseconds. */
   createdAtMs: number
   /** The question the run answers; defaults to a generic one until the chat saves its own with its learning material. */

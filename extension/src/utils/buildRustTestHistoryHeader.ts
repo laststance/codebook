@@ -1,4 +1,5 @@
 import { RUST_TEST_NAME_LIMIT_CHARS } from '../constants'
+import type { InstanceId, RunId, WorkspaceKey } from '../domainTypes'
 import type { RustTestConfiguration } from '../rustTestConfigSchemas'
 import type {
   RustTestHistoryHeader,
@@ -16,9 +17,9 @@ import {
 
 /** What {@link buildRustTestHistoryHeader} reads of the run; {@link startRustTestHistory} fills the workspace key, the revision and the root hider. @example buildRustTestHistoryHeader({ workspaceKey, instanceId, runId, createdAtMs, configuration, configurationHash, repositoryRevision, hideRoots }) */
 export type RustTestHistoryHeaderInput = {
-  workspaceKey: string
-  instanceId: string
-  runId: string
+  workspaceKey: WorkspaceKey
+  instanceId: InstanceId
+  runId: RunId
   /** The run's creation time in milliseconds. */
   createdAtMs: number
   /** The question the run answers; defaults to a generic one until the chat saves its own with its learning material. */

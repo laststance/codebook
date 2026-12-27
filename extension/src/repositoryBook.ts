@@ -12,6 +12,7 @@ import {
   BOOK_STORAGE_FORMATS,
   PRIVATE_DIRECTORY_MODE,
 } from './constants'
+import type { StudyId } from './domainTypes'
 import { StudyArchiveUnavailableError, StudyError } from './errors'
 import type { LearningLibrary } from './learningLibrary'
 import { RecordingStore } from './recordingStore'
@@ -95,7 +96,7 @@ export class RepositoryBookStore {
     )
     const links = [],
       checkpoints = new Map<
-        string,
+        StudyId,
         ReturnType<LearningLibrary['readCheckpoint']>
       >()
     const recordings = new RecordingStore(
@@ -103,7 +104,7 @@ export class RepositoryBookStore {
       this.library.workspaceKey,
     )
     const recorded = new Map<
-      string,
+      StudyId,
       Promise<{
         index: Awaited<ReturnType<RecordingStore['read']>>
         context: Awaited<ReturnType<RecordingStore['readContextAsRecorded']>>
@@ -263,7 +264,7 @@ export class RepositoryBookStore {
       const sourceChecks = await prepared.revalidate()
       // Final checkpoint checks share the same writer ownership as archive/learner/recorder saves.
       const checkpoints = new Map<
-        string,
+        StudyId,
         ReturnType<LearningLibrary['readCheckpoint']>
       >()
       for (const binding of observations) {
@@ -354,7 +355,7 @@ export class RepositoryBookStore {
   ): Promise<BookObservationBinding[]> {
     const bindings: BookObservationBinding[] = []
     const checkpoints = new Map<
-      string,
+      StudyId,
       Awaited<ReturnType<LearningLibrary['readCheckpoint']>>
     >()
     for (const node of document.nodes) {
@@ -414,7 +415,7 @@ export class RepositoryBookStore {
    * @example await this.readLinkedCheckpoint(link.studyId)
    */
   private readLinkedCheckpoint(
-    studyId: string,
+    studyId: StudyId,
   ): ReturnType<LearningLibrary['readCheckpoint']> {
     return this.library.readCheckpoint(studyId).catch((error: unknown) => {
       // Only the library's own class says that the archive is gone; another failure with the same words is passed on.
@@ -431,7 +432,7 @@ export class RepositoryBookStore {
   private async verifyBinding(
     binding: BookObservationBinding,
     checkpoints = new Map<
-      string,
+      StudyId,
       ReturnType<LearningLibrary['readCheckpoint']>
     >(),
   ): Promise<void> {

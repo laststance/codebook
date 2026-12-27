@@ -1,6 +1,7 @@
 import type * as vscode from 'vscode'
 
 import { STUDY_SOURCE_SCHEME } from '../../constants'
+import type { DebugSessionId } from '../../domainTypes'
 import type { StopKeyboardHandOver } from '../stopKeyboardHandOver'
 
 import { isStackFrameItem } from './isStackFrameItem'
@@ -24,7 +25,7 @@ export function pausedEditorOfStop(state: {
   activeStackItem: vscode.DebugThread | vscode.DebugStackFrame | undefined
   activeTextEditor: vscode.TextEditor | undefined
   handOver: Pick<StopKeyboardHandOver, 'pausedFrameIdOf'>
-}): { sessionId: string; editor: vscode.TextEditor } | undefined {
+}): { sessionId: DebugSessionId; editor: vscode.TextEditor } | undefined {
   const { activeStackItem, activeTextEditor } = state
   // Only the frame the editor focuses for a stop that still waits hands over: a thread is no stop, another frame was selected, and a done stop had its hand-over.
   if (

@@ -1,5 +1,7 @@
 import { unlink } from 'node:fs/promises'
 
+import type { StudyId } from '../domainTypes'
+
 import { hasOwnWriterRecordFolder } from './hasOwnWriterRecordFolder'
 import { readRecordingWriterRecord } from './readRecordingWriterRecord'
 import { recordingOwnerRecordPath } from './recordingOwnerRecordPath'
@@ -16,7 +18,7 @@ import { recordingOwnerRecordPath } from './recordingOwnerRecordPath'
  */
 export async function removeWriterRecord(
   learningDirectory: string,
-  studyId: string,
+  studyId: StudyId,
   sealed?: { directory: string; createdAt: string },
 ): Promise<void> {
   if (!(await hasOwnWriterRecordFolder(learningDirectory))) return

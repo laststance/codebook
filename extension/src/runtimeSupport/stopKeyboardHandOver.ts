@@ -1,3 +1,5 @@
+import type { DebugSessionId } from '../domainTypes'
+
 import { editorsPausedFrame } from './utils/editorsPausedFrame'
 import {
   isEditorOfDebugSource,
@@ -101,9 +103,9 @@ class StoppedThreadFrames {
  */
 export class StopKeyboardHandOver {
   /** The current stop of each session; a session without an entry holds no stop. */
-  private readonly stops = new Map<string, HeldStop>()
+  private readonly stops = new Map<DebugSessionId, HeldStop>()
   /** The frames of each session's latest stop, also one that waits for no hand-over, until the session goes on or ends ({@link disarm}); read by {@link showsPausedFileOf}. */
-  private readonly latestStops = new Map<string, StoppedThreadFrames>()
+  private readonly latestStops = new Map<DebugSessionId, StoppedThreadFrames>()
 
   /**
    * Arms the hand-over for a stop the adapter reported, unless the same session's stop is already done or the adapter asked the editor to keep the focus where it is.
@@ -114,7 +116,7 @@ export class StopKeyboardHandOver {
    * handOver.arm('live-next-browser', { threadId: 1, reason: 'step' })
    * handOver.arm('learner-node', { keepsFocus: true }) // learner-node's stop never waits for a hand-over
    */
-  arm(sessionId: string, stop: StoppedThread = {}): void {
+  arm(sessionId: DebugSessionId, stop: StoppedThread = {}): void {
     // Every stop's frames are read for the stop note of the kept Application, also those of a stop that gets no hand-over.
     this.latestStops.set(
       sessionId,
@@ -134,7 +136,7 @@ export class StopKeyboardHandOver {
    * @param message - The message as the tracker receives it.
    * @example handOver.readEditorsMessage('learner-node', { type: 'request', seq: 7, command: 'stackTrace', arguments: { threadId: 1, startFrame: 0, levels: 1 } })
    */
-  readEditorsMessage(sessionId: string, message: unknown): void {
+  readEditorsMessage(sessionId: DebugSessionId, message: unknown): void {
     const request = stackTraceRequestOf(message)
     if (request === undefined) return
     const held = this.stops.get(sessionId)
@@ -149,7 +151,7 @@ export class StopKeyboardHandOver {
    * @param message - The message as the tracker receives it.
    * @example handOver.readAdaptersMessage('learner-node', { type: 'response', request_seq: 7, success: true, command: 'stackTrace', body: { stackFrames: [{ id: 1000, source: { path: '/app/actions.ts' } }] } })
    */
-  readAdaptersMessage(sessionId: string, message: unknown): void {
+  readAdaptersMessage(sessionId: DebugSessionId, message: unknown): void {
     const response = stackTraceResponseOf(message)
     if (response === undefined) return
     this.stops.get(sessionId)?.frames.placeAnswer(response)
@@ -162,7 +164,7 @@ export class StopKeyboardHandOver {
    * @returns The frame's id; `undefined` while no frame qualifies (the editor focuses the thread alone) and for a session whose stop does not wait for its hand-over.
    * @example handOver.pausedFrameIdOf('learner-node') // => 1000 once the adapter answered the stopped thread's top frame
    */
-  pausedFrameIdOf(sessionId: string): number | undefined {
+  pausedFrameIdOf(sessionId: DebugSessionId): number | undefined {
     const held = this.stops.get(sessionId)
     return held?.state === 'armed' ? held.frames.pausedFrame()?.id : undefined
   }
@@ -176,7 +178,7 @@ export class StopKeyboardHandOver {
    * @example handOver.showsPausedFileOf('library-tests', settingsTestUri) // => true once the adapter answered the stop's top frame in settings.test.js
    */
   showsPausedFileOf(
-    sessionId: string,
+    sessionId: DebugSessionId,
     uri: DocumentUriParts,
     platform: NodeJS.Platform = process.platform,
   ): boolean {
@@ -197,7 +199,7 @@ export class StopKeyboardHandOver {
   armedStopOpenedIn<Editor extends { document: { uri: DocumentUriParts } }>(
     editor: Editor | undefined,
     platform: NodeJS.Platform = process.platform,
-  ): { sessionId: string; editor: Editor } | undefined {
+  ): { sessionId: DebugSessionId; editor: Editor } | undefined {
     if (editor === undefined) return undefined
     for (const [sessionId, held] of this.stops) {
       const source =
@@ -217,7 +219,7 @@ export class StopKeyboardHandOver {
    * @param sessionId - The debug session that continued, stepped or ended.
    * @example handOver.disarm('live-next-browser')
    */
-  disarm(sessionId: string): void {
+  disarm(sessionId: DebugSessionId): void {
     this.stops.delete(sessionId)
     this.latestStops.delete(sessionId)
   }
@@ -227,7 +229,7 @@ export class StopKeyboardHandOver {
    * @param sessionId - The session of the frame the editor reported; `undefined` (a thread, no item, or a session that holds no stop) settles nothing.
    * @example handOver.settle('learner-node')
    */
-  settle(sessionId: string | undefined): void {
+  settle(sessionId: DebugSessionId | undefined): void {
     if (sessionId !== undefined && this.isArmedFor(sessionId))
       this.stops.delete(sessionId)
   }
@@ -237,7 +239,7 @@ export class StopKeyboardHandOver {
    * @param sessionId - The debug session whose paused file got the keyboard.
    * @example handOver.markDone('live-next-browser')
    */
-  markDone(sessionId: string): void {
+  markDone(sessionId: DebugSessionId): void {
     const held = this.stops.get(sessionId)
     if (held?.state === 'armed') held.state = 'done'
   }
@@ -248,7 +250,7 @@ export class StopKeyboardHandOver {
    * @returns `true` only while that session's stop is armed and not handed over.
    * @example handOver.isArmedFor('live-next-browser') // => true right after arm('live-next-browser')
    */
-  isArmedFor(sessionId: string): boolean {
+  isArmedFor(sessionId: DebugSessionId): boolean {
     return this.stops.get(sessionId)?.state === 'armed'
   }
 
@@ -258,7 +260,7 @@ export class StopKeyboardHandOver {
    * @returns `true` while that session's stop is armed or done; `false` once it went on, ended, was settled or never stopped.
    * @example handOver.isHeldFor('live-next-browser') // => true after markDone('live-next-browser')
    */
-  isHeldFor(sessionId: string): boolean {
+  isHeldFor(sessionId: DebugSessionId): boolean {
     return this.stops.has(sessionId)
   }
 
@@ -268,7 +270,7 @@ export class StopKeyboardHandOver {
    * @returns `true` only when that session's stop is done.
    * @example handOver.isDoneFor('live-next-browser') // => true after markDone('live-next-browser')
    */
-  isDoneFor(sessionId: string): boolean {
+  isDoneFor(sessionId: DebugSessionId): boolean {
     return this.stops.get(sessionId)?.state === 'done'
   }
 }

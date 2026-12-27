@@ -1,4 +1,5 @@
 import { REVERSE_PROXY_REFUSAL_REASONS } from '../constants'
+import type { RunId } from '../domainTypes'
 import { StudyError, type ErrorCode } from '../errors'
 
 /** The retry rule of a reverse proxy refusal the learner answers or fixes, then one new run: at most the second start for the question. */
@@ -57,7 +58,7 @@ const RUN_START_RETRY: Partial<
 export function withRunStartRefusalDetails(
   error: StudyError,
   runUri: string,
-  runId: string,
+  runId: RunId,
 ): StudyError {
   const reason = error.details?.reason
   // A code that also names other failures keeps its retry under its reason (`BUSY:profile-in-use`); every other refusal under its code.

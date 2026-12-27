@@ -13,6 +13,7 @@ import {
   SIGN_IN_STOP_RUN_BOUND_MS,
   type SignInRequiredReason,
 } from './constants'
+import type { RunId } from './domainTypes'
 import { signInPathSchema } from './repositoryConfigSchemas'
 import type { ReverseProxyDeclaration } from './reverseProxyDeclarationSchema'
 import type { StudyEnvironment } from './runtime'
@@ -94,11 +95,11 @@ export interface SavedSessionCommandOptions {
   /** Starts the agent server's environment when needed and returns it. */
   ensureEnvironment(): Promise<StudyEnvironment>
   /** Stops the run with this service run id; resolves after its cleanup. */
-  stopRun(runId: string): Promise<void>
+  stopRun(runId: RunId): Promise<void>
   /** The workspace repository's root; throws when the window has no usable workspace. */
   workspaceRoot(): string
   /** The run that waits for the learner to confirm its operations again (DES-4); the status item shows it and offers Review operations again. */
-  awaitingReview?(): { runId: string; repository: string } | undefined
+  awaitingReview?(): { runId: RunId; repository: string } | undefined
   /** Test seam: how long Stop run and remove waits; the product uses {@link SIGN_IN_STOP_RUN_BOUND_MS}. */
   stopRunBoundMs?: number
 }

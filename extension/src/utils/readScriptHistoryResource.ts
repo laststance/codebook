@@ -1,4 +1,5 @@
 import { NODE_SCRIPT_PROFILE } from '../constants'
+import type { StudyId } from '../domainTypes'
 import type { NodeScriptHistoryTypes } from '../nodeScriptHistoryTypes'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import type { ResourceContent } from '../resources'
@@ -36,7 +37,7 @@ const SCRIPT_RESOURCE_PROFILE: NodeRunResourceProfile<NodeScriptHistoryTypes> =
  */
 export function readScriptHistoryResource(
   store: NodeHistoryStore<NodeScriptHistoryTypes>,
-  studyId: string,
+  studyId: StudyId,
   suffix: string | undefined,
   service?: StudyService,
 ): Promise<ResourceContent> {

@@ -1,3 +1,4 @@
+import type { StudyId } from './domainTypes'
 import type {
   NodeScriptLearningMaterial,
   NodeScriptLearningMaterialContent,
@@ -21,7 +22,7 @@ import type { NodeServerJournalProgress } from './utils/nodeServerJournalRules'
  * @example (await repository.rustTestHistories.summarize(studyId))?.outcome // => 'passed'
  */
 export type RustTestHistorySummary = {
-  studyId: string
+  studyId: StudyId
   createdAt: string
   profile: 'rust-test'
   status: 'recording' | 'complete' | 'partial' | 'interrupted'

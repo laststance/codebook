@@ -1,5 +1,6 @@
 import { ZodError } from 'zod'
 
+import type { StudyId } from '../domainTypes'
 import { StudyError } from '../errors'
 
 /**
@@ -13,7 +14,7 @@ import { StudyError } from '../errors'
  */
 export function answerUnreadableHistoryEntry(
   error: unknown,
-  studyId: string,
+  studyId: StudyId,
   baseUri: string,
 ): unknown {
   if (!(error instanceof ZodError)) return error

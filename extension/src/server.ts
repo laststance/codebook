@@ -11,6 +11,7 @@ import {
   SESSION_IDLE_TIMEOUT_MS,
   TOKEN_BYTES,
 } from './constants'
+import type { InstanceId } from './domainTypes'
 import { McpRequests } from './mcpRequests'
 import { McpSessions } from './mcpSessions'
 import type { StudyService } from './service'
@@ -18,7 +19,7 @@ import type { StudyService } from './service'
 export interface ConnectionDescriptor {
   url: string
   token: string
-  instanceId: string
+  instanceId: InstanceId
   workspace: string
   apiVersion: string
 }

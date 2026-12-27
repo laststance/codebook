@@ -126,6 +126,7 @@ import type {
   StaticPageLibraryStopSeal,
 } from './developmentServerAdapter'
 import type { DevServerDeclaration } from './devServerDeclarationSchema'
+import type { CdpScriptId, DebugSessionId, RuntimeId } from './domainTypes'
 import {
   SAVED_SESSION_INITIAL_STORAGE_RECOVERY,
   StudyError,
@@ -745,11 +746,11 @@ interface UnreachedStop {
 
 /** Owns one configured browser operation and its exact source/pause receipts through the shared Study lifecycle. @example await new ConfiguredBrowserRun(options).prepare() */
 export class ConfiguredBrowserRun implements StudyRuntime {
-  readonly id = randomUUID()
+  readonly id: RuntimeId = randomUUID()
   readonly evidence: Evidence
   readonly definition: ConfiguredDefinition
-  readonly activeSessions = new Set<string>()
-  private readonly sessions = new Map<string, vscode.DebugSession>()
+  readonly activeSessions = new Set<DebugSessionId>()
+  private readonly sessions = new Map<DebugSessionId, vscode.DebugSession>()
   private readonly participants: Record<Participant, DebugParticipant> = {
     browser: {
       gate: new PauseGate(),
@@ -894,9 +895,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /** How many resumed hits of each journal event type were seen, for the journal cap. */
   private readonly resumedHitCounts = new Map<string, number>()
   /** The ids each session's adapter gave the preparation window's provisional breakpoints the window retired, by session id: retiring clears a breakpoint's registrations, while the page keeps hitting the breakpoint in its copies of server components and names the old id (C95-N1, {@link rememberRetiredProvisionalIds}). */
-  private readonly retiredProvisionalIds = new Map<string, Set<number>>()
+  private readonly retiredProvisionalIds = new Map<
+    DebugSessionId,
+    Set<number>
+  >()
   /** The ids each server session's adapter gave browser library stops' breakpoints the run has retired, by session id: retiring clears a breakpoint's registrations, while a pause the server copy took before the removal reached the adapter still names the old id ({@link rememberServerCopyId}). */
-  private readonly retiredServerCopyIds = new Map<string, Set<number>>()
+  private readonly retiredServerCopyIds = new Map<DebugSessionId, Set<number>>()
   /** The `stopped` events whose pause kind the run already settled, so a deferred event is handled once ({@link settleServerStop}). */
   private readonly settledStops = new WeakSet<object>()
   /** What the run noted when it first received each adapter event in {@link onEvent}, and each inspector `Debugger.paused`, kept across the event's re-entries ({@link firstReceiptOf}). */
@@ -947,7 +951,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /** The page's latest pause as the runtime reported it, kept only so the journal can name the place of a pause the run judges later ({@link openBrowserPausePlace}); it holds nothing and decides nothing. */
   private lastBrowserPause?: Protocol.Debugger.PausedEvent
   /** How many `continued` events each debug session's adapter sent, by session id ({@link continuedCount}): js-debug sends one for every resume of its thread, also of a pause it resumed by itself, on the channel of its `stopped` events and after the `stopped` of the pause it ends, so a page `stopped` held for a registration answer is over once one more arrives ({@link releaseHeldBrowserStop}). */
-  private readonly continuedEventsBySession = new Map<string, number>()
+  private readonly continuedEventsBySession = new Map<DebugSessionId, number>()
   private transientBrowserPause?: {
     timer: ReturnType<typeof setTimeout>
     event: Protocol.Debugger.PausedEvent
@@ -1052,17 +1056,17 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   )
   /** The text of the Pages renderer by script id, read once and kept; a script announced again is read again. */
   private readonly rendererTexts = new Map<
-    string,
+    CdpScriptId,
     Promise<string | undefined>
   >()
   /** Whether the journal already names a renderer text the patterns do not recognise; it is journaled once per run. */
   private isUnrecognisedRendererJournaled = false
   /** The ids of the Pages renderer's scripts the proxy never announced, found by their text (a script parsed before the debugger attached, as the readiness request's compile does). */
-  private readonly rendererScriptIds = new Set<string>()
+  private readonly rendererScriptIds = new Set<CdpScriptId>()
   /** The ids of the unannounced scripts other than the renderer whose text a Pages hit read, so each is read once per run; a read that failed is not listed and is made again. */
-  private readonly unannouncedScriptsRead = new Set<string>()
+  private readonly unannouncedScriptsRead = new Set<CdpScriptId>()
   /** The addresses of the unannounced scripts other than the renderer, by script id, from the last `sourceURL` comment of their text: a page module parsed before the debugger attached, whose synchronous frame names the page of a hit. */
-  private readonly unannouncedScriptUrls = new Map<string, string>()
+  private readonly unannouncedScriptUrls = new Map<CdpScriptId, string>()
   /** The data function each Pages server pause was found inside, by snapshot id; a live run resource field only. */
   private readonly dataFunctionBySnapshot = new Map<
     string,
@@ -4183,7 +4187,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     hit: {
       entry: RouteHandlerStop
       held: NonNullable<DebugParticipant['copyPause' | 'unannouncedPause']>
-      scriptId: string
+      scriptId: CdpScriptId
       scriptUrl: string | undefined
       hitIds: readonly number[]
       heldMs: number
@@ -4442,7 +4446,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         { action: 'publish' }
       >
       hitRequest: { method: string; url: string } | undefined
-      scriptId: string
+      scriptId: CdpScriptId
       scriptUrl: string
       heldMs: number
     },
@@ -4645,7 +4649,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       'stop' | 'index' | 'sourcePath' | 'sourceText'
     >,
     breakpoint: OwnedRepositoryBreakpoint,
-    scriptId: string,
+    scriptId: CdpScriptId,
     scriptUrl: string,
     origin: SealedPauseOrigin,
     layer: DevelopmentServerLayer | undefined,
@@ -6054,7 +6058,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private async classifyRenderHit(
     stop: PreparedStop,
     pause: PauseIdentity,
-    scriptId: string | undefined,
+    scriptId: CdpScriptId | undefined,
   ): Promise<ServerRenderHitVerdict | undefined> {
     const participant = this.participants[stop.participant]
     const scriptUrl =
@@ -6234,7 +6238,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @returns The text; `undefined` when it could not be read.
    * @example await this.scriptTextOf('1477')
    */
-  private scriptTextOf(scriptId: string): Promise<string | undefined> {
+  private scriptTextOf(scriptId: CdpScriptId): Promise<string | undefined> {
     const known = this.rendererTexts.get(scriptId)
     if (known) return known
     const cdp = this.participants.server.cdp
@@ -6280,7 +6284,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param scriptId - The announced renderer script's id.
    * @example this.refreshRendererText('1477')
    */
-  private refreshRendererText(scriptId: string): void {
+  private refreshRendererText(scriptId: CdpScriptId): void {
     this.rendererTexts.delete(scriptId)
     void this.scriptTextOf(scriptId).then((text) => {
       if (text !== undefined) this.noteRendererText(text)
@@ -8768,7 +8772,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private async assertExecutedModuleSealed(
     stop: PreparedStop,
     phase: string,
-    scriptId?: string,
+    scriptId?: CdpScriptId,
   ): Promise<void> {
     const module = moduleOf(stop, scriptId)
     const executed = await this.participants[stop.participant].cdp!.request(
@@ -9252,7 +9256,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @returns The address when the script is the same library module in another webpack layer; `undefined` for the stop's own module and every other script.
    * @example this.appLibraryCopyUrlOf('3101') // 'webpack-internal:///(ssr)/../../../packages/lib/build/modern/core.js'
    */
-  private appLibraryCopyUrlOf(scriptId: string): string | undefined {
+  private appLibraryCopyUrlOf(scriptId: CdpScriptId): string | undefined {
     const url = this.participants.server.scriptUrls.get(scriptId)
     if (url === undefined) return undefined
     const isCopy = this.stops.some(
@@ -9446,7 +9450,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @returns The script's order among the announced scripts.
    * @example this.announceScript('server', '1904') // 1 for the first script announced
    */
-  private announceScript(name: Participant, scriptId: string): number {
+  private announceScript(name: Participant, scriptId: CdpScriptId): number {
     const key = `${name}:${scriptId}`
     const known = this.scriptAnnouncements.get(key)
     if (known !== undefined) return known
@@ -9461,7 +9465,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param scriptId - The script's id.
    * @example this.releaseScriptAnnouncement('server', '1904')
    */
-  private releaseScriptAnnouncement(name: Participant, scriptId: string): void {
+  private releaseScriptAnnouncement(
+    name: Participant,
+    scriptId: CdpScriptId,
+  ): void {
     const kept = this.stops.some(
       (stop) =>
         stop.participant === name &&
@@ -9488,7 +9495,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     name: Participant,
     url: string,
     order: number,
-    forget: (scriptId: string) => void,
+    forget: (scriptId: CdpScriptId) => void,
     urlOf: (entry: Entry) => string,
   ): void {
     for (const [scriptId, entry] of [...entries]) {
@@ -9516,7 +9523,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * this.holdsPauseInScript('server', '1904') // true while a pause in script 1904 awaits its stop's wait
    * ```
    */
-  private holdsPauseInScript(name: Participant, scriptId: string): boolean {
+  private holdsPauseInScript(
+    name: Participant,
+    scriptId: CdpScriptId,
+  ): boolean {
     const participant = this.participants[name]
     const pending =
       this.pendingCdpStop?.participant === name
@@ -9542,7 +9552,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * const text = await this.instanceTextOf('server', '1904')
    * ```
    */
-  private instanceTextOf(name: Participant, scriptId: string): Promise<string> {
+  private instanceTextOf(
+    name: Participant,
+    scriptId: CdpScriptId,
+  ): Promise<string> {
     const key = `${name}:${scriptId}`
     let read = this.instanceTexts.get(key)
     if (!read) {
@@ -9675,7 +9688,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private readmitHeldPause(
     stop: PreparedStop,
     name: Participant,
-    scriptId: string,
+    scriptId: CdpScriptId,
   ): void {
     const participant = this.participants[name],
       held = participant.unannouncedPause
@@ -10806,7 +10819,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     hit: {
       entry: RouteHandlerStop
       held: NonNullable<DebugParticipant['copyPause' | 'unannouncedPause']>
-      scriptId: string
+      scriptId: CdpScriptId
       scriptUrl: string | undefined
       heldMs: number
     },
@@ -11063,7 +11076,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     matched: {
       entry: RouteHandlerStop
       apiRequest: ApiRequestFact
-      scriptId: string
+      scriptId: CdpScriptId
       scriptUrl: string
       heldMs: number
     },
@@ -11227,7 +11240,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private async discoverUnannouncedScript(
     name: Participant,
-    scriptId: string,
+    scriptId: CdpScriptId,
   ): Promise<void> {
     const participant = this.participants[name]
     let scriptSource: string

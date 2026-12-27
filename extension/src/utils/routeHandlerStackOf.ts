@@ -1,7 +1,9 @@
+import type { CdpScriptId } from '../domainTypes'
+
 /** The part of a `Debugger.paused` call frame that {@link routeHandlerStackOf} reads. */
 interface RouteHandlerFrame {
   functionName?: string
-  location?: { scriptId: string } | null
+  location?: { scriptId: CdpScriptId } | null
 }
 
 /** The part of an async stack frame (`Debugger.paused`'s `asyncStackTrace.callFrames`) that {@link routeHandlerStackOf} reads. */
@@ -180,7 +182,7 @@ export function routeHandlerStackOf(
   frames: readonly RouteHandlerFrame[],
   moduleScriptId: string,
   asyncStack?: RouteHandlerAsyncStack,
-  urlOf: (scriptId: string) => string | undefined = () => undefined,
+  urlOf: (scriptId: CdpScriptId) => string | undefined = () => undefined,
   caller: RouteHandlerCaller = APP_ROUTE_CALLER,
 ): { handlerName: string } | undefined {
   if (frames[0]?.location?.scriptId !== moduleScriptId) return undefined

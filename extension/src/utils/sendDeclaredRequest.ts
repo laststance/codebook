@@ -5,6 +5,7 @@ import {
   NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS,
   NODE_SERVER_RESPONSE_READ_LIMIT_BYTES,
 } from '../constants'
+import type { RunId } from '../domainTypes'
 import { StudyError } from '../errors'
 import type { NodeServerRequestDeclaration } from '../nodeServerRequestSchemas'
 import type { NodeServerResponse } from '../runtime'
@@ -29,7 +30,7 @@ export type DeclaredRequestInput = {
   port: number
   request: NodeServerRequestDeclaration
   /** Sent as `x-codebook-run`, so the server's code can tell the request is the run's. */
-  runId: string
+  runId: RunId
   /** Which of the run's requests this is, sent as `x-codebook-request: <runId>/<requestRole>` ({@link codebookRequestHeaderValue}), so the server's request context tells the sign-in's work from the declared request's; every request of a node-server run names it, and without it no such header is sent. */
   requestRole?: CodebookRequestRole
   /** Called once the socket is connected and before any byte is written; it throws to refuse (the socket is then destroyed with zero bytes sent). */

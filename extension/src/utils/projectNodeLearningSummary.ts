@@ -1,4 +1,5 @@
 import type { ChromeExtensionLearningMaterial } from '../chromeExtensionLearningSchemas'
+import type { LearningStepId } from '../domainTypes'
 import type { NodeScriptLearningMaterial } from '../nodeScriptLearningSchemas'
 import type { NodeServerLearningMaterial } from '../nodeServerLearningSchemas'
 import type {
@@ -10,7 +11,7 @@ import { stripTerminalControls } from './stripTerminalControls'
 
 /** Where a step of a test replay's learning material leads: the event its reference names, by sequence. */
 type NodeLearningStepPosition = {
-  stepId: string
+  stepId: LearningStepId
   sequence: number
 }
 

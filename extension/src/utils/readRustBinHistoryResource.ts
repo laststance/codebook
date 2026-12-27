@@ -1,4 +1,5 @@
 import { RUST_BIN_PROFILE } from '../constants'
+import type { StudyId } from '../domainTypes'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import type { ResourceContent } from '../resources'
 import type { RustBinHistoryTypes } from '../rustBinHistoryTypes'
@@ -33,7 +34,7 @@ const RUST_BIN_RESOURCE_PROFILE: NodeRunResourceProfile<RustBinHistoryTypes> = {
  */
 export function readRustBinHistoryResource(
   store: NodeHistoryStore<RustBinHistoryTypes>,
-  studyId: string,
+  studyId: StudyId,
   suffix: string | undefined,
   service?: StudyService,
 ): Promise<ResourceContent> {

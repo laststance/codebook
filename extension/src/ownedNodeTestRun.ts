@@ -32,6 +32,7 @@ import {
   NODE_TEST_STACK_LEVELS,
   REDACTION_MASK,
 } from './constants'
+import type { DebugSessionId, RuntimeId } from './domainTypes'
 import {
   NODE_TEST_BUN_FAILED_RECOVERY,
   NODE_TEST_VITEST_FAILED_RECOVERY,
@@ -186,7 +187,7 @@ type LearnerBreakpointPlace = { file: string; line: number }
 
 /** One DAP `stopped` event observed on an owned session, in arrival order; `hitBreakpointIds` names the breakpoints the adapter says caused it. */
 type NativePause = {
-  sessionId: string
+  sessionId: DebugSessionId
   threadId: number
   reason: string
   afterClientResume: boolean
@@ -218,8 +219,8 @@ export type NodeTestStopNotReached = {
 
 export type NodeTestSourceStop = {
   index: number
-  runId: string
-  sessionId: string
+  runId: RuntimeId
+  sessionId: DebugSessionId
   threadId: number
   elapsedMs: number
   worker: Awaited<ReturnType<typeof bindOwnedNodeTestDebugSession>>['identity']
@@ -674,22 +675,22 @@ function stopReachClause(stopNumber: number): string {
 
 /** Owns a checked repository test process (Vitest on Node, or Bun's test runner for an `adapter: "bun-test"` plan) and ordered native source pauses until explicit release. Called by the Node profile runtime after citation checks. @example const run = new OwnedNodeTestRun(workspace, config, node, record, descriptor.sources, plan, service.causeRoots); await run.prepare(); while (run.hasNextStop()) await run.advance(); await run.complete(); await run.stop() */
 export class OwnedNodeTestRun {
-  readonly id = randomUUID()
+  readonly id: RuntimeId = randomUUID()
   private readonly abort = new AbortController()
-  private readonly active = new Map<string, vscode.DebugSession>()
+  private readonly active = new Map<DebugSessionId, vscode.DebugSession>()
   private readonly stops: NativePause[] = []
   /** The owned sessions paused now, with the time each spent paused; a pause ends at a `continued` event or once the adapter accepts a resume or step, and a Bun test's wait for its hold counts only the time between pauses. */
   private readonly pausedSessions = new PausedSessions()
   /** Sessions whose client sent a resume or step request after their latest `stopped` event. */
-  private readonly clientResumes = new Set<string>()
+  private readonly clientResumes = new Set<DebugSessionId>()
   /** Each owned session's newest resume or step request that the adapter accepted: its sequence number, and whether it was the learner's step ({@link NativePause.afterLearnerStep}); a request the adapter refused, and the answer to an older request than this one, change nothing ({@link settleRunOnRequest}), and a step older than this one that still waits for its answer no longer counts ({@link followsLearnerStep}). */
   private readonly acceptedRunOnRequests = new Map<
-    string,
+    DebugSessionId,
     { seq: number; isLearnerStep: boolean }
   >()
   /** Each owned session's resume and step requests that wait for the adapter's answer, by sequence number, each with whether it is the learner's step: {@link settleRunOnRequest} applies an accepted one to {@link acceptedRunOnRequests}, and a pause that arrives while a step newer than the session's newest accepted request waits follows that step ({@link followsLearnerStep}); an older step no longer counts, since that newer request ran the test on. */
   private readonly unansweredRunOnRequests = new Map<
-    string,
+    DebugSessionId,
     Map<number, boolean>
   >()
   private readonly name = `codebook node test ${this.id}`
@@ -1010,7 +1011,7 @@ export class OwnedNodeTestRun {
    * @example this.noteRunOnRequest('owned-bun-session', { seq: 90, command: 'next' }) // the learner's Step Over, waiting for its answer
    */
   private noteRunOnRequest(
-    sessionId: string,
+    sessionId: DebugSessionId,
     request: Pick<DebugProtocol.Request, 'seq' | 'command'>,
   ): void {
     const unanswered =
@@ -1031,7 +1032,7 @@ export class OwnedNodeTestRun {
    * this.settleRunOnRequest('owned-bun-session', { request_seq: 90, success: true }) // the late answer to a step older than the accepted Continue 91: changes nothing
    */
   private settleRunOnRequest(
-    sessionId: string,
+    sessionId: DebugSessionId,
     response: Pick<DebugProtocol.Response, 'request_seq' | 'success'>,
   ): void {
     const unanswered = this.unansweredRunOnRequests.get(sessionId)
@@ -1060,7 +1061,7 @@ export class OwnedNodeTestRun {
    * this.followsLearnerStep('owned-bun-session') // => true after the learner's accepted Step Over, though a Continue sent while it ran was refused, or an older Continue was accepted after it
    * this.followsLearnerStep('owned-bun-session') // => false once the adapter accepted the learner's Continue 91 while their Step Over 90 still waits for its answer
    */
-  private followsLearnerStep(sessionId: string): boolean {
+  private followsLearnerStep(sessionId: DebugSessionId): boolean {
     const newest = this.acceptedRunOnRequests.get(sessionId)
     // An accepted step makes every later pause follow it until the adapter accepts a newer request.
     if (newest?.isLearnerStep === true) return true
@@ -2089,7 +2090,7 @@ export class OwnedNodeTestRun {
    * @example await this.reportLoadPause(sessionId, reported) // records { index: 0, path: 'packages/app/src/lower.ts', line: 2, column: 3, reason: 'breakpoint' }
    */
   private async reportLoadPause(
-    sessionId: string,
+    sessionId: DebugSessionId,
     reported: Set<NativePause>,
   ): Promise<void> {
     const latest = this.stops
@@ -2112,7 +2113,7 @@ export class OwnedNodeTestRun {
    * @example await this.ownHoldPause(sessionId, examined) // => the pause at slug.ts:3:3 that the run's own breakpoint made while the tests were held
    */
   private async ownHoldPause(
-    sessionId: string,
+    sessionId: DebugSessionId,
     examined: Map<NativePause, boolean>,
   ): Promise<NativePause | undefined> {
     const latest = this.stops.findLast((stop) => stop.sessionId === sessionId)
@@ -4427,7 +4428,7 @@ export class OwnedNodeTestRun {
     return isDebugSessionOfRun(session, this.name)
   }
 
-  private assertActive(sessionId: string): void {
+  private assertActive(sessionId: DebugSessionId): void {
     if (this.abort.signal.aborted || !this.active.has(sessionId))
       throw new Error(
         'Owned Node debugger session terminated or was cancelled.',

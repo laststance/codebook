@@ -2,6 +2,7 @@ import type * as vscode from 'vscode'
 import { z } from 'zod'
 
 import { DEBUG_PROXY_ANSWER_TIMEOUT_MS, TCP_PORT_MAX } from '../constants'
+import type { DebugSessionId, RunId, RuntimeId } from '../domainTypes'
 import { Cdp } from '../runtimeSupport/cdp'
 import { awaitResponse } from '../runtimeSupport/utils/awaitResponse'
 
@@ -81,11 +82,11 @@ async function nextDebugProxyAnswer(
  */
 export async function bindOwnedNodeTestDebugSession(
   session: vscode.DebugSession,
-  runId: string,
+  runId: RunId | RuntimeId,
   workingDirectory: string,
   processGroup: number,
   signal: AbortSignal,
-  assertActive: (sessionId: string) => void,
+  assertActive: (sessionId: DebugSessionId) => void,
   sessionName = `codebook node test ${runId}`,
 ): Promise<{
   session: vscode.DebugSession

@@ -11,6 +11,7 @@ import {
   NODE_TEST_ATTACH_TIMEOUT_MS,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
 } from './constants'
+import type { RunId } from './domainTypes'
 import { StudyError } from './errors'
 import type {
   NodeServerArmedStop,
@@ -91,7 +92,7 @@ export type NodeProcessRunDependencies = {
   /** The ports a process listens on, to tell a finished process (its inspector only) from a serving one. */
   readListeningPorts(pid: number): Promise<number[]>
   rememberProcess(record: {
-    runId: string
+    runId: RunId
     pid: number
     processGroup: number
     leaderStartedAt: string
@@ -99,7 +100,7 @@ export type NodeProcessRunDependencies = {
     inspectorPort: number
     declaredPort: number
   }): Promise<void>
-  forgetProcess(runId: string): Promise<void>
+  forgetProcess(runId: RunId): Promise<void>
 }
 
 /** The lifecycle of a run: it lives, its stop was admitted, its stop completed. */
@@ -184,7 +185,7 @@ export type NodeProcessRunInput = {
   /** The opened repository's real root. */
   workspace: string
   /** The service's run id: named in the debug session and the orphan record. */
-  runId: string
+  runId: RunId
   /** Journals the run's `node-server.*` events. */
   record: (type: string, detail?: unknown) => unknown
   /** The article's text of every source the selected node cites. */

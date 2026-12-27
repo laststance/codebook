@@ -11,6 +11,7 @@ import type {
   BASH_SCRIPT_PROFILE,
   PHP_TEST_PROFILE,
 } from '../constants'
+import type { StudyId } from '../domainTypes'
 import { StudyError } from '../errors'
 import type { HistorySealBase, HistoryTypes } from '../historyStorageDescriptor'
 import type { NodeScriptHistoryEntry } from '../nodeScriptHistorySchemas'
@@ -245,7 +246,7 @@ export function nodeRunVerdicts(
  */
 function readEntryDetail<Types extends HistoryTypes>(
   baseUri: string,
-  studyId: string,
+  studyId: StudyId,
   entries: readonly Types['Entry'][],
   sequence: number,
   wantsSnapshot: boolean,
@@ -296,7 +297,7 @@ export async function readNodeRunHistoryResource<
   },
 >(
   store: NodeHistoryStore<Types>,
-  studyId: string,
+  studyId: StudyId,
   suffix: string | undefined,
   profile: NodeRunResourceProfile<Types>,
   verdicts: (

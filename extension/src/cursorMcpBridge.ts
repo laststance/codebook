@@ -20,6 +20,7 @@ import {
   CURSOR_MCP_BRIDGE_REQUEST_TIMEOUT_MS,
   EXTENSION_VERSION,
 } from './constants'
+import type { Named } from './domainTypes'
 import { BRIDGE_INPUT_CLOCK } from './utils/bridgeInputClock'
 import { createBridgeInstanceCheck } from './utils/bridgeInstanceCheck'
 import { BRIDGE_RELEASE_BOUND } from './utils/bridgeReleaseBound'
@@ -34,6 +35,13 @@ import {
 } from './utils/readBridgeDescriptor'
 import { readSwitchedToken } from './utils/readSwitchedToken'
 import { runUnderAbortSignal } from './utils/runUnderAbortSignal'
+
+/**
+ * The id of a session of the MCP transport between the bridge and a window's server (`Mcp-Session-Id`).
+ * Made by that server when it answers `initialize`.
+ * @example '5f0c2b0e-7a3d-4a55-9f0e-6a1b2c3d4e5f'
+ */
+type McpSessionId = Named<string, 'McpSessionId'>
 
 /** The error of a request refused because the bridge's stop began, and the reason its stop signal carries; a bridge started with `lostWindow` words uses `lostWindow.closed` instead. */
 const BRIDGE_CLOSED_SENTENCE = 'Codebook Cursor MCP bridge has closed.'
@@ -93,7 +101,7 @@ async function connectWithin(
  */
 async function releaseHalfOpenSession(
   http: StreamableHTTPClientTransport,
-  openTransport: (sessionId: string) => StreamableHTTPClientTransport,
+  openTransport: (sessionId: McpSessionId) => StreamableHTTPClientTransport,
 ): Promise<void> {
   const { sessionId, protocolVersion } = http
   // Initialize was never answered: the server named no session to release.
@@ -280,7 +288,9 @@ export async function runCursorMcpBridge(
       return fetch(url, init)
     })
   // Every transport to the instance carries the bearer token and the caller's header; a release names the session it ends.
-  const openTransport = (sessionId?: string): StreamableHTTPClientTransport =>
+  const openTransport = (
+    sessionId?: McpSessionId,
+  ): StreamableHTTPClientTransport =>
     new StreamableHTTPClientTransport(new URL(descriptor.url), {
       requestInit: {
         headers: {

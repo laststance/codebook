@@ -8,6 +8,7 @@ import {
   MODULE_EVALUATION_STUDY_VERSION,
   PAGE_NOT_DRAWN_STUDY_VERSION,
 } from '../constants'
+import type { WorkspaceKey } from '../domainTypes'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
 import { assertReadableStudyFormat } from './assertReadableStudyFormat'
@@ -257,7 +258,7 @@ function assertCompletedImages(study: ConfiguredStudy): void {
 /** Validates configured history for storage/replay without consulting current files or granting live pause authority. @example decodeConfiguredStudy(archive, workspaceKey).profile // 'repository-browser' */
 export function decodeConfiguredStudy(
   value: unknown,
-  workspaceKey: string,
+  workspaceKey: WorkspaceKey,
 ): ConfiguredStudy {
   // The format number is read before the schema: a study of a newer Codebook is refused as such, not with a schema error.
   assertReadableStudyFormat(value)

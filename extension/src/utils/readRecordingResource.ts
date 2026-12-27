@@ -2,6 +2,7 @@ import {
   CAPTURE_HASH_WITHHELD_TEXT,
   RECORDING_FRAME_PAGE_SIZE,
 } from '../constants'
+import type { StudyId } from '../domainTypes'
 import { StudyError } from '../errors'
 import type { RecordingContext, RecordingIndex } from '../recordingSchemas'
 import type { ResourceContent } from '../resources'
@@ -315,7 +316,7 @@ function finalizedLearningObservation(
 
 /** Builds the single-pass finalized `/learning` payload ready for {@link readMaskedJsonPage}. */
 function finalizedLearningPayload(
-  studyId: string,
+  studyId: StudyId,
   contextHash: string,
   context: RecordingContext,
   secrets: ReadonlySet<string>,
@@ -355,7 +356,7 @@ function finalizedLearningPayload(
 interface NamedRecording {
   service: StudyService
   store: NonNullable<StudyService['recordings']>
-  studyId: string
+  studyId: StudyId
   /** The address that was asked for. */
   uri: string
   /** The recording's own address, which every address of its parts begins with. */

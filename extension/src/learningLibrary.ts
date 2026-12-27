@@ -29,6 +29,7 @@ import {
   STUDY_METADATA_LIMIT_BYTES,
   STUDY_ARCHIVE_UNAVAILABLE_MESSAGE,
 } from './constants'
+import type { StudyId, WorkspaceKey } from './domainTypes'
 import {
   EvidenceIntegrityError,
   NewerStudyFormatError,
@@ -484,7 +485,7 @@ export class LearningLibrary {
    */
   constructor(
     readonly directory: string,
-    readonly workspaceKey: string,
+    readonly workspaceKey: WorkspaceKey,
     private readonly capacity: () => unknown = () => undefined,
     private readonly removalAvailability: () => StudyRemovalAvailability = () =>
       'available',
@@ -576,7 +577,7 @@ export class LearningLibrary {
 
   /** Builds a `newer` catalog entry from an active commit pointer without reading or hashing its archive bytes. */
   private async newerPointerCatalogEntry(
-    studyId: string,
+    studyId: StudyId,
     pointer: StudyCommitPointer,
   ): Promise<StudyCatalogEntry> {
     const stat =
@@ -1536,7 +1537,7 @@ export class LearningLibrary {
    * @example await library.readStepUnderstanding(studyId) // => { version: 1, studyId, decisions: [] }
    */
   readStepUnderstanding(
-    studyId: string,
+    studyId: StudyId,
     limitBytes: number = STEP_UNDERSTANDING_LIMIT_BYTES,
   ): Promise<StepUnderstandingFile | undefined> {
     const identity = studyIdSchema.parse(studyId)
@@ -1575,7 +1576,7 @@ export class LearningLibrary {
       : []
   }
   /** Gives the file beside a study's archive that holds its figures; written by {@link commitStudyCheckpoint}. @example library.figuresPath(study.id) // => '/…/<id>.explainers.v1.json' */
-  figuresPath(studyId: string): string {
+  figuresPath(studyId: StudyId): string {
     return join(
       this.directory,
       `${studyIdSchema.parse(studyId)}${STUDY_FIGURES_SUFFIX}`,
@@ -1594,7 +1595,7 @@ export class LearningLibrary {
    * @example await library.saveStepUnderstanding(studyId, { stepId, stepHash, understood: true, at }, steps)
    */
   saveStepUnderstanding(
-    studyId: string,
+    studyId: StudyId,
     change: StepUnderstandingDecision,
     currentSteps: readonly CurrentStepHash[],
     limitBytes: number = STEP_UNDERSTANDING_LIMIT_BYTES,
@@ -1693,7 +1694,7 @@ export class LearningLibrary {
    * @example
    * await library.admitsStudy('instance_run') // => false on a full library that does not hold it
    */
-  async admitsStudy(studyId: string): Promise<boolean> {
+  async admitsStudy(studyId: StudyId): Promise<boolean> {
     return this.admits(await this.entries(), studyId)
   }
 
@@ -1726,7 +1727,7 @@ export class LearningLibrary {
   /** Holds the one admission rule for {@link admitsStudy} and {@link saveStudy}: a study already kept is always admitted, a new one only below the limit. @example this.admits(existing, study.id) */
   private async admits(
     existing: { id: string }[],
-    studyId: string,
+    studyId: StudyId,
   ): Promise<boolean> {
     // Updating a study already kept is never a new reservation.
     if (existing.some((value) => value.id === studyId)) return true
@@ -1745,7 +1746,7 @@ export class LearningLibrary {
    * @returns The persisted archive, or `undefined` when this study has not yet been archived.
    */
   readPriorArchiveUnderLock(
-    studyId: string,
+    studyId: StudyId,
     recordingDirectory?: string,
   ): Promise<RetainedStudy | undefined> {
     const identity = studyIdSchema.parse(studyId)
@@ -2156,7 +2157,7 @@ export class LearningLibrary {
    */
   private absentStudyReferences(
     progress: LearnerProgress,
-    kept: ReadonlySet<string>,
+    kept: ReadonlySet<StudyId>,
   ): string[] {
     return [
       ...new Set(
@@ -2311,7 +2312,7 @@ export class LearningLibrary {
   }
 
   /** Gives {@link removeStudy} the playback position file when it remembers this study; a file that is absent or cannot be read or parsed remembers nothing and is left in place. @example await this.playbackPathsNaming(study.id) // => ['/…/playback.v1.json'] */
-  private async playbackPathsNaming(studyId: string): Promise<string[]> {
+  private async playbackPathsNaming(studyId: StudyId): Promise<string[]> {
     const path = join(this.directory, PLAYBACK_PREFERENCE_FILE)
     const names = await readBoundedFile(path, PLAYBACK_PREFERENCE_LIMIT_BYTES)
       .then((bytes) =>

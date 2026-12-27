@@ -1,5 +1,6 @@
 import type { ConfiguredDescriptor } from './configuredStudySchemas'
 import type { PHPUNIT_RUNNERS } from './constants'
+import type { RunId } from './domainTypes'
 import type {
   ConfirmedLldbRunState,
   DebuggedRunEnd,
@@ -25,7 +26,7 @@ export const PHP_TEST_ENDED_STATES: ReadonlySet<PhpTestState> = new Set([
 
 /** What the learner is asked before the test starts. */
 export type PhpTestRunQuestion = {
-  runId: string
+  runId: RunId
   /** The PHP that runs it: its version, and its path with the private folders hidden. */
   phpVersion: string
   phpPath: string
@@ -110,7 +111,7 @@ export type PhpTestRuntime = DebuggedRunRuntime<PhpTestView>
 
 /** What the service gives the environment to create a `php-test` run; the environment adds the debugger, the dialog and the output terminal's place. */
 export type PhpTestRunInput = {
-  runId: string
+  runId: RunId
   configuration: PhpTestConfiguration
   citedSources: ConfiguredDescriptor['sources']
   privateRoots?: CauseRoots

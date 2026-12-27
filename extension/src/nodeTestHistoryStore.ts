@@ -28,6 +28,7 @@ import {
   STEP_UNDERSTANDING_LIMIT_BYTES,
   STEP_UNDERSTANDING_NODE_FILE,
 } from './constants'
+import type { StudyId, WorkspaceKey } from './domainTypes'
 import {
   NodeLearningRevisionChangedError,
   SavedStudyStorageFullError,
@@ -165,39 +166,39 @@ type LoadedHistory<Types extends HistoryTypes> = {
 export class NodeHistoryStore<Types extends HistoryTypes> {
   private readonly directory: string
   private readonly descriptor: HistoryStorageDescriptor<Types>
-  private readonly active = new Set<string>()
+  private readonly active = new Set<StudyId>()
   /** The last verdict on the writer of each history another window records, with the writer record's file signal and the time it was judged: "gone" is final for that record, "live" and "unread" are kept until the record changes or {@link NODE_TEST_WRITER_RECHECK_MS} passes (F260, F347). */
   private readonly writerVerdicts = new Map<
-    string,
+    StudyId,
     { signal: string; verdict: NodeTestWriterVerdict; judgedAtMs: number }
   >()
   /** The histories this window ever started: a writer record of one of them never makes it a history another window writes, whatever a failed removal left ({@link writtenElsewhere}). */
-  private readonly startedHere = new Set<string>()
+  private readonly startedHere = new Set<StudyId>()
   /** The histories whose removal is running; a material or position write for one is dropped at once, so none recreates its folder. */
-  private readonly removing = new Set<string>()
-  private readonly readerPositionWrites = new Map<string, Promise<void>>()
+  private readonly removing = new Set<StudyId>()
+  private readonly readerPositionWrites = new Map<StudyId, Promise<void>>()
   private readonly learningDecisionWrites = new Map<
-    string,
+    StudyId,
     Promise<NodeTestHistoryLearningDecision>
   >()
   /** In-flight per-step understanding write counts per study id, read by {@link hasQueuedWrite}. */
-  private readonly stepUnderstandingWriteCounts = new Map<string, number>()
+  private readonly stepUnderstandingWriteCounts = new Map<StudyId, number>()
   private readonly learningMaterialWrites = new Map<
-    string,
+    StudyId,
     Promise<Types['Material']>
   >()
   /** The last summary of each listed history with the file signals it was made from ({@link summarize}). */
-  private readonly summaries = new Map<string, SummaryMemo<Types>>()
+  private readonly summaries = new Map<StudyId, SummaryMemo<Types>>()
   /** The summary read in flight for each history: a recording's scan is continued by one read at a time (F216). */
   private readonly summaryReads = new Map<
-    string,
+    StudyId,
     Promise<Types['Summary'] | undefined>
   >()
   /** How a failure's cause is worded for a reason ({@link describeCause}). */
   private causeDescriber: (error: unknown) => string = (error) =>
     sanitizeCause(error, causeRootsFor([this.learningDirectory]))
   /** The study ids whose memo still holds its citable events ({@link rememberSummary}). */
-  private readonly citableOrder = new Set<string>()
+  private readonly citableOrder = new Set<StudyId>()
 
   /**
    * Words a failure's cause for a summary's `reason` without the private paths it can carry; the Study workspace sets it to the service's roots when it attaches the service, until then it hides the storage folder and the home directory.
@@ -222,7 +223,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     descriptor: HistoryStorageDescriptor<Types>,
     /** The learning directory the histories live in; a private storage root that no cause shown to the learner or the agent names ({@link sanitizeCause}). */
     readonly learningDirectory: string,
-    readonly workspaceKey: string,
+    readonly workspaceKey: WorkspaceKey,
     private readonly capacity: () => number = () => 64,
     private readonly savedArtifactCount: () => Promise<number> = async () => 0,
     /** The clock and the judge of another window's writer; a test names its own to count the queries. */
@@ -398,7 +399,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @returns `true` for a sealed empty history ({@link isSealedEmptyHistory}), also when its folder could not be removed (it is then neither listed nor counted); `false` for any other.
    * @example if (await this.dropSealedEmpty(name)) return undefined
    */
-  private async dropSealedEmpty(studyId: string): Promise<boolean> {
+  private async dropSealedEmpty(studyId: StudyId): Promise<boolean> {
     const folder = this.path(studyId)
     if (
       !(await isSealedEmptyJournal(
@@ -508,7 +509,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @returns `true` for a listed test history.
    * @example store.isListedHistory(studyId) // => true after a refresh listed it
    */
-  isListedHistory(studyId: string): boolean {
+  isListedHistory(studyId: StudyId): boolean {
     return this.summaries.has(studyId)
   }
 
@@ -519,7 +520,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @returns `true` for a study id named like a history whose folder exists.
    * @example store.holdsHistoryFolder(earlierSessionStudyId) // => true before any list of this window
    */
-  holdsHistoryFolder(studyId: string): boolean {
+  holdsHistoryFolder(studyId: StudyId): boolean {
     return isNodeHistoryIdentity(studyId) && existsSync(this.path(studyId))
   }
 
@@ -532,7 +533,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    */
   // Called through `NodeHistoryRepository.storeFor(profile).store`, a union of profile stores that static member analysis cannot trace to this class.
   // fallow-ignore-next-line unused-class-member
-  isHistoryFolderGone(studyId: string): boolean {
+  isHistoryFolderGone(studyId: StudyId): boolean {
     try {
       lstatSync(this.path(studyId))
       return false
@@ -548,7 +549,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @returns The history's summary, or `undefined` for a folder that holds no history of this workspace.
    * @example await store.summarize(studyId) // => { status: 'complete', learningCoverage: 'complete', learningMissing: [], … }
    */
-  summarize(studyId: string): Promise<Types['Summary'] | undefined> {
+  summarize(studyId: StudyId): Promise<Types['Summary'] | undefined> {
     // One read per history at a time, as the material writes are: two reads of a recording would continue its shared scan from one offset and apply the same entries twice (F216). A later call finds the memo the earlier one made.
     const previous = this.summaryReads.get(studyId) ?? Promise.resolve()
     const operation = previous
@@ -568,7 +569,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example await this.summarizeOnce(studyId)
    */
   private async summarizeOnce(
-    studyId: string,
+    studyId: StudyId,
   ): Promise<Types['Summary'] | undefined> {
     const signals = await this.fileSignals(studyId)
     const { history: historySignal, material: materialSignal } = signals
@@ -615,7 +616,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @param memo - Its new memo.
    * @example this.rememberSummary(studyId, memo)
    */
-  private rememberSummary(studyId: string, memo: SummaryMemo<Types>): void {
+  private rememberSummary(studyId: StudyId, memo: SummaryMemo<Types>): void {
     this.summaries.set(studyId, memo)
     if (memo.citable) this.citableOrder.add(studyId)
     else this.citableOrder.delete(studyId)
@@ -641,7 +642,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @param studyId - The history's study id.
    * @example this.forgetSummary(studyId)
    */
-  private forgetSummary(studyId: string): void {
+  private forgetSummary(studyId: StudyId): void {
     this.summaries.delete(studyId)
     this.citableOrder.delete(studyId)
     this.writerVerdicts.delete(studyId)
@@ -657,7 +658,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * - `recording`: whether this or another live window still writes the history
    * @example await this.fileSignals(studyId) // => { history: '310:5.5:43|812:9.25:44|missing:ENOENT|active', material: '1203:12.5:45', header: '310:5.5:43', recording: true } (size:mtimeMs:inode, mtimes shortened)
    */
-  private async fileSignals(studyId: string): Promise<{
+  private async fileSignals(studyId: StudyId): Promise<{
     history: string
     material: string
     header: string
@@ -696,7 +697,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @returns `true` while another window may be writing the history; `false` for a history of this window, one without a record, and one whose writer is gone (a crashed window reads as interrupted).
    * @example if (await this.writtenElsewhere(studyId)) …
    */
-  private async writtenElsewhere(studyId: string): Promise<boolean> {
+  private async writtenElsewhere(studyId: StudyId): Promise<boolean> {
     if (this.active.has(studyId) || this.startedHere.has(studyId)) return false
     const directory = this.path(studyId)
     const signal = await lstat(
@@ -734,7 +735,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example await this.readSummary(studyId, signals, undefined, undefined)
    */
   private async readSummary(
-    studyId: string,
+    studyId: StudyId,
     signals: {
       history: string
       material: string
@@ -792,7 +793,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example const { history, citable } = (await this.loadHistory(studyId, signals.header, undefined))!
    */
   private async loadHistory(
-    studyId: string,
+    studyId: StudyId,
     headerSignal: string,
     recording: boolean,
     previousScan:
@@ -837,7 +838,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example return this.unavailableMemo(studyId, signals, error, previousSummary)
    */
   private async unavailableMemo(
-    studyId: string,
+    studyId: StudyId,
     signals: { history: string; material: string },
     error: unknown,
     previousSummary: Types['Summary'] | undefined,
@@ -881,7 +882,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example scan = await this.scanRecording(studyId, signals.header, memo?.scan)
    */
   private async scanRecording(
-    studyId: string,
+    studyId: StudyId,
     headerSignal: string,
     previous:
       | RecordingScan<Types['Header'], Types['Entry'], Types['Progress']>
@@ -920,7 +921,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example await this.summaryWithMaterial(studyId, memo.summary, memo.citable, memo.needs)
    */
   private async summaryWithMaterial(
-    studyId: string,
+    studyId: StudyId,
     summary: Types['Summary'],
     citable: ReadonlyMap<number, CitableEvent>,
     needs: NodeLearningNeeds,
@@ -950,7 +951,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example await this.readCitedLearningMaterial(studyId, this.citableEventsOf(history)) // => { material: the saved material, transient: false }
    */
   private async readCitedLearningMaterial(
-    studyId: string,
+    studyId: StudyId,
     citable: ReadonlyMap<number, CitableEvent>,
   ): Promise<{
     material: Types['Material'] | undefined
@@ -973,7 +974,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @throws When the header is no bounded regular file, does not parse, or names another workspace or run.
    * @example const header = await this.readHeader(studyId)
    */
-  private async readHeader(studyId: string): Promise<Types['Header']> {
+  private async readHeader(studyId: StudyId): Promise<Types['Header']> {
     const header = this.descriptor.parseHeader(
       JSON.parse(
         (
@@ -998,7 +999,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example await this.readSeal(studyId, journal) // => undefined while the history records
    */
   private async readSeal(
-    studyId: string,
+    studyId: StudyId,
     journal: Buffer,
   ): Promise<Types['Seal'] | undefined> {
     const sealBytes = await this.readPrivateFile(
@@ -1067,7 +1068,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   }
 
   /** Verifies a sealed journal or returns only its valid crash-recovery prefix. Every reader of a history passes here (the replay, the native debugger, the event list, the figures and the chat's resources), so the inspections of its stops are masked here by their places ({@link maskStopInspections}), once the journal is verified; the file stays as it was recorded. @example await store.read(studyId) */
-  async read(studyId: string): Promise<HistoryIndexOf<Types>> {
+  async read(studyId: StudyId): Promise<HistoryIndexOf<Types>> {
     const directory = this.path(studyId)
     const directoryStat = await lstat(directory)
     if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink())
@@ -1108,7 +1109,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   }
 
   /** Restores a saved event cursor only while that event remains in the verified workspace history. @example await store.readReaderPosition(studyId) */
-  async readReaderPosition(studyId: string): Promise<number | undefined> {
+  async readReaderPosition(studyId: StudyId): Promise<number | undefined> {
     const position = await this.readPositionFile(studyId)
     if (!position) return undefined
     const history = await this.read(studyId)
@@ -1121,7 +1122,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
 
   /** Reads the file of a saved event cursor; `undefined` before one was saved. @throws When the file is damaged or belongs to another history. @example (await this.readPositionFile(studyId))?.updatedAt // => '2026-12-26T08:00:00.000Z' */
   private async readPositionFile(
-    studyId: string,
+    studyId: StudyId,
   ): Promise<NodeTestHistoryReaderPosition | undefined> {
     const bytes = await this.readPrivateFile(
       join(this.path(studyId), READER_POSITION_FILE),
@@ -1148,7 +1149,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example await store.isReaderPositionUnder(studyId, material) // => true once the learner moved the replay
    */
   async isReaderPositionUnder(
-    studyId: string,
+    studyId: StudyId,
     { updatedAt }: Pick<Types['Material'], 'updatedAt'>,
   ): Promise<boolean> {
     const position = await this.readPositionFile(studyId).catch(() => undefined)
@@ -1165,7 +1166,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example await store.readLearningDecision(studyId)
    */
   async readLearningDecision(
-    studyId: string,
+    studyId: StudyId,
   ): Promise<NodeTestHistoryLearningDecision | undefined> {
     const bytes = await this.readPrivateFile(
       join(this.path(studyId), LEARNING_DECISION_FILE),
@@ -1196,7 +1197,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example await store.saveLearningDecision(studyId, true)
    */
   async saveLearningDecision(
-    studyId: string,
+    studyId: StudyId,
     understood: boolean,
   ): Promise<NodeTestHistoryLearningDecision> {
     // Validate studyId syntax before touching learningDirectory or writer.lock.
@@ -1240,8 +1241,8 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * Shared by {@link saveLearningDecision} and {@link saveLearningMaterial}.
    */
   private trackQueuedWrite<Result>(
-    queue: Map<string, Promise<Result>>,
-    studyId: string,
+    queue: Map<StudyId, Promise<Result>>,
+    studyId: StudyId,
     operation: Promise<Result>,
   ): Promise<Result> {
     queue.set(studyId, operation)
@@ -1272,7 +1273,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   // Called through the Study workspace's per-step session for whichever store holds the shown history, which static analysis cannot trace to this class.
   // fallow-ignore-next-line unused-class-member
   readStepUnderstanding(
-    studyId: string,
+    studyId: StudyId,
     limitBytes: number = STEP_UNDERSTANDING_LIMIT_BYTES,
   ): Promise<StepUnderstandingFile | undefined> {
     return readStepUnderstandingFile(
@@ -1296,7 +1297,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   // Called through the Study workspace's per-step session for whichever store holds the shown history, which static analysis cannot trace to this class.
   // fallow-ignore-next-line unused-class-member
   async saveStepUnderstanding(
-    studyId: string,
+    studyId: StudyId,
     change: StepUnderstandingDecision,
     currentSteps: readonly CurrentStepHash[],
     limitBytes: number = STEP_UNDERSTANDING_LIMIT_BYTES,
@@ -1337,7 +1338,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example await store.readLearningMaterial(studyId)
    */
   async readLearningMaterial(
-    studyId: string,
+    studyId: StudyId,
   ): Promise<Types['Material'] | undefined> {
     const material = await this.readLearningMaterialFile(studyId)
     if (!material) return undefined
@@ -1357,7 +1358,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example await store.readLearningMaterialWithWithdrawals(studyId) // => { revision: 1, content: { … }, withdrawnCitations: [{ stepId: 'step-one', sequence: 2, reason: 'Saved learning step step-one: …' }] }
    */
   async readLearningMaterialWithWithdrawals(
-    studyId: string,
+    studyId: StudyId,
   ): Promise<
     | (Types['Material'] & { withdrawnCitations?: WithdrawnStopCitation[] })
     | undefined
@@ -1390,7 +1391,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example await this.readLearningMaterialFile(studyId) // => { revision: 2, content: { … } }
    */
   private async readLearningMaterialFile(
-    studyId: string,
+    studyId: StudyId,
   ): Promise<Types['Material'] | undefined> {
     return (await this.readHashedLearningMaterial(studyId))?.material
   }
@@ -1403,7 +1404,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example await this.readHashedLearningMaterial(studyId) // => { material: { revision: 2, … }, materialHash: 'ab…' }
    */
   private async readHashedLearningMaterial(
-    studyId: string,
+    studyId: StudyId,
   ): Promise<
     { material: Types['Material']; materialHash: string } | undefined
   > {
@@ -1436,7 +1437,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example await store.readSavedExplainers(studyId, 2) // => { version: 1, records: [{ id: 'card', kind: 'trace-table', … }] }
    */
   async readSavedExplainers(
-    studyId: string,
+    studyId: StudyId,
     revision: number,
   ): Promise<SavedExplainers | undefined> {
     const stored = await this.readHashedLearningMaterial(studyId)
@@ -1452,7 +1453,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
 
   /** Reads the figures' file of a learning material just read; called by {@link readSavedExplainers} and {@link decideFigures}. @example await this.readExplainersOf(studyId, { material, materialHash }) // => { version: 1, records: […] } */
   private readExplainersOf(
-    studyId: string,
+    studyId: StudyId,
     {
       material: { revision },
       materialHash,
@@ -1477,7 +1478,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example (await store.readFigures(studyId, 2))?.[0]?.kind // => 'trace-table'
    */
   async readFigures(
-    studyId: string,
+    studyId: StudyId,
     revision: number,
   ): Promise<SavedFigure[] | undefined> {
     const saved = await this.readSavedExplainers(studyId, revision)
@@ -1501,7 +1502,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example await store.saveLearningMaterial(studyId, 0, content)
    */
   async saveLearningMaterial(
-    studyId: string,
+    studyId: StudyId,
     expectedRevision: number,
     content: Types['MaterialContent'],
     explainers?: readonly SavedRecord[],
@@ -1542,7 +1543,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example const prepared = await this.prepareLearningMaterial(studyId, { content }) // => { content, sealed: false, journalBytes: 812, refusal: undefined }
    */
   private async prepareLearningMaterial(
-    studyId: string,
+    studyId: StudyId,
     offered: OfferedMaterial<Types>,
   ) {
     const codec = this.descriptor.learningMaterial
@@ -1583,7 +1584,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example await this.decideFigures(studyId, undefined, stopsOf) // => { explainers: the stored records, replacedRevision: 2 }
    */
   private async decideFigures(
-    studyId: string,
+    studyId: StudyId,
     offered: readonly SavedRecord[] | undefined,
     stopsOf: () => ReturnType<typeof recordedStopsOf>,
   ): Promise<{ explainers?: SavedExplainers; replacedRevision: number }> {
@@ -1619,7 +1620,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @returns The journal's size in bytes, or `undefined` when it cannot be read.
    * @example this.journalSize(studyId) // => 812
    */
-  private journalSize(studyId: string): number | undefined {
+  private journalSize(studyId: StudyId): number | undefined {
     try {
       return lstatSync(join(this.path(studyId), HISTORY_JOURNAL_FILE)).size
     } catch {
@@ -1637,7 +1638,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example this.historyChangedSince(studyId, { sealed: false, journalBytes: undefined }) // => true
    */
   private historyChangedSince(
-    studyId: string,
+    studyId: StudyId,
     checked: { sealed: boolean; journalBytes: number | undefined },
   ): boolean {
     const isSealed = existsSync(join(this.path(studyId), HISTORY_SEAL_FILE))
@@ -1662,7 +1663,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example await withStorageLock(this.learningDirectory, () => this.writeLearningMaterial(studyId, 1, content, prepared))
    */
   private async writeLearningMaterial(
-    studyId: string,
+    studyId: StudyId,
     expectedRevision: number,
     offered: OfferedMaterial<Types>,
     preparing: ReturnType<typeof this.prepareLearningMaterial>,
@@ -1706,7 +1707,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example await this.isReaderBehindAnswer(studyId, current) // => true for a cursor at the stop a question reads
    */
   private async isReaderBehindAnswer(
-    studyId: string,
+    studyId: StudyId,
     current: Types['Material'] | undefined,
   ): Promise<boolean> {
     if (!current || !(await this.isReaderPositionUnder(studyId, current)))
@@ -1731,7 +1732,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @param studyId - The history.
    * @example await this.renewReaderPosition(studyId)
    */
-  private async renewReaderPosition(studyId: string): Promise<void> {
+  private async renewReaderPosition(studyId: StudyId): Promise<void> {
     await this.queuePositionWrite(studyId, async () => {
       const position = await this.readPositionFile(studyId)
       if (position) await this.writePositionFile(studyId, position.sequence)
@@ -1751,7 +1752,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example await withHistoryPublicationTurn(this.path(studyId), () => this.publishLearningMaterial(studyId, 1, content, checked), 'refuse') // => { revision: 2, … }
    */
   private async publishLearningMaterial(
-    studyId: string,
+    studyId: StudyId,
     currentRevision: number,
     offered: OfferedMaterial<Types>,
     checked: Awaited<ReturnType<typeof this.prepareLearningMaterial>>,
@@ -1793,7 +1794,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example await this.writeMaterialWithFigures(studyId, material, { version: 1, records })
    */
   private async writeMaterialWithFigures(
-    studyId: string,
+    studyId: StudyId,
     material: Types['Material'],
     explainers: SavedExplainers | undefined,
   ): Promise<void> {
@@ -1830,7 +1831,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example await store.saveReaderPosition(studyId, 12, openedHistory)
    */
   saveReaderPosition(
-    studyId: string,
+    studyId: StudyId,
     sequence: number,
     verified?: {
       header: Pick<Types['Header'], 'studyId'>
@@ -1863,7 +1864,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
 
   /** Writes the file of an event cursor with the present time; called in its turn by {@link saveReaderPosition} and {@link renewReaderPosition}. @example await this.writePositionFile(studyId, 12) */
   private async writePositionFile(
-    studyId: string,
+    studyId: StudyId,
     sequence: number,
   ): Promise<void> {
     const position: NodeTestHistoryReaderPosition =
@@ -1896,7 +1897,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example await this.queuePositionWrite(studyId, () => this.writePositionFile(studyId, 12))
    */
   private queuePositionWrite(
-    studyId: string,
+    studyId: StudyId,
     write: () => Promise<void>,
   ): Promise<void> {
     // A history being removed takes no position: the write would race its rename.
@@ -1972,7 +1973,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    */
   // Called through `NodeHistoryRepository.storeFor(profile).store`, a union of profile stores that static member analysis cannot trace to this class.
   // fallow-ignore-next-line unused-class-member
-  historyDirectory(studyId: string): string {
+  historyDirectory(studyId: StudyId): string {
     return this.path(studyId)
   }
 
@@ -1985,7 +1986,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example await store.removeHistory(studyId, () => false) // => { outcome: 'removed', stagedDirectory: '<learning>/removed-histories.v1/<studyId>.<uuid>' }
    */
   async removeHistory(
-    studyId: string,
+    studyId: StudyId,
     isOpen: () => boolean,
   ): Promise<HistoryRemoval> {
     if (!this.descriptor.removable)
@@ -2015,7 +2016,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @param studyId - History study id requested for removal.
    * @returns `true` only when the folder is a real directory owned by this workspace for `studyId`.
    */
-  private async ownsHistoryFolder(studyId: string): Promise<boolean> {
+  private async ownsHistoryFolder(studyId: StudyId): Promise<boolean> {
     try {
       const rootStat = await lstat(this.directory)
       if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return false
@@ -2036,7 +2037,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @example await this.renameOutOfListing(studyId, () => false)
    */
   private async renameOutOfListing(
-    studyId: string,
+    studyId: StudyId,
     isOpen: () => boolean,
   ): Promise<HistoryRemoval> {
     const folder = this.path(studyId)
@@ -2076,7 +2077,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   }
 
   /** Says whether any sidecar write of this window for the history is queued or in flight; read by {@link removeHistory}. @example if (this.hasQueuedWrite(studyId)) … */
-  private hasQueuedWrite(studyId: string): boolean {
+  private hasQueuedWrite(studyId: StudyId): boolean {
     return (
       this.learningMaterialWrites.has(studyId) ||
       this.readerPositionWrites.has(studyId) ||
@@ -2091,7 +2092,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @returns `true` for a live or unreadable writer record on a history without a seal; `false` for a sealed history, one without a record and one whose writer is gone.
    * @example if (await this.hasUnjudgedOrLiveWriter(studyId)) …
    */
-  private async hasUnjudgedOrLiveWriter(studyId: string): Promise<boolean> {
+  private async hasUnjudgedOrLiveWriter(studyId: StudyId): Promise<boolean> {
     const directory = this.path(studyId)
     if (existsSync(join(directory, HISTORY_SEAL_FILE))) return false
     if (!existsSync(join(directory, NODE_TEST_HISTORY_WRITER_FILE)))
@@ -2100,7 +2101,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     return (await this.writerJudge.judge(directory)) !== 'gone'
   }
 
-  private path(studyId: string): string {
+  private path(studyId: StudyId): string {
     if (!isNodeHistoryIdentity(studyId))
       throw new Error('Invalid Node history identity.')
     return join(this.directory, studyId)
@@ -2124,7 +2125,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
 export class NodeTestHistoryStore extends NodeHistoryStore<NodeTestHistoryTypes> {
   constructor(
     learningDirectory: string,
-    workspaceKey: string,
+    workspaceKey: WorkspaceKey,
     capacity: () => number = () => 64,
     savedArtifactCount: () => Promise<number> = async () => 0,
     writerJudge: NodeHistoryWriterJudge = {

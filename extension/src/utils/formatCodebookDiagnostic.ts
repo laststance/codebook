@@ -1,10 +1,12 @@
+import type { StudyId } from '../domainTypes'
+
 import { redactSecretText } from './redactSecretText'
 
 /** One unexpected failure on a test replay's path, as its producer reports it for the Output › Codebook channel; every text in it is already sanitized ({@link sanitizeCause}). */
 export type CodebookDiagnostic = {
   /** The MCP error code, or the surface that failed (`save:stop-rejected`, `open:test-replay`). */
   surface: string
-  studyId?: string
+  studyId?: StudyId
   profile?: string
   /** The sanitized cause, whole: the channel keeps what a tooltip cuts. */
   cause: string

@@ -88,6 +88,7 @@ import {
   SWIFT_TEST_PROFILE,
   WHILE_EDITOR_ASKS,
 } from './constants'
+import type { InstanceId, RunId, StudyId } from './domainTypes'
 import {
   BUSY_AWAITING_CONFIRMATION_RECOVERY,
   NodeLearningRevisionChangedError,
@@ -527,8 +528,8 @@ function learningSummaryAdvice(
 
 export interface Explanation {
   id: string
-  instanceId: string
-  runId: string
+  instanceId: InstanceId
+  runId: RunId
   snapshotUri: string
   sourceHash: string
   capturedFacts: { path: string; value: ConfiguredFactValue }[]
@@ -770,7 +771,7 @@ type OperationsConfirmation = {
   isNoticeShown: boolean
 }
 interface StudyRecordState {
-  id: string
+  id: RunId
   signature: string
   createdAt: number
   deadlineAt: number
@@ -1705,7 +1706,7 @@ function needsReader(profile: StudyRecord['profile']): boolean {
 /** Owns MCP intent/history independently of transport sessions; commands construct it once per editor instance. @example service.start({instanceId, profile: REPOSITORY_BROWSER_PROFILE, key: "study-1", configuration}) */
 export class StudyService {
   readonly instanceId = randomUUID()
-  readonly records = new Map<string, StudyRecord>()
+  readonly records = new Map<RunId, StudyRecord>()
   /** The learner secrets of runs this service forgot; kept in memory only, so texts about those runs stay masked. */
   private readonly forgottenLearnerSecrets = new Set<string>()
   /** Learner secrets registered through {@link registerLearnerSecrets}; kept for the service's lifetime alongside {@link forgottenLearnerSecrets}. */
@@ -2815,7 +2816,7 @@ export class StudyService {
   }
 
   /** Returns only currently owned repository storage without imposing runtime prerequisites. @example service.repositoryStore(instanceId) */
-  repositoryStore(instanceId: string): RepositoryBookStore {
+  repositoryStore(instanceId: InstanceId): RepositoryBookStore {
     this.assertMutable(instanceId)
     this.environment.assertWorkspace?.()
     if (!this.repository)
@@ -2986,7 +2987,7 @@ export class StudyService {
     studyId,
     runId,
   }: Extract<PlaybackRequest, { action: 'open' }>): {
-    studyId: string
+    studyId: StudyId
     record?: StudyRecord
   } {
     this.assertMutable(instanceId)
@@ -3011,14 +3012,14 @@ export class StudyService {
   }
 
   /** Finds the run of this window that a study id names; none for a study of an earlier window. @example this.runOfStudy(`${service.instanceId}_${record.id}`) // => record */
-  private runOfStudy(studyId: string): StudyRecord | undefined {
+  private runOfStudy(studyId: StudyId): StudyRecord | undefined {
     return [...this.records.values()].find(
       (record) => `${this.instanceId}_${record.id}` === studyId,
     )
   }
 
   /** Refuses a control of a replay without a browser recording, which the learner opens; called by {@link playbackCommandOf} and {@link replayToOpen} before they check anything else of it. @throws `PLAYBACK_PROFILE_UNSUPPORTED`, naming its kind. @example this.assertBrowserReplay(studyId) */
-  private assertBrowserReplay(studyId: string): void {
+  private assertBrowserReplay(studyId: StudyId): void {
     const profile = this.nonBrowserReplayProfile(studyId)
     if (profile)
       throw new StudyError(
@@ -3034,7 +3035,7 @@ export class StudyService {
    * @example this.nonBrowserReplayProfile(`${service.instanceId}_${record.id}`) // => 'bash-script'
    */
   private nonBrowserReplayProfile(
-    studyId: string,
+    studyId: StudyId,
   ): NodeHistoryProfile | undefined {
     const run = this.runOfStudy(studyId)
     if (run) return isNodeHistoryProfile(run.profile) ? run.profile : undefined
@@ -3074,7 +3075,7 @@ export class StudyService {
   }
 
   /** Discovers the reader lifetime separately from the server without opening a view; called by MCP resources. @example (await service.presentationState(instanceId)).presentationId */
-  async presentationState(instanceId: string) {
+  async presentationState(instanceId: InstanceId) {
     this.assertInstance(instanceId)
     if (!this.presentationController)
       throw new StudyError(
@@ -4850,7 +4851,7 @@ export class StudyService {
 
   /** Refuses an active unsavable `chrome-extension` run before reading stores when `explainNodeHistory` targets it (explicitly or with omitted profile). */
   private assertExtensionRunSavableForExplain(
-    studyId: string,
+    studyId: StudyId,
     profile?: NodeHistoryProfile,
   ): void {
     if (profile && profile !== CHROME_EXTENSION_PROFILE) return
@@ -4870,7 +4871,7 @@ export class StudyService {
    * @throws `INVALID_REFERENCE` when multiple non-browser stores hold `studyId` and no profile was given.
    */
   private resolveExplainNodeHistoryTarget(
-    studyId: string,
+    studyId: StudyId,
     profile?: NodeHistoryProfile,
   ): ResolvedNodeHistory | undefined {
     if (!this.nodeHistoryRepository) {
@@ -4891,7 +4892,7 @@ export class StudyService {
   /** Reads a history's verdicts again after its material was saved, through its profile's own summary. */
   private refreshEndClosedSummary(
     profile: EndClosedHistory['profile'],
-    studyId: string,
+    studyId: StudyId,
   ): Promise<void> {
     switch (profile) {
       case RUST_TEST_PROFILE:
@@ -5001,7 +5002,7 @@ export class StudyService {
    * @returns The run's record, or `undefined` for a run another window holds.
    * @example this.recordOfStudyId(`${this.instanceId}_${record.id}`) // => record
    */
-  private recordOfStudyId(studyId: string): StudyRecord | undefined {
+  private recordOfStudyId(studyId: StudyId): StudyRecord | undefined {
     return [...this.records.values()].find(
       (candidate) => `${this.instanceId}_${candidate.id}` === studyId,
     )
@@ -5018,8 +5019,8 @@ export class StudyService {
    * @example const reading = this.sharedSummaryRead(this.extensionSummaryReads, studyId, () => histories.summarize(studyId), true, 5_000)
    */
   private async sharedSummaryRead<Summary>(
-    reads: Map<string, Promise<Summary | undefined>>,
-    studyId: string,
+    reads: Map<StudyId, Promise<Summary | undefined>>,
+    studyId: StudyId,
     summarize: () => Promise<Summary>,
     joinReadInFlight: boolean,
     timeoutMs: number,
@@ -5046,7 +5047,7 @@ export class StudyService {
    * @example await this.refreshExtensionSummary(studyId)
    */
   private async refreshExtensionSummary(
-    studyId: string,
+    studyId: StudyId,
     joinReadInFlight = false,
   ): Promise<void> {
     const sealed =
@@ -5103,7 +5104,7 @@ export class StudyService {
    * @example await this.refreshNodeServerSummary(studyId)
    */
   private async refreshNodeServerSummary(
-    studyId: string,
+    studyId: StudyId,
     joinReadInFlight = false,
   ): Promise<void> {
     const sealed = this.recordOfStudyId(studyId)?.nodeServer?.history?.sealed
@@ -5159,7 +5160,7 @@ export class StudyService {
    * @example await this.refreshNodeScriptSummary(studyId)
    */
   private async refreshNodeScriptSummary(
-    studyId: string,
+    studyId: StudyId,
     joinReadInFlight = false,
   ): Promise<void> {
     await this.refreshSealedSummary(
@@ -5208,7 +5209,7 @@ export class StudyService {
    * @example await this.refreshRustTestSummary(studyId)
    */
   private async refreshRustTestSummary(
-    studyId: string,
+    studyId: StudyId,
     joinReadInFlight = false,
   ): Promise<void> {
     await this.refreshSealedSummary(
@@ -5253,7 +5254,7 @@ export class StudyService {
 
   /** Refreshes a sealed `rust-bin` history summary after material save or run resource read. */
   private async refreshRustBinSummary(
-    studyId: string,
+    studyId: StudyId,
     joinReadInFlight = false,
   ): Promise<void> {
     await this.refreshSealedSummary(
@@ -5267,7 +5268,7 @@ export class StudyService {
 
   /** Refreshes a sealed `swift-test` history summary after material save or run resource read. */
   private async refreshSwiftTestSummary(
-    studyId: string,
+    studyId: StudyId,
     joinReadInFlight = false,
   ): Promise<void> {
     await this.refreshSealedSummary(
@@ -5281,7 +5282,7 @@ export class StudyService {
 
   /** Refreshes a sealed `bash-script` history summary after material save or run resource read. */
   private async refreshBashScriptSummary(
-    studyId: string,
+    studyId: StudyId,
     joinReadInFlight = false,
   ): Promise<void> {
     await this.refreshSealedSummary(
@@ -5295,7 +5296,7 @@ export class StudyService {
 
   /** Refreshes a sealed `php-test` history summary after material save or run resource read. */
   private async refreshPhpTestSummary(
-    studyId: string,
+    studyId: StudyId,
     joinReadInFlight = false,
   ): Promise<void> {
     await this.refreshSealedSummary(
@@ -5342,11 +5343,11 @@ export class StudyService {
    * @example await this.refreshSealedSummary(studyId, sealed, repository.scriptHistories, this.nodeScriptSummaryReads, true)
    */
   private async refreshSealedSummary<Summary>(
-    studyId: string,
+    studyId: StudyId,
     sealed: { summary: Summary | undefined; summaryReads?: number } | undefined,
     histories:
-      { summarize(studyId: string): Promise<Summary | undefined> } | undefined,
-    reads: Map<string, Promise<Summary | undefined>>,
+      { summarize(studyId: StudyId): Promise<Summary | undefined> } | undefined,
+    reads: Map<StudyId, Promise<Summary | undefined>>,
     joinReadInFlight: boolean,
   ): Promise<void> {
     if (!sealed || !histories) return
@@ -5371,7 +5372,7 @@ export class StudyService {
    */
   private describeMaterialFailure(
     error: unknown,
-    identity: { studyId: string; expectedRevision: number },
+    identity: { studyId: StudyId; expectedRevision: number },
   ): unknown {
     const uri = `codebook://node-history/${identity.studyId}`
     if (error instanceof NodeLearningRevisionChangedError)
@@ -5412,7 +5413,7 @@ export class StudyService {
    * @example await this.cacheNodeLearning(studyId, material)
    */
   private async cacheNodeLearning(
-    studyId: string,
+    studyId: StudyId,
     material: { revision: number; content: NodeTestLearningMaterialContent },
   ): Promise<void> {
     const record = this.recordOfStudyId(studyId)
@@ -5500,7 +5501,7 @@ export class StudyService {
   }
 
   /** Builds canonical opaque references; caller-provided file paths never enter this API. @example service.uri(runId, 'events/0') */
-  uri(runId: string, suffix?: string): string {
+  uri(runId: RunId, suffix?: string): string {
     return `codebook://${this.instanceId}/runs/${runId}${suffix ? `/${suffix}` : ''}`
   }
 
@@ -8943,7 +8944,7 @@ export class StudyService {
    * @example await this.captureMissingOf(studyId) // => [{ kind: 'execution' }] for a history cut before its result
    */
   private async captureMissingOf(
-    studyId: string,
+    studyId: StudyId,
   ): Promise<NodeLearningCapturePart[] | undefined> {
     const summary = await this.nodeHistoryStore
       ?.summarize(studyId)
@@ -9436,7 +9437,7 @@ export class StudyService {
    * @example await service.reviewSavedSessionOperations(run.runId) // => 'confirmed'
    */
   async reviewSavedSessionOperations(
-    runId?: string,
+    runId?: RunId,
   ): Promise<'confirmed' | 'declined' | 'not-waiting'> {
     const record = this.recordsAwaitingReview().find(
       (entry) => runId === undefined || entry.id === runId,
@@ -9493,8 +9494,7 @@ export class StudyService {
    * @returns The run id and repository folder name, or `undefined` when no run waits.
    * @example service.awaitingOperationsReview() // => { runId: 'r1', repository: 'shop' }
    */
-  awaitingOperationsReview():
-    { runId: string; repository: string } | undefined {
+  awaitingOperationsReview(): { runId: RunId; repository: string } | undefined {
     const record = this.recordsAwaitingReview()[0]
     return record
       ? {
@@ -11298,8 +11298,8 @@ export class StudyService {
     startHistory: (
       input: ReturnType<StudyService['nodeHistoryStartOptions']> & {
         run: {
-          instanceId: string
-          runId: string
+          instanceId: InstanceId
+          runId: RunId
           createdAtMs: number
           question: string
           configuration: TConfig
@@ -12064,13 +12064,13 @@ export class StudyService {
     }
   }
   /** Rejects mutations during shutdown before their first async operation. @example this.assertMutable(instanceId) */
-  private assertMutable(instanceId: string): void {
+  private assertMutable(instanceId: InstanceId): void {
     this.assertInstance(instanceId)
     if (this.stopping)
       throw new StudyError('SERVER_STOPPING', 'Server is stopping.')
   }
   /** Separates credential validation from explicit application identity; also called by {@link readStatusResource}. @example this.assertInstance(instanceId) */
-  assertInstance(instanceId: string): void {
+  assertInstance(instanceId: InstanceId): void {
     if (instanceId !== this.instanceId)
       throw new StudyError(
         'STALE_INSTANCE',

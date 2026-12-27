@@ -3,6 +3,7 @@ import { join } from 'node:path'
 
 import { z } from 'zod'
 
+import type { StudyId } from '../domainTypes'
 import { studyIdSchema } from '../legacyStudySchemas'
 import { repositoryHashSchema } from '../sourceSchemas'
 import { atomicPrivateWrite } from '../utils/atomicPrivateWrite'
@@ -17,7 +18,7 @@ import { savedRecordSchema, type SavedExplainers } from './savedExplainers'
 
 /** The revision of a history's explanation that a file of figures belongs to. */
 type ExplainedRevision = {
-  studyId: string
+  studyId: StudyId
   revision: number
   /** The SHA-256 of that revision's learning material as its file holds it. */
   materialHash: string

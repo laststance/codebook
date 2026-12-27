@@ -1,3 +1,4 @@
+import type { InstanceId, RunId, WorkspaceKey } from '../domainTypes'
 import type { SwiftTestConfiguration } from '../swiftTestConfigSchemas'
 import type {
   SwiftTestHistoryHeader,
@@ -12,9 +13,9 @@ import {
 
 /** What {@link buildSwiftTestHistoryHeader} builds from. */
 export type SwiftTestHistoryHeaderInput = {
-  workspaceKey: string
-  instanceId: string
-  runId: string
+  workspaceKey: WorkspaceKey
+  instanceId: InstanceId
+  runId: RunId
   createdAtMs: number
   question?: string
   configuration: SwiftTestConfiguration

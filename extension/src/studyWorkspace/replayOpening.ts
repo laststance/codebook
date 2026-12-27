@@ -22,6 +22,7 @@ import {
   REPOSITORY_BROWSER_PROFILE,
   FOREIGN_PREVIEW_ACTION,
 } from '../constants'
+import type { StudyId } from '../domainTypes'
 import { StudyError, UnreportedEditorFocusError } from '../errors'
 import { ExtensionReplayFrameCache } from '../extensionReplayFrameCache'
 import type { HistoryIndexOf, HistoryTypes } from '../historyStorageDescriptor'
@@ -310,7 +311,7 @@ export type ReplayOpenDiagnosticIdentity =
 
 /** Who asked for the open that a recording load serves, by its study: the Wiki's evidence open (`repository`), an agent's open (`forAgent`) or the learner's own (`study`, not for an agent); {@link ReplayOpening.loadPlayback} keeps it for the loads that restart that open. */
 interface LoadOrigin extends ChatOpen {
-  studyId: string
+  studyId: StudyId
   origin: 'study' | 'repository'
   forAgent: boolean
   /** The recording of a chat's open that was read while another replay still stood ({@link ReplayOpening.admission}); the load takes it. */
@@ -354,7 +355,7 @@ export class ReplayOpening {
 
   /** The recording open an agent asked for through codebook_playback ({@link markAgentRecordingOpen}), by its study and the playback revision its load runs at; {@link loadPlayback} takes it for that load only (row 613). Once the open was admitted, `load` holds what {@link admission} found out for it. */
   private agentRecordingOpen?: {
-    studyId: string
+    studyId: StudyId
     revision: number
     load?: LoadOrigin
   }
@@ -377,7 +378,7 @@ export class ReplayOpening {
   private standingSummaryRefusal?: StudyError
 
   /** A learner's Open replay that found a background move still loading, and the control revision it found: if that move fails, {@link retryLearnerOpenAfterFailure} presents the committed moment again for the learner (Cycle 0161 review, an Open replay behind an agent's seek). */
-  private learnerRetryAfterPending?: { studyId: string; revision: number }
+  private learnerRetryAfterPending?: { studyId: StudyId; revision: number }
 
   /**
    * Loads the shown browser replay's recording again (a same-study Reload): the Summary keeps its document, so a failed read can publish its recovery there, and the Reload's mark keeps the replay shown until the recording is active again ({@link loadPlayback}) or a departure supersedes it; a failed load keeps it. Called by the Reload action and by Retry while a Reload's recording has not loaded (Cycle 0052 tasks 18 and 31).
@@ -410,7 +411,7 @@ export class ReplayOpening {
    * @throws What {@link openRecording} throws; the refused open then brings nothing forward.
    * @example await this.openChosenRecording(studyId)
    */
-  async openChosenRecording(studyId: string): Promise<void> {
+  async openChosenRecording(studyId: StudyId): Promise<void> {
     const intent = this.host.openIntents.begin({
       studyId,
       profile: 'browser',
@@ -449,7 +450,7 @@ export class ReplayOpening {
    * @example await workspace.openRecording(studyId)
    */
   async openRecording(
-    studyId: string,
+    studyId: StudyId,
     signal?: AbortSignal,
     origin: 'study' | 'repository' = 'study',
     resultWaitEndsAtMs?: number,
@@ -523,7 +524,7 @@ export class ReplayOpening {
    * @example this.retryLearnerOpenIfPendingMoveFails(id, revision) // the agent's first load of the study is still starting: the learner's open loads the recording again if that load fails
    */
   private retryLearnerOpenIfPendingMoveFails(
-    studyId: string,
+    studyId: StudyId,
     revision: number,
   ): void {
     const state = this.host.playback!.state()
@@ -597,7 +598,7 @@ export class ReplayOpening {
    * @example await this.revealSummaryOfStandingReplay(id, revision, signal, performance.now() + OPEN_REPLAY_RESULT_WAIT_MS)
    */
   private async revealSummaryOfStandingReplay(
-    studyId: string,
+    studyId: StudyId,
     revision: number,
     signal?: AbortSignal,
     resultWaitEndsAtMs?: number,
@@ -819,7 +820,7 @@ export class ReplayOpening {
    * @example await workspace.openLearningReplay(studyId) // => 'yielded-to-live-run' when an agent's run took the Application pane while the replay loaded
    */
   async openLearningReplay(
-    studyId: string,
+    studyId: StudyId,
     profile: SavedStudyProfile | undefined = this.profileOfStudy(studyId),
   ): Promise<'yielded-to-live-run' | undefined> {
     // A test replay opens in its summary composition through its own entry, not through the browser replay's controller (Cycle 0051, DS-A).
@@ -849,7 +850,7 @@ export class ReplayOpening {
   }
 
   /** Ends a load that shows nothing yet, because something newer took over; a recording that is shown already is left as a newer entry finds it. @example this.leaveUnshownLoad(studyId) */
-  private leaveUnshownLoad(studyId: string): void {
+  private leaveUnshownLoad(studyId: StudyId): void {
     const playback = this.host.playback
     if (
       !this.host.recordingActive &&
@@ -869,7 +870,7 @@ export class ReplayOpening {
    * @example return await this.openBrowserReplay(studyId, entry, overtaken)
    */
   private async openBrowserReplay(
-    studyId: string,
+    studyId: StudyId,
     entry: number,
     overtaken: AbortSignal,
   ): Promise<'yielded-to-live-run' | undefined> {
@@ -935,7 +936,7 @@ export class ReplayOpening {
    * @example this.tellRefusedOpen(studyId, 'Error: Recorded source has not reached the matching native reader.', false)
    */
   private tellRefusedOpen(
-    studyId: string,
+    studyId: StudyId,
     reason: string,
     isAlreadyTold: boolean,
   ): void {
@@ -1056,7 +1057,7 @@ export class ReplayOpening {
    * @returns The run's profile, else the one whose catalog lists the id; `undefined` for an id nothing here knows, which opens as a browser replay.
    * @example this.profileOfStudy(studyId) // => 'rust-test'
    */
-  private profileOfStudy(studyId: string): SavedStudyProfile | undefined {
+  private profileOfStudy(studyId: StudyId): SavedStudyProfile | undefined {
     const profile = this.host.recordOfStudy(studyId)?.profile
     if (profile !== undefined)
       return isNodeHistoryProfile(profile) ? profile : 'browser'
@@ -1089,7 +1090,7 @@ export class ReplayOpening {
    * @example await workspace.openNodeHistoryFromHost(studyId, undefined, 'rust-test')
    */
   async openNodeHistoryFromHost(
-    studyId: string,
+    studyId: StudyId,
     revision?: number,
     profile = this.profileOfHistory(studyId),
   ): Promise<void> {
@@ -1206,7 +1207,7 @@ export class ReplayOpening {
    * @example if (!(await this.enterCompositionForEntry(studyId, profile, entry, overtaken))) return
    */
   private async enterCompositionForEntry(
-    studyId: string,
+    studyId: StudyId,
     profile: NodeHistoryProfile | undefined,
     entry: number,
     overtaken: AbortSignal,
@@ -1302,7 +1303,7 @@ export class ReplayOpening {
    * @example if ((await this.answerFailedTestReplayOpen(studyId, profile, outcome.error)) === 'retry') return this.openNodeHistoryFromHost(studyId, undefined, profile)
    */
   private async answerFailedTestReplayOpen(
-    studyId: string,
+    studyId: StudyId,
     profile: NodeHistoryProfile | undefined,
     error: unknown,
   ): Promise<'retry' | 'told'> {
@@ -1335,7 +1336,7 @@ export class ReplayOpening {
    * @example await this.enterSummaryCompositionForReplay(studyId, entry, overtaken)
    */
   async enterSummaryCompositionForReplay(
-    studyId: string,
+    studyId: StudyId,
     entry: number,
     overtaken: AbortSignal,
   ): Promise<void> {
@@ -1398,7 +1399,7 @@ export class ReplayOpening {
    * @example this.replayOpenDiagnosticIdentity(studyId, 'node-server') // => { surface: 'open:server-replay', profile: 'node-server' }
    */
   replayOpenDiagnosticIdentity(
-    studyId: string,
+    studyId: StudyId,
     profile: NodeHistoryProfile | undefined = this.profileOfHistory(studyId),
   ): ReplayOpenDiagnosticIdentity {
     return (
@@ -1408,7 +1409,7 @@ export class ReplayOpening {
   }
 
   /** Gives the history profile {@link profileOfStudy} finds for an id; `undefined` for a browser study and an id nothing here knows. @example this.profileOfHistory(studyId) // => 'bash-script' */
-  private profileOfHistory(studyId: string): NodeHistoryProfile | undefined {
+  private profileOfHistory(studyId: StudyId): NodeHistoryProfile | undefined {
     const profile = this.profileOfStudy(studyId)
     return profile === 'browser' ? undefined : profile
   }
@@ -1421,7 +1422,7 @@ export class ReplayOpening {
    * @example this.replayOpenFailureTitle(studyId, 'node-server') // => 'Creating an item'
    */
   private replayOpenFailureTitle(
-    studyId: string,
+    studyId: StudyId,
     profile: NodeHistoryProfile,
   ): string {
     const history = this.host
@@ -1443,7 +1444,7 @@ export class ReplayOpening {
    * @example this.tellTestReplayOpenFailure(studyId, profile, outcome.error, cause)
    */
   private tellTestReplayOpenFailure(
-    studyId: string,
+    studyId: StudyId,
     profile: NodeHistoryProfile | undefined,
     error: unknown,
     cause: string,
@@ -1527,7 +1528,7 @@ export class ReplayOpening {
    * @example await this.openNodeHistory(studyId, this.revision) // => { status: 'opened' }
    */
   async openNodeHistory(
-    studyId: string,
+    studyId: StudyId,
     revision: number,
     options?: { profile?: NodeHistoryProfile; countChoice?: boolean },
   ): Promise<
@@ -1696,7 +1697,7 @@ export class ReplayOpening {
   }
 
   /** Forgets where the learner read another replay's output: only the shown replay's reading is kept. Called by {@link openNodeHistory} before it selects the opened history. @example this.forgetOtherOutputReadings(history.header.studyId) */
-  private forgetOtherOutputReadings(studyId: string): void {
+  private forgetOtherOutputReadings(studyId: StudyId): void {
     if (this.host.selectedNodeHistory?.header.studyId !== studyId)
       this.host.nodeOutputReadings.clear()
   }
@@ -1726,7 +1727,7 @@ export class ReplayOpening {
    * @example await this.readNodeHistoryOpening(studyId, request, this.revision) // => { history, learningDecision, learningMaterial, savedSequence, positionError }
    */
   async readNodeHistoryOpening(
-    studyId: string,
+    studyId: StudyId,
     request: number,
     revision: number,
     profile?: NodeHistoryProfile,
@@ -1765,7 +1766,7 @@ export class ReplayOpening {
    */
   private readOwnProfileOpening(
     resolved: ResolvedNodeHistory,
-    studyId: string,
+    studyId: StudyId,
     request: number,
     revision: number,
   ): Promise<NodeHistoryOpening | undefined> | undefined {
@@ -1788,7 +1789,7 @@ export class ReplayOpening {
         store: NodeHistoryStore<RunHistoryTypes[Own]>
       }
     }[Profile],
-    studyId: string,
+    studyId: StudyId,
     request: number,
     revision: number,
   ): Promise<NodeHistoryOpening | undefined> {
@@ -1816,7 +1817,7 @@ export class ReplayOpening {
     Types extends RunHistoryTypes[keyof RunHistoryTypes],
   >(
     store: NodeHistoryStore<Types>,
-    studyId: string,
+    studyId: StudyId,
     request: number,
     revision: number,
     flavor: RunReplayFlavor<Types>,
@@ -1874,7 +1875,7 @@ export class ReplayOpening {
    */
   private async readOpenableJournal<Types extends HistoryTypes>(
     store: NodeHistoryStore<Types>,
-    studyId: string,
+    studyId: StudyId,
     request: number,
     revision: number,
     stillRecording: string,
@@ -1898,7 +1899,7 @@ export class ReplayOpening {
    */
   private async readExtensionHistoryOpening(
     store: NodeHistoryStore<ExtensionHistoryTypes>,
-    studyId: string,
+    studyId: StudyId,
     request: number,
     revision: number,
   ): Promise<NodeHistoryOpening | undefined> {
@@ -1949,7 +1950,7 @@ export class ReplayOpening {
     Types extends HistoryTypes & { Material: NodeLearningMaterialOfHistory },
   >(
     store: NodeHistoryStore<Types>,
-    studyId: string,
+    studyId: StudyId,
     request: number,
     revision: number,
   ): Promise<
@@ -2013,7 +2014,7 @@ export class ReplayOpening {
    */
   private async readOpeningProgress<Types extends HistoryTypes>(
     store: NodeHistoryStore<Types>,
-    studyId: string,
+    studyId: StudyId,
     request: number,
     revision: number,
   ): Promise<
@@ -2108,7 +2109,7 @@ export class ReplayOpening {
    * @returns The function that forgets the mark again, for an open the controller refused or answered without a load.
    * @example const forget = workspace.markAgentRecordingOpen(input.studyId)
    */
-  markAgentRecordingOpen(studyId: string): () => void {
+  markAgentRecordingOpen(studyId: StudyId): () => void {
     const mark = {
       studyId,
       revision: (this.host.playback?.state().revision ?? 0) + 1,
@@ -2125,7 +2126,7 @@ export class ReplayOpening {
    * @returns The open an agent asked for ({@link markAgentRecordingOpen}), with what its {@link admission} found out; `undefined` for the learner's own open.
    * @example const forAgent = this.takeAgentRecordingOpen(studyId) !== undefined
    */
-  private takeAgentRecordingOpen(studyId: string): LoadOrigin | undefined {
+  private takeAgentRecordingOpen(studyId: StudyId): LoadOrigin | undefined {
     const mark = this.agentRecordingOpen
     // A mark for another study or another open belongs to no load of this one.
     if (
@@ -2173,7 +2174,7 @@ export class ReplayOpening {
   }
 
   /** Whether the reader holds a replay of any kind, other than this recording's own; also a closed reader does that would bring it back. @example this.isOtherReplayStanding(studyId) // => false beside a live run, and for the recording on screen that is read again */
-  private isOtherReplayStanding(studyId: string): boolean {
+  private isOtherReplayStanding(studyId: StudyId): boolean {
     return this.host.recordingActive
       ? this.host.selection.studyId !== studyId
       : this.host.selectedNodeHistory !== undefined
@@ -2208,7 +2209,7 @@ export class ReplayOpening {
    * @example const { origin, forAgent } = this.originOfLoad(studyId, false)
    */
   private originOfLoad(
-    studyId: string,
+    studyId: StudyId,
     restartsHiddenLoad: boolean,
   ): LoadOrigin {
     const restarted = this.originatingLoad
@@ -2320,7 +2321,7 @@ export class ReplayOpening {
    * @example await this.loadPlayback(id, signal)
    */
   async loadPlayback(
-    studyId: string,
+    studyId: StudyId,
     signal: AbortSignal,
     restartsHiddenLoad = false,
   ): Promise<PlaybackData> {
@@ -2412,7 +2413,7 @@ export class ReplayOpening {
    * @example await this.leaveForRecording(studyId, false, signal)
    */
   private async leaveForRecording(
-    studyId: string,
+    studyId: StudyId,
     restartsHiddenLoad: boolean,
     signal: AbortSignal,
   ): Promise<void> {
@@ -2452,7 +2453,7 @@ export class ReplayOpening {
 
   /** Reads the source and the values a recording was saved with; asked by {@link enterRecording}. @returns The context, or why it cannot be read: the replay opens without it then. @example await this.readContextOf(studyId) // => { context, contextHash } */
   private async readContextOf(
-    studyId: string,
+    studyId: StudyId,
   ): Promise<Pick<PlaybackData, 'context' | 'contextHash' | 'contextReason'>> {
     try {
       const { context, hash } = await this.host.recordings!.readContext(studyId)
@@ -2472,7 +2473,7 @@ export class ReplayOpening {
    * @example await this.adoptArchiveOf(studyId, context, signal)
    */
   private async adoptArchiveOf(
-    studyId: string,
+    studyId: StudyId,
     context: PlaybackData['context'],
     signal: AbortSignal,
   ): Promise<void> {
@@ -2501,7 +2502,7 @@ export class ReplayOpening {
    * @example this.selectLoadedStudy(studyId, context)
    */
   private selectLoadedStudy(
-    studyId: string,
+    studyId: StudyId,
     context: PlaybackData['context'],
   ): void {
     const definition = context
@@ -2549,7 +2550,7 @@ export class ReplayOpening {
    * @example this.forgetStepOfEarlierOpen(studyId, false)
    */
   private forgetStepOfEarlierOpen(
-    studyId: string,
+    studyId: StudyId,
     restartsHiddenLoad: boolean,
   ): void {
     if (restartsHiddenLoad || this.host.recordingReloadStudyId === studyId)
@@ -2564,7 +2565,7 @@ export class ReplayOpening {
    * @example this.holdExplanationOfOpen(studyId, 'study')
    */
   private holdExplanationOfOpen(
-    studyId: string,
+    studyId: StudyId,
     origin: LoadOrigin['origin'],
   ): void {
     this.host.heldExplanation.reset(origin === 'study' ? studyId : undefined)
@@ -2652,7 +2653,7 @@ export class ReplayOpening {
    * @example await this.savedPlaceOf(studyId, true) // => { positionMs: 5_000, isOfLearner: true }
    */
   private async savedPlaceOf(
-    studyId: string,
+    studyId: StudyId,
     hasContext: boolean,
   ): Promise<Parameters<typeof openingOfRecording>[0]['saved']> {
     try {

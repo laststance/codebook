@@ -17,6 +17,7 @@ import {
   RUST_LLDB_DEBUG_TYPE,
   RUST_LLDB_LAUNCH_TOKEN_TTL_MS,
 } from './constants'
+import type { DebugSessionId } from './domainTypes'
 import { isProcessGroupGone } from './utils/isProcessGroupGone'
 import { isUnchangedFile } from './utils/isUnchangedFile'
 import type { LldbTestEntry } from './utils/lldbBreakpointTables'
@@ -163,7 +164,7 @@ export type LldbProcessSpawner = (
 
 /** Claimed session state returned synchronously once `createDebugAdapterDescriptor` validates and starts `lldb-dap`. */
 export type ClaimedLldbLaunch = {
-  readonly sessionId: string
+  readonly sessionId: DebugSessionId
   readonly session: vscode.DebugSession
   /** The `lldb-dap` process Codebook spawned for the session; it leads its own process group, so the id also names that group. */
   readonly adapterPid: number | undefined

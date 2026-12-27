@@ -1,3 +1,5 @@
+import type { LearningStepId } from '../domainTypes'
+
 /**
  * Picks the step a browser replay's selected-step block describes; called by the Study pane's page at every Study message, and self-contained because the page receives it as source text.
  * A step is selectable only with a recorded position. The learner's chosen step counts while the presented position is less than `toleranceMs` from the position it was activated at; otherwise the first selectable step, in material order, that matches the presented observation is selected; otherwise the first one without an observation, such as a verified result, whose own position has just been reached, because before it the replay still shows what came before the result; and otherwise none.
@@ -12,10 +14,10 @@
  */
 export function selectedLearningStep(input: {
   steps: readonly { id: string; snapshotUri?: string }[]
-  positions: readonly { stepId: string; elapsedMs: number }[]
+  positions: readonly { stepId: LearningStepId; elapsedMs: number }[]
   presentedSnapshotUri: string | undefined
   presentedMs: number | undefined
-  chosen: { stepId: string; positionMs: number } | undefined
+  chosen: { stepId: LearningStepId; positionMs: number } | undefined
   toleranceMs: number
 }): string | undefined {
   const selectable = input.steps.filter((step) =>

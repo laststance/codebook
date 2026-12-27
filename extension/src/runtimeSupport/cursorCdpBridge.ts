@@ -3,6 +3,8 @@ import { createServer } from 'node:http'
 
 import { WebSocket, WebSocketServer } from 'ws'
 
+import type { CdpSessionId } from '../domainTypes'
+
 import {
   ACTIVE_TIMEOUT_MS,
   CDP_BRIDGE_PAYLOAD_LIMIT_BYTES,
@@ -18,15 +20,15 @@ interface TargetInfo {
 interface CdpMessage {
   id?: number
   method?: string
-  sessionId?: string
+  sessionId?: CdpSessionId
   params?: {
     targetId?: string
-    sessionId?: string
+    sessionId?: CdpSessionId
     targetInfo?: TargetInfo
     [key: string]: unknown
   }
   result?: {
-    sessionId?: string
+    sessionId?: CdpSessionId
     targetInfo?: TargetInfo
     targetInfos?: TargetInfo[]
     [key: string]: unknown
@@ -68,8 +70,8 @@ function asPageTarget(target: TargetInfo): TargetInfo {
 class OwnedTargetScope {
   /** The method of each unanswered request, by session and id: an answer names neither. */
   private readonly requestMethods = new Map<string, string>()
-  private readonly browserSessions = new Set<string>()
-  private readonly pageSessions = new Set<string>()
+  private readonly browserSessions = new Set<CdpSessionId>()
+  private readonly pageSessions = new Set<CdpSessionId>()
 
   constructor(private readonly targetId: string) {}
 

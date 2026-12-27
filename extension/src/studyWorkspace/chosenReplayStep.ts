@@ -1,7 +1,9 @@
+import type { LearningStepId, StudyId } from '../domainTypes'
+
 /** A step of an explanation the learner pressed, and the moment the replay went to for it. */
 interface ChosenStep {
-  studyId: string
-  stepId: string
+  studyId: StudyId
+  stepId: LearningStepId
   positionMs: number
 }
 
@@ -24,7 +26,7 @@ export class ChosenReplayStep {
   }
 
   /** Gives the step pressed in a replay. It counts while the replay shows its moment ({@link selectedLearningStep}). @example chosen.of(otherStudyId) // => undefined */
-  of(studyId: string | undefined): ChosenStep | undefined {
+  of(studyId: StudyId | undefined): ChosenStep | undefined {
     return this.step?.studyId === studyId ? this.step : undefined
   }
 }

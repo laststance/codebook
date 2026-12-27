@@ -1,3 +1,4 @@
+import type { RunId } from './domainTypes'
 import type { StudyError } from './errors'
 import type { ConfirmedLldbRunState } from './lldbRunTypes'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
@@ -30,7 +31,7 @@ export type RustBinOutcome = {
 
 /** Question shown to the learner in the native confirmation dialog before `cargo build` or binary launch. */
 export type RustBinRunQuestion = {
-  runId: string
+  runId: RunId
   packageName: string
   /** Whether {@link RustBinRunQuestion.binName} is a binary or an example. */
   kind: 'bin' | 'example'

@@ -1,3 +1,4 @@
+import type { StudyId } from '../domainTypes'
 import type { NodeTestHistoryStore } from '../nodeTestHistoryStore'
 import { withFigureRecords } from '../replayFigures/withFigureRecords'
 import type { ResourceContent } from '../resources'
@@ -42,10 +43,10 @@ export async function readLearningMaterialResource(
     'holdsHistoryFolder' | 'readSavedExplainers'
   > & {
     readLearningMaterial(
-      studyId: string,
+      studyId: StudyId,
     ): Promise<{ revision: number } | undefined>
   },
-  studyId: string,
+  studyId: StudyId,
   suffix: string,
   pageJson: HistoryJsonPager = readJsonPage,
 ): Promise<ResourceContent> {

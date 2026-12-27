@@ -1,3 +1,4 @@
+import type { CdpSessionId, RunId } from './domainTypes'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { ViewportRecordingObserver } from './runtimeSupport/browserViewport'
 
@@ -153,7 +154,7 @@ export type ResolvedExtensionDeclaration = Omit<
 
 /** A borrowed or temporary flat CDP session on an extension-origin page, used for TZ2 storage reads on non-extension surfaces. */
 export interface ExtensionStorageSessionLease {
-  sessionId: string
+  sessionId: CdpSessionId
   /** Releases the lease (closing a temporary target by its own target id, or leaving a persistent worker helper open). */
   close(): Promise<void>
 }
@@ -167,13 +168,16 @@ export interface FlatCdpConnection {
   request(
     method: string,
     params: Record<string, unknown>,
-    sessionId?: string,
+    sessionId?: CdpSessionId,
     timeoutMs?: number,
   ): Promise<Record<string, unknown>>
   /** Observes one event method on the browser or any session; the listener receives the event's session when it has one. */
   on(
     method: string,
-    listener: (params: Record<string, unknown>, sessionId?: string) => void,
+    listener: (
+      params: Record<string, unknown>,
+      sessionId?: CdpSessionId,
+    ) => void,
   ): () => void
   /** Tells once when the connection ended, whether the socket closed by itself or {@link FlatCdpConnection.close} was called; returns the unsubscribe. A listener added after the end is called at once. */
   onClose(listener: () => void): () => void
@@ -305,7 +309,7 @@ export interface ChromeExtensionViewport {
    * @param cdp - The run's browser-level connection.
    * @param sessionId - The surface's flat session ({@link OwnedExtensionBrowser.attachSurface}).
    */
-  attachSurface(cdp: FlatCdpConnection, sessionId: string): Promise<void>
+  attachSurface(cdp: FlatCdpConnection, sessionId: CdpSessionId): Promise<void>
   /** The phase text of the header's status element (the C4 table), announced politely on a change only (DR8). */
   setPhase(text: string): void
   /** The hidden accessible text after the frame: the current context and the observation before and after once known (DR8). */
@@ -329,7 +333,7 @@ export interface ChromeExtensionViewport {
  * @param observer - When the run records a history, the observer that receives the surface's frames; the view only offers frames to it and never waits for it.
  */
 export type ChromeExtensionViewportFactory = (
-  runId: string,
+  runId: RunId,
   signal?: AbortSignal,
   observer?: ViewportRecordingObserver,
 ) => Promise<ChromeExtensionViewport>

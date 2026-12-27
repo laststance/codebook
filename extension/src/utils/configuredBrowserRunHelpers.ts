@@ -9,6 +9,7 @@ import {
   REPOSITORY_CONDITION_LIMIT,
   REPOSITORY_PATH_LIMIT_CHARS,
 } from '../constants'
+import type { CdpScriptId } from '../domainTypes'
 import type { OwnedRepositoryBreakpoint } from '../ownedRepositoryBreakpoint'
 import type { BundleSource } from '../repositoryBundle'
 import {
@@ -248,7 +249,7 @@ export type PreparedStop = ReturnType<typeof configuredStops>[number] & {
     line: number
     column: number
     generated?: GeneratedPosition
-    scriptId?: string
+    scriptId?: CdpScriptId
   }
 }
 

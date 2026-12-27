@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 
+import type { StudyId } from '../domainTypes'
 import { studyIdSchema } from '../legacyStudySchemas'
 
 /**
@@ -17,7 +18,7 @@ import { studyIdSchema } from '../legacyStudySchemas'
  */
 export function studyEvidenceDirectory(
   agentRoot: string,
-  studyId: string,
+  studyId: StudyId,
 ): string | undefined {
   if (!studyIdSchema.safeParse(studyId).success) return undefined
   // A study id is two identifiers joined by one underscore, and neither contains one.

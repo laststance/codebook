@@ -1,3 +1,4 @@
+import type { RunId } from '../domainTypes'
 import type {
   NodeServerDebuggerPause,
   NodeServerRequestContext,
@@ -33,7 +34,7 @@ export type RequestContextVerdict = 'declared' | 'sign-in' | 'outside'
  */
 export function requestContextVerdict(
   answer: NodeServerRequestContext | undefined,
-  runId: string,
+  runId: RunId,
   arrival: Pick<NodeServerDebuggerPause, 'inSignInAtStop'> = {},
 ): RequestContextVerdict | undefined {
   if (answer?.kind !== 'read') return undefined

@@ -14,6 +14,7 @@ import {
   RUST_REPLAY_DEBUG_MAX_FRAMES,
   RUST_TEST_LAUNCH_TIMEOUT_MS,
 } from './constants'
+import type { RunId } from './domainTypes'
 import { StudyError } from './errors'
 import type {
   ClaimedLldbLaunch,
@@ -70,7 +71,7 @@ import {
 export type RustLldbLaunchInput = {
   /** Which run profile owns this launch (`'rust-test'` by default). */
   runProfile?: LldbRunProfile
-  runId: string
+  runId: RunId
   workspace: string
   /** The folder the target starts in: Cargo's (`rust-test`) or verified runtime `cwd` (`rust-bin`). */
   cwd: string

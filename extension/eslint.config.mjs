@@ -125,6 +125,31 @@ const plainEditorTexts = {
   },
 }
 
+/** The names whose values have a type of their own in `src/domainTypes.ts`, by the plain type they would have without it. */
+const NAMED_VALUES = {
+  TSStringKeyword:
+    'studyId|expectedStudyId|savedStudyId|runId|instanceId|workspaceKey|stepId|itemId|sessionId|otherSessionId|scriptId',
+}
+
+/**
+ * Selects the annotations that write a named value as a plain `string` or `number`: of a parameter or a variable, of a field, and of a class property; a union, an array or an optional one counts as well.
+ * Called once for each plain type of {@link NAMED_VALUES}. The names match as a whole, so a field called `id` is never selected.
+ * @param keyword - The plain type, as the parser names it.
+ * @param names - The names, divided by `|`.
+ * @returns The selector for `no-restricted-syntax`.
+ * @example plainAnnotationsOf('TSStringKeyword', 'studyId') // selects the `string` of `(studyId: string) => void`
+ */
+function plainAnnotationsOf(keyword, names) {
+  const name = `/^(${names})$/`
+  return [
+    `Identifier[name=${name}]`,
+    `TSPropertySignature[key.name=${name}]`,
+    `PropertyDefinition[key.name=${name}]`,
+  ]
+    .map((owner) => `${owner} > TSTypeAnnotation.typeAnnotation ${keyword}`)
+    .join(', ')
+}
+
 export default defineConfig([
   {
     // Generated/private outputs and the standalone example are not extension source;
@@ -192,6 +217,21 @@ export default defineConfig([
       codebook: { rules: { 'plain-editor-texts': plainEditorTexts } },
     },
     rules: { 'codebook/plain-editor-texts': 'error' },
+  },
+  {
+    // An id that is written as a plain string says nothing of what it names, and the compiler then accepts another
+    // concept's id in its place. A frame number of the browser protocol is called `sessionId` too: it is a number.
+    files: ['src/**/*.ts'],
+    ignores: ['src/tests/**'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...Object.entries(NAMED_VALUES).map(([keyword, names]) => ({
+          selector: plainAnnotationsOf(keyword, names),
+          message: 'Name the concept: use the type from domainTypes.ts.',
+        })),
+      ],
+    },
   },
   {
     // These tests prove that Codebook masks a credential in the address of a captured request, so their

@@ -10,6 +10,7 @@ import {
   RUST_MAX_FEATURES,
   RUST_TEST_TOOL_VERSION_LIMIT_CHARS,
 } from '../constants'
+import type { StudyId, WorkspaceKey } from '../domainTypes'
 import { citableRunEvidenceEvent } from '../nodeRunStorageParts'
 import {
   nodeRunRepositoryRevisionSchema,
@@ -447,9 +448,9 @@ export function buildRustHistoryBeginOptions<
   TRun extends object,
 >(
   store: {
-    workspaceKey: string
+    workspaceKey: WorkspaceKey
     start(header: THeader): Promise<TWriter>
-    summarize(studyId: string): Promise<TSummary | undefined>
+    summarize(studyId: StudyId): Promise<TSummary | undefined>
   },
   input: {
     workspace: string
@@ -465,7 +466,7 @@ export function buildRustHistoryBeginOptions<
   },
   buildHeader: (
     headerInput: TRun & {
-      workspaceKey: string
+      workspaceKey: WorkspaceKey
       repositoryRevision: Awaited<ReturnType<typeof readRepositoryRevision>>
       hideRoots: (text: string) => string
       hidePathRoots?: (text: string) => string
@@ -493,7 +494,7 @@ export function buildRustHistoryBeginOptions<
       onFault: input.onFault,
       onAppendFailed: input.onAppendFailed,
     },
-    summarize: (studyId: string) => store.summarize(studyId),
+    summarize: (studyId: StudyId) => store.summarize(studyId),
     startBoundMs: input.startBoundMs,
   }
 }

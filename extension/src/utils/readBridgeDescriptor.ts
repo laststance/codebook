@@ -2,6 +2,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 import type { z } from 'zod'
 
+import type { InstanceId } from '../domainTypes'
+
 import { connectionSchema } from './connectionSchema'
 import { isFileDescriptorExhaustion } from './isFileDescriptorExhaustion'
 import { isLoopbackMcpUrl } from './isLoopbackMcpUrl'
@@ -12,7 +14,7 @@ import { realOrSame } from './realOrSame'
 
 /** What a bridge's caller validated when it selected a descriptor; the descriptor read for the connection must still say the same. */
 export interface DescriptorExpectation {
-  instanceId: string
+  instanceId: InstanceId
   /** The extension host process id the descriptor records. */
   pid: number
   /** The real path of the workspace folder the descriptor names. */

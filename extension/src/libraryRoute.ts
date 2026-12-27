@@ -6,6 +6,7 @@ import {
   LIBRARY_RUN_FOLDER_PREFIX,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
 } from './constants'
+import type { CdpScriptId, RuntimeId } from './domainTypes'
 import { StudyError } from './errors'
 import {
   prepareLibraryCore,
@@ -54,7 +55,7 @@ export type LibraryRouteDependencies = {
 /** What {@link LibraryRoute} is built from. */
 export type LibraryRouteInput = {
   /** The service's run id, named in the dialog. */
-  runId: string
+  runId: RuntimeId
   /** The declared `library.packageRoot`. */
   declared: string
   /** The opened repository's root. */
@@ -94,7 +95,7 @@ export type LibraryScript = {
   /** The session that announced the script; absent means `browser`. Script ids repeat across sessions, so an attribution identifies a script by participant and id. */
   participant?: LibraryParticipant
   /** The debugger's id of the script; an attribution that keeps per-script state counts each id once. */
-  scriptId?: string
+  scriptId?: CdpScriptId
   /** The `Debugger.scriptParsed` content hash; a bundler that matches a compilation report uses it. */
   hash?: string
   /** Tells whether an origin is the run's own application origin. */

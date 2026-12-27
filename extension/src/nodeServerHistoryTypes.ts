@@ -1,3 +1,4 @@
+import type { StudyId } from './domainTypes'
 import type {
   NodeServerHistoryEntry,
   NodeServerHistoryHeader,
@@ -20,7 +21,7 @@ import type { NodeServerJournalProgress } from './utils/nodeServerJournalRules'
  * The lists are capped for an answer ({@link capMissingList}); the seal keeps every reason.
  */
 export type NodeServerHistorySummary = {
-  studyId: string
+  studyId: StudyId
   createdAt: string
   profile: 'node-server'
   status: 'recording' | 'complete' | 'partial' | 'interrupted'

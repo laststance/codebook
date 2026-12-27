@@ -3,6 +3,7 @@ import type {
   BashScriptHistoryEntry,
   BashScriptHistoryHeader,
 } from '../bashScriptHistorySchemas'
+import type { StudyId } from '../domainTypes'
 import type {
   NodeScriptEndEntry,
   NodeScriptHistoryEntry,
@@ -226,7 +227,7 @@ type ServerReplayVerdicts = {
  * Built by {@link buildServerReplayModel}; the workspace's select, supersede and commit order moves over it unchanged. It holds data only: it imports no launcher and no HTTP sender, so a replay can never start the server or resend the request.
  */
 export type ServerReplayModel = {
-  studyId: string
+  studyId: StudyId
   header:
     | NodeServerHistoryHeader
     | NodeScriptHistoryHeader

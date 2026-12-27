@@ -3,6 +3,7 @@ import type {
   BashScriptHistoryHeader,
   BashScriptHistoryHeaderDraft,
 } from '../bashScriptHistorySchemas'
+import type { InstanceId, RunId, WorkspaceKey } from '../domainTypes'
 
 import { recordedPath } from './recordedPath'
 import {
@@ -12,9 +13,9 @@ import {
 
 /** What {@link buildBashScriptHistoryHeader} builds from. */
 export type BashScriptHistoryHeaderInput = {
-  workspaceKey: string
-  instanceId: string
-  runId: string
+  workspaceKey: WorkspaceKey
+  instanceId: InstanceId
+  runId: RunId
   createdAtMs: number
   question?: string
   configuration: BashScriptConfiguration

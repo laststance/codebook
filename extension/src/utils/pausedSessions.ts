@@ -1,3 +1,5 @@
+import type { DebugSessionId } from '../domainTypes'
+
 /**
  * The debug sessions of a run that are paused now, with the time each spent paused, so a wait can count only the time its test could run.
  *
@@ -12,11 +14,11 @@
  */
 export class PausedSessions {
   /** When each paused session's current pause began; a pause whose resume or step waits for the adapter's answer is still under way. */
-  private readonly pausedSinceMs = new Map<string, number>()
+  private readonly pausedSinceMs = new Map<DebugSessionId, number>()
   /** How long each session's ended pauses lasted together. */
-  private readonly endedPausesMs = new Map<string, number>()
+  private readonly endedPausesMs = new Map<DebugSessionId, number>()
   /** The sequence numbers of each paused session's resume and step requests that wait for the adapter's answer. */
-  private readonly unansweredResumes = new Map<string, Set<number>>()
+  private readonly unansweredResumes = new Map<DebugSessionId, Set<number>>()
 
   /**
    * @param now - The monotonic clock in milliseconds; `performance.now()` unless a test moves time by hand.
@@ -28,7 +30,7 @@ export class PausedSessions {
    * @param sessionId - The debug session that stopped.
    * @example paused.pause('session-1')
    */
-  pause(sessionId: string): void {
+  pause(sessionId: DebugSessionId): void {
     this.unansweredResumes.delete(sessionId)
     if (!this.pausedSinceMs.has(sessionId))
       this.pausedSinceMs.set(sessionId, this.now())
@@ -40,7 +42,7 @@ export class PausedSessions {
    * @param requestSeq - The request's sequence number, which the adapter's answer names as its `request_seq`.
    * @example paused.requestResume('session-1', 7) // the editor sent `continue` with seq 7
    */
-  requestResume(sessionId: string, requestSeq: number): void {
+  requestResume(sessionId: DebugSessionId, requestSeq: number): void {
     // Only a paused session can be resumed or stepped.
     if (!this.pausedSinceMs.has(sessionId)) return
     const unanswered =
@@ -56,7 +58,11 @@ export class PausedSessions {
    * @param accepted - Whether the adapter answered with success.
    * @example paused.settleResume('session-1', 7, false) // the adapter refused the Continue: the session is paused again and its clock never moved
    */
-  settleResume(sessionId: string, requestSeq: number, accepted: boolean): void {
+  settleResume(
+    sessionId: DebugSessionId,
+    requestSeq: number,
+    accepted: boolean,
+  ): void {
     const unanswered = this.unansweredResumes.get(sessionId)
     // An answer to any other request, or to a resume a later pause overtook, changes nothing.
     if (!unanswered?.delete(requestSeq)) return
@@ -70,7 +76,7 @@ export class PausedSessions {
    * @param sessionId - The debug session that runs again or ended.
    * @example paused.resume('session-1')
    */
-  resume(sessionId: string): void {
+  resume(sessionId: DebugSessionId): void {
     this.unansweredResumes.delete(sessionId)
     const sinceMs = this.pausedSinceMs.get(sessionId)
     // A session that is not paused has no pause to end.
@@ -88,7 +94,7 @@ export class PausedSessions {
    * @returns `true` between its pause and the next resume or step request (again once the adapter refused that request), `continued` event or end.
    * @example paused.has('session-1') // => true after a `stopped` event and before the next resume or step request
    */
-  has(sessionId: string): boolean {
+  has(sessionId: DebugSessionId): boolean {
     return (
       this.pausedSinceMs.has(sessionId) &&
       !this.unansweredResumes.has(sessionId)
@@ -107,7 +113,7 @@ export class PausedSessions {
    * paused.requestResume('session-1', 7) // the learner's Continue, not answered yet
    * paused.remainsPaused('session-1') // => true, while paused.has('session-1') => false
    */
-  remainsPaused(sessionId: string): boolean {
+  remainsPaused(sessionId: DebugSessionId): boolean {
     return this.pausedSinceMs.has(sessionId)
   }
 
@@ -119,7 +125,7 @@ export class PausedSessions {
    * const startedMs = paused.runningClockMs('session-1')
    * paused.runningClockMs('session-1') - startedMs // => 300 after 2.3 s of which 2 s were paused
    */
-  runningClockMs(sessionId: string): number {
+  runningClockMs(sessionId: DebugSessionId): number {
     const nowMs = this.now(),
       sinceMs = this.pausedSinceMs.get(sessionId)
     const currentPauseMs = sinceMs === undefined ? 0 : nowMs - sinceMs

@@ -1,4 +1,5 @@
 import type { ConfiguredDescriptor } from './configuredStudySchemas'
+import type { DebugSessionId, RunId } from './domainTypes'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { RepositoryInspection } from './repositoryConfigSchemas'
 import type { NodeTestFact } from './utils/inspectNodeTestVariables'
@@ -46,7 +47,7 @@ export type NodeServerRequestContext =
 export type NodeServerDebuggerPause = {
   /** Identifies this native pause until it is resumed. */
   token: number
-  sessionId: string
+  sessionId: DebugSessionId
   threadId: number
   /** The debug adapter's stopped reason, such as `breakpoint`, `exception` or `pause`. */
   reason: string
@@ -220,7 +221,7 @@ export interface NodeServerDebugger {
 
 /** The pieces a debugger factory is given. */
 export type NodeServerDebuggerInput = {
-  runId: string
+  runId: RunId
   workspace: string
   /** The article's text of every source the selected node cites. */
   citedSources: ConfiguredDescriptor['sources']

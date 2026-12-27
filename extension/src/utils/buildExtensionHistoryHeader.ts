@@ -1,12 +1,13 @@
 import type { ExtensionHistoryHeader } from '../chromeExtensionHistorySchemas'
 import type { ExtensionHistoryIdentity } from '../chromeExtensionHistorySink'
 import { MAX_EXPLANATION_CHARS } from '../constants'
+import type { InstanceId, RunId, WorkspaceKey } from '../domainTypes'
 
 /** What {@link buildExtensionHistoryHeader} reads of the run. */
 type ExtensionHistoryHeaderInput = {
-  workspaceKey: string
-  instanceId: string
-  runId: string
+  workspaceKey: WorkspaceKey
+  instanceId: InstanceId
+  runId: RunId
   /** The run's creation time in milliseconds. */
   createdAtMs: number
   identity: ExtensionHistoryIdentity

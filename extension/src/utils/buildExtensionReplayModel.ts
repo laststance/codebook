@@ -4,6 +4,7 @@ import type {
   ExtensionHistoryHeader,
   ExtensionPauseCloseReason,
 } from '../chromeExtensionHistorySchemas'
+import type { StudyId } from '../domainTypes'
 
 import { extensionCaptureHasSource } from './extensionCaptureHasSource'
 
@@ -79,7 +80,7 @@ export type ExtensionReplayMoment = {
 
 /** An extension history read once into what a replay asks of it. Holds data only: no Chrome, debugger or file handle. */
 export type ExtensionReplayModel = {
-  studyId: string
+  studyId: StudyId
   header: ExtensionHistoryHeader
   status: 'recording' | 'complete' | 'partial' | 'interrupted'
   reason?: string
