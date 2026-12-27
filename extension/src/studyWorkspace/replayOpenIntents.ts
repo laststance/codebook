@@ -165,6 +165,7 @@ export class ReplayOpenIntents {
 
   /**
    * Opens the first scope for the learner when Variables did not by itself, as a view the editor first draws while a stop stands already does. Only its list commands can, and they need the keyboard: it is borrowed from Codebook's own views alone, which take it back.
+   * A learner who clicks into a file or another pane during the borrow has the keyboard there: no list command moves in the list they went to, and nothing takes it back ({@link watchLearnersMove}).
    * @param isWanted - Whether the open and its moment are still the latest ones; asked before every command, because a run, a newer open or a step that came meanwhile has the window and its keyboard.
    * @example void this.openFirstScope(isWanted)
    */
@@ -172,13 +173,40 @@ export class ReplayOpenIntents {
     if (!(await this.isFirstScopeClosed())) return
     const keyboardReturn = this.keyboardReturn()
     if (!keyboardReturn) return
+    const move = this.watchLearnersMove()
+    const isStillBorrowed = (): boolean => isWanted() && !move.hasMoved()
     try {
       for (const command of SHOW_NATIVE_VARIABLES_COMMANDS) {
-        if (!isWanted()) return
+        if (!isStillBorrowed()) return
         await this.host.executeEditorCommand(command)
       }
     } finally {
-      if (isWanted()) await keyboardReturn()
+      move.dispose()
+      if (isStillBorrowed()) await keyboardReturn()
+    }
+  }
+
+  /**
+   * Watches for a learner who goes on elsewhere while {@link openFirstScope} has the keyboard: they click or type in a file, bring another editor tab or group to the front, click into the Codebook view that did not have the keyboard, or leave the window.
+   * A click into a terminal or into another view of the editor is told by no API.
+   * @returns `hasMoved`, and `dispose`, which ends the watch.
+   * @example const move = this.watchLearnersMove()
+   */
+  private watchLearnersMove(): { hasMoved(): boolean; dispose(): void } {
+    const { host } = this,
+      tabs = host.watchFrontTabSwitchOfActiveGroup(),
+      { learnerWorkedInEditorAtMs, summaryHeldFocus, momentsReportsKeyboard } =
+        host
+    const isInOtherView = (): boolean =>
+      (host.summaryHeldFocus && !summaryHeldFocus) ||
+      (host.momentsReportsKeyboard && !momentsReportsKeyboard)
+    return {
+      hasMoved: () =>
+        !vscode.window.state.focused ||
+        tabs.didSwitch() ||
+        host.learnerWorkedInEditorAtMs !== learnerWorkedInEditorAtMs ||
+        isInOtherView(),
+      dispose: (): void => tabs.dispose(),
     }
   }
 

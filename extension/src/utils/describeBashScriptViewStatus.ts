@@ -1,6 +1,6 @@
 import type { BashScriptState, BashScriptView } from '../bashScriptRuntimeTypes'
 
-import { describeBashExitCode } from './describeBashScriptEnd'
+import { describeObservedExitCode } from './describeObservedExitCode'
 import { describeRustCommonViewStatus } from './rustProjectionShared'
 
 /** What the status item says in each state but `ended`. */
@@ -32,7 +32,7 @@ export function describeBashScriptViewStatus(
 ): string {
   return describeRustCommonViewStatus(view, BASH_SCRIPT_STATE_WORDS, () =>
     view.result
-      ? `Ended with ${describeBashExitCode(view.result)}`
+      ? `Ended with ${describeObservedExitCode(view.result)}`
       : 'Script ended',
   )
 }

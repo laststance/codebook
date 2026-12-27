@@ -6,7 +6,7 @@ import {
   SECRET_SHAPE_SCAN_LIMIT_CHARS,
 } from '../constants'
 
-import { isSecretName } from './isSecretName'
+import { isSecretName, type SecretNameTest } from './isSecretName'
 import { maskSecretFormPairs } from './maskSecretFormPairs'
 
 /** Header names that hide their value although {@link isSecretName} reads them as plain words in some spellings; every one is also a secret name today, kept explicit so the rule survives a change of the word list. */
@@ -22,6 +22,9 @@ const HYPHENATED_HEADER_NAME = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+$/
 
 /** One cookie pair: a name of RFC 6265 token characters, `=`, and a value without blanks or semicolons. */
 const COOKIE_PAIR = /^([^\s=;,"'()<>@:\\/[\]?{}]+)=([^\s;]*)$/
+
+/** One pair whose value an earlier pass hid (`--token=[masked]`): nothing is left to hide, and its name tells what stood there. */
+const MASKED_PAIR = /^[^\s=;,"'()<>@:\\/[\]?{}]+=\[masked\]$/
 
 /** The attribute words of a `Set-Cookie` value that carry no `=`. */
 const COOKIE_FLAG = /^(?:httponly|secure|partitioned)$/i
@@ -109,6 +112,9 @@ export type ShapedLiteralsResult = ShapedLiteralsCarry & {
   text: string
 }
 
+/** What a credential becomes, and which names say that a value is one. */
+type ShapeRules = { mask: string; namesSecret: SecretNameTest }
+
 /** A stretch of a text and the text that replaces it. */
 export type TextReplacement = { start: number; end: number; text: string }
 
@@ -129,16 +135,20 @@ type PairingState = {
  * Tells whether a header name hides its value in a flat `[name, value, …]` array or a Map entry or a cookie record's `name` member (`Cookie`, `Authorization`, `Proxy-Authorization`, `Set-Cookie`, `X-Api-Key`, `JSESSIONID`).
  * Why: a `{name, value}` record names its cookie in a plain member, so any secret name counts there; called by {@link findSecretSiblingIndexes} and the preview rule for such records. A flat list uses the narrower {@link isCredentialHeaderName}.
  * @param name - A cookie or header name in any letter case.
+ * @param namesSecret - Says which names hide a value: those of every language, unless the text is of a PHP program ({@link isSecretPhpName}).
  * @returns `true` for a secret name or one of the credential headers.
  * @example
  * isSecretHeaderName('Set-Cookie') // => true
  * isSecretHeaderName('JSESSIONID') // => true
  * isSecretHeaderName('Host') // => false
  */
-export function isSecretHeaderName(name: string): boolean {
+export function isSecretHeaderName(
+  name: string,
+  namesSecret: SecretNameTest = isSecretName,
+): boolean {
   // A name has no blank: prose such as `invalid token` is no header.
   if (/\s/.test(name)) return false
-  return isSecretName(name) || SECRET_HEADER_NAMES.has(name.toLowerCase())
+  return namesSecret(name) || SECRET_HEADER_NAMES.has(name.toLowerCase())
 }
 
 /**
@@ -152,9 +162,12 @@ export function isSecretHeaderName(name: string): boolean {
  * isCredentialHeaderName('pass') // => false
  * isCredentialHeaderName('Content-Type') // => false
  */
-function isCredentialHeaderName(name: string): boolean {
+function isCredentialHeaderName(
+  name: string,
+  namesSecret: SecretNameTest,
+): boolean {
   if (SECRET_HEADER_NAMES.has(name.toLowerCase())) return true
-  return HYPHENATED_HEADER_NAME.test(name) && isSecretName(name)
+  return HYPHENATED_HEADER_NAME.test(name) && namesSecret(name)
 }
 
 /**
@@ -166,8 +179,11 @@ function isCredentialHeaderName(name: string): boolean {
  * isSecretQueryParameter('code') // => true
  * isSecretQueryParameter('page') // => false
  */
-function isSecretQueryParameter(name: string): boolean {
-  return isSecretName(name) || name.toLowerCase() === 'code'
+function isSecretQueryParameter(
+  name: string,
+  namesSecret: SecretNameTest,
+): boolean {
+  return namesSecret(name) || name.toLowerCase() === 'code'
 }
 
 /**
@@ -194,13 +210,17 @@ function withoutTrimMark(text: string): { text: string; wasTrimmed: boolean } {
  * Tells whether a string is a Cookie or `Set-Cookie` header value: its first segment is a `name=value` pair, then more pairs, attributes (`Expires`, `Max-Age`, `Domain`, `Path`, `SameSite`, `Priority`, `HttpOnly`, `Secure`, `Partitioned`) and nothing else, and it holds two or more pairs, one pair with a secret name, or one pair with an attribute.
  * Why: an opaque session value is not recognisable by itself, but the header that carries it is; `Expires=Wed, 21 Oct 2025 07:28:00 GMT` holds blanks and a comma and must not hide the header. Called by {@link maskBareShape} and the output masking.
  * @param text - A whole string, without its quotes. A last segment cut by a trim mark (`…`) is tolerated.
+ * @param namesSecret - Says which names hide a value: those of every language, unless the text is of a PHP program ({@link isSecretPhpName}).
  * @returns `true` for `sid=abc; theme=dark`, `session=abc`, `JSESSIONID=1` and `sid=abc; Path=/; Expires=Wed, 21 Oct 2025 07:28:00 GMT; HttpOnly`; `false` for `theme=dark`, `page=2` and prose.
  * @example
  * isCookieHeaderShape('sid=abc; theme=dark') // => true
  * isCookieHeaderShape('x=1; Expires=Wed, 21 Oct 2025 07:28:00 GMT') // => true
  * isCookieHeaderShape('theme=dark') // => false
  */
-export function isCookieHeaderShape(text: string): boolean {
+export function isCookieHeaderShape(
+  text: string,
+  namesSecret: SecretNameTest = isSecretName,
+): boolean {
   const { text: complete, wasTrimmed } = withoutTrimMark(text)
   const segments = complete.split(';').map((segment) => segment.trim())
   // A trailing `;` leaves one empty segment.
@@ -210,13 +230,13 @@ export function isCookieHeaderShape(text: string): boolean {
   if (!firstPair) return false
   let pairCount = 1,
     attributeCount = 0,
-    hasSecretNamedPair = isSecretName(firstPair[1] ?? '')
+    hasSecretNamedPair = namesSecret(firstPair[1] ?? '')
   for (const [position, segment] of segments.slice(1).entries()) {
     if (COOKIE_FLAG.test(segment) || COOKIE_ATTRIBUTE.test(segment))
       attributeCount++
     else if (COOKIE_PAIR.test(segment)) {
       pairCount++
-      hasSecretNamedPair ||= isSecretName(segment.split('=', 1)[0] ?? '')
+      hasSecretNamedPair ||= namesSecret(segment.split('=', 1)[0] ?? '')
     }
     // A segment that is neither a pair nor a cookie attribute is no cookie header, unless a trim cut the last one.
     else if (!wasTrimmed || position !== segments.length - 2) return false
@@ -392,14 +412,21 @@ export function findLabelledAuthorizations(
  * @returns The pairs with each secret value (a secret name, or `code`) replaced by the mask; separators and other pairs unchanged.
  * @example maskQueryPairs('a=1;token=abc&page=2', '[masked]') // => 'a=1;token=[masked]&page=2'
  */
-function maskQueryPairs(pairs: string, mask: string): string {
+function maskQueryPairs(
+  pairs: string,
+  { mask, namesSecret }: ShapeRules,
+): string {
   // The capture group keeps each separator at an odd position.
   return pairs
     .split(/([&;])/)
     .map((part, position) =>
       position % 2 === 1
         ? part
-        : maskSecretFormPairs(part, isSecretQueryParameter, mask),
+        : maskSecretFormPairs(
+            part,
+            (name) => isSecretQueryParameter(name, namesSecret),
+            mask,
+          ),
     )
     .join('')
 }
@@ -414,10 +441,10 @@ function maskQueryPairs(pairs: string, mask: string): string {
  * maskSecretUrlQueries('/cb?code=abc&page=2', '[masked]') // => '/cb?code=[masked]&page=2'
  * maskSecretUrlQueries('/login?next=/cb?code=abc', '[masked]') // => '/login?next=/cb?code=[masked]'
  */
-function maskSecretUrlQueries(text: string, mask: string): string {
+function maskSecretUrlQueries(text: string, rules: ShapeRules): string {
   return text.replace(
     URL_QUERY,
-    (_query, pairs: string) => `?${maskQueryPairs(pairs, mask)}`,
+    (_query, pairs: string) => `?${maskQueryPairs(pairs, rules)}`,
   )
 }
 
@@ -431,9 +458,9 @@ function maskSecretUrlQueries(text: string, mask: string): string {
  * maskSecretUrlFragments('/cb#access_token=abc&state=1', '[masked]') // => '/cb#access_token=[masked]&state=1'
  * maskSecretUrlFragments('/docs#install', '[masked]') // => '/docs#install'
  */
-function maskSecretUrlFragments(text: string, mask: string): string {
+function maskSecretUrlFragments(text: string, rules: ShapeRules): string {
   return text.replace(URL_FRAGMENT, (fragment, pairs: string) =>
-    pairs.includes('=') ? `#${maskQueryPairs(pairs, mask)}` : fragment,
+    pairs.includes('=') ? `#${maskQueryPairs(pairs, rules)}` : fragment,
   )
 }
 
@@ -442,6 +469,7 @@ function maskSecretUrlFragments(text: string, mask: string): string {
  * Why: a development server's request log prints the callback code or reset token of the request in plain text; called by {@link maskBareShape} and the output line masking ({@link maskSecretShapesInOutput}). Each query and fragment run is scanned once, so the time is linear.
  * @param text - A URL, a path with a query, or a line of text holding one.
  * @param mask - What replaces a secret value; {@link REDACTION_MASK} unless the caller keeps another marker ({@link maskNextServerOutput} reads its own marker after this pass and must not meet the default one).
+ * @param namesSecret - Says which names hide a value: those of every language, unless the text is of a PHP program ({@link isSecretPhpName}).
  * @returns The text with each secret-named or `code` value replaced by the mask; unchanged when it holds none.
  * @example
  * maskSecretUrlParts('GET /cb?code=abc&page=2 200') // => 'GET /cb?code=[masked]&page=2 200'
@@ -451,8 +479,10 @@ function maskSecretUrlFragments(text: string, mask: string): string {
 export function maskSecretUrlParts(
   text: string,
   mask: string = REDACTION_MASK,
+  namesSecret: SecretNameTest = isSecretName,
 ): string {
-  return maskSecretUrlFragments(maskSecretUrlQueries(text, mask), mask)
+  const rules = { mask, namesSecret }
+  return maskSecretUrlFragments(maskSecretUrlQueries(text, rules), rules)
 }
 
 /**
@@ -518,7 +548,8 @@ function lineEndFrom(text: string, index: number): number {
  * Why: one decision for a quoted element of a preview ({@link shapedReplacement}) and for a string a fact or a saved study keeps without quotes ({@link maskFactString}); the predicates stay in this module. A `Bearer` credential is left to {@link redactSecretText}, which masks its token and keeps the word.
  * @param text - A whole string, without quotes.
  * @param mask - What replaces a whole credential; the capture's {@link REDACTION_MASK} unless a caller keeps another marker.
- * @returns `mask` for a Cookie-shaped or Authorization-shaped string; the text with each secret query and fragment value masked for a URL; the same text when it holds none.
+ * @param namesSecret - Says which names hide a value: those of every language, unless the text is of a PHP program ({@link isSecretPhpName}).
+ * @returns `mask` for a Cookie-shaped or Authorization-shaped string; one pair that is masked already ({@link MASKED_PAIR}) as it is; the text with each secret query and fragment value masked for a URL; the same text when it holds none.
  * @example
  * maskBareShape('sid=abc; theme=dark') // => '[masked]'
  * maskBareShape('/cb?code=abc&page=2') // => '/cb?code=[masked]&page=2'
@@ -527,13 +558,15 @@ function lineEndFrom(text: string, index: number): number {
 export function maskBareShape(
   text: string,
   mask: string = REDACTION_MASK,
+  namesSecret: SecretNameTest = isSecretName,
 ): string {
+  if (MASKED_PAIR.test(text)) return text
   if (
-    isCookieHeaderShape(text) ||
+    isCookieHeaderShape(text, namesSecret) ||
     (isAuthorizationShape(text) && !BEARER_CREDENTIAL.test(text.trim()))
   )
     return mask
-  return maskSecretUrlParts(text, mask)
+  return maskSecretUrlParts(text, mask, namesSecret)
 }
 
 /**
@@ -544,9 +577,12 @@ export function maskBareShape(
  * @returns The replacement for the whole element, or `undefined` to keep it.
  * @example shapedReplacement("'sid=abc; theme=dark'", '[masked]') // => '[masked]'
  */
-function shapedReplacement(literal: string, mask: string): string | undefined {
+function shapedReplacement(
+  literal: string,
+  { mask, namesSecret }: ShapeRules,
+): string | undefined {
   const inner = literal.slice(1, -1)
-  const maskedInner = maskBareShape(inner, mask)
+  const maskedInner = maskBareShape(inner, mask, namesSecret)
   if (maskedInner === inner) return undefined
   // A whole credential loses its quotes with its value; a URL keeps them around its readable rest.
   const quote = literal.charAt(0)
@@ -692,8 +728,11 @@ const CUT_AUTHORIZATION_CREDENTIAL = new RegExp(
  * maskVisibleUrlParts('/cb?page=2&code=abc', '[masked]') // => '/cb?page=2&code=[masked]'
  * maskVisibleUrlParts('/cb?page=2&code=', '[masked]') // => '/cb?page=2&code='
  */
-function maskVisibleUrlParts(visible: string, mask: string): string {
-  const masked = maskSecretUrlParts(visible, mask)
+function maskVisibleUrlParts(
+  visible: string,
+  { mask, namesSecret }: ShapeRules,
+): string {
+  const masked = maskSecretUrlParts(visible, mask, namesSecret)
   return visible.endsWith('=') && masked.endsWith(`=${mask}`)
     ? masked.slice(0, -mask.length)
     : masked
@@ -714,18 +753,19 @@ function maskVisibleUrlParts(visible: string, mask: string): string {
 function cutElementReplacement(
   text: string,
   element: QuotedElement,
-  mask: string,
+  rules: ShapeRules,
 ): string | undefined {
+  const { mask, namesSecret } = rules
   const inner = text.slice(element.start + 1, element.end)
   const cut = withoutTrimMark(inner.trimEnd())
   if (!cut.wasTrimmed) return undefined
   if (
-    isCookieHeaderShape(inner.trimEnd()) ||
+    isCookieHeaderShape(inner.trimEnd(), namesSecret) ||
     CUT_AUTHORIZATION_CREDENTIAL.test(cut.text) ||
     (isAuthorizationShape(cut.text) && !BEARER_CREDENTIAL.test(cut.text.trim()))
   )
     return mask
-  const maskedVisible = maskVisibleUrlParts(cut.text, mask)
+  const maskedVisible = maskVisibleUrlParts(cut.text, rules)
   if (maskedVisible === cut.text) return undefined
   return `${text.charAt(element.start)}${maskedVisible}${inner.slice(cut.text.length)}`
 }
@@ -744,12 +784,13 @@ function elementReplacement(
   text: string,
   element: QuotedElement,
   isValue: boolean,
-  mask: string,
+  rules: ShapeRules,
 ): string | undefined {
-  if (isValue) return mask
-  if (element.isUnterminated) return cutElementReplacement(text, element, mask)
-  if (element.end - element.start > SECRET_SHAPE_SCAN_LIMIT_CHARS) return mask
-  return shapedReplacement(text.slice(element.start, element.end), mask)
+  if (isValue) return rules.mask
+  if (element.isUnterminated) return cutElementReplacement(text, element, rules)
+  if (element.end - element.start > SECRET_SHAPE_SCAN_LIMIT_CHARS)
+    return rules.mask
+  return shapedReplacement(text.slice(element.start, element.end), rules)
 }
 
 /**
@@ -768,16 +809,19 @@ function readElement(
   element: QuotedElement,
   previousEnd: number,
   state: PairingState,
-  mask: string,
+  rules: ShapeRules,
 ): { replacement: string | undefined; state: PairingState } {
   const gap = text.slice(previousEnd, element.start)
   const position = readValuePosition(state, gap)
   const listIndex = nextListIndex(state.listIndex, gap)
-  const replacement = elementReplacement(text, element, position.isValue, mask)
+  const replacement = elementReplacement(text, element, position.isValue, rules)
   const isHeaderName =
     replacement === undefined &&
     (listIndex === undefined || listIndex % 2 === 0) &&
-    isCredentialHeaderName(text.slice(element.start + 1, element.end - 1)) &&
+    isCredentialHeaderName(
+      text.slice(element.start + 1, element.end - 1),
+      rules.namesSecret,
+    ) &&
     startsAnElement(text, element.start)
   return {
     replacement,
@@ -798,6 +842,7 @@ function readElement(
  * @param mask - What replaces a masked element.
  * @param headerArrayDepth - How many `[` of a secret header name's value array the text before this one left open, so a chunk that starts inside the array keeps masking its elements.
  * @param listIndex - The position in its list that the first quoted element of this text takes when only blanks and commas come before it (the result's `listIndex`), so a chunk that starts between two elements of a flat header list keeps telling a name from a value.
+ * @param namesSecret - Says which names hide a value: those of every language, unless the text is of a PHP program ({@link isSecretPhpName}).
  * @returns The replacements in order of position (a whole credential element becomes `mask` with its quotes; a URL keeps everything but its secret values), whether the text ends right after a quoted secret header name or inside its array, how many `[` of that array are still open, and the position the next quoted element takes.
  * @example
  * findShapedLiterals("['Host', 'x', 'Cookie', 'sid=abc']", false, '[masked]').replacements // => [{ start: 24, end: 33, text: '[masked]' }]
@@ -808,6 +853,7 @@ export function findShapedLiterals(
   mask: string,
   headerArrayDepth = 0,
   listIndex: number | undefined = undefined,
+  namesSecret: SecretNameTest = isSecretName,
 ): { replacements: TextReplacement[] } & ShapedLiteralsCarry {
   const replacements: TextReplacement[] = []
   const noCloserBefore = new Map<string, number>()
@@ -821,7 +867,10 @@ export function findShapedLiterals(
   for (let index = 0; index < text.length; index++) {
     const element = findQuotedElement(text, index, noCloserBefore)
     if (element === undefined) continue
-    const read = readElement(text, element, previousEnd, state, mask)
+    const read = readElement(text, element, previousEnd, state, {
+      mask,
+      namesSecret,
+    })
     // A quote that opens no closed element and hides nothing may be an apostrophe or a stray mark: the rest of its line is scanned as before.
     if (element.isUnterminated && read.replacement === undefined) continue
     if (read.replacement !== undefined)
@@ -897,6 +946,7 @@ export function applyTextReplacements(
  * @param mask - What replaces a masked element; the capture's {@link REDACTION_MASK} unless a caller keeps another marker.
  * @param headerArrayDepth - How many `[` of a secret header name's value array the text before this one left open (the result's `headerArrayDepth`).
  * @param listIndex - The position the first quoted element of this text takes in its list (the result's `listIndex`).
+ * @param namesSecret - Says which names hide a value: those of every language, unless the text is of a PHP program ({@link isSecretPhpName}).
  * @returns The masked text, whether it ends right after a quoted secret header name, how many `[` of that name's array are still open, and the position the next quoted element takes. A whole credential element becomes `mask` with its quotes; a URL keeps everything but its secret values.
  * @example
  * maskShapedLiterals("['Host', 'x', 'Cookie', 'sid=abc']").text // => "['Host', 'x', 'Cookie', [masked]]"
@@ -909,6 +959,7 @@ export function maskShapedLiterals(
   mask: string = REDACTION_MASK,
   headerArrayDepth = 0,
   listIndex: number | undefined = undefined,
+  namesSecret: SecretNameTest = isSecretName,
 ): ShapedLiteralsResult {
   const scan = findShapedLiterals(
     text,
@@ -916,6 +967,7 @@ export function maskShapedLiterals(
     mask,
     headerArrayDepth,
     listIndex,
+    namesSecret,
   )
   return {
     text: applyTextReplacements(
@@ -933,6 +985,7 @@ export function maskShapedLiterals(
  * Finds the siblings of one object, array or scope whose value a neighbour names as a secret.
  * Why: a cookie record `{name: 'sid', value: '…'}`, a Map entry `{key: 'session', value: '…'}` and a flat header array `['Cookie', 'sid=…']` carry the credential in a plainly named member, and only the neighbour says so. Called by the replay capture for each list of variables it reads, and by {@link maskSavedDebugSnapshot} for each list a saved snapshot holds.
  * @param entries - The siblings in order: a variable's name and its value preview.
+ * @param namesSecret - Says which names hide a value: those of every language, unless the text is of a PHP program ({@link isSecretPhpName}).
  * @returns The positions of the siblings to mask: each `value` member beside a `name` or `key` member that holds a secret name ({@link isSecretHeaderName}), and each array element right after an even-positioned element that holds a credential header name ({@link isCredentialHeaderName}).
  * @example
  * findSecretSiblingIndexes([{ name: 'name', value: "'sid'" }, { name: 'value', value: "'abc'" }]) // => Set { 1 }
@@ -942,6 +995,7 @@ export function maskShapedLiterals(
  */
 export function findSecretSiblingIndexes(
   entries: readonly SiblingEntry[],
+  namesSecret: SecretNameTest = isSecretName,
 ): Set<number> {
   const masked = new Set<number>()
   const namesASecret = entries.some((entry) => {
@@ -949,12 +1003,12 @@ export function findSecretSiblingIndexes(
     return (
       (entry.name === 'name' || entry.name === 'key') &&
       text !== undefined &&
-      isSecretHeaderName(text)
+      isSecretHeaderName(text, namesSecret)
     )
   })
   entries.forEach((entry, position) => {
     if (namesASecret && entry.name === 'value') masked.add(position)
-    if (isCredentialNameInFlatHeaders(entries, position))
+    if (isCredentialNameInFlatHeaders(entries, position, namesSecret))
       masked.add(position + 1)
   })
   return masked
@@ -970,6 +1024,7 @@ export function findSecretSiblingIndexes(
 function isCredentialNameInFlatHeaders(
   entries: readonly SiblingEntry[],
   position: number,
+  namesSecret: SecretNameTest,
 ): boolean {
   const entry = entries[position],
     next = entries[position + 1]
@@ -981,7 +1036,9 @@ function isCredentialNameInFlatHeaders(
   )
     return false
   const headerName = unquotePreviewString(entry.value)
-  return headerName !== undefined && isCredentialHeaderName(headerName)
+  return (
+    headerName !== undefined && isCredentialHeaderName(headerName, namesSecret)
+  )
 }
 
 /**

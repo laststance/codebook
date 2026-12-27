@@ -7,21 +7,20 @@ import {
   BashSourceReads,
   type BashStopDoubt,
   readBashFile,
-  realPathOf,
 } from './bashSourceReads'
+import { type BreakpointPlace, EditorBreakpoints } from './editorBreakpoints'
 import type { BashFileReport, BashStopReport } from './pausedBashShell'
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { compareBashCommand } from './utils/compareBashCommand'
 import { describeBashLine } from './utils/describeBashLine'
+import { isPlainBreakpoint } from './utils/isPlainBreakpoint'
 import { shellKindOfPath } from './utils/isShellSource'
 import { bashCommandForm, readBashCommands } from './utils/readBashCommands'
+import { realPathOf } from './utils/realPathOf'
 import { type BashLine, scanBashLines } from './utils/scanBashLines'
 
-/** One breakpoint as it stands in its file. */
-type PlacedBreakpoint = {
-  readonly id: number
-  /** The line the editor shows: where the command begins. */
-  readonly line: number
+/** A command with a breakpoint as it stands in its file; its `line` is where it begins, which the editor shows. */
+type PlacedCommand = BreakpointPlace & {
   /** Every line Bash may report the command on. */
   readonly firstLine: number
   readonly lastLine: number
@@ -42,9 +41,10 @@ type BashSource = {
 /** A frame of a stop, with its file when it is known which text of which file ran. */
 export type LocatedBashFrame = { name: string; path?: string; line: number }
 
-/** A breakpoint a shell reached, its place, and the stack. */
+/** The breakpoints of a line a shell reached, their place, and the stack. */
 export type BashHit = {
-  breakpointId: number
+  /** More than one when the learner has a breakpoint there too, inside the line or under another address of the file. */
+  breakpointIds: number[]
   path: string
   line: number
   frames: LocatedBashFrame[]
@@ -65,15 +65,6 @@ const MAY_BE_ELSEWHERE: ReadonlySet<BashStopDoubt> = new Set([
   'read-unseen',
   'which-file',
 ])
-
-/** Whether a breakpoint only pauses: no condition, count or log message. */
-function isPlainBreakpoint({
-  condition,
-  hitCondition,
-  logMessage,
-}: DebugProtocol.SourceBreakpoint): boolean {
-  return !condition && !hitCondition && !logMessage
-}
 
 /** The files of one stop as they are now, each read once. */
 class FilesNow {
@@ -160,10 +151,9 @@ function namesFunction(text: string, name: string | undefined): boolean {
  * breakpoints.set('/repo/check', [{ line: 3 }]) // => [{ id: 1, verified: true, line: 3 }]
  */
 export class BashBreakpoints {
-  private readonly placedByPath = new Map<string, PlacedBreakpoint[]>()
+  private readonly editors = new EditorBreakpoints<PlacedCommand>()
   private readonly sources = new Map<string, BashSource | undefined>()
   private readonly reads: BashSourceReads
-  private lastId = 0
 
   constructor(
     private readonly run: ConstructorParameters<typeof BashSourceReads>[0],
@@ -179,44 +169,42 @@ export class BashBreakpoints {
   /** Every line number a shell has to report, between bars: `|3|7|`, or `|` for none. */
   lineTable(): string {
     const lines = new Set<number>()
-    for (const { firstLine, lastLine } of [
-      ...this.placedByPath.values(),
-    ].flat())
+    for (const { firstLine, lastLine } of this.editors.places)
       for (let line = firstLine; line <= lastLine; line += 1) lines.add(line)
     return `|${[...lines].map((line) => `${line}|`).join('')}`
   }
 
-  /** Replaces the breakpoints of one file and answers as `setBreakpoints` has to. */
+  /**
+   * Replaces the breakpoints of one address of a file; those under another address of it stay.
+   * @param address - The file as the editor names it.
+   * @param requested - Every breakpoint the editor has there.
+   * @returns The answer to `setBreakpoints`, one for each requested one.
+   */
   set(
-    path: string,
+    address: string,
     requested: readonly DebugProtocol.SourceBreakpoint[],
   ): DebugProtocol.Breakpoint[] {
-    const realPath = realPathOf(path) ?? path
-    const before = this.placedByPath.get(realPath) ?? []
-    const placed: PlacedBreakpoint[] = []
-    const answers = requested.map((breakpoint): DebugProtocol.Breakpoint => {
-      const place = this.place(realPath, breakpoint)
-      if (typeof place === 'string')
-        return {
-          id: (this.lastId += 1),
-          verified: false,
-          line: breakpoint.line,
-          message: place,
-        }
-      const kept = before.find(({ line }) => line === place.line)
-      const armed = kept ?? { id: (this.lastId += 1), ...place }
-      placed.push(armed)
-      return { id: armed.id, verified: true, line: armed.line }
-    })
-    this.placedByPath.set(realPath, placed)
-    return answers
+    const path = realPathOf(address) ?? address
+    return this.editors
+      .replace(address, requested, (breakpoint) => this.place(path, breakpoint))
+      .map((breakpoint, index) => {
+        const { id } = breakpoint
+        return 'refusal' in breakpoint
+          ? {
+              id,
+              verified: false,
+              line: requested[index]?.line,
+              message: breakpoint.refusal,
+            }
+          : { id, verified: true, line: breakpoint.place.line }
+      })
   }
 
   /** The place of a breakpoint, or why there is none. */
   private place(
     path: string,
     breakpoint: DebugProtocol.SourceBreakpoint,
-  ): Omit<PlacedBreakpoint, 'id'> | string {
+  ): PlacedCommand | string {
     const { line } = breakpoint
     if (!isPlainBreakpoint(breakpoint))
       return "Codebook's Bash debugger takes plain breakpoints only."
@@ -224,12 +212,12 @@ export class BashBreakpoints {
     if (shellKindOfPath(path) === 'no') return 'This is no Bash file.'
     const source = this.sourceOf(path)
     if (!source) return 'The file cannot be read.'
-    if (!source.lines) return { line, firstLine: line, lastLine: line }
+    if (!source.lines) return { path, line, firstLine: line, lastLine: line }
     const scanned = source.lines[line - 1]
     const refusal = describeBashLine(line, source.lines)
     if (refusal || scanned?.kind !== 'command')
       return `Codebook cannot pause here: ${refusal ?? 'no command'}.`
-    return { line, firstLine: line, lastLine: scanned.lastLine }
+    return { path, line, firstLine: line, lastLine: scanned.lastLine }
   }
 
   /** The text a breakpoint of the file stands in: the article's for a cited file, else the file as it was at its first breakpoint. */
@@ -277,7 +265,7 @@ export class BashBreakpoints {
       return placed.hasPaused ? [] : [{ path, line, doubt: 'other-command' }]
     placed.hasPaused = true
     return {
-      breakpointId: placed.id,
+      breakpointIds: this.editors.idsOn(placed),
       path,
       line,
       // A command of several lines is shown where it begins.
@@ -414,7 +402,7 @@ export class BashBreakpoints {
   private commandAround(
     path: string,
     line: number,
-  ): Pick<PlacedBreakpoint, 'firstLine' | 'lastLine'> | undefined {
+  ): Pick<PlacedCommand, 'firstLine' | 'lastLine'> | undefined {
     const lines = this.sourceOf(path)?.lines
     if (line === 0) return undefined
     if (!lines) return { firstLine: line, lastLine: line }
@@ -526,10 +514,13 @@ export class BashBreakpoints {
     )
   }
 
-  private placedOn(path: string, line: number): PlacedBreakpoint | undefined {
-    return this.placedByPath
-      .get(path)
-      ?.find(({ firstLine, lastLine }) => line >= firstLine && line <= lastLine)
+  private placedOn(path: string, line: number): PlacedCommand | undefined {
+    return this.editors.places.find(
+      (placed) =>
+        placed.path === path &&
+        line >= placed.firstLine &&
+        line <= placed.lastLine,
+    )
   }
 
   /** Every breakpoint a line in an unproven file may be: in the files the name can mean, or, when no read of it was seen, in files of the same name. */
@@ -541,10 +532,10 @@ export class BashBreakpoints {
     const candidates =
       paths.length > 0
         ? paths
-        : [...this.placedByPath.keys()].filter(
-            (path) => basename(path) === basename(name),
-          )
-    return candidates.flatMap((path) => {
+        : this.editors.places
+            .map(({ path }) => path)
+            .filter((path) => basename(path) === basename(name))
+    return [...new Set(candidates)].flatMap((path) => {
       const placed = this.placedOn(path, line)
       if (!placed) return []
       const isOtherCode = placed.hasPaused && MAY_BE_ELSEWHERE.has(doubt)
@@ -556,7 +547,7 @@ export class BashBreakpoints {
    * Whether the command is certainly the one the breakpoint pauses with: the first one that stands on its line, and that one each time after.
    */
   private isItsCommand(
-    placed: PlacedBreakpoint,
+    placed: PlacedCommand,
     path: string,
     report: BashStopReport,
     isInHandler: boolean,
@@ -587,7 +578,7 @@ export class BashBreakpoints {
 
   /** Two spellings that cannot be compared are the same command only while Bash cannot have numbered other code by the lines of this file. */
   private standsOn(
-    { firstLine, lastLine }: Pick<PlacedBreakpoint, 'firstLine' | 'lastLine'>,
+    { firstLine, lastLine }: Pick<PlacedCommand, 'firstLine' | 'lastLine'>,
     path: string,
     report: BashStopReport,
   ): boolean {

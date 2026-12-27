@@ -77,12 +77,13 @@ import {
   EXTENSION_HISTORY_SEAL_BOUND_MS,
   EXTENSION_HISTORY_START_BOUND_MS,
   NODE_SERVER_HISTORY_START_BOUND_MS,
+  ONE_TIME_RUN_HISTORY_START_BOUND_MS,
   NODE_SERVER_SIGN_IN_SECRET_MIN_CHARS,
   NODE_SCRIPT_LIBRARY_PACKAGE_LIMIT_CHARS,
   RUST_BIN_PROFILE,
   RUST_TEST_PROFILE,
   BASH_SCRIPT_PROFILE,
-  BASH_SCRIPT_SOURCE_LIMIT_BYTES,
+  PHP_TEST_PROFILE,
   RUST_WHOLE_RUN_TIMEOUT_MS,
   SWIFT_TEST_PROFILE,
   WHILE_EDITOR_ASKS,
@@ -136,6 +137,18 @@ import type {
   SavedSessionOperationsQuestion,
 } from './operationsConfirmationTypes'
 import type { NodeTestSourceStop } from './ownedNodeTestRun'
+import {
+  phpTestConfigSchema,
+  type PhpTestConfiguration,
+} from './phpTestConfigSchemas'
+import type { PhpTestHistoryRecorder } from './phpTestHistoryRecorder'
+import { describePhpTestProfile } from './phpTestProfile'
+import {
+  PHP_TEST_ENDED_STATES,
+  type PhpTestEnd,
+  type PhpTestRuntime,
+  type PhpTestView,
+} from './phpTestRuntimeTypes'
 import type { PlaybackController } from './playbackController'
 import type { PlaybackCommand, PlaybackRequest } from './playbackSchemas'
 import type {
@@ -297,6 +310,7 @@ import { initialStudyRemovalAvailability } from './utils/initialStudyRemovalAvai
 import { isDeclaredResultNotSeen } from './utils/isDeclaredResultNotSeen'
 import { isPausedAtSnapshot } from './utils/isPausedAtSnapshot'
 import { isReportAttributedNodeTestAdapter } from './utils/isReportAttributedNodeTestAdapter'
+import { NAMED_SOURCE_LIMITS } from './utils/isShellSource'
 import { isStudyRemovalExclusion } from './utils/isStudyRemovalExclusion'
 import { isTrackedFileBuildFailure } from './utils/isTrackedFileBuildFailure'
 import { journaledBindingOfSnapshot } from './utils/journaledBindingOfSnapshot'
@@ -317,6 +331,7 @@ import { namesLineNumber } from './utils/namesLineNumber'
 import { nextBashScriptState } from './utils/nextBashScriptState'
 import { nextNodeScriptState } from './utils/nextNodeScriptState'
 import { nextNodeServerState } from './utils/nextNodeServerState'
+import { nextPhpTestState } from './utils/nextPhpTestState'
 import { nextRustBinState } from './utils/nextRustBinState'
 import { nextRustTestState } from './utils/nextRustTestState'
 import { nextSwiftTestState } from './utils/nextSwiftTestState'
@@ -333,6 +348,7 @@ import { prepareBashScriptStudy } from './utils/prepareBashScriptStudy'
 import { prepareNodeScriptStudy } from './utils/prepareNodeScriptStudy'
 import { prepareNodeServerStudy } from './utils/prepareNodeServerStudy'
 import { prepareNodeTestStudy } from './utils/prepareNodeTestStudy'
+import { preparePhpTestStudy } from './utils/preparePhpTestStudy'
 import { prepareRepositoryStudy } from './utils/prepareRepositoryStudy'
 import { prepareRustBinStudy } from './utils/prepareRustBinStudy'
 import { prepareRustTestStudy } from './utils/prepareRustTestStudy'
@@ -351,6 +367,7 @@ import {
   type NodeTestHistoryState,
 } from './utils/projectNodeTestOutcome'
 import { projectPageLoadStatus } from './utils/projectPageLoadStatus'
+import { projectPhpTestState } from './utils/projectPhpTestState'
 import { projectLiveExplanationForOutput } from './utils/projectResourceSecrets'
 import { projectRustBinState } from './utils/projectRustBinState'
 import { projectRustTestState } from './utils/projectRustTestState'
@@ -401,6 +418,7 @@ import { startBashScriptHistory } from './utils/startBashScriptHistory'
 import { startChromeExtensionHistory } from './utils/startChromeExtensionHistory'
 import { startNodeScriptHistory } from './utils/startNodeScriptHistory'
 import { startNodeServerHistory } from './utils/startNodeServerHistory'
+import { startPhpTestHistory } from './utils/startPhpTestHistory'
 import { startRustBinHistory } from './utils/startRustBinHistory'
 import { startRustTestHistory } from './utils/startRustTestHistory'
 import { startSwiftTestHistory } from './utils/startSwiftTestHistory'
@@ -569,7 +587,7 @@ interface NodeServerRecordState {
   /** Why the run has no history (storage unavailable, a full store, a refused or slow start), shown beside the run's state and answered by Save; the live run goes on. */
   historyUnavailable?: string
 }
-/** What the service keeps of a run under `codebook-lldb` (rust-test, rust-bin, swift-test) or `codebook-bash` (bash-script) beside the fields every run has. */
+/** What the service keeps of a run under `codebook-lldb` (rust-test, rust-bin, swift-test), `codebook-bash` (bash-script) or `codebook-php` (php-test) beside the fields every run has. */
 interface LldbRecordState<Run, Configuration, Recorder> {
   run?: Run
   /** The configuration with its hash and the pinned article node, once the preparation pinned the cited sources. */
@@ -609,6 +627,12 @@ type BashScriptRecordState = LldbRecordState<
   BashScriptRuntime,
   BashScriptConfiguration,
   BashScriptHistoryRecorder
+>
+
+type PhpTestRecordState = LldbRecordState<
+  PhpTestRuntime,
+  PhpTestConfiguration,
+  PhpTestHistoryRecorder
 >
 /** What the service keeps of a node-script run beside the fields every run has. */
 interface NodeScriptRecordState {
@@ -685,6 +709,12 @@ type BashScriptStudyRecord = StudyRecord & {
   profile: typeof BASH_SCRIPT_PROFILE
   bashScript: BashScriptRecordState
 }
+
+/** A `php-test` run's record narrowed with its run state. */
+type PhpTestStudyRecord = StudyRecord & {
+  profile: typeof PHP_TEST_PROFILE
+  phpTest: PhpTestRecordState
+}
 /** A node-server run's record with its server state, as the narrowing {@link isNodeServerRecord} gives. */
 type NodeServerStudyRecord = StudyRecord & {
   profile: typeof NODE_SERVER_PROFILE
@@ -706,6 +736,7 @@ export type StudyRecord = StudyRecordState &
     rustBin?: RustBinRecordState
     swiftTest?: SwiftTestRecordState
     bashScript?: BashScriptRecordState
+    phpTest?: PhpTestRecordState
     chromeExtension?: ChromeExtensionRecordState
   }
 /**
@@ -869,7 +900,21 @@ const SUPPORTED_PROFILES: readonly string[] = [
   RUST_BIN_PROFILE,
   SWIFT_TEST_PROFILE,
   BASH_SCRIPT_PROFILE,
+  PHP_TEST_PROFILE,
 ]
+
+/** The profiles whose run writes a history journal of its own, where a browser run keeps a study. */
+const PROFILES_WITH_OWN_HISTORY: ReadonlySet<string> = new Set([
+  NODE_TEST_PROFILE,
+  NODE_SERVER_PROFILE,
+  NODE_SCRIPT_PROFILE,
+  CHROME_EXTENSION_PROFILE,
+  RUST_TEST_PROFILE,
+  RUST_BIN_PROFILE,
+  SWIFT_TEST_PROFILE,
+  BASH_SCRIPT_PROFILE,
+  PHP_TEST_PROFILE,
+])
 
 /** The profiles whose declaration the tool boundary takes as any object, each with the schema {@link StudyService.start} parses it with, so a refusal lists every violation and names the profile's help (D4). */
 const SERVICE_PARSED_DECLARATIONS = {
@@ -879,6 +924,7 @@ const SERVICE_PARSED_DECLARATIONS = {
   [RUST_BIN_PROFILE]: rustBinConfigSchema,
   [SWIFT_TEST_PROFILE]: swiftTestConfigSchema,
   [BASH_SCRIPT_PROFILE]: bashScriptConfigSchema,
+  [PHP_TEST_PROFILE]: phpTestConfigSchema,
 }
 
 /**
@@ -1077,6 +1123,16 @@ function bashScriptRecordFields(profile: string) {
     : {}
 }
 
+/** Gives the fields a new run's record starts with because it is a `php-test` run. */
+function phpTestRecordFields(profile: string) {
+  return profile === PHP_TEST_PROFILE
+    ? {
+        nodeEvents: [],
+        phpTest: { loggedFailures: new Set<string>() },
+      }
+    : {}
+}
+
 /** Narrows a run's record to a `rust-bin` run. */
 function isRustBinRecord(record: StudyRecord): record is RustBinStudyRecord {
   return record.profile === RUST_BIN_PROFILE && record.rustBin !== undefined
@@ -1098,7 +1154,12 @@ function isBashScriptRecord(
   )
 }
 
-/** A history whose run is closed by one `end` and whose learning steps cite its stops, its outputs and that end: a node-script, rust-test, rust-bin, swift-test or bash-script history. */
+/** Narrows a run's record to a `php-test` run. */
+function isPhpTestRecord(record: StudyRecord): record is PhpTestStudyRecord {
+  return record.profile === PHP_TEST_PROFILE && record.phpTest !== undefined
+}
+
+/** A history whose run is closed by one `end` and whose learning steps cite its stops, its outputs and that end: a node-script, rust-test, rust-bin, swift-test, bash-script or php-test history. */
 type EndClosedHistory = Extract<
   ResolvedNodeHistory,
   {
@@ -1108,6 +1169,7 @@ type EndClosedHistory = Extract<
       | typeof RUST_BIN_PROFILE
       | typeof SWIFT_TEST_PROFILE
       | typeof BASH_SCRIPT_PROFILE
+      | typeof PHP_TEST_PROFILE
   }
 >
 
@@ -1120,6 +1182,7 @@ const END_CLOSED_SUBJECTS: Readonly<
   [RUST_BIN_PROFILE]: 'Rust binary',
   [SWIFT_TEST_PROFILE]: 'Swift test',
   [BASH_SCRIPT_PROFILE]: 'Bash script',
+  [PHP_TEST_PROFILE]: 'PHP test',
 }
 
 /**
@@ -1179,11 +1242,18 @@ function lldbSealCause(
   }
 }
 
+/** Gives the number of a run's last pause; 0 for one that never paused or does not exist yet. */
+function pauseGenerationOf(
+  run: { view(): { pauseGeneration: number } } | undefined,
+): number {
+  return run?.view().pauseGeneration ?? 0
+}
+
 /** Builds the `failed` end a run under `codebook-lldb` gets when the whole-run deadline passes. */
 function lldbDeadlineEnd(
   view: Pick<RustTestView, 'stops' | 'stopsReached'>,
   code: LldbRunFailureCode,
-): RustTestEnd & RustBinEnd & SwiftTestEnd & BashScriptEnd {
+): RustTestEnd & RustBinEnd & SwiftTestEnd & BashScriptEnd & PhpTestEnd {
   const declared = view.stops.map((stop) => stop.index)
   return {
     kind: 'failed',
@@ -1215,8 +1285,21 @@ function bashScriptDeadlineEnd(view: BashScriptView): BashScriptEnd {
   }
 }
 
-/** What sentences call each run under `codebook-lldb`. */
-type LldbRunSubject = 'Rust test' | 'Rust binary' | 'Swift test' | 'Bash script'
+function phpTestDeadlineEnd(view: PhpTestView): PhpTestEnd {
+  const { stopsPassed } = view
+  return {
+    ...lldbDeadlineEnd(view, 'PHP_TEST_FAILED'),
+    ...(stopsPassed.length > 0 ? { stopsPassed } : {}),
+  }
+}
+
+/** What sentences call each run under a debugger of Codebook's. */
+type LldbRunSubject =
+  'Rust test' | 'Rust binary' | 'Swift test' | 'Bash script' | 'PHP test'
+
+/** The field of the run resource that holds each such run. */
+type LldbRunBlockName =
+  'rustTest' | 'rustBin' | 'swiftTest' | 'bashScript' | 'phpTest'
 
 function assertRustTestPrerequisitesReady(prerequisites: {
   ready: boolean
@@ -1241,7 +1324,7 @@ function buildLldbRunDeadlineError(
   code: LldbRunFailureCode,
   label: LldbRunSubject,
   targetNoun: 'test' | 'binary' | 'test program' | 'script',
-  blockName: 'rustTest' | 'rustBin' | 'swiftTest' | 'bashScript',
+  blockName: LldbRunBlockName,
   limitMs: number,
 ): StudyError {
   const limitMinutes = limitMs / MS_PER_MINUTE
@@ -1295,11 +1378,21 @@ function bashScriptRunDeadlineError(): StudyError {
   )
 }
 
+function phpTestRunDeadlineError(): StudyError {
+  return buildLldbRunDeadlineError(
+    'PHP_TEST_FAILED',
+    'PHP test',
+    'test',
+    'phpTest',
+    REPOSITORY_RUN_TIMEOUT_MS,
+  )
+}
+
 function assertCurrentLldbPause(
   input: ContinueInput,
   pause: LldbRunPause,
   subject: LldbRunSubject,
-  blockName: 'rustTest' | 'rustBin' | 'swiftTest' | 'bashScript',
+  blockName: LldbRunBlockName,
 ): void {
   if (
     input.participant !== 'server' ||
@@ -1349,6 +1442,7 @@ function ownedRunStatesOf(record: StudyRecord): OwnedRunState[] {
     record.rustBin,
     record.swiftTest,
     record.bashScript,
+    record.phpTest,
     record.chromeExtension,
   ].filter((state) => state !== undefined)
 }
@@ -1434,10 +1528,43 @@ const SNAPSHOTLESS_PROFILE_REFUSALS: ReadonlyMap<
     'Bash script stops are explained in the chat: read bashScript.pause in the run resource (path, line, source hash and the captured facts) and the native debugger, then continue with bashScript.continueArguments. codebook_explain and codebook_reveal take only a repository-browser snapshot, and a Bash script explanation is saved after the run ends through codebook_explain_node_history (codebook://help/bash-script, section save).',
   ],
   [
+    PHP_TEST_PROFILE,
+    'PHP test stops are explained in the chat: read phpTest.pause in the run resource (path, line, source hash and the captured facts) and the native debugger, then continue with phpTest.continueArguments. codebook_explain and codebook_reveal take only a repository-browser snapshot, and a PHP test explanation is saved after the run ends through codebook_explain_node_history (codebook://help/php-test, section save).',
+  ],
+  [
     NODE_SERVER_PROFILE,
     'Server stops are explained in the chat: read nodeServer.pause in the run resource (path, line, source hash and the captured facts) and the native debugger, then continue with participants.server.continueArguments. codebook_explain and codebook_reveal take only a repository-browser snapshot, and a server explanation is saved after the run ends through codebook_explain_node_history (codebook://help/node-server, section save).',
   ],
 ])
+
+/** The `INVALID_CONFIGURATION` sentence {@link StudyService.performAction} refuses with, per profile whose program starts by itself and takes no action. */
+const ACTIONLESS_PROFILE_REFUSALS: ReadonlyMap<StudyRecord['profile'], string> =
+  new Map([
+    [
+      NODE_SCRIPT_PROFILE,
+      'A node-script run has no actions: the script starts itself once the learner confirms it. Read the run, continue its pauses and stop it.',
+    ],
+    [
+      RUST_TEST_PROFILE,
+      'A rust-test run has no actions: the test starts by itself once Codebook compiled it, and nothing was sent. Read the run, continue its pauses and stop it.',
+    ],
+    [
+      RUST_BIN_PROFILE,
+      'A rust-bin run has no actions: the binary starts by itself once the learner confirms it and Codebook compiles it. Read the run, continue its pauses and stop it.',
+    ],
+    [
+      SWIFT_TEST_PROFILE,
+      'A swift-test run has no actions: the test program starts by itself once the learner confirms the run and Codebook compiled it. Read the run, continue its pauses and stop it.',
+    ],
+    [
+      BASH_SCRIPT_PROFILE,
+      'A bash-script run has no actions: the script starts by itself once the learner confirms the run. Read the run, continue its pauses and stop it.',
+    ],
+    [
+      PHP_TEST_PROFILE,
+      'A php-test run has no actions: the test starts by itself once the learner confirms the run. Read the run, continue its pauses and stop it.',
+    ],
+  ])
 
 /**
  * Tells {@link StudyService.selectPresentation} whether a command selects a layout that is retired, so that only a reader already in that layout may keep it.
@@ -1628,6 +1755,8 @@ export class StudyService {
   outputLog?: (line: NodeServerOutputLine) => void
   /** How long a node-server run waits for its history to start; a test sets a short one. */
   nodeServerHistoryStartBoundMs = NODE_SERVER_HISTORY_START_BOUND_MS
+  /** How long a run of one test or one script waits for its history to start; a test sets its own. */
+  oneTimeRunHistoryStartBoundMs = ONE_TIME_RUN_HISTORY_START_BOUND_MS
   /** How long the seal of a node-server history may take before it is abandoned; a test sets a short one. */
   nodeServerHistorySealBoundMs = NODE_SERVER_HISTORY_SEAL_BOUND_MS
   /** How long a chrome-extension run waits for its history to start, and for it to seal; a test sets short ones. */
@@ -1712,6 +1841,16 @@ export class StudyService {
     Promise<
       | Awaited<
           ReturnType<NodeHistoryRepository['bashScriptHistories']['summarize']>
+        >
+      | undefined
+    >
+  >()
+  /** Each PHP test history's summary read in flight, by study id. */
+  private readonly phpTestSummaryReads = new Map<
+    string,
+    Promise<
+      | Awaited<
+          ReturnType<NodeHistoryRepository['phpTestHistories']['summarize']>
         >
       | undefined
     >
@@ -2361,6 +2500,7 @@ export class StudyService {
         this.rustBinProfileEntry(profilePrerequisites, commonPrerequisites),
         this.swiftTestProfileEntry(profilePrerequisites, commonPrerequisites),
         this.bashScriptProfileEntry(profilePrerequisites, commonPrerequisites),
+        this.phpTestProfileEntry(profilePrerequisites, commonPrerequisites),
       ],
       capabilities: [
         'start',
@@ -2431,8 +2571,7 @@ export class StudyService {
         limits: {
           documentBytes: BOOK_INPUT_LIMIT_BYTES,
           httpEnvelopeBytes: HTTP_BODY_LIMIT_BYTES,
-          sourceBytes: REPOSITORY_SOURCE_LIMIT_BYTES,
-          bashSourceBytes: BASH_SCRIPT_SOURCE_LIMIT_BYTES,
+          ...NAMED_SOURCE_LIMITS,
           sourcesPerRevision: BOOK_MAX_SOURCES,
           booksPerWorkspace: BOOK_MAX_FILES,
         },
@@ -2608,6 +2747,31 @@ export class StudyService {
         : ['Repository source/book storage is unavailable.']),
     ]
     return describeBashScriptProfile({
+      ready: ready && missing.length === 0,
+      missing,
+    })
+  }
+
+  /** Describes the `php-test` profile for `codebook_status` from the passive check of PHP and Xdebug, the run factory and the storage. */
+  private phpTestProfileEntry(
+    profilePrerequisites: Awaited<
+      ReturnType<StudyEnvironment['prerequisites']>
+    >['profiles'],
+    commonPrerequisites: { ready: boolean; missing: string[] },
+  ) {
+    const own = profilePrerequisites?.[PHP_TEST_PROFILE]
+    const { ready, missing: reported } = own ?? commonPrerequisites
+    const missing = [
+      ...reported,
+      ...(this.environment.createPhpTestRun
+        ? []
+        : ['The owned PHP test adapter is unavailable.']),
+      ...(this.repository
+        ? []
+        : ['Repository source/book storage is unavailable.']),
+    ]
+    return describePhpTestProfile({
+      ...own?.phpToolchain,
       ready: ready && missing.length === 0,
       missing,
     })
@@ -3198,6 +3362,7 @@ export class StudyService {
       ...rustBinRecordFields(intent.profile),
       ...swiftTestRecordFields(intent.profile),
       ...bashScriptRecordFields(intent.profile),
+      ...phpTestRecordFields(intent.profile),
       ...chromeExtensionRecordFields(intent.profile),
       // A reader refresh can arrive before the admission answers; until then the run is not a checkpoint candidate.
       ...(intent.profile === REPOSITORY_BROWSER_PROFILE && this.recordings
@@ -3284,6 +3449,11 @@ export class StudyService {
     )
     if (askingBashScript)
       throw this.busyWhileAsking(askingBashScript, 'bash-script-run')
+    const askingPhpTest = [...this.records.values()].find(
+      (record) =>
+        !record.stopped && record.phpTest?.run?.view().state === 'confirming',
+    )
+    if (askingPhpTest) throw this.busyWhileAsking(askingPhpTest, 'php-test-run')
   }
 
   /**
@@ -3325,14 +3495,9 @@ export class StudyService {
       ) ??
       retained.find(
         (record) =>
-          (record.profile === NODE_SERVER_PROFILE ||
-            record.profile === NODE_SCRIPT_PROFILE ||
-            record.profile === RUST_TEST_PROFILE ||
-            record.profile === RUST_BIN_PROFILE ||
-            record.profile === SWIFT_TEST_PROFILE ||
-            record.profile === BASH_SCRIPT_PROFILE ||
-            record.profile === CHROME_EXTENSION_PROFILE) &&
-          record.stopped,
+          record.stopped &&
+          record.profile !== NODE_TEST_PROFILE &&
+          PROFILES_WITH_OWN_HISTORY.has(record.profile),
       )
     if (!evicted) return false
     this.forgetRecord(evicted)
@@ -3634,23 +3799,39 @@ export class StudyService {
     )
   }
 
-  /** Continues a `swift-test` or `bash-script` run by its own step; `undefined` for a run of another profile. */
+  /** Continues a `swift-test`, `bash-script` or `php-test` run by its own step; `undefined` for a run of another profile. */
   private continueConfirmedRunToNextState(
     record: StudyRecord,
     input: ContinueInput,
     startedAtMs: number,
     signal?: AbortSignal,
   ): Promise<ContinueAnswer> | undefined {
+    const step = this.confirmedRunStepOf(record)
+    return (
+      step &&
+      this.continueLldbToNextState(record, input, startedAtMs, signal, step)
+    )
+  }
+
+  /** Gives the pause such a run stands at and what reads its next state; read by {@link StudyService.continueConfirmedRunToNextState} before the run goes on. */
+  private confirmedRunStepOf(record: StudyRecord) {
     if (isSwiftTestRecord(record))
-      return this.continueLldbToNextState(record, input, startedAtMs, signal, {
-        generationBefore: record.swiftTest.run?.view().pauseGeneration ?? 0,
-        step: (generation) => this.nextSwiftTestStep(record, generation),
-      })
+      return {
+        generationBefore: pauseGenerationOf(record.swiftTest.run),
+        step: (generation: number) =>
+          this.nextSwiftTestStep(record, generation),
+      }
     if (isBashScriptRecord(record))
-      return this.continueLldbToNextState(record, input, startedAtMs, signal, {
-        generationBefore: record.bashScript.run?.view().pauseGeneration ?? 0,
-        step: (generation) => this.nextBashScriptStep(record, generation),
-      })
+      return {
+        generationBefore: pauseGenerationOf(record.bashScript.run),
+        step: (generation: number) =>
+          this.nextBashScriptStep(record, generation),
+      }
+    if (isPhpTestRecord(record))
+      return {
+        generationBefore: pauseGenerationOf(record.phpTest.run),
+        step: (generation: number) => this.nextPhpTestStep(record, generation),
+      }
     return undefined
   }
 
@@ -3785,12 +3966,18 @@ export class StudyService {
     if (isNodeScriptRecord(record))
       return this.continueNodeScript(record, input)
     if (isRustTestRecord(record)) return this.continueRustTest(record, input)
+    if (isChromeExtensionRecord(record))
+      return this.continueChromeExtension(record, input)
+    return this.continueConfirmedRun(record, input)
+  }
+
+  /** Continues the pause of a run under a debugger of Codebook's that the learner confirmed; `undefined` for every other run. Called by {@link StudyService.continueOwnedRun}. */
+  private continueConfirmedRun(record: StudyRecord, input: ContinueInput) {
     if (isRustBinRecord(record)) return this.continueRustBin(record, input)
     if (isSwiftTestRecord(record)) return this.continueSwiftTest(record, input)
     if (isBashScriptRecord(record))
       return this.continueBashScript(record, input)
-    if (isChromeExtensionRecord(record))
-      return this.continueChromeExtension(record, input)
+    if (isPhpTestRecord(record)) return this.continuePhpTest(record, input)
     return undefined
   }
 
@@ -4040,13 +4227,14 @@ export class StudyService {
     }
   }
 
-  /** Returns failed-seal details for a `rust-bin`, `swift-test` or `bash-script` run, or `undefined` when no history started, it sealed cleanly, or the study was removed. */
+  /** Returns failed-seal details for a `rust-bin`, `swift-test`, `bash-script` or `php-test` run, or `undefined` when no history started, it sealed cleanly, or the study was removed. */
   private confirmedLldbSealFailure(
     record: StudyRecord,
     state:
       | RustBinRecordState
       | SwiftTestRecordState
       | BashScriptRecordState
+      | PhpTestRecordState
       | undefined,
   ): { failure: string; reached: number; declared: number } | undefined {
     if (
@@ -4095,6 +4283,8 @@ export class StudyService {
       return this.confirmedLldbSealFailure(record, record.swiftTest)
     if (record.profile === BASH_SCRIPT_PROFILE)
       return this.confirmedLldbSealFailure(record, record.bashScript)
+    if (record.profile === PHP_TEST_PROFILE)
+      return this.confirmedLldbSealFailure(record, record.phpTest)
     return this.browserRecordingSealFailure(record)
   }
 
@@ -4712,6 +4902,8 @@ export class StudyService {
         return this.refreshSwiftTestSummary(studyId)
       case BASH_SCRIPT_PROFILE:
         return this.refreshBashScriptSummary(studyId)
+      case PHP_TEST_PROFILE:
+        return this.refreshPhpTestSummary(studyId)
       case NODE_SCRIPT_PROFILE:
         return this.refreshNodeScriptSummary(studyId)
     }
@@ -5039,13 +5231,14 @@ export class StudyService {
     await this.refreshRustTestSummary(`${this.instanceId}_${record.id}`, true)
   }
 
-  /** Next actions for a `rust-bin`, `swift-test` or `bash-script` run resource, adding `save-node-learning` while its sealed verified history is not explained in full. */
+  /** Next actions for a `rust-bin`, `swift-test`, `bash-script` or `php-test` run resource, adding `save-node-learning` while its sealed verified history is not explained in full. */
   private confirmedLldbNextActions(
     record: StudyRecord,
     history:
       | RustBinHistoryRecorder
       | SwiftTestHistoryRecorder
       | BashScriptHistoryRecorder
+      | PhpTestHistoryRecorder
       | undefined,
     { nextActions }: { nextActions: string[] },
   ): string[] {
@@ -5100,6 +5293,20 @@ export class StudyService {
     )
   }
 
+  /** Refreshes a sealed `php-test` history summary after material save or run resource read. */
+  private async refreshPhpTestSummary(
+    studyId: string,
+    joinReadInFlight = false,
+  ): Promise<void> {
+    await this.refreshSealedSummary(
+      studyId,
+      this.recordOfStudyId(studyId)?.phpTest?.history?.sealed,
+      this.nodeHistoryRepository?.phpTestHistories,
+      this.phpTestSummaryReads,
+      joinReadInFlight,
+    )
+  }
+
   /** Refreshes stored `rust-bin` verdicts before `readResource` serves a run resource. */
   async refreshRustBinVerdicts(record: StudyRecord): Promise<void> {
     if (record.profile !== RUST_BIN_PROFILE) return
@@ -5116,6 +5323,12 @@ export class StudyService {
   async refreshBashScriptVerdicts(record: StudyRecord): Promise<void> {
     if (record.profile !== BASH_SCRIPT_PROFILE) return
     await this.refreshBashScriptSummary(`${this.instanceId}_${record.id}`, true)
+  }
+
+  /** Refreshes stored `php-test` verdicts before `readResource` serves a run resource. */
+  async refreshPhpTestVerdicts(record: StudyRecord): Promise<void> {
+    if (record.profile !== PHP_TEST_PROFILE) return
+    await this.refreshPhpTestSummary(`${this.instanceId}_${record.id}`, true)
   }
 
   /**
@@ -5395,17 +5608,10 @@ export class StudyService {
     return revision
   }
 
-  /** Says whether a run is no checkpoint candidate: a Node test, server, script, Rust, Swift, Bash or extension run keeps its own history journal, and an excluded run was refused, removed or is still awaiting admission. @example this.holdsNoStudyHistory(record) // => true for a refused run */
+  /** Says whether a run is no checkpoint candidate: a Node test, server, script, Rust, Swift, Bash, PHP or extension run keeps its own history journal, and an excluded run was refused, removed or is still awaiting admission. @example this.holdsNoStudyHistory(record) // => true for a refused run */
   private holdsNoStudyHistory(record: StudyRecord): boolean {
     return (
-      record.profile === NODE_TEST_PROFILE ||
-      record.profile === NODE_SERVER_PROFILE ||
-      record.profile === NODE_SCRIPT_PROFILE ||
-      record.profile === RUST_TEST_PROFILE ||
-      record.profile === RUST_BIN_PROFILE ||
-      record.profile === SWIFT_TEST_PROFILE ||
-      record.profile === BASH_SCRIPT_PROFILE ||
-      record.profile === CHROME_EXTENSION_PROFILE ||
+      PROFILES_WITH_OWN_HISTORY.has(record.profile) ||
       historyExclusionState(record.historyExcluded) !== 'kept'
     )
   }
@@ -5962,6 +6168,7 @@ export class StudyService {
       record.rustBin,
       record.swiftTest,
       record.bashScript,
+      record.phpTest,
       record.chromeExtension,
     ].find((kind) => kind?.history)
     const summary = own?.history?.sealed?.summary
@@ -6059,11 +6266,20 @@ export class StudyService {
     if (isNodeServerRecord(record)) return this.nodeServerParts(record, input)
     if (isNodeScriptRecord(record)) return this.nodeScriptParts(record, input)
     if (isRustTestRecord(record)) return this.rustTestParts(record, input)
+    if (isChromeExtensionRecord(record))
+      return this.chromeExtensionParts(record, input)
+    return this.confirmedRunParts(record, input)
+  }
+
+  /** {@link StudyService.ownedRunParts} of a run under a debugger of Codebook's that the learner confirms first; `undefined` for every other run. */
+  private confirmedRunParts(
+    record: StudyRecord,
+    input: ViewRunProjectionInput,
+  ) {
     if (isRustBinRecord(record)) return this.rustBinParts(record, input)
     if (isSwiftTestRecord(record)) return this.swiftTestParts(record, input)
     if (isBashScriptRecord(record)) return this.bashScriptParts(record, input)
-    if (isChromeExtensionRecord(record))
-      return this.chromeExtensionParts(record, input)
+    if (isPhpTestRecord(record)) return this.phpTestParts(record, input)
     return undefined
   }
 
@@ -6185,6 +6401,25 @@ export class StudyService {
       participants: {},
       nextActions: this.confirmedLldbNextActions(record, history, projected),
       material: this.bashScriptMaterial(record, projected),
+    }
+  }
+
+  /** {@link StudyService.ownedRunParts} of a php-test run. */
+  private phpTestParts(
+    record: PhpTestStudyRecord,
+    input: ViewRunProjectionInput,
+  ) {
+    const { run, prepared, history } = record.phpTest
+    const projected = projectPhpTestState({
+      ...input,
+      view: run?.view(),
+      itemId: prepared?.descriptor.itemId,
+      hasError: Boolean(record.error),
+    })
+    return {
+      participants: {},
+      nextActions: this.confirmedLldbNextActions(record, history, projected),
+      material: this.phpTestMaterial(record, projected),
     }
   }
 
@@ -6998,7 +7233,7 @@ export class StudyService {
   }
 
   /**
-   * Projects the run resource fields a `rust-bin`, `swift-test` or `bash-script` run replaces: its state, the manifest, the error, and its block with the configuration hash and the history's verdicts.
+   * Projects the run resource fields a `rust-bin`, `swift-test`, `bash-script` or `php-test` run replaces: its state, the manifest, the error, and its block with the configuration hash and the history's verdicts.
    * @param record - The run.
    * @param state - What the service keeps of it.
    * @param projected - The run's state word and its block, absent before the run exists.
@@ -7007,7 +7242,11 @@ export class StudyService {
    */
   private confirmedLldbMaterial<State extends string, Block extends object>(
     record: StudyRecord,
-    state: RustBinRecordState | SwiftTestRecordState | BashScriptRecordState,
+    state:
+      | RustBinRecordState
+      | SwiftTestRecordState
+      | BashScriptRecordState
+      | PhpTestRecordState,
     stateWord: State,
     block: Block | undefined,
   ) {
@@ -7080,6 +7319,19 @@ export class StudyService {
       bashScript,
     )
     return { ...material.fields, bashScript: material.block }
+  }
+
+  private phpTestMaterial(
+    record: PhpTestStudyRecord,
+    { state, phpTest }: ReturnType<typeof projectPhpTestState>,
+  ) {
+    const material = this.confirmedLldbMaterial(
+      record,
+      record.phpTest,
+      state,
+      phpTest,
+    )
+    return { ...material.fields, phpTest: material.block }
   }
 
   /**
@@ -7300,6 +7552,7 @@ export class StudyService {
       this.adoptRustBinEnd(record)
       this.adoptSwiftTestEnd(record)
       this.adoptBashScriptEnd(record)
+      this.adoptPhpTestEnd(record)
       this.adoptChromeExtensionEnd(record)
       const evidenceFailure = record.runtime?.evidence.failure
       if (evidenceFailure) {
@@ -7419,7 +7672,8 @@ export class StudyService {
       this.endRustTestAtDeadline(record) ||
       this.endRustBinAtDeadline(record) ||
       this.endSwiftTestAtDeadline(record) ||
-      this.endBashScriptAtDeadline(record)
+      this.endBashScriptAtDeadline(record) ||
+      this.endPhpTestAtDeadline(record)
     )
   }
 
@@ -7487,6 +7741,19 @@ export class StudyService {
     })
   }
 
+  /** Ends a `php-test` run when the whole-run deadline passes, as a `bash-script` run. */
+  private endPhpTestAtDeadline(record: StudyRecord): boolean {
+    const view = record.phpTest?.run?.view()
+    return this.endConfirmedLldbRunAtDeadline(record, record.phpTest, {
+      // Also a run the learner stopped in the debugger is over.
+      hasExited: view !== undefined && PHP_TEST_ENDED_STATES.has(view.state),
+      deadlineError: phpTestRunDeadlineError,
+      settleEnd: () => {
+        if (view) record.phpTest?.history?.settleEnd(phpTestDeadlineEnd(view))
+      },
+    })
+  }
+
   /**
    * Releases a run whose program exited, or fails one still on its way, when the whole-run deadline passes; the history's end is settled at once, so a late exit cannot become it.
    * @returns `false` for a run of another profile (no state).
@@ -7497,6 +7764,7 @@ export class StudyService {
       | RustBinRecordState
       | SwiftTestRecordState
       | BashScriptRecordState
+      | PhpTestRecordState
       | undefined,
     profile: {
       hasExited: boolean
@@ -8032,6 +8300,7 @@ export class StudyService {
       return this.prepareSwiftTest(record)
     if (record.profile === BASH_SCRIPT_PROFILE)
       return this.prepareBashScript(record)
+    if (record.profile === PHP_TEST_PROFILE) return this.preparePhpTest(record)
     return this.prepareChromeExtension(record)
   }
 
@@ -8283,6 +8552,7 @@ export class StudyService {
     await this.sealRustBinHistory(record)
     await this.sealSwiftTestHistory(record)
     await this.sealBashScriptHistory(record)
+    await this.sealPhpTestHistory(record)
     await this.endTestRun(record)
     // What the evidence failed with by the end is the run's; a later write's failure is not (row 699).
     record.evidenceFailureAtStop = record.runtime?.evidence.failure
@@ -8721,31 +8991,8 @@ export class StudyService {
     if (isChromeExtensionRecord(record))
       return this.clickExtension(record, input)
     if (isNodeServerRecord(record)) return this.requestNodeServer(record, input)
-    if (isNodeScriptRecord(record))
-      throw new StudyError(
-        'INVALID_CONFIGURATION',
-        'A node-script run has no actions: the script starts itself once the learner confirms it. Read the run, continue its pauses and stop it.',
-      )
-    if (isRustTestRecord(record))
-      throw new StudyError(
-        'INVALID_CONFIGURATION',
-        'A rust-test run has no actions: the test starts by itself once Codebook compiled it, and nothing was sent. Read the run, continue its pauses and stop it.',
-      )
-    if (isRustBinRecord(record))
-      throw new StudyError(
-        'INVALID_CONFIGURATION',
-        'A rust-bin run has no actions: the binary starts by itself once the learner confirms it and Codebook compiles it. Read the run, continue its pauses and stop it.',
-      )
-    if (isSwiftTestRecord(record))
-      throw new StudyError(
-        'INVALID_CONFIGURATION',
-        'A swift-test run has no actions: the test program starts by itself once the learner confirms the run and Codebook compiled it. Read the run, continue its pauses and stop it.',
-      )
-    if (isBashScriptRecord(record))
-      throw new StudyError(
-        'INVALID_CONFIGURATION',
-        'A bash-script run has no actions: the script starts by itself once the learner confirms the run. Read the run, continue its pauses and stop it.',
-      )
+    const actionless = ACTIONLESS_PROFILE_REFUSALS.get(record.profile)
+    if (actionless) throw new StudyError('INVALID_CONFIGURATION', actionless)
     return input.action === REPOSITORY_OPERATION_ACTION
       ? this.sendOperation(record, input)
       : this.action(input)
@@ -8900,7 +9147,8 @@ export class StudyService {
       | 'script-run'
       | 'rust-bin-run'
       | 'swift-test-run'
-      | 'bash-script-run',
+      | 'bash-script-run'
+      | 'php-test-run',
   ): StudyError {
     const subjects = {
       secret: 'a secret',
@@ -8908,6 +9156,7 @@ export class StudyService {
       'rust-bin-run': 'to confirm running a Rust binary',
       'swift-test-run': 'to confirm running a Swift test',
       'bash-script-run': 'to confirm running a Bash script',
+      'php-test-run': 'to confirm running a PHP test',
       'saved-session-operations': 'to confirm the operations of this run',
     } as const
     const subject = subjects[question]
@@ -9861,14 +10110,16 @@ export class StudyService {
     record: StudyRecord,
     failure: { code: string; message: string },
   ): void {
-    const logged = (
-      record.nodeServer ??
-      record.nodeScript ??
-      record.rustTest ??
-      record.rustBin ??
-      record.swiftTest ??
-      record.bashScript
-    )?.loggedFailures
+    // A record has the state of its own profile only.
+    const logged = [
+      record.nodeServer,
+      record.nodeScript,
+      record.rustTest,
+      record.rustBin,
+      record.swiftTest,
+      record.bashScript,
+      record.phpTest,
+    ].find((state) => state !== undefined)?.loggedFailures
     const identity = `${failure.code}\u0000${failure.message}`
     if (!logged || logged.has(identity)) return
     logged.add(identity)
@@ -10443,7 +10694,9 @@ export class StudyService {
         error instanceof SavedStudyStorageFullError
           ? fullLibraryMessage('run', error.limit, this.removalAvailability)
           : this.sanitizedCause(error),
-      startBoundMs: this.nodeServerHistoryStartBoundMs,
+      startBoundMs: record.nodeServer
+        ? this.nodeServerHistoryStartBoundMs
+        : this.oneTimeRunHistoryStartBoundMs,
       // A fault of the history's own sink reaches Output › Codebook, as a failed test-history seal does.
       onFault: (error: unknown): void =>
         this.diagnose(
@@ -11165,7 +11418,7 @@ export class StudyService {
 
   /**
    * Continues the pause of a run under `codebook-lldb` with the arguments the run resource gave, after the refusals of the contract, in its order: `LEARNER_PAUSED` first, then `STALE_PAUSE` for a run that is ending, failed, past its deadline or whose program exited (also one that failed or was stopped before its run existed), `NO_PAUSE` for a run not started yet or not paused, and `STALE_PAUSE` for another pause.
-   * Called by {@link StudyService.continueRustTest}, {@link StudyService.continueRustBin}, {@link StudyService.continueSwiftTest} and {@link StudyService.continueBashScript}.
+   * Called by {@link StudyService.continueRustTest}, {@link StudyService.continueRustBin}, {@link StudyService.continueSwiftTest}, {@link StudyService.continueBashScript} and {@link StudyService.continuePhpTest}.
    * @param record - The run.
    * @param input - The continuation arguments.
    * @param run - The run to continue, once it exists.
@@ -11182,7 +11435,7 @@ export class StudyService {
       view: { heldPause?: unknown; pause?: LldbRunPause } | undefined
       isOver: boolean
       subject: LldbRunSubject
-      blockName: 'rustTest' | 'rustBin' | 'swiftTest' | 'bashScript'
+      blockName: LldbRunBlockName
     },
   ) {
     const { view, subject, blockName } = current
@@ -11251,7 +11504,7 @@ export class StudyService {
     signal?: AbortSignal,
   ) {
     return this.continueLldbToNextState(record, input, startedAtMs, signal, {
-      generationBefore: record.rustTest.run?.view().pauseGeneration ?? 0,
+      generationBefore: pauseGenerationOf(record.rustTest.run),
       step: (generation) => this.nextRustTestStep(record, generation),
     })
   }
@@ -11459,7 +11712,7 @@ export class StudyService {
     signal?: AbortSignal,
   ) {
     return this.continueLldbToNextState(record, input, startedAtMs, signal, {
-      generationBefore: record.rustBin.run?.view().pauseGeneration ?? 0,
+      generationBefore: pauseGenerationOf(record.rustBin.run),
       step: (generation) => this.nextRustBinStep(record, generation),
     })
   }
@@ -11689,6 +11942,111 @@ export class StudyService {
     this.adoptBashScriptEnd(record)
     const view = record.bashScript.run?.view()
     return nextBashScriptState(
+      view,
+      generationBefore,
+      this.lldbRunEndings(record, view),
+    )
+  }
+
+  // ---------------------------------------------------------------- php-test
+
+  /** Prepares a `php-test` run in the background: the sources are pinned, PHP and Xdebug checked, the learner asked, and the test started under `codebook-php`. */
+  private async preparePhpTest(record: StudyRecord): Promise<void> {
+    if (!isPhpTestRecord(record)) return
+    await this.prepareNodeRecord(record, () => this.startPhpTestRun(record))
+  }
+
+  private async startPhpTestRun(record: PhpTestStudyRecord): Promise<void> {
+    const state = record.phpTest
+    state.prepared = await preparePhpTestStudy(
+      record.configuration,
+      await this.articlesForLldbRun(record),
+      this.preparationControl(record),
+      this.now,
+    )
+    this.environment.assertWorkspace?.()
+    assertRustTestPrerequisitesReady(await this.phpTestStartPrerequisites())
+    state.run = await this.createRecordedPhpTestRun(record, state.prepared)
+    if (!state.run) return
+    state.subscription = state.run.onDidChange(() =>
+      this.adoptPhpTestEnd(record),
+    )
+    if (this.stopping || record.stopping) return
+    await state.run.prepare()
+    record.prepared = true
+  }
+
+  /** Creates a `php-test` run that starts its history once the learner confirmed, so a declined run leaves none; the history hides with the run's own mask. */
+  private async createRecordedPhpTestRun(
+    record: PhpTestStudyRecord,
+    prepared: NonNullable<PhpTestRecordState['prepared']>,
+  ): Promise<PhpTestRuntime | undefined> {
+    const { createPhpTestRun } = this.environment
+    if (!createPhpTestRun)
+      throw new StudyError(
+        'PREREQUISITE_MISSING',
+        'The owned PHP test adapter is unavailable.',
+      )
+    if (this.stopping || record.stopping) return undefined
+    const runRoots = this.causeRoots
+    return createPhpTestRun({
+      configuration: prepared.configuration,
+      record: this.nodeRunJournal(record, runRoots),
+      citedSources: prepared.descriptor.sources,
+      runId: record.id,
+      privateRoots: runRoots,
+      onConfirmed: (mask) =>
+        this.beginConfirmedHistory(record, runRoots, record.phpTest, (input) =>
+          startPhpTestHistory({ ...input, mask }),
+        ),
+    })
+  }
+
+  private async phpTestStartPrerequisites() {
+    if (this.environment.phpTestStartPrerequisites)
+      return this.environment.phpTestStartPrerequisites()
+    const reported = await this.environment.prerequisites()
+    return reported.profiles?.[PHP_TEST_PROFILE] ?? reported
+  }
+
+  private async sealPhpTestHistory(record: StudyRecord): Promise<void> {
+    const state = record.phpTest
+    await state?.history?.seal(
+      lldbSealCause(state.terminalFailure ?? state.run?.view().runFailure),
+      this.nodeServerHistorySealBoundMs,
+    )
+  }
+
+  /** Seals the history of a run whose view reads that it is over, then gives a failed run's error to the record. */
+  private adoptPhpTestEnd(record: StudyRecord): void {
+    const view = record.phpTest?.run?.view()
+    if (view && PHP_TEST_ENDED_STATES.has(view.state))
+      void this.sealPhpTestHistory(record)
+    this.adoptRustRunFailure(record, view?.runFailure)
+  }
+
+  private continuePhpTest(record: PhpTestStudyRecord, input: ContinueInput) {
+    const { run } = record.phpTest
+    const view = run?.view()
+    return this.continueLldbRun(record, input, run, {
+      view,
+      isOver: this.isLldbRunOver(
+        record,
+        view !== undefined && PHP_TEST_ENDED_STATES.has(view.state),
+      ),
+      subject: 'PHP test',
+      blockName: 'phpTest',
+    })
+  }
+
+  private nextPhpTestStep(
+    record: PhpTestStudyRecord,
+    generationBefore: number,
+  ) {
+    this.expireAtDeadline(record)
+    this.adoptPhpTestEnd(record)
+    const view = record.phpTest.run?.view()
+    return nextPhpTestState(
       view,
       generationBefore,
       this.lldbRunEndings(record, view),

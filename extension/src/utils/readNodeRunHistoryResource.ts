@@ -9,6 +9,7 @@ import type {
   RUST_TEST_PROFILE,
   SWIFT_TEST_PROFILE,
   BASH_SCRIPT_PROFILE,
+  PHP_TEST_PROFILE,
 } from '../constants'
 import { StudyError } from '../errors'
 import type { HistorySealBase, HistoryTypes } from '../historyStorageDescriptor'
@@ -20,6 +21,11 @@ import type {
 } from '../nodeServerHistorySchemas'
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
+import type {
+  PhpTestHistoryEntry,
+  PhpTestStopEntry,
+} from '../phpTestHistorySchemas'
+import type { PhpTestHistorySummary } from '../phpTestHistoryTypes'
 import { citationsOfHistory } from '../replayFigures/citationsOfHistory'
 import type { ResourceContent } from '../resources'
 import type { RustBinHistoryEntry } from '../rustBinHistorySchemas'
@@ -76,7 +82,8 @@ export type LeanRunEvent = Record<string, unknown> & {
  */
 export function leanEvidenceEvent(
   entry:
-    | z.infer<typeof nodeRunStopEntrySchema>
+    | (z.infer<typeof nodeRunStopEntrySchema> &
+        Pick<PhpTestStopEntry, 'dataSet'>)
     | z.infer<typeof nodeRunOutputEntrySchema>,
 ): LeanRunEvent {
   const head = {
@@ -95,6 +102,7 @@ export function leanEvidenceEvent(
     sourceHash: entry.source.hash,
     facts: maskSavedFacts(entry.facts),
     unavailable: entry.unavailable,
+    ...(entry.dataSet === undefined ? {} : { dataSet: entry.dataSet }),
   }
 }
 
@@ -111,7 +119,8 @@ export function leanEndClosedRunEvent(
     | RustTestHistoryEntry
     | RustBinHistoryEntry
     | SwiftTestHistoryEntry
-    | BashScriptHistoryEntry,
+    | BashScriptHistoryEntry
+    | PhpTestHistoryEntry,
 ): LeanRunEvent | undefined {
   switch (entry.type) {
     case 'stop':
@@ -184,7 +193,8 @@ export function nodeRunVerdicts(
     | typeof RUST_TEST_PROFILE
     | typeof RUST_BIN_PROFILE
     | typeof SWIFT_TEST_PROFILE
-    | typeof BASH_SCRIPT_PROFILE,
+    | typeof BASH_SCRIPT_PROFILE
+    | typeof PHP_TEST_PROFILE,
   summary:
     | Pick<
         NodeServerHistorySummary,
@@ -201,6 +211,7 @@ export function nodeRunVerdicts(
     | RustBinHistorySummary
     | SwiftTestHistorySummary
     | BashScriptHistorySummary
+    | PhpTestHistorySummary
     | undefined,
   sealed: boolean,
 ) {
@@ -347,14 +358,14 @@ export async function readNodeRunHistoryResource<
 
 /**
  * Says how the resources of a run closed by one `end` are read: output masked again, long texts left out of the list, and each stop's source put back for its detail.
- * Called by {@link readSwiftTestHistoryResource} and {@link readBashScriptHistoryResource}.
+ * Called by {@link readSwiftTestHistoryResource}, {@link readBashScriptHistoryResource} and {@link readPhpTestHistoryResource}.
  * @param mask - The masking of saved output for the profile's entries ({@link maskSavedOutputEntries}).
  * @returns The rules for {@link readNodeRunHistoryResource}.
  * @example endClosedReading<BashScriptHistoryTypes>(maskSavedOutputEntries)
  */
 export function endClosedReading<
   Types extends HistoryTypes & {
-    Entry: SwiftTestHistoryEntry | BashScriptHistoryEntry
+    Entry: SwiftTestHistoryEntry | BashScriptHistoryEntry | PhpTestHistoryEntry
   },
 >(
   mask: (entries: readonly Types['Entry'][]) => Types['Entry'][],

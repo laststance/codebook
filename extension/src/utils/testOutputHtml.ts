@@ -11,6 +11,7 @@ import { NODE_EXTENSION_REPLAY_TEXT } from './describeExtensionReplay'
 import { NODE_SCRIPT_REPLAY_TEXT } from './describeNodeScriptReplay'
 import { NODE_SERVER_REPLAY_TEXT } from './describeNodeServerReplay'
 import { NODE_TEST_REPLAY_TEXT } from './describeNodeTestReplay'
+import { PHP_TEST_REPLAY_TEXT } from './describePhpTestReplay'
 import { RUST_BIN_REPLAY_TEXT } from './describeRustBinReplay'
 import { RUST_TEST_REPLAY_TEXT } from './describeRustTestReplay'
 import { SWIFT_TEST_REPLAY_TEXT } from './describeSwiftTestReplay'
@@ -23,32 +24,29 @@ import {
 import { installPaneHeightReport } from './installPaneHeightReport'
 import type { NodeTestApplicationView } from './projectNodeTestApplication'
 
+/** The fixed words an Application document uses for its footer and Jump to latest, by the replay it shows; a test replay names no profile. */
+const APPLICATION_WORDS = {
+  'node-script': NODE_SCRIPT_REPLAY_TEXT,
+  'node-server': NODE_SERVER_REPLAY_TEXT,
+  'rust-test': RUST_TEST_REPLAY_TEXT,
+  'rust-bin': RUST_BIN_REPLAY_TEXT,
+  'swift-test': SWIFT_TEST_REPLAY_TEXT,
+  'bash-script': BASH_SCRIPT_REPLAY_TEXT,
+  'php-test': PHP_TEST_REPLAY_TEXT,
+  'chrome-extension': NODE_EXTENSION_REPLAY_TEXT,
+} as const satisfies Record<
+  NonNullable<NodeTestApplicationView['profile']>,
+  unknown
+>
+
 /**
- * Picks the fixed words an Application document uses for its footer and Jump to latest, by the replay it shows.
+ * Picks the fixed words an Application document uses, by the replay it shows.
  * @param profile - The view's profile; absent for a test replay.
  * @returns The replay family's catalog.
  * @example applicationWordsOf('node-script').heading // => 'Script replay'
  */
-function applicationWordsOf(profile: NodeTestApplicationView['profile']) {
-  switch (profile) {
-    case 'node-script':
-      return NODE_SCRIPT_REPLAY_TEXT
-    case 'node-server':
-      return NODE_SERVER_REPLAY_TEXT
-    case 'rust-test':
-      return RUST_TEST_REPLAY_TEXT
-    case 'rust-bin':
-      return RUST_BIN_REPLAY_TEXT
-    case 'swift-test':
-      return SWIFT_TEST_REPLAY_TEXT
-    case 'bash-script':
-      return BASH_SCRIPT_REPLAY_TEXT
-    case 'chrome-extension':
-      return NODE_EXTENSION_REPLAY_TEXT
-    case undefined:
-      return NODE_TEST_REPLAY_TEXT
-  }
-}
+const applicationWordsOf = (profile: NodeTestApplicationView['profile']) =>
+  profile ? APPLICATION_WORDS[profile] : NODE_TEST_REPLAY_TEXT
 
 /**
  * Writes the Application pane's document for a test replay (Design 3): the two-line header pinned above the output region, the muted lines for what was left out, the verdict or the ended-early line and the footer. The output lines are drawn by {@link installNodeTestOutput} from the first view in its options, so one piece of code draws every line (F136), and it applies each later event in place. Every text from the history is printed escaped, so test output and test titles that hold markup render as text.

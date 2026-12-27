@@ -30,6 +30,7 @@ import type { NodeServerConfiguration } from './nodeServerConfigSchemas'
 import type { NodeServerHistorySink } from './nodeServerHistorySink'
 import type { NodeTestConfiguration } from './nodeTestConfigSchemas'
 import type { PrepareOutputTerminalPlace } from './nodeTestOutputTerminal'
+import { loadPhpTestRunParts } from './phpTestRunParts'
 import type { ReverseProxyDeclaration } from './reverseProxyDeclarationSchema'
 import type {
   ChromeExtensionRunInput,
@@ -74,6 +75,8 @@ import { createLearnerSecretAsker } from './utils/createLearnerSecretAsker'
 import { createMemoryOrphanStore } from './utils/createMemoryOrphanStore'
 import { createNodeScriptRunAsker } from './utils/createNodeScriptRunAsker'
 import { createNodeServerRunUtilities } from './utils/createNodeServerRunUtilities'
+import { createPhpStatusCheck } from './utils/createPhpStatusCheck'
+import { createPhpTestRunAsker } from './utils/createPhpTestRunAsker'
 import { createRustBinRunAsker } from './utils/createRustBinRunAsker'
 import { createRustToolchainStatusCheck } from './utils/createRustToolchainStatusCheck'
 import { createSavedSessionOperationsAsker } from './utils/createSavedSessionOperationsAsker'
@@ -110,7 +113,7 @@ import {
 } from './utils/resolveExternalNodeExecutable'
 import { probeRustToolchain } from './utils/resolveRustToolchain'
 import { probeSwiftToolchain } from './utils/resolveSwiftToolchain'
-import { sanitizeCause } from './utils/sanitizeCause'
+import { createRootHider, sanitizeCause } from './utils/sanitizeCause'
 import type { CauseRoots } from './utils/sanitizeCause'
 import { savedSessionPortOf } from './utils/savedSessionPortOf'
 import { searchRepositoryVitest } from './utils/searchRepositoryVitest'
@@ -277,6 +280,31 @@ function bashScriptReadinessOf(
 }
 
 /**
+ * Words what the passive check of PHP found as the php-test readiness, with the versions and never a path.
+ * Called by the environment's `prerequisites` for `codebook_status`.
+ * @param workspaceGaps - What {@link workspaceIdentityGaps} named.
+ * @param status - What the check found.
+ * @returns `ready` and `missing`, and `phpToolchain` with the versions and whether the root has a `composer.json`.
+ * @example phpTestReadinessOf([], { ready: true, missing: [], phpVersion: '8.5.13', xdebugVersion: '3.5.3', hasComposerFile: true }).phpToolchain.phpVersion // => '8.5.13'
+ */
+function phpTestReadinessOf(
+  workspaceGaps: string[],
+  {
+    missing: phpGaps,
+    phpVersion,
+    xdebugVersion,
+    hasComposerFile,
+  }: Awaited<ReturnType<ReturnType<typeof createPhpStatusCheck>>>,
+) {
+  const missing = [...workspaceGaps, ...phpGaps]
+  return {
+    ready: missing.length === 0,
+    missing,
+    phpToolchain: { phpVersion, xdebugVersion, hasComposerFile },
+  }
+}
+
+/**
  * Words what the passive check of Apple's developer tools found as the swift-test readiness, without the tools' paths.
  * Called by the environment's `prerequisites` and its `swiftTestStartPrerequisites`.
  * @param workspaceGaps - What {@link workspaceIdentityGaps} named.
@@ -356,6 +384,8 @@ export async function createEnvironment(
       reason: SignInRequiredReason,
       reverseProxy?: ReverseProxyDeclaration,
     ) => void
+    /** Writes one line to the window's Output channel; absent in tests. */
+    logLine?: (line: string) => void
   },
   presentation?: StudyPresentation,
 ): Promise<StudyEnvironment & { dispose(): void }> {
@@ -436,6 +466,11 @@ export async function createEnvironment(
       tools: '`swiftc`, `lldb-dap`, macOS Developer Mode',
     },
     notReady: (missing) => ({ ready: false, missing: [missing] }),
+  })
+  // PHP is asked only beside a composer.json: another repository costs no process.
+  const checkPhp = createPhpStatusCheck({
+    workspace,
+    hidePaths: createRootHider(causeRootsFor([], workspace)),
   })
   const focus = vscode.debug.onDidChangeActiveDebugSession((session) => {
     // Closed history must not grow with unrelated future editor activity.
@@ -649,6 +684,18 @@ export async function createEnvironment(
         ),
     ),
   )
+  // One asker for the window's life: a php-test run asks before PHPUnit starts.
+  const confirmPhpTestRun = askInModal((show) =>
+    createPhpTestRunAsker(
+      show,
+      (shortRunId) =>
+        void showPlainNotice(
+          vscode.window,
+          'information',
+          `Codebook did not run the PHP test: run ${shortRunId} already ended before the question was answered. Ask the chat to start a new run if you still want it.`,
+        ),
+    ),
+  )
   // One asker for the window's life: a Vite library run asks before it builds anything.
   const confirmViteLibraryRun = askInModal((show) =>
     createViteLibraryRunAsker(
@@ -719,6 +766,7 @@ export async function createEnvironment(
         scriptMachineMissing,
         rustToolchain,
         swiftToolchain,
+        phpStatus,
       ] = await Promise.all([
         resolvePrerequisites(chromeAttemptsOf(options)),
         // Even during a run, recheck dependencies and directories; only its exact live lock is permitted.
@@ -743,6 +791,7 @@ export async function createEnvironment(
         // The machine's part of rust-test: the passive toolchain probe, never a Cargo command of the workspace; a probe slower than the wait reads as still running, and its answer serves the next call.
         checkRustToolchain({ waitMs: RUST_TOOLCHAIN_STATUS_WAIT_MS }),
         checkSwiftToolchain({ waitMs: RUST_TOOLCHAIN_STATUS_WAIT_MS }),
+        checkPhp(RUST_TOOLCHAIN_STATUS_WAIT_MS),
       ])
       // WXT projects the chrome-extension profile can build (read without running any config); the external Node is reported only when one is listed.
       const wxtStatus = await readWxtProjectStatus(
@@ -884,6 +933,10 @@ export async function createEnvironment(
           'bash-script': bashScriptReadinessOf(
             workspaceIdentityGaps(workspace),
           ),
+          'php-test': phpTestReadinessOf(
+            workspaceIdentityGaps(workspace),
+            phpStatus,
+          ),
           'chrome-extension': (() => {
             // The editor's gaps (a disabled js-debug, a workspace mismatch) count; the Node executable does not.
             const gaps = chromeExtensionGaps(
@@ -996,6 +1049,11 @@ export async function createEnvironment(
     },
     async bashScriptStartPrerequisites() {
       return bashScriptReadinessOf(workspaceIdentityGaps(workspace))
+    },
+    async phpTestStartPrerequisites() {
+      // PHP is asked by the run's plan alone, in the test's own folder, where a version manager can name another one than in the root.
+      const missing = workspaceIdentityGaps(workspace)
+      return { ready: missing.length === 0, missing }
     },
     async nodeTestStartPrerequisites(adapter) {
       // A bun-test start runs on the learner's Bun alone, which its pre-history check looks for: the external Node does not hold it, the editor's own gaps and native Windows (whose attach and cleanup cannot work yet) do.
@@ -1325,6 +1383,34 @@ export async function createEnvironment(
           now: () => performance.now(),
           set: REAL_DEADLINE_TIMERS.set,
         },
+      })
+    },
+    async createPhpTestRun(input) {
+      const [{ OwnedPhpTestRun }, { VscodeRustLldbDebugger }, parts] =
+        await Promise.all([
+          import('./ownedPhpTestRun.js'),
+          import('./vscodeRustLldbDebugger.js'),
+          loadPhpTestRunParts(),
+        ])
+      // After the import, so a workspace switch meanwhile never starts a test in the old workspace.
+      if (requireWorkspace() !== workspace)
+        throw new StudyError(
+          'STALE_INSTANCE',
+          'Workspace identity changed before the PHP test run.',
+        )
+      return new OwnedPhpTestRun({
+        ...input,
+        ...parts,
+        workspace,
+        confirmRun: confirmPhpTestRun,
+        debugger: new VscodeRustLldbDebugger(lldbAdapterHost),
+        editor: vscode,
+        prepareOutputTerminalPlace: presentation?.prepareOutputTerminalPlace,
+        runClock: {
+          now: () => performance.now(),
+          set: REAL_DEADLINE_TIMERS.set,
+        },
+        logLine: context.logLine,
       })
     },
     async chromeExtensionStartPrerequisites() {

@@ -3,6 +3,7 @@ import type { NodeScriptHistoryRecorder } from '../nodeScriptHistoryRecorder'
 import type { NodeScriptHistorySummary } from '../nodeScriptHistoryTypes'
 import type { NodeServerHistoryRecorder } from '../nodeServerHistoryRecorder'
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
+import type { PhpTestHistoryRecorder } from '../phpTestHistoryRecorder'
 import type { RustBinHistoryRecorder } from '../rustBinHistoryRecorder'
 import type { RustTestHistoryRecorder } from '../rustTestHistoryRecorder'
 import type { SwiftTestHistoryRecorder } from '../swiftTestHistoryRecorder'
@@ -17,6 +18,7 @@ type NodeServerHistoryProjectionInput = {
     | RustBinHistoryRecorder
     | SwiftTestHistoryRecorder
     | BashScriptHistoryRecorder
+    | PhpTestHistoryRecorder
     | undefined
   /** Why no history started, when none did. */
   unavailable: string | undefined

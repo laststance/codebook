@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 import {
-  NODE_SERVER_HISTORY_START_BOUND_MS,
+  ONE_TIME_RUN_HISTORY_START_BOUND_MS,
   RUST_TEST_PROFILE,
 } from '../../constants'
 import { sha256 } from '../../runtimeSupport/utils/sha256'
@@ -160,12 +160,12 @@ export async function recordRustTestHistories(
   context: Parameters<typeof openServerRepository>[0],
 ) {
   const { repository, learningDirectory } = await openServerRepository(context)
-  // The production start bound (2 s) is wall-clock: storage under CPU load can stretch a start past it, and the run would read no history.
+  // The production start bound (8 s) is wall-clock: storage under CPU load can stretch a start past it, and the run would read no history.
   if (
-    harness.service.nodeServerHistoryStartBoundMs ===
-    NODE_SERVER_HISTORY_START_BOUND_MS
+    harness.service.oneTimeRunHistoryStartBoundMs ===
+    ONE_TIME_RUN_HISTORY_START_BOUND_MS
   )
-    harness.service.nodeServerHistoryStartBoundMs = HISTORY_TEST_START_BOUND_MS
+    harness.service.oneTimeRunHistoryStartBoundMs = HISTORY_TEST_START_BOUND_MS
   harness.service.nodeHistoryRepository = repository
   harness.service.nodeHistoryStore = repository.testHistories
   const run = new FakeRustTestRuntime()

@@ -7,6 +7,7 @@ import {
   skipTemplateLiteral,
   type RegexFailureCache,
 } from './componentScriptLines'
+import { phpRegionsOf } from './phpRegionsOf'
 
 /** A comment, a text in quotes or a regular expression of a source: from its first character to the one after its last. */
 export type TextRegion = {
@@ -93,13 +94,15 @@ function javaScriptRegionsOf(text: string): TextRegion[] {
  *
  * @param text - The whole source.
  * @param path - Its path, whose extension names the language.
- * @returns The regions with their quotes and comment signs; a quote that never closes opens none. Regular expressions are listed for JavaScript alone.
+ * @returns The regions with their quotes and comment signs; a quote that never closes opens none, but in PHP, where the rest of the file belongs to it ({@link phpRegionsOf}). Regular expressions are listed for JavaScript alone.
  * @example
  * textRegionsOf("run('a') // b", 'src/a.ts') // => [{ start: 4, end: 7, kind: 'text' }, { start: 9, end: 13, kind: 'comment' }]
  */
 export function textRegionsOf(text: string, path: string): TextRegion[] {
   if (JAVASCRIPT_PATH.test(path)) return javaScriptRegionsOf(text)
-  const pattern = REGIONS_BY_EXTENSION[extname(path).toLowerCase()] ?? C_REGIONS
+  const extension = extname(path).toLowerCase()
+  if (extension === '.php') return phpRegionsOf(text)
+  const pattern = REGIONS_BY_EXTENSION[extension] ?? C_REGIONS
   return Array.from(text.matchAll(pattern), (match) => ({
     start: match.index,
     end: match.index + match[0].length,

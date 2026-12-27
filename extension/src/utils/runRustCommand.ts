@@ -226,7 +226,8 @@ export async function runRustCommand(
     executable: options.executable,
     arguments: options.arguments,
     cwd: options.cwd,
-    environment: options.environment,
+    // Node writes its coverage folder into the object a child is started with; the caller's stays as it is.
+    environment: { ...options.environment },
     onOutput(text, channel) {
       if (text) lastOutputAtMs = clock.nowMs()
       if (channel === 'stdout') framer.push(text)

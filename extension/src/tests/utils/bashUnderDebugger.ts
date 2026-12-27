@@ -1,8 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
@@ -14,7 +12,8 @@ import {
 import { waitUntil } from '../../runtimeSupport/utils/waitUntil'
 
 import { dapFrame } from './fakeLldbDap'
-import { removeTestFolder } from './removeTestFolder'
+
+export { folderWith } from './folderWith'
 
 // Node hands this variable to every process it starts, whatever environment that one is given, so a script of a measured run would hold one
 // more variable. The coverage of the test process itself goes on: Node read the variable at its start.
@@ -37,24 +36,6 @@ export const BASHES = [
 export function bashVersionOf(path: string): string {
   const { stdout } = spawnSync(path, ['-c', 'printf %s "$BASH_VERSION"'])
   return String(stdout)
-}
-
-/** A folder with the given files, removed by `dispose`. */
-export async function folderWith(files: Record<string, string>): Promise<{
-  folder: string
-  at(name: string): string
-  dispose(): Promise<void>
-}> {
-  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'codebook-bash-')))
-  for (const [name, text] of Object.entries(files)) {
-    await mkdir(dirname(join(folder, name)), { recursive: true })
-    await writeFile(join(folder, name), text, { mode: 0o755 })
-  }
-  return {
-    folder,
-    at: (name) => join(folder, name),
-    dispose: (): Promise<void> => removeTestFolder(folder),
-  }
 }
 
 /**

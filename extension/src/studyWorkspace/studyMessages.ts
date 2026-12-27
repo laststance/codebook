@@ -204,6 +204,7 @@ export class StudyMessages {
       nodeRustBinHistoryCatalog: this.host.nodeRustBinHistoryCatalog,
       nodeSwiftTestHistoryCatalog: this.host.nodeSwiftTestHistoryCatalog,
       nodeBashScriptHistoryCatalog: this.host.nodeBashScriptHistoryCatalog,
+      nodePhpTestHistoryCatalog: this.host.nodePhpTestHistoryCatalog,
       nodeExtensionHistoryCatalog: this.host.nodeExtensionHistoryCatalog,
       ...this.host.serverReplayMessage(),
       ...this.host.extensionReplayMessage(),

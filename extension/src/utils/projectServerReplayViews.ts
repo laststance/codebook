@@ -134,7 +134,7 @@ export function projectServerReplayViews(input: ServerReplayViewsInput): {
 }
 
 /**
- * Projects the figures of a server, script, Rust, Swift or Bash replay; called by {@link projectServerReplayViews}.
+ * Projects the figures of a server, script, Rust, Swift, Bash or PHP replay; called by {@link projectServerReplayViews}.
  * @param input - The replay and its saved figures.
  * @param selected - The event the replay is going to, else the selected one, as the transport and the event list read it.
  * @param isPending - Whether the replay is still on its way to that event.

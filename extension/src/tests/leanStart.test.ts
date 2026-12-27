@@ -16,6 +16,7 @@ import { nodeScriptConfigSchema } from '../nodeScriptConfigSchemas'
 import { nodeServerConfigSchema } from '../nodeServerConfigSchemas'
 import { nodeTestConfigSchema } from '../nodeTestConfigSchemas'
 import { NodeTestHistoryStore } from '../nodeTestHistoryStore'
+import { phpTestConfigSchema } from '../phpTestConfigSchemas'
 import { liveRepositoryConfigSchema } from '../repositoryConfigSchemas'
 import { readResource } from '../resources'
 import { rustBinConfigSchema } from '../rustBinConfigSchemas'
@@ -253,6 +254,7 @@ test('the example of every start page is a complete codebook_start once its plac
     'rust-bin': rustBinConfigSchema,
     'swift-test': swiftTestConfigSchema,
     'bash-script': bashScriptConfigSchema,
+    'php-test': phpTestConfigSchema,
     'chrome-extension': chromeExtensionConfigSchema,
   }
   for (const [profile, schema] of Object.entries(schemas)) {

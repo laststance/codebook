@@ -11,6 +11,7 @@ import { readBashScriptHistoryResource } from './readBashScriptHistoryResource'
 import { readExtensionHistoryResource } from './readExtensionHistoryResource'
 import { readMaskedJsonPage } from './readMaskedJsonPage'
 import { createHistoryJsonPager } from './readNodeRunHistoryResource'
+import { readPhpTestHistoryResource } from './readPhpTestHistoryResource'
 import { readRustBinHistoryResource } from './readRustBinHistoryResource'
 import { readRustTestHistoryResource } from './readRustTestHistoryResource'
 import { readScriptHistoryResource } from './readScriptHistoryResource'
@@ -30,65 +31,59 @@ const CATALOG_ADDRESS =
 const HISTORY_ADDRESS =
   /^codebook:\/\/node-history\/([0-9a-f-]{36}_[0-9a-f-]{36})(?:\/(events(?:\/through\/\d+)?(?:\/pages\/[a-f0-9]{64}\/\d+)?|events\/\d+(?:\/debugger-snapshot)?(?:\/pages\/[a-f0-9]{64}\/\d+)?|learning-material(?:\/pages\/[a-f0-9]{64}\/\d+)?|pages\/[a-f0-9]{64}\/\d+))?$/
 
+/** The histories whose profile has a resource module of its own; a test history is read by {@link readOneHistory} itself. */
+type OwnHistoryProfile = Exclude<ResolvedNodeHistory['profile'], 'node-test'>
+/** The store of each such profile. */
+type OwnHistoryStores = {
+  [Profile in OwnHistoryProfile]: Extract<
+    ResolvedNodeHistory,
+    { profile: Profile }
+  >['store']
+}
+
+/** The resource module of each profile: lean events, per-entry detail and the verdicts. */
+const OWN_HISTORY_READERS: {
+  [Profile in OwnHistoryProfile]: (
+    store: OwnHistoryStores[Profile],
+    studyId: string,
+    suffix: string | undefined,
+    service: StudyService,
+  ) => Promise<ResourceContent>
+} = {
+  'node-server': readServerHistoryResource,
+  'chrome-extension': readExtensionHistoryResource,
+  'node-script': readScriptHistoryResource,
+  'rust-test': readRustTestHistoryResource,
+  'rust-bin': readRustBinHistoryResource,
+  'swift-test': readSwiftTestHistoryResource,
+  'bash-script': readBashScriptHistoryResource,
+  'php-test': readPhpTestHistoryResource,
+}
+
 /**
- * Starts the read of a node-history resource whose profile has a resource module of its own (server, Chrome extension, script, Rust test): lean events, per-entry detail and the verdicts.
- * Called by {@link readOneHistory} for a `codebook://node-history/<study id>` URI, which reads a test history itself.
+ * Starts the read of a node-history resource whose profile has a resource module of its own.
+ * Called by {@link readOneHistory} for a `codebook://node-history/<study id>` URI.
+ * @param service - The window's service.
  * @param resolved - The store that holds the study, with its profile.
  * @param studyId - The history's study id.
  * @param suffix - The URI's part after the study id (`events`, `learning`, an entry's detail), or `undefined` for the history itself.
- * @returns The read under way, or `undefined` for a test history.
- * @example readOwnProfileHistoryResource({ profile: 'rust-test', store }, studyId, 'events') // => a promise of the history's lean events page
+ * @returns The read under way.
+ * @example readOwnProfileHistoryResource(service, { profile: 'rust-test', store }, studyId, 'events') // => a promise of the history's lean events page
  */
-function readOwnProfileHistoryResource(
+function readOwnProfileHistoryResource<Profile extends OwnHistoryProfile>(
   service: StudyService,
-  resolved: ResolvedNodeHistory,
+  resolved: {
+    [Own in Profile]: { profile: Own; store: OwnHistoryStores[Own] }
+  }[Profile],
   studyId: string,
   suffix: string | undefined,
-): Promise<ResourceContent> | undefined {
-  switch (resolved.profile) {
-    case 'node-server':
-      return readServerHistoryResource(resolved.store, studyId, suffix, service)
-    case 'chrome-extension':
-      return readExtensionHistoryResource(
-        resolved.store,
-        studyId,
-        suffix,
-        service,
-      )
-    case 'node-script':
-      return readScriptHistoryResource(resolved.store, studyId, suffix, service)
-    case 'rust-test':
-      return readRustTestHistoryResource(
-        resolved.store,
-        studyId,
-        suffix,
-        service,
-      )
-    case 'rust-bin':
-      return readRustBinHistoryResource(
-        resolved.store,
-        studyId,
-        suffix,
-        service,
-      )
-    case 'swift-test':
-      return readSwiftTestHistoryResource(
-        resolved.store,
-        studyId,
-        suffix,
-        service,
-      )
-    case 'bash-script':
-      return readBashScriptHistoryResource(
-        resolved.store,
-        studyId,
-        suffix,
-        service,
-      )
-    default:
-      // A test history has no resource module of its own here.
-      return undefined
-  }
+): Promise<ResourceContent> {
+  return OWN_HISTORY_READERS[resolved.profile](
+    resolved.store,
+    studyId,
+    suffix,
+    service,
+  )
 }
 
 /** Gives the workspace's test history store, which every read of a history needs. @throws `NOT_FOUND` for a workspace without one. @example historyStoreOf(service) */
@@ -261,10 +256,9 @@ async function readOneHistory(
   const store = historyStoreOf(service)
   // A server, extension, script or Rust test history reads through its own resource module.
   const resolved = service.nodeHistoryRepository?.resolve(studyId)
-  const ownProfileResource =
-    resolved &&
-    readOwnProfileHistoryResource(service, resolved, studyId, suffix)
-  return ownProfileResource ?? readTestHistory(service, store, studyId, suffix)
+  return resolved && resolved.profile !== 'node-test'
+    ? readOwnProfileHistoryResource(service, resolved, studyId, suffix)
+    : readTestHistory(service, store, studyId, suffix)
 }
 
 /**

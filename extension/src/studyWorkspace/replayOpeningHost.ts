@@ -1,6 +1,7 @@
 import type { StudyWorkspace } from '../studyWorkspace'
 
 import type { ApplicationEditorGroup } from './applicationEditorGroup'
+import type { ChosenReplayStep } from './chosenReplayStep'
 import type { LearningSummaryPlace } from './learningSummaryPlace'
 import type { ManualApplicationLayout } from './manualApplicationLayout'
 import type { NodeReplayMoments } from './nodeReplayMoments'
@@ -46,15 +47,7 @@ export interface ReplayOpeningHost {
   readonly showTextDocumentNoted: StudyWorkspace['showTextDocumentNoted']
   readonly editorTabName: StudyWorkspace['editorTabName']
   readonly executeEditorCommand: StudyWorkspace['executeEditorCommand']
-  readonly nodeHistoryCatalog: StudyWorkspace['nodeHistoryCatalog']
-  readonly nodeServerHistoryCatalog: StudyWorkspace['nodeServerHistoryCatalog']
   readonly nodeHistoryCatalogFor: SavedStudyRemoval['nodeHistoryCatalogFor']
-  readonly nodeScriptHistoryCatalog: StudyWorkspace['nodeScriptHistoryCatalog']
-  readonly nodeRustTestHistoryCatalog: StudyWorkspace['nodeRustTestHistoryCatalog']
-  readonly nodeRustBinHistoryCatalog: StudyWorkspace['nodeRustBinHistoryCatalog']
-  readonly nodeSwiftTestHistoryCatalog: StudyWorkspace['nodeSwiftTestHistoryCatalog']
-  readonly nodeBashScriptHistoryCatalog: StudyWorkspace['nodeBashScriptHistoryCatalog']
-  readonly nodeExtensionHistoryCatalog: StudyWorkspace['nodeExtensionHistoryCatalog']
   readonly recordOfStudy: SavedStudyRemoval['recordOfStudy']
   readonly supersedeReplayEntries: StudyWorkspace['supersedeReplayEntries']
   readonly openIntents: ReplayOpenIntents
@@ -102,6 +95,7 @@ export interface ReplayOpeningHost {
   selectedExtensionReplay: StudyWorkspace['selectedExtensionReplay']
   extensionShownFrame: StudyWorkspace['extensionShownFrame']
   extensionNativeShown: StudyWorkspace['extensionNativeShown']
+  readonly chosenReplayStep: ChosenReplayStep
   extensionFrames: StudyWorkspace['extensionFrames']
   readonly nodeHistoryRepository: StudyWorkspace['nodeHistoryRepository']
   nodeSourceSlotCloseFailure: StudyWorkspace['nodeSourceSlotCloseFailure']
@@ -164,6 +158,8 @@ export interface ReplayOpeningHost {
   readonly app: StudyWorkspace['app']
   readonly applicationGroup: StudyWorkspace['applicationGroup']
   readonly isOnlyEditorPart: OutputTerminalColumn['isOnlyEditorPart']
+  readonly prepareDestinationBesideRetainedApplication: StudyWorkspace['prepareDestinationBesideRetainedApplication']
+  readonly sourceView: StudyWorkspace['sourceView']
 }
 
 /**
@@ -282,29 +278,10 @@ export function createReplayOpeningHost(
     },
     isOnlyEditorPart: (...args) =>
       workspace['outputTerminalColumn'].isOnlyEditorPart(...args),
-    get nodeHistoryCatalog() {
-      return workspace['nodeHistoryCatalog']
-    },
-    get nodeServerHistoryCatalog() {
-      return workspace['nodeServerHistoryCatalog']
-    },
-    get nodeScriptHistoryCatalog() {
-      return workspace['nodeScriptHistoryCatalog']
-    },
-    get nodeRustTestHistoryCatalog() {
-      return workspace['nodeRustTestHistoryCatalog']
-    },
-    get nodeRustBinHistoryCatalog() {
-      return workspace['nodeRustBinHistoryCatalog']
-    },
-    get nodeSwiftTestHistoryCatalog() {
-      return workspace['nodeSwiftTestHistoryCatalog']
-    },
-    get nodeBashScriptHistoryCatalog() {
-      return workspace['nodeBashScriptHistoryCatalog']
-    },
-    get nodeExtensionHistoryCatalog() {
-      return workspace['nodeExtensionHistoryCatalog']
+    prepareDestinationBesideRetainedApplication: (...args): Promise<void> =>
+      workspace['prepareDestinationBesideRetainedApplication'](...args),
+    get sourceView() {
+      return workspace['sourceView']
     },
     recordOfStudy: (...args) =>
       workspace['savedStudyRemoval'].recordOfStudy(...args),
@@ -466,6 +443,9 @@ export function createReplayOpeningHost(
     },
     set extensionShownFrame(value) {
       workspace['extensionShownFrame'] = value
+    },
+    get chosenReplayStep() {
+      return workspace['chosenReplayStep']
     },
     get extensionNativeShown() {
       return workspace['extensionNativeShown']

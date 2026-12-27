@@ -21,8 +21,8 @@ function valueSignAt(text: string, at: number): string | undefined {
   return VALUE_SIGN.exec(text)?.[0]
 }
 
-/** Finds the end of a name with the signs that close it: the quotes of a key and the bracket of an index. Called by {@link secretValueStartOf}. @example closedNameEndOf("'x-api-key'] = 1", 10) // => 13 */
-function closedNameEndOf(text: string, nameEnd: number): number {
+/** Finds the end of a name with the signs that close it: the quotes of a key and the bracket of an index. Called by {@link secretValueStartOf} and {@link phpValueStartOf}. @example closedNameEndOf("'x-api-key'] = 1", 10) // => 13 */
+export function closedNameEndOf(text: string, nameEnd: number): number {
   let at = nameEnd
   // The key of a JSON text inside a text ends with an escaped quote.
   while (/[\\"'`]/.test(text[at] ?? '')) at++

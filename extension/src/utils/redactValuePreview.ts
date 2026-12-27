@@ -1,6 +1,6 @@
 import { PREVIEW_VALUE_PREFIX_LIMIT_CHARS, REDACTION_MASK } from '../constants'
 
-import { isSecretName } from './isSecretName'
+import { isSecretName, type SecretNameTest } from './isSecretName'
 import {
   applyTextReplacements,
   findLabelledAuthorizations,
@@ -205,12 +205,35 @@ function assignContainers(preview: string, members: PreviewMember[]): void {
 }
 
 /**
+ * Finds where a member's value that begins with a bracket ends inside a quoted string: a mask that an earlier pass put there ends with itself, so the members behind it stay readable, and every other bracketed value runs to the end of the string.
+ * Why: a run masks a text before it is shown, and a history masks it again when it saves and when it serves it. Called by {@link endOfValueInString}.
+ * @param text - The preview.
+ * @param start - Where the value starts.
+ * @param limit - The index of the closing quote of the string that holds it.
+ * @returns The end of the mask, or `limit` also for a mask with more text behind it, which can be the rest of a secret.
+ * @example endOfBracketedInString(`'{"a":[masked],"b":2}'`, 6, 20) // => 14
+ */
+function endOfBracketedInString(
+  text: string,
+  start: number,
+  limit: number,
+): number {
+  if (!text.startsWith(REDACTION_MASK, start)) return limit
+  const maskEnd = start + REDACTION_MASK.length
+  let next = maskEnd
+  while (next < limit && /\s/.test(text.charAt(next))) next++
+  return next === limit || BARE_VALUE_TERMINATORS.has(text.charAt(next))
+    ? maskEnd
+    : limit
+}
+
+/**
  * Finds where the value of a quoted key inside a quoted string ends, never past the string's closing quote.
  * Called by {@link readPreviewMembers} for the members of a serialised object (`'{"token":"abc","n":1}'`).
  * @param text - The preview.
  * @param start - Where the value starts, after its key's `:`.
  * @param limit - The index of the string's closing quote.
- * @returns The end of a quoted value or of a bare one (a number, `true`, `null`) at its `,`, `}`, `]` or `)`, without the blanks before it; a bracketed value, or a bare one with no end within {@link PREVIEW_VALUE_PREFIX_LIMIT_CHARS} characters, runs to `limit`, so it is masked whole.
+ * @returns The end of a quoted value, of a mask ({@link endOfBracketedInString}) or of a bare value (a number, `true`, `null`) at its `,`, `}`, `]` or `)`, without the blanks before it; a bracketed value, or a bare one with no end within {@link PREVIEW_VALUE_PREFIX_LIMIT_CHARS} characters, runs to `limit`, so it is masked whole.
  * @example endOfValueInString(`'{"a":1,"b":2}'`, 6, 13) // => 7
  */
 function endOfValueInString(
@@ -220,7 +243,7 @@ function endOfValueInString(
 ): number {
   const first = text.charAt(start)
   if (isQuote(first)) return Math.min(endOfQuoted(text, start), limit)
-  if (CLOSING[first]) return limit
+  if (CLOSING[first]) return endOfBracketedInString(text, start, limit)
   const scanEnd = Math.min(limit, start + PREVIEW_VALUE_PREFIX_LIMIT_CHARS)
   let index = start
   while (index < scanEnd && !BARE_VALUE_TERMINATORS.has(text.charAt(index)))
@@ -329,9 +352,12 @@ function readPreviewMembers(
  * @returns One range per member.
  * @example secretNamedRanges(readPreviewMembers("{apiKey: 'x'}")) // => [{ start: 9, end: 12 }]
  */
-function secretNamedRanges(members: readonly PreviewMember[]): PreviewRange[] {
+function secretNamedRanges(
+  members: readonly PreviewMember[],
+  namesSecret: SecretNameTest,
+): PreviewRange[] {
   return members
-    .filter((member) => isSecretName(member.key))
+    .filter((member) => namesSecret(member.key))
     .map((member) => ({ start: member.valueStart, end: member.valueEnd }))
 }
 
@@ -345,6 +371,7 @@ function secretNamedRanges(members: readonly PreviewMember[]): PreviewRange[] {
 function pairValueRanges(
   preview: string,
   members: readonly PreviewMember[],
+  namesSecret: SecretNameTest,
 ): PreviewRange[] {
   const containersNamingASecret = new Set(
     members
@@ -353,7 +380,7 @@ function pairValueRanges(
         const text = unquotePreviewString(
           preview.slice(member.valueStart, member.valueEnd),
         )
-        return text !== undefined && isSecretHeaderName(text)
+        return text !== undefined && isSecretHeaderName(text, namesSecret)
       })
       .map((member) => member.container),
   )
@@ -400,10 +427,19 @@ function findAuthorizationLabelValues(
   )
 }
 
+/** Finds the quoted credentials of one whole preview. Called by {@link redactValuePreview} and {@link previewShowsCredentialShape}. */
+const shapedLiteralsOf = (
+  preview: string,
+  namesSecret: SecretNameTest,
+): TextReplacement[] =>
+  findShapedLiterals(preview, false, REDACTION_MASK, 0, undefined, namesSecret)
+    .replacements
+
 /**
  * Masks the members of secret-named keys inside a debugger's value preview (`{apiKey: 'x', host: 'y'}`, `Map(1) {'authorization' => 'x'}`), the value beside a secret `name` or `key` member (`{name: 'sid', value: 'x'}`), and every quoted element that holds a credential shape (a Cookie header, an Authorization value, the element after `'Cookie'` in a flat header array, a URL's secret query values), so an expandable value's own text never carries what its children are masked for.
  * Why: the editor's debug adapter previews an object with its members' values; the redaction contract masks a secret-named member and everything inside it, wherever its value appears. Called by {@link redactInspectedValue} and {@link captureReplayDebugSnapshot} before the credential shapes of {@link redactSecretText}, and by {@link maskSavedDebugSnapshot} for every saved preview. The member ranges and the quoted credential elements are both found on the original preview and put in together, so no stretch shifts the quote pairing of the others.
  * @param preview - A value as the debugger displays it.
+ * @param namesSecret - Says which names hide a value: those of every language, unless the text is of a PHP program ({@link isSecretPhpName}).
  * @returns The preview with each such value replaced by {@link REDACTION_MASK}; unchanged when it names none.
  * @example
  * redactValuePreview("{apiKey: 'plain-secret', host: 'x'}") // => "{apiKey: [masked], host: 'x'}"
@@ -412,17 +448,20 @@ function findAuthorizationLabelValues(
  * redactValuePreview("['Cookie', 'sid=abc']")              // => "['Cookie', [masked]]"
  * redactValuePreview("{msg: 'Invalid session: expired', h: 'sid=1; theme=dark'}") // => "{msg: 'Invalid session: expired', h: [masked]}"
  */
-export function redactValuePreview(preview: string): string {
+export function redactValuePreview(
+  preview: string,
+  namesSecret: SecretNameTest = isSecretName,
+): string {
   const structure = readPreviewStructure(preview)
   const members = readPreviewMembers(preview, structure)
   const memberReplacements: TextReplacement[] = [
-    ...secretNamedRanges(members),
-    ...pairValueRanges(preview, members),
+    ...secretNamedRanges(members, namesSecret),
+    ...pairValueRanges(preview, members, namesSecret),
   ].map((range) => ({ ...range, text: REDACTION_MASK }))
   return applyTextReplacements(preview, [
     ...memberReplacements,
     ...findAuthorizationLabelValues(preview, structure, members),
-    ...findShapedLiterals(preview, false, REDACTION_MASK).replacements,
+    ...shapedLiteralsOf(preview, namesSecret),
   ])
 }
 
@@ -430,17 +469,21 @@ export function redactValuePreview(preview: string): string {
  * Tells whether a preview shows a credential by its shape rather than by a member's own name: a `name`/`value` pair, a Cookie header, an Authorization value, the element after a secret header name or a secret query value.
  * Why: a parent whose children the capture masked or could not read keeps its preview only when the preview shows no such shape; otherwise the preview is the parent's class name. Called by {@link maskSavedDebugSnapshot}.
  * @param preview - A value as the debugger displays it.
+ * @param namesSecret - Says which names hide a value: those of every language, unless the text is of a PHP program ({@link isSecretPhpName}).
  * @returns `true` when {@link redactValuePreview} would mask a shape in it.
  * @example
  * previewShowsCredentialShape("{name: 'sid', value: 'abc'}") // => true
  * previewShowsCredentialShape("{id: 7, theme: 'dark'}") // => false
  */
-export function previewShowsCredentialShape(preview: string): boolean {
+export function previewShowsCredentialShape(
+  preview: string,
+  namesSecret: SecretNameTest = isSecretName,
+): boolean {
   const structure = readPreviewStructure(preview)
   const members = readPreviewMembers(preview, structure)
   return (
-    pairValueRanges(preview, members).length > 0 ||
+    pairValueRanges(preview, members, namesSecret).length > 0 ||
     findAuthorizationLabelValues(preview, structure, members).length > 0 ||
-    findShapedLiterals(preview, false, REDACTION_MASK).replacements.length > 0
+    shapedLiteralsOf(preview, namesSecret).length > 0
   )
 }

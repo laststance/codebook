@@ -21,6 +21,8 @@ import { type NodeLearningMaterialOfHistory } from '../utils/projectNodeLearning
 import { showPlainNotice } from '../utils/showPlainNotice'
 import { thrownMessage } from '../utils/thrownMessage'
 
+import { asLearnersOwn } from './chatOpenKeyboard'
+
 /** What opening a replay reads: its history (a server replay's in its test-shaped view), the sidecars and the server presentation when it is one; see `StudyWorkspace.readNodeHistoryOpening`. */
 export type NodeHistoryOpening = {
   history: NodeTestHistoryIndex
@@ -154,7 +156,7 @@ export function tellKeyboardNoticeOnce(
       sentence,
       action.label,
     )
-    if (choice === action.label) await action.run()
+    if (choice === action.label) await asLearnersOwn(action.run)
   })()
     .catch(async (error: unknown) => {
       await showPlainNotice(vscode.window, 'error', thrownMessage(error))

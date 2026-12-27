@@ -1,8 +1,8 @@
 import type { BashScriptHistorySummary } from '../bashScriptHistoryTypes'
 
-import { describeBashExitCode } from './describeBashScriptEnd'
 import { describeServerRowStatus } from './describeNodeServerReplay'
 import type { NODE_TEST_REPLAY_TEXT } from './describeNodeTestReplay'
+import { describeObservedExitCode } from './describeObservedExitCode'
 
 /** The fixed words of a Bash script replay's surfaces, with the keys every replay's catalog has. The Study pane receives them through its options, as its client code imports nothing. */
 export const BASH_SCRIPT_REPLAY_TEXT = {
@@ -82,7 +82,7 @@ function describeRowEnd(summary: BashScriptHistorySummary): string {
   if (summary.endKind === 'stopped') return 'stopped'
   if (summary.endKind === 'failed') return 'run failed'
   if (summary.endKind === 'exited' && typeof summary.exitCode === 'number')
-    return describeBashExitCode({
+    return describeObservedExitCode({
       exitCode: summary.exitCode,
       expectedExitCode: summary.expectedExitCode,
     })

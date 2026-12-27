@@ -3,34 +3,34 @@ import { constants as osConstants } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import {
-  BASH_END_DEADLINE_MS,
-  BASH_LEFTOVER_KILL_WAIT_MS,
-  BASH_LEFTOVER_TERM_WAIT_MS,
-  BASH_OUTPUT_DRAIN_MS,
+  DEBUGGED_PROCESS_END_DEADLINE_MS,
+  DEBUGGED_PROCESS_LEFTOVER_KILL_WAIT_MS,
+  DEBUGGED_PROCESS_LEFTOVER_TERM_WAIT_MS,
+  DEBUGGED_PROCESS_OUTPUT_DRAIN_MS,
   EXTENSION_BUILD_TREE_POLL_MS,
 } from './constants'
 import { isProcessGroupGone } from './utils/isProcessGroupGone'
 import { sendGroupSignal } from './utils/sendGroupSignal'
 import { watchBuildTree } from './utils/watchBuildTree'
 
-/** How a script ended, told once, after its process group was cleared. */
-export type BashProcessEnd = {
+/** How a debugged program ended, told once, after its process group was cleared. */
+export type DebuggedProcessEnd = {
   exitCode: number
-  /** Whether someone asked the script to end before it, or a job of it that was paused, ended by itself. */
+  /** Whether someone asked the program to end before it, or a paused process it had started, ended by itself. */
   wasAskedToEnd: boolean
-  /** Whether `SIGKILL` ended the script; its `EXIT` trap may have begun by then. */
+  /** Whether `SIGKILL` ended the program; an `EXIT` trap of a script may have begun by then. */
   wasKilled: boolean
-  /** Present when the script ended by itself while programs it had started still ran, which Codebook then ended. */
+  /** Present when the program ended by itself while others it had started still ran, which Codebook then ended. */
   hasEndedPrograms?: true
-  /** The script's process group while a program is left in it that outlived `SIGKILL`; absent once the group is gone. */
+  /** The program's process group while something is left in it that outlived `SIGKILL`; absent once the group is gone. */
   leftGroup?: number
 }
 
-/** What {@link BashScriptProcess} asks and tells. */
-type BashProcessOwner = {
-  /** Whether a shell of the script waits at a breakpoint; a background job may, after the script itself ended. */
+/** What {@link DebuggedProcess} asks and tells. */
+type DebuggedProcessOwner = {
+  /** Whether a process of the program waits at a breakpoint; a background job or a fork may, after the program itself ended. */
   isPaused(): boolean
-  onEnd(end: BashProcessEnd): void
+  onEnd(end: DebuggedProcessEnd): void
 }
 
 /** The exit code a shell would give for a process a signal ended. */
@@ -43,16 +43,16 @@ function exitCodeOf(
 }
 
 /**
- * The one owner of a running script's end: every signal to its process group goes through here, whoever wants the end.
+ * The one owner of a debugged program's end: every signal to its process group goes through here, whoever wants the end.
  *
- * Why it exists: a script ends by itself, because the learner pressed Stop, because Codebook stops the run, or because the editor closes, and it may leave programs behind. With one owner the end is told once, with who asked for it, and only after the group is gone or the bound passed.
+ * Why it exists: a program ends by itself, because the learner pressed Stop, because Codebook stops the run, or because the editor closes, and it may leave programs behind. With one owner the end is told once, with who asked for it, and only after the group is gone or the bound passed.
  * Created by {@link BashDebugServer} right after it started Bash as the leader of a process group.
  *
  * @example
- * const script = new BashScriptProcess(child, pid, { isPaused: () => false, onEnd: (end) => tell(end) })
- * script.askToEnd() // SIGTERM now, SIGKILL after BASH_END_DEADLINE_MS; then onEnd({ exitCode: 143, wasAskedToEnd: true, … })
+ * const program = new DebuggedProcess(child, pid, { isPaused: () => false, onEnd: (end) => tell(end) })
+ * program.askToEnd() // SIGTERM now, SIGKILL after DEBUGGED_PROCESS_END_DEADLINE_MS; then onEnd({ exitCode: 143, wasAskedToEnd: true, … })
  */
-export class BashScriptProcess {
+export class DebuggedProcess {
   private readonly group: ReturnType<typeof watchBuildTree>
   private deadline?: NodeJS.Timeout
   private wasAskedToEnd = false
@@ -62,7 +62,7 @@ export class BashScriptProcess {
   constructor(
     private readonly child: ChildProcess,
     readonly pid: number,
-    private readonly owner: BashProcessOwner,
+    private readonly owner: DebuggedProcessOwner,
   ) {
     this.group = watchBuildTree({
       hasLeaderExited: () => this.hasExited(),
@@ -76,20 +76,23 @@ export class BashScriptProcess {
   }
 
   /**
-   * Asks the script to end, once, as `kill -TERM` to its process group does; what is left of it after {@link BASH_END_DEADLINE_MS} is killed.
+   * Asks the program to end, once, as `kill -TERM` to its process group does; what is left of it after {@link DEBUGGED_PROCESS_END_DEADLINE_MS} is killed.
    * @returns Whether it was asked now.
    */
   askToEnd(): boolean {
     if (this.wasAskedToEnd || this.isSettled) return false
-    // A script that ended by itself is not interrupted by a late request, unless a job of it still waits at a breakpoint.
+    // A program that ended by itself is not interrupted by a late request, unless a process it started still waits at a breakpoint.
     if (this.hasExited() && !this.owner.isPaused()) return false
     this.wasAskedToEnd = true
     this.signal('SIGTERM')
-    this.deadline = setTimeout(() => this.kill(), BASH_END_DEADLINE_MS)
+    this.deadline = setTimeout(
+      () => this.kill(),
+      DEBUGGED_PROCESS_END_DEADLINE_MS,
+    )
     return true
   }
 
-  /** Ends everything of the script at once. */
+  /** Ends everything of the program at once. */
   kill(): void {
     if (!this.hasExited()) this.wasKilled = true
     this.signal('SIGKILL')
@@ -100,7 +103,7 @@ export class BashScriptProcess {
     return this.isSettled && this.group.isTreeGone()
   }
 
-  /** Whether the script itself ended; what it left behind may still run. */
+  /** Whether the program itself ended; what it left behind may still run. */
   hasExited(): boolean {
     return this.child.exitCode !== null || this.child.signalCode !== null
   }
@@ -114,19 +117,26 @@ export class BashScriptProcess {
     }
   }
 
-  /** Follows the script's exit: its last output, a job that is still paused, what it left behind, then the end is told. */
+  /** Follows the program's exit: its last output, a process of it that is still paused, what it left behind, then the end is told. */
   private async settle(exitCode: number): Promise<void> {
     await this.lastOutput()
     while (this.owner.isPaused() && !this.wasAskedToEnd)
       await delay(EXTENSION_BUILD_TREE_POLL_MS)
     const hasEndedPrograms = !this.wasAskedToEnd && !this.group.isTreeGone()
-    // What the script left running in its group ends with it; one that was asked to end has its time.
+    // What the program left running in its group ends with it; one that was asked to end has its time.
     const isGroupGone = this.wasAskedToEnd
       ? await this.isGoneWithin(
-          BASH_END_DEADLINE_MS + BASH_LEFTOVER_KILL_WAIT_MS,
+          DEBUGGED_PROCESS_END_DEADLINE_MS +
+            DEBUGGED_PROCESS_LEFTOVER_KILL_WAIT_MS,
         )
-      : (await this.isGoneAfter('SIGTERM', BASH_LEFTOVER_TERM_WAIT_MS)) ||
-        (await this.isGoneAfter('SIGKILL', BASH_LEFTOVER_KILL_WAIT_MS))
+      : (await this.isGoneAfter(
+          'SIGTERM',
+          DEBUGGED_PROCESS_LEFTOVER_TERM_WAIT_MS,
+        )) ||
+        (await this.isGoneAfter(
+          'SIGKILL',
+          DEBUGGED_PROCESS_LEFTOVER_KILL_WAIT_MS,
+        ))
     clearTimeout(this.deadline)
     this.isSettled = true
     const { wasAskedToEnd, wasKilled } = this
@@ -139,10 +149,10 @@ export class BashScriptProcess {
     })
   }
 
-  /** Waits for the end of the output; a program the script left running may hold it open, and the end does not wait for that. */
+  /** Waits for the end of the output; something the program left running may hold it open, and the end does not wait for that. */
   private lastOutput(): Promise<void> {
     return new Promise((resolve) => {
-      const drain = setTimeout(resolve, BASH_OUTPUT_DRAIN_MS)
+      const drain = setTimeout(resolve, DEBUGGED_PROCESS_OUTPUT_DRAIN_MS)
       this.child.once('close', () => {
         clearTimeout(drain)
         resolve()

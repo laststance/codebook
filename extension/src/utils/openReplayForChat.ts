@@ -135,14 +135,15 @@ function standingReplays({
  * @param service - Knows the runs, the recordings and what stands.
  * @param request - The open.
  * @param signal - Ends the wait when the chat takes its call back.
+ * @returns The study whose replay opens; the player can go on naming the one that stands until the learner allowed this one.
  * @throws What {@link StudyService.replayToOpen} and {@link assertReplayStored} refuse; `STALE_PLAYBACK` when the learner opened another replay meanwhile, of whatever kind: that is the newer choice.
- * @example await prepareReplay(service, request, signal)
+ * @example const studyId = await prepareReplay(service, request, signal)
  */
 async function prepareReplay(
   service: ReplayService,
   request: Extract<PlaybackRequest, { action: 'open' }>,
   signal: AbortSignal | undefined,
-): Promise<void> {
+): Promise<string> {
   const { studyId, record } = service.replayToOpen(request)
   const knownReplays = [undefined, studyId, ...standingReplays(service)]
   if (record) await runSaved(service, record, signal)
@@ -150,20 +151,52 @@ async function prepareReplay(
   signal?.throwIfAborted()
   if (standingReplays(service).some((replay) => !knownReplays.includes(replay)))
     throw replacedOpen(service.instanceId)
+  return studyId
 }
 
-/** Whether the player shows its replay in its pane; a replay whose pane a file covers, or was closed, stays ready and shows nothing. @example isOnScreen(controller.state()) // => false while a file covers the Application pane */
-function isOnScreen(state: ReturnType<PlaybackController['state']>): boolean {
-  return state.readiness === 'ready' && !state.cleared
+/** Whether the player shows this study's replay in its pane; a replay whose pane a file covers, or was closed, stays ready and shows nothing. @example isOnScreen(controller.state(), studyId) // => false while a file covers the Application pane, and while another replay stands */
+function isOnScreen(
+  state: ReturnType<PlaybackController['state']>,
+  studyId: string,
+): boolean {
+  return (
+    state.studyId === studyId && state.readiness === 'ready' && !state.cleared
+  )
 }
 
-/** Whether an open of `studyId` came to its end: its replay stands, its load failed, or another choice took its place. A load that the editor cancelled for a covered pane begins again by itself, so it is no end. @example isSettled(service, studyId) // => false while the recording loads */
-function isSettled(service: ReplayService, studyId?: string): boolean {
+/**
+ * Finds why an open came to nothing; asked by {@link openReplayForChat} while it waits and once the wait is over.
+ * @param state - The player since the open.
+ * @param studyId - The study the open named.
+ * @returns
+ * - `{ reason }` when the learner refused it, or its load failed
+ * - `'replaced'` when a newer choice took its place
+ * - `undefined` for a replay that stands or still comes, also while its open waits for the learner and another replay stands
+ * @example endOfOpen(controller.state(), studyId) // => 'replaced' after the learner opened another replay
+ */
+function endOfOpen(
+  state: ReturnType<PlaybackController['state']>,
+  studyId: string,
+): { reason: string } | 'replaced' | undefined {
+  const { waitingOpen, withdrawnOpen } = state
+  if (waitingOpen?.studyId === studyId) return undefined
+  if (withdrawnOpen && withdrawnOpen.studyId === studyId)
+    return withdrawnOpen.reason === undefined
+      ? 'replaced'
+      : { reason: withdrawnOpen.reason }
+  if (state.studyId !== studyId) return 'replaced'
+  return state.readiness === 'failed'
+    ? { reason: state.reason ?? 'The recording did not open.' }
+    : undefined
+}
+
+/** Whether an open of `studyId` came to its end: its replay stands, or it came to nothing ({@link endOfOpen}). A load that the editor cancelled for a covered pane begins again by itself, so it is no end. @example isSettled(service, studyId) // => false while the recording loads */
+function isSettled(service: ReplayService, studyId: string): boolean {
   const state = service.playbackController?.state()
   return (
-    state?.studyId !== studyId ||
-    state?.readiness === 'failed' ||
-    (state !== undefined && isOnScreen(state))
+    !state ||
+    isOnScreen(state, studyId) ||
+    endOfOpen(state, studyId) !== undefined
   )
 }
 
@@ -185,28 +218,29 @@ export async function openReplayForChat(
   signal?: AbortSignal,
   resultWaitMs = OPEN_REPLAY_RESULT_WAIT_MS,
 ) {
-  await prepareReplay(service, request, signal)
-  const { studyId, uri } = service.playback(request)
+  const studyId = await prepareReplay(service, request, signal),
+    { uri } = service.playback(request)
   await waitUntil(
     () => isSettled(service, studyId),
     'the replay',
     resultWaitMs,
     signal,
   ).catch(goOnAfterTimeout)
-  const state = service.playbackController?.state()
-  if (state?.studyId !== studyId) throw replacedOpen(service.instanceId)
-  if (state?.readiness === 'failed')
+  const state = service.playbackController?.state(),
+    end = state ? endOfOpen(state, studyId) : 'replaced'
+  if (end === 'replaced') throw replacedOpen(service.instanceId)
+  if (end)
     throw unavailableReplay(
       service,
-      state.reason ?? 'The recording did not open.',
+      end.reason,
       'Tell the learner that the replay did not open, and why. No application input was sent.',
     )
   return {
     ...state,
     uri,
     nextStep:
-      state && isOnScreen(state)
+      state && isOnScreen(state, studyId)
         ? undefined
-        : `The replay is not on the screen yet. Codebook may show the learner a notice with the button Open Replay, because placing the replay would take their keyboard: ask them to press it when they are ready. Without that notice, ask them to bring this window and its Application pane to the front. The replay then opens by itself, so send no other open. Read ${uri} after that: only readiness ready with cleared false means that the replay is open.`,
+        : `The replay is not on the screen yet. Codebook may show the learner a notice with the button Open Replay, because placing the replay would take their keyboard: ask them to press it when they are ready. Without that notice, ask them to bring this window and its Application pane to the front. The replay then opens by itself, so send no other open. Read ${uri} after that: only readiness ready with cleared false and no waitingOpen means that the replay is open.`,
   }
 }

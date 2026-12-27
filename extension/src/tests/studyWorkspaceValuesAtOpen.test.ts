@@ -15,6 +15,11 @@ import {
   recordedReaderHarness,
   workspaceHarness,
 } from './studyWorkspaceHarness'
+import {
+  openByChat,
+  waitingNotice,
+  windowWithTwoFiles,
+} from './utils/chatOpensReplay'
 import { createFakeLearningLibraryEditor } from './utils/fakeLearningLibraryEditor'
 import { runScriptHistory } from './utils/nodeScriptHistoryFixture'
 import { READER_RESULT_BOUND_MS } from './utils/readerResultBound'
@@ -95,16 +100,6 @@ async function seekTo(
   await controller.settle()
 }
 
-/** Sends the open of the harness's page replay as codebook_playback does. */
-function openByChat({ service, controller, studyId }: RecordedHarness): void {
-  service.playback({
-    instanceId: service.instanceId,
-    studyId,
-    action: 'open',
-    expectedRevision: controller.state().revision,
-  })
-}
-
 /** The learner works in one file, without a pane of Codebook. */
 async function windowWithOneFile(harness: RecordedHarness): Promise<void> {
   await harness.reader.close()
@@ -122,14 +117,6 @@ async function windowWithAnotherReplay(
   await harness.reader.action('retry')
   await harness.reader.openLearningReplay(studyId)
   harness.variablesViewReveals.length = 0
-}
-
-/** The learner works in the second of two files side by side, without a pane of Codebook. */
-async function windowWithTwoFiles(harness: RecordedHarness): Promise<void> {
-  await harness.reader.close()
-  harness.useNativeLayout({ orientation: 0, groups: [{}, {}] })
-  harness.focusMutableDraft('page.tsx', 1)
-  harness.focusMutableDraft('actions.ts', 2)
 }
 
 /** Narrows a window made for a page's replay. */
@@ -157,6 +144,7 @@ const FIRST_VALUES: Record<ReplayKind, string> = {
   'Rust binary run': '21',
   'Swift test run': 'Price',
   'Bash script run': '"data"',
+  'PHP test run': 'App\\Cart',
   'Chrome extension run': '"ping"',
 }
 
@@ -390,6 +378,39 @@ test("the Study pane's Recording tab shows the recorded values at the open, and 
   }
 })
 
+// protects=a learner whose recording did not open when they chose it, and who writes a commit message when their chat opens it later: the chat's open changes no side bar; fails_when=the learner's failed open waits on and brings Run and Debug forward for the chat's
+test('a recording the learner chose that failed to open brings nothing forward when the chat opens it later', async () => {
+  // Arrange
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    harness.reader['ensureReplayViewport'] = async () => {
+      throw new Error('The Application pane did not answer.')
+    }
+    await readerSeams(harness).receive(
+      {
+        type: 'tab',
+        tab: 'recording',
+        revision: harness.reader.inspect().view!.revision,
+      },
+      'context',
+    )
+    await harness.controller.settle()
+    const atFailure = harness.controller.state().readiness
+    Reflect.deleteProperty(harness.reader, 'ensureReplayViewport')
+
+    // Act
+    openByChat(harness)
+    await harness.controller.settle()
+
+    // Assert
+    assert.equal(atFailure, 'failed')
+    assert.equal(harness.controller.state().readiness, 'ready')
+    assert.equal(harness.variablesViewReveals.length, 0)
+  } finally {
+    await harness.close()
+  }
+})
+
 // protects=a learner who opens the replay on screen from the Learning Library once more, because its values went behind another view; fails_when=the open is taken for one that has shown its values, because no moment is presented again
 test('a replay on screen that the learner opens again from the Learning Library brings its values to the front again', async () => {
   // Arrange
@@ -578,37 +599,25 @@ for (const row of WINDOWS_WITH_A_PLACE)
         readiness: harness.controller.state().readiness,
         isSummaryShown: harness.isSummaryShown(),
         reveals: harness.variablesViewReveals.length,
+        questions: harness.informationMessages.filter(({ items }) =>
+          items.includes('Open Replay'),
+        ),
       }
       await harness.reader.action('show-variables')
 
-      // Assert
+      // Assert: nobody was asked, because no key could be lost.
       assert.equal(commitMessage, 'fix: login')
       assert.deepEqual(opened, {
         readiness: 'ready',
         isSummaryShown: row.isSummaryShown,
         reveals: 0,
+        questions: [],
       })
       assert.equal(harness.nativeVariablesView().valuesListed, true)
     } finally {
       await harness.close()
     }
   })
-
-/** Lets a test press the chat's Open Replay notice later. @returns When the learner is asked, and their press. */
-function waitingNotice(harness: RecordedHarness) {
-  harness.keepChatsReplayWaiting()
-  let press = (): void => {}
-  const isAsked = new Promise<void>((resolve) =>
-    harness.answerInformationMessages((items) => {
-      if (!items.includes('Open Replay')) return Promise.resolve(undefined)
-      resolve()
-      return new Promise((answer) => {
-        press = (): void => answer('Open Replay')
-      })
-    }),
-  )
-  return { isAsked, press: (): void => press() }
-}
 
 /** The windows without an Application pane in which the editor adds the replay's group only after a focus command. */
 const WINDOWS_WITHOUT_A_PLACE = [

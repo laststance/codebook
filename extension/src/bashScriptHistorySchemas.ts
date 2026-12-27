@@ -6,12 +6,10 @@ import {
   NODE_SERVER_HISTORY_MAX_ENTRIES,
   NODE_SERVER_HISTORY_MAX_STOPS,
   BASH_SCRIPT_END_FAILURE_CODES,
-  BASH_SCRIPT_END_KINDS,
   BASH_SCRIPT_FAILURE_REASONS,
   BASH_SCRIPT_HISTORY_FORMAT_VERSION,
   BASH_SCRIPT_HISTORY_SEAL_VERSION,
   BASH_SCRIPT_PROFILE,
-  BASH_SCRIPT_STOPPERS,
   BASH_FIRST_LINE_MAX_CHARS,
   BASH_STOP_DOUBTS,
   BASH_VERSION_MAX_CHARS,
@@ -29,14 +27,11 @@ import {
 } from './nodeServerHistorySchemas'
 import { repositoryHashSchema, repositoryPathSchema } from './sourceSchemas'
 import {
-  declaredRustStopIndexListSchema,
-  hasMatchingRunEnd,
-  recordedRunFailureSchema,
-  rustHistoryCommonHeaderFields,
-} from './utils/rustHistoryShared'
-
-/** The codes a process can end with. */
-const exitCodeSchema = z.number().int().min(0).max(255)
+  debuggedRunEndFields,
+  exitCodeSchema,
+  hasMatchingDebuggedRunEnd,
+} from './utils/debuggedRunHistory'
+import { rustHistoryCommonHeaderFields } from './utils/rustHistoryShared'
 
 /** How Bash names its version: `3.2.57(1)-release`. */
 export const bashVersionSchema = z
@@ -78,26 +73,14 @@ const bashScriptTargetEntrySchema = z.strictObject({
   firstLine: z.string().max(BASH_FIRST_LINE_MAX_CHARS),
 })
 
-/** How the script ended by itself, beside the code the article expects. */
-const bashScriptResultSchema = z.strictObject({
-  exitCode: exitCodeSchema,
-  expectedExitCode: exitCodeSchema,
-})
-
 const bashScriptEndEntrySchema = z
   .strictObject({
     type: z.literal('end'),
     ...nodeRunEntryBase,
-    kind: z.enum(BASH_SCRIPT_END_KINDS),
-    result: bashScriptResultSchema.optional(),
-    /** Who stopped the run; present exactly for `stopped`. */
-    stoppedBy: z.enum(BASH_SCRIPT_STOPPERS).optional(),
-    failure: recordedRunFailureSchema(
+    ...debuggedRunEndFields(
       BASH_SCRIPT_END_FAILURE_CODES,
       BASH_SCRIPT_FAILURE_REASONS,
-    ).optional(),
-    stopsReached: declaredRustStopIndexListSchema,
-    stopsNotReached: declaredRustStopIndexListSchema,
+    ),
     /** The stops not reached that could not be shown for certain, each with the word that says why. */
     stopsDeclined: z
       .array(
@@ -114,9 +97,7 @@ const bashScriptEndEntrySchema = z
       .optional(),
   })
   .refine(
-    (end) =>
-      hasMatchingRunEnd(end) &&
-      (end.kind === 'stopped') === (end.stoppedBy !== undefined),
+    hasMatchingDebuggedRunEnd,
     'A Bash script end carries a result exactly when the script ended by itself, a failure exactly when the run failed, and who stopped it exactly when it was stopped.',
   )
 

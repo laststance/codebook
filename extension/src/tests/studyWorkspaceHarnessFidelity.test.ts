@@ -729,3 +729,61 @@ test('the fake editor gives a terminal beside a locked only group a column in th
     await harness.close()
   }
 })
+
+// protects=every check that a press or a move shows the learner no notice, also not the one that asks for Open Replay; fails_when=the fake learner's own press of that button leaves the notice out of the list; no_claim=how long an editor shows a notice
+test('the fake editor keeps the Open Replay notice that its learner presses at once', async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  try {
+    // Act
+    const pressed = await harness.editor.window.showInformationMessage(
+      'Your chat opened a replay.',
+      'Open Replay',
+    )
+
+    // Assert
+    assert.equal(pressed, 'Open Replay')
+    assert.deepEqual(harness.informationMessages, [
+      { message: 'Your chat opened a replay.', items: ['Open Replay'] },
+    ])
+  } finally {
+    await harness.close()
+  }
+})
+
+for (const [view, goTo] of [
+  [
+    'the chat',
+    (harness: Awaited<ReturnType<typeof workspaceHarness>>): void =>
+      harness.focusChatInSecondarySideBar(),
+  ],
+  [
+    'the terminal',
+    (harness: Awaited<ReturnType<typeof workspaceHarness>>): void =>
+      harness.focusTerminalInBottomPanel(),
+  ],
+  [
+    'the Call Stack',
+    (harness: Awaited<ReturnType<typeof workspaceHarness>>): void =>
+      harness.focusView(),
+  ],
+] as const)
+  // protects=the tests that hold a commit message whole while a chat opens a replay; fails_when=letters typed after the keyboard went to another view still reach the message, so that a lost keyboard reads as a kept one; no_claim=a real editor's Source Control
+  test(`the fake editor writes no letter into the commit message once ${view} has the keyboard`, async () => {
+    // Arrange
+    const harness = await workspaceHarness(false)
+    try {
+      harness.typeInSourceControl('fix: ')
+      const whileInFront = harness.typeInSourceControl('log')
+
+      // Act
+      goTo(harness)
+      const afterLeaving = harness.typeInSourceControl('in')
+
+      // Assert
+      assert.equal(whileInFront, 'fix: log')
+      assert.equal(afterLeaving, 'fix: log')
+    } finally {
+      await harness.close()
+    }
+  })

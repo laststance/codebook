@@ -41,14 +41,18 @@ export function windowWithStrip(
       groupPx: 0,
       /** How high the editor lets the strip get at most. */
       mostPx: Infinity,
-      /** How high the window's editors are over a hidden panel. */
+      /** How high the window's editors are over a hidden panel; the window has 80 px more. */
       editorsPx: 1_000,
+      /** Whether the pane above tells how high the window is now; else it goes on telling the height it had first. */
+      isWindowTold: true,
       /** Whether the pane above is covered by another tab, and answers nothing. */
       isPaneCovered: false,
       /** Whether the pane above answers with the height it had before, for some frames after it comes back from behind another tab. */
       isPaneSlow: false,
       /** Runs once, while the pane above is asked for its height. */
       oncePaneRead: undefined as (() => void) | undefined,
+      /** Runs once, while the editor is asked for its layout. */
+      onceLayoutRead: undefined as (() => void) | undefined,
       /** Whether the panel stands at the side, where the pane above keeps its height. */
       isAtSide: false,
       /** Whether the page learns its new sizes one by one, a moment after the editor answered the command; until then it answers with the old one. */
@@ -82,15 +86,23 @@ export function windowWithStrip(
     },
     isReplayShown: () => window.replay === 'shown',
     isReplayOver: () => window.replay === 'over',
-    hasOneRow: async () => window.hasOneRow,
-    readPaneHeight: async () => {
-      const panePx = window.isPaneCovered
+    hasOneRow: async () => {
+      const { onceLayoutRead } = window
+      window.onceLayoutRead = undefined
+      onceLayoutRead?.()
+      return window.hasOneRow
+    },
+    readPane: async () => {
+      const pane = window.isPaneCovered
         ? undefined
-        : (earlierPanePx ?? paneHeight())
+        : {
+            heightPx: earlierPanePx ?? paneHeight(),
+            windowPx: window.isWindowTold ? window.editorsPx + 80 : 1_080,
+          }
       const { oncePaneRead } = window
       window.oncePaneRead = undefined
       oncePaneRead?.()
-      return panePx
+      return pane
     },
     run: async (commands) => {
       const names = commands.map((command) =>

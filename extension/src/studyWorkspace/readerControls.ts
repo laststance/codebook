@@ -430,7 +430,8 @@ export class ReaderControls {
       seek = this.failedSeekOf(failedRecordedSource)
     if (playback && seek) {
       playback.command(seek)
-      await playback.settle()
+      await playback.presentationsEnded()
+      await playback.saved()
       return
     }
     const history = this.host.selectedNodeHistory,

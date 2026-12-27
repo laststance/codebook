@@ -24,8 +24,8 @@ type ConfirmedRunSummaryInput<Header, Entry> = {
 /**
  * Summarizes what a history of a confirmed run holds: its stops, what is missing, and how much of it the chat explained.
  *
- * Why it exists: a swift-test and a bash-script history close with one `end` and are judged by the same rules; only the words of a gap are the profile's.
- * Called by {@link swiftTestStorageDescriptor} and {@link bashScriptStorageDescriptor}.
+ * Why it exists: a swift-test, a bash-script and a php-test history close with one `end` and are judged by the same rules; only the words of a gap are the profile's.
+ * Called by {@link swiftTestStorageDescriptor}, {@link bashScriptStorageDescriptor} and {@link phpTestStorageDescriptor}.
  *
  * @param input - The verified history and its learning material.
  * @param evaluate - The profile's list of gaps, asked for a history without a seal.
@@ -62,7 +62,7 @@ export function summarizeConfirmedRun<
 
 /**
  * Says whether a summary's scan keeps an entry whole: everything but output and a source whose text is there, which can be long.
- * Called through the `scanRules` of {@link swiftTestStorageDescriptor} and {@link bashScriptStorageDescriptor}.
+ * Called through the `scanRules` of {@link swiftTestStorageDescriptor}, {@link bashScriptStorageDescriptor} and {@link phpTestStorageDescriptor}.
  * @param entry - A verified journal entry.
  * @returns `true` for an entry the summary reads.
  * @example isKeptForSummary({ type: 'output' }) // => false
@@ -78,7 +78,7 @@ export function isKeptForSummary(entry: {
 
 /**
  * Checks that a sealed history of a confirmed run holds what its seal claims, its `target` and its `end` included.
- * Called through the `verifySeal` of {@link swiftTestStorageDescriptor} and {@link bashScriptStorageDescriptor}.
+ * Called through the `verifySeal` of {@link swiftTestStorageDescriptor}, {@link bashScriptStorageDescriptor} and {@link phpTestStorageDescriptor}.
  * @param subject - How an error names the history.
  * @returns The check for the store.
  * @throws When the seal and the entries differ.

@@ -18,6 +18,11 @@ import type {
   NodeScriptHistoryTypes,
 } from './nodeScriptHistoryTypes'
 import type { NodeHistoryStore } from './nodeTestHistoryStore'
+import type { PhpTestHistoryRecorder } from './phpTestHistoryRecorder'
+import type {
+  PhpTestHistorySummary,
+  PhpTestHistoryTypes,
+} from './phpTestHistoryTypes'
 import {
   ProfileLearningSave,
   type ProfileLearningSaveHost,
@@ -60,7 +65,25 @@ type StructuredRunSaveState = {
     | RustBinHistoryRecorder
     | SwiftTestHistoryRecorder
     | BashScriptHistoryRecorder
+    | PhpTestHistoryRecorder
   historyUnavailable?: string
+  /** The run, whose state says whether its program has started. */
+  run?: { view(): { state: string } }
+}
+
+/** The states of a run whose program has not started: nothing can be recorded yet, and nothing is lost. */
+const STATES_BEFORE_THE_PROGRAM: ReadonlySet<string> = new Set([
+  'preparing',
+  'confirming',
+])
+
+/** Whether a run has no recording because it has not started, and not because its recording was refused. @example isBeforeRecording({ run: { view: () => ({ state: 'confirming' }) } }) // => true */
+function isBeforeRecording(state: StructuredRunSaveState | undefined): boolean {
+  return (
+    !state?.history &&
+    !state?.historyUnavailable &&
+    STATES_BEFORE_THE_PROGRAM.has(state?.run?.view().state ?? '')
+  )
 }
 
 /** What differs between the Save of an extension run, a script run and a Rust test run: the profile, the record's state, the words and the counts of the stops and the outcome. */
@@ -81,7 +104,12 @@ const EXTENSION_SAVE_KIND: StructuredSaveKind = {
   profile: CHROME_EXTENSION_PROFILE,
   noticeStudy: 'extension-run',
   words: EXTENSION_SAVE_WORDS,
-  stateOf: (record) => record.chromeExtension,
+  // Its run asks for no confirmation and has a phase in place of a state, so the run itself says nothing here.
+  stateOf: ({ chromeExtension }) =>
+    chromeExtension && {
+      history: chromeExtension.history,
+      historyUnavailable: chromeExtension.historyUnavailable,
+    },
   stopCounts(record) {
     const view = record.chromeExtension?.run?.view()
     const declared = view?.stopsDeclared ?? 0
@@ -105,6 +133,7 @@ export type ChromeExtensionLearningSaveHost =
       | Pick<NodeHistoryStore<RustBinHistoryTypes>, 'summarize'>
       | Pick<NodeHistoryStore<SwiftTestHistoryTypes>, 'summarize'>
       | Pick<NodeHistoryStore<BashScriptHistoryTypes>, 'summarize'>
+      | Pick<NodeHistoryStore<PhpTestHistoryTypes>, 'summarize'>
       | undefined
     /** How long Save waits for that summary read; {@link NODE_SERVER_HISTORY_SEAL_BOUND_MS} unless a test names its own. */
     summaryReadBoundMs?: number
@@ -168,6 +197,11 @@ export class ChromeExtensionLearningSave extends ProfileLearningSave<
 
   protected refusalOf(record: StudyRecord): ExtensionSaveMessage | undefined {
     const state = this.kind.stateOf(record)
+    if (isBeforeRecording(state))
+      return {
+        kind: 'unavailable',
+        cause: 'nothing is recorded before the run starts.',
+      }
     return state?.history
       ? undefined
       : {
@@ -243,6 +277,7 @@ export class ChromeExtensionLearningSave extends ProfileLearningSave<
       | RustBinHistorySummary
       | SwiftTestHistorySummary
       | BashScriptHistorySummary
+      | PhpTestHistorySummary
       | undefined,
   ): Promise<
     | {
@@ -253,7 +288,7 @@ export class ChromeExtensionLearningSave extends ProfileLearningSave<
           | RustBinHistorySummary
           | SwiftTestHistorySummary
           | BashScriptHistorySummary
-          | BashScriptHistorySummary
+          | PhpTestHistorySummary
       }
     | { cause: string }
     | { nothing: true }
@@ -308,6 +343,7 @@ export class ChromeExtensionLearningSave extends ProfileLearningSave<
   ): ExtensionLearningStatus {
     const state = this.kind.stateOf(record)
     const history = state?.history
+    if (isBeforeRecording(state)) return { kind: 'not-started' }
     if (!history)
       return {
         kind: 'unavailable',

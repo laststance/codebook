@@ -24,6 +24,7 @@ import {
   RUST_TEST_PROFILE,
   SWIFT_TEST_PROFILE,
   BASH_SCRIPT_PROFILE,
+  PHP_TEST_PROFILE,
 } from './constants'
 import { learningSummarySchema } from './learningSummarySchemas'
 import { studyIdSchema } from './legacyStudySchemas'
@@ -31,6 +32,7 @@ import { nodeHistoryLearningMaterialContentSchema } from './nodeHistoryLearningS
 import { nodeScriptConfigSchema } from './nodeScriptConfigSchemas'
 import { nodeServerConfigSchema } from './nodeServerConfigSchemas'
 import { nodeTestConfigSchema } from './nodeTestConfigSchemas'
+import { phpTestConfigSchema } from './phpTestConfigSchemas'
 import { explainersInputSchema } from './replayFigures/explainerRecords'
 import {
   inspectionPathSchema,
@@ -75,11 +77,11 @@ const checkedStartConfigurationSchema = z.union([
   startRepositoryConfigSchema,
   nodeTestConfigSchema,
 ])
-/** The node-server, node-script, rust-test, rust-bin, swift-test, bash-script and chrome-extension member of the start's configuration: any object. The SDK validates the input before the handler runs, so a strict member would answer the SDK's "Input validation error" and never reach `INVALID_CONFIGURATION`, which lists every violation and names the profile's help (D4); {@link StudyService.start} parses it with its profile schema. */
+/** The node-server, node-script, rust-test, rust-bin, swift-test, bash-script, php-test and chrome-extension member of the start's configuration: any object. The SDK validates the input before the handler runs, so a strict member would answer the SDK's "Input validation error" and never reach `INVALID_CONFIGURATION`, which lists every violation and names the profile's help (D4); {@link StudyService.start} parses it with its profile schema. */
 const nodeServerStartConfigurationSchema = z
   .record(z.string(), z.unknown())
   .describe(
-    'For profile node-server: the declaration described by codebook://help/node-server; for profile node-script: the declaration described by codebook://help/node-script; for profile rust-test: the declaration described by codebook://help/rust-test; for profile rust-bin: the declaration described by codebook://help/rust-bin; for profile swift-test: the declaration described by codebook://help/swift-test; for profile bash-script: the declaration described by codebook://help/bash-script; for profile chrome-extension: the declaration described by codebook://help/chrome-extension, with acknowledgedPermissions inside it when the manifest declares permissions that reach outside the test profile. A wrong one is answered with INVALID_CONFIGURATION listing every violation.',
+    'For profile node-server: the declaration described by codebook://help/node-server; for profile node-script: the declaration described by codebook://help/node-script; for profile rust-test: the declaration described by codebook://help/rust-test; for profile rust-bin: the declaration described by codebook://help/rust-bin; for profile swift-test: the declaration described by codebook://help/swift-test; for profile bash-script: the declaration described by codebook://help/bash-script; for profile php-test: the declaration described by codebook://help/php-test; for profile chrome-extension: the declaration described by codebook://help/chrome-extension, with acknowledgedPermissions inside it when the manifest declares permissions that reach outside the test profile. A wrong one is answered with INVALID_CONFIGURATION listing every violation.',
   )
 
 /** The profiles whose configuration the service checks with their own schema, so their start answers with the profile's own refusal. */
@@ -90,6 +92,7 @@ const PROFILES_CHECKED_BY_THE_SERVICE: ReadonlySet<string> = new Set([
   RUST_BIN_PROFILE,
   SWIFT_TEST_PROFILE,
   BASH_SCRIPT_PROFILE,
+  PHP_TEST_PROFILE,
   CHROME_EXTENSION_PROFILE,
 ])
 
@@ -172,6 +175,12 @@ export const startIntentSchema = z.discriminatedUnion('profile', [
     profile: z.literal(BASH_SCRIPT_PROFILE),
     key,
     configuration: bashScriptConfigSchema,
+  }),
+  z.strictObject({
+    ...instanceShape,
+    profile: z.literal(PHP_TEST_PROFILE),
+    key,
+    configuration: phpTestConfigSchema,
   }),
   z.strictObject({
     ...instanceShape,

@@ -1,9 +1,7 @@
-import { spawn } from 'node:child_process'
-import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { createServer, type Server, type Socket } from 'node:net'
+import { randomBytes } from 'node:crypto'
+import type { Socket } from 'node:net'
 import { constants as osConstants } from 'node:os'
 import { basename } from 'node:path'
-import type { Readable } from 'node:stream'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
@@ -15,19 +13,17 @@ import {
   type LocatedBashFrame,
 } from './bashBreakpoints'
 import { BASH_DEBUG_HELPER } from './bashDebugHelperPath'
-import { type BashProcessEnd, BashScriptProcess } from './bashScriptProcess'
 import type { BashStopDoubt } from './bashSourceReads'
 import { BashSteps } from './bashSteps'
 import { BashStopValues } from './bashStopValues'
 import { BashVariableTree } from './bashVariableTree'
+import { BASH_NO_CONTACT_EXIT_CODE, BASH_QUESTION_WAIT_MS } from './constants'
+import type { DebuggedProcess, DebuggedProcessEnd } from './debuggedProcess'
 import {
-  BASH_DEBUG_GREETING_TIMEOUT_MS,
-  BASH_NO_CONTACT_EXIT_CODE,
-  BASH_QUESTION_WAIT_MS,
-  LLDB_DAP_HEADER_SEPARATOR,
-  NODE_SERVER_OUTPUT_ROOT_HOLD_MS,
-} from './constants'
-import type { SpawnedLldbProcess } from './lldbDebugAdapter'
+  OwnDebugServer,
+  type OwnLaunchArguments,
+  type OwnProgram,
+} from './ownDebugServer'
 import {
   BashFieldReader,
   type BashStepKind,
@@ -38,17 +34,14 @@ import {
   readBashStopReport,
 } from './pausedBashShell'
 import { bashCommandReading } from './utils/bashCommandReading'
-import { scheduleWithRealTimer } from './utils/captureProcessOutput'
-import {
-  createKnownValueMaskStage,
-  type KnownValueMask,
-} from './utils/createKnownValueMaskStage'
+import type { KnownValueMask } from './utils/createKnownValueMaskStage'
 import { describeBashLeftProgram } from './utils/describeBashLeftProgram'
 import { describeBashStopDoubt } from './utils/describeBashStopDoubt'
+import { isSameSecret } from './utils/isSameSecret'
 
 /** How one run of a script ended. */
 export type BashRunEnd = Pick<
-  BashProcessEnd,
+  DebuggedProcessEnd,
   'wasAskedToEnd' | 'wasKilled' | 'leftGroup'
 > & {
   /** Absent when the end was asked for before Bash was started. */
@@ -82,12 +75,9 @@ export type BashDebugTarget = {
   onEnd(end: BashRunEnd): void
 }
 
-/** The sealed `launch` arguments {@link InlineLldbDebugAdapter} forwards. */
-type LaunchArguments = { args: string[]; cwd: string; env: NodeJS.ProcessEnv }
-
 /** Why a shell pauses: a breakpoint, or without one the learner's step ends there; with the stack. */
 type BashPause = {
-  readonly breakpointId?: number
+  readonly breakpointIds?: readonly number[]
   readonly frames: LocatedBashFrame[]
   /** Why each command that a step passed could not be shown for certain. */
   readonly passed?: readonly BashStopDoubt[]
@@ -104,22 +94,6 @@ const ENDED_WITHOUT_ANSWER: ReadonlySet<number> = new Set([
   BASH_NO_CONTACT_EXIT_CODE,
   128 + osConstants.signals.SIGPIPE,
 ])
-/** The answer to a request that needs a paused shell when there is none. */
-const NOT_PAUSED = 'The script is not paused.'
-/** The requests that let the paused shell go on. */
-const RESUMES: ReadonlySet<string> = new Set([
-  'continue',
-  'next',
-  'stepIn',
-  'stepOut',
-])
-
-/** What the editor may offer in a Bash session. */
-const CAPABILITIES: DebugProtocol.Capabilities = {
-  supportsConfigurationDoneRequest: true,
-  supportsTerminateRequest: true,
-}
-
 /** Requests this debugger does not serve, each with what the learner can do. */
 const NOT_SERVED: Readonly<Record<string, string>> = {
   pause:
@@ -144,18 +118,8 @@ const ENDED_BEFORE_START: BashRunEnd = {
   declined: [],
 }
 
-/** Compares a secret without telling by its time how much of it was right. */
-function isSameSecret(given: string, expected: string): boolean {
-  const givenBytes = Buffer.from(given)
-  const expectedBytes = Buffer.from(expected)
-  return (
-    givenBytes.length === expectedBytes.length &&
-    timingSafeEqual(givenBytes, expectedBytes)
-  )
-}
-
 /**
- * Codebook's Bash debugger: the DAP server that stands where `lldb-dap` stands in a compiled language's run. It starts the `bash` process and hands its end to {@link BashScriptProcess}.
+ * Codebook's Bash debugger: the DAP server that stands where `lldb-dap` stands in a compiled language's run. It starts the `bash` process and hands its end to {@link DebuggedProcess}; what it shares with the PHP debugger is {@link OwnDebugServer}.
  *
  * Why it exists: no maintained debugger pauses the Bash 3.2 of macOS. The shell half ({@link BASH_DEBUG_HELPER}) is a `DEBUG` trap that connects to this server at each line of its table; this half decides whether the line is a breakpoint, answers the editor from the waiting shell, and lets it go on. It speaks framed DAP as `lldb-dap` does, so {@link InlineLldbDebugAdapter} and its gate decide whose pause it is, unchanged.
  * Created by {@link OwnedBashScriptRun} for one launch.
@@ -165,86 +129,31 @@ function isSameSecret(given: string, expected: string): boolean {
  * server.onStdout((frame) => adapter.read(frame))
  * server.writeStdin(encodeDapMessage({ seq: 1, type: 'request', command: 'initialize' }))
  */
-export class BashDebugServer implements SpawnedLldbProcess {
+export class BashDebugServer extends OwnDebugServer<PausedBash> {
   private readonly secret = randomBytes(16).toString('hex')
-  private readonly outputListeners: Array<(chunk: Buffer) => void> = []
-  private readonly exitListeners: Array<
-    (code: number | null, signal: NodeJS.Signals | null) => void
-  > = []
+  protected readonly notPaused = 'The script is not paused.'
   private readonly waitingShells: PausedBash[] = []
-  private readonly openSockets = new Set<Socket>()
-  /** Give what the output masks still hold. */
-  private readonly heldOutputs: Array<() => void> = []
   private readonly steps = new BashSteps()
-  /** The shell the last request to go on was for; it stands on the list until its open question is answered. */
-  private leaving?: PausedBash
   /** The breakpoints declined so far, by place; one that pauses later is taken out. */
   private readonly declined = new Map<string, BashDecline>()
-  private lastSeq = 0
-  private launch?: LaunchArguments
-  private listener?: Server
-  private script?: BashScriptProcess
   private breakpoints?: BashBreakpoints
   private variables?: BashVariableTree
   private hasContact = false
   /** The exported names the script began with; an editor may add some to those of the launch. */
   private inheritedNames: string[] = []
-  /** Between `configurationDone` and Bash's start; an end asked for meanwhile keeps Bash from starting. */
-  private isStarting = false
-  /** Whether the end was asked for; no shell pauses or goes on from then on. */
-  private isEnding = false
   /** Stands before the promise that sets it, or its own empty start would take the function away again. */
   private releaseLeft?: () => void
   /** Settles when the shells that left their pause for the signal may go on. */
   private readonly isReleased = new Promise<void>((resolve) => {
     this.releaseLeft = resolve
   })
-  private hasEnded = false
 
-  constructor(private readonly target: BashDebugTarget) {}
-
-  get pid(): number | undefined {
-    return this.script?.pid
+  constructor(private readonly target: BashDebugTarget) {
+    super()
   }
 
-  onStdout(listener: (chunk: Buffer) => void): void {
-    this.outputListeners.push(listener)
-  }
-
-  /** The debugger has no messages of its own; the script's error output is a DAP event. */
-  onStderr(): void {}
-
-  onExit(
-    listener: (code: number | null, signal: NodeJS.Signals | null) => void,
-  ): void {
-    this.exitListeners.push(listener)
-  }
-
-  /** A Bash that did not start is reported by {@link BashDebugTarget.onNoContact} and the session's end. */
-  onError(): void {}
-
-  writeStdin(data: Buffer): void {
-    const bodyStart =
-      data.indexOf(LLDB_DAP_HEADER_SEPARATOR) + LLDB_DAP_HEADER_SEPARATOR.length
-    const message: DebugProtocol.ProtocolMessage = JSON.parse(
-      data.subarray(bodyStart).toString('utf8'),
-    )
-    if (message.type !== 'request') return
-    // Answered after this call returns, as another process would.
-    void Promise.resolve().then(() =>
-      this.answer(message as DebugProtocol.Request),
-    )
-  }
-
-  isTreeGone(): boolean {
-    return this.script ? this.script.isGone() : !this.isStarting
-  }
-
-  /** A stop's signals: `SIGTERM` asks for the end, `SIGKILL` says that the stop's time is over. */
-  signalTree(signal: 'SIGTERM' | 'SIGKILL'): void {
-    if (this.script?.hasExited()) this.script.signal(signal)
-    else if (signal === 'SIGKILL') this.script?.kill()
-    else this.end()
+  protected get waiting(): PausedBash[] {
+    return this.waitingShells
   }
 
   /** The breakpoints that may have been reached so far, never with certain evidence; for a run that ends before its script does. */
@@ -252,46 +161,11 @@ export class BashDebugServer implements SpawnedLldbProcess {
     return [...this.declined.values()]
   }
 
-  /** The shell that is paused now, for the run to read a declared stop from. */
-  get paused(): PausedBash | undefined {
-    return this.waitingShells[0]
-  }
-
-  private async answer(request: DebugProtocol.Request): Promise<void> {
-    const response = {
-      type: 'response',
-      request_seq: request.seq,
-      command: request.command,
-    }
-    try {
-      const body = await this.bodyOf(request.command, request.arguments ?? {})
-      this.send({ ...response, success: true, body })
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      this.send({ ...response, success: false, message })
-      return
-    }
-    this.afterAnswer(request.command)
-  }
-
-  /** What has to follow an answer, never come before it. */
-  private afterAnswer(command: string): void {
-    if (command === 'initialize') this.sendEvent('initialized')
-    if (RESUMES.has(command)) this.publishPause()
-  }
-
-  /** How each request the debugger serves is answered; the arguments are the ones the protocol names for it. */
-  private readonly answers: Readonly<
+  protected readonly answers: Readonly<
     Record<string, (args: unknown) => unknown>
   > = {
-    initialize: () => CAPABILITIES,
-    launch: (args) => this.prepareLaunch(args as LaunchArguments),
     setBreakpoints: (args) =>
       this.setBreakpoints(args as DebugProtocol.SetBreakpointsArguments),
-    setExceptionBreakpoints: () => ({ breakpoints: [] }),
-    setFunctionBreakpoints: () => ({ breakpoints: [] }),
-    configurationDone: () => this.start(),
-    threads: () => ({ threads: [this.thread()] }),
     stackTrace: () => this.stackTrace(),
     scopes: (args) => this.readVariables('scopes', args),
     variables: (args) => this.readVariables('variables', args),
@@ -299,21 +173,16 @@ export class BashDebugServer implements SpawnedLldbProcess {
     next: () => this.resume('over'),
     stepIn: () => this.resume('into'),
     stepOut: () => this.resume('out'),
-    terminate: () => this.end(),
-    disconnect: () => this.end(),
   }
 
-  private bodyOf(command: string, args: unknown): unknown {
-    const answer = this.answers[command]
-    if (answer) return answer(args)
-    throw new Error(
+  protected refusalFor(command: string): string {
+    return (
       NOT_SERVED[command] ??
-        `Codebook's Bash debugger does not answer ${command}.`,
+      `Codebook's Bash debugger does not answer ${command}.`
     )
   }
 
-  private prepareLaunch(launch: LaunchArguments): void {
-    this.launch = launch
+  protected override prepare(): void {
     this.breakpoints = new BashBreakpoints({
       script: this.target.script,
       scriptName: this.target.scriptName,
@@ -330,112 +199,47 @@ export class BashDebugServer implements SpawnedLldbProcess {
     return { breakpoints: this.breakpoints.set(source.path, breakpoints) }
   }
 
-  /** Every breakpoint is known: Bash starts, and its first contact gets the lines. */
-  private async start(): Promise<void> {
-    const { launch, target } = this
-    if (!launch || this.isEnding || this.isStarting || this.script)
-      throw new Error('Nothing was launched.')
-    this.isStarting = true
-    const listener = createServer((socket) => this.receive(socket))
-    this.listener = listener
-    const port = await listenOnLoopback(listener).catch((error: unknown) => {
-      this.finish(undefined)
-      throw error
-    })
-    // The end may have been asked for while the port was opened; the listener then opened after its close.
-    if (this.isEnding) {
-      listener.close()
-      throw new Error('The run was stopped before the script started.')
-    }
-    this.isStarting = false
-    const child = spawn(
-      target.bash,
+  /** Bash with the script; its first contact gets the lines. */
+  protected programFor(launch: OwnLaunchArguments, port: number): OwnProgram {
+    const { target } = this
+    return {
+      command: target.bash,
       // The name may begin with a hyphen, relative to its folder; it is no option then.
-      [...target.bashOptions, '--', target.scriptName, ...launch.args],
-      {
-        cwd: launch.cwd,
-        // Its own process group, so that a stop reaches everything the script started.
-        detached: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: {
-          ...launch.env,
-          // Bash expands this value as if it stood in double quotes.
-          BASH_ENV: BASH_DEBUG_HELPER.replaceAll(/[\\$`"]/g, String.raw`\$&`),
-          CODEBOOK_DEBUG_PORT: String(port),
-          CODEBOOK_DEBUG_SECRET: this.secret,
-        },
+      args: [...target.bashOptions, '--', target.scriptName, ...launch.args],
+      cwd: launch.cwd,
+      env: {
+        ...launch.env,
+        // Bash expands this value as if it stood in double quotes.
+        BASH_ENV: BASH_DEBUG_HELPER.replaceAll(/[\\$`"]/g, String.raw`\$&`),
+        CODEBOOK_DEBUG_PORT: String(port),
+        CODEBOOK_DEBUG_SECRET: this.secret,
       },
-    )
-    // Without a process id Bash never started; a failed signal to a live one is no end.
-    child.on('error', () => {
-      if (child.pid === undefined) this.finish(undefined)
-    })
-    if (child.pid === undefined) return
-    // Decoded per stream, so a character split between two chunks stays whole.
-    this.passOutput('stdout', child.stdout.setEncoding('utf8'))
-    this.passOutput('stderr', child.stderr.setEncoding('utf8'))
-    this.script = new BashScriptProcess(child, child.pid, {
-      isPaused: () => this.waitingShells.length > 0,
-      onEnd: (end) => this.finish(end),
-    })
-  }
-
-  /** Passes a stream on. In a run with declared secrets its last characters wait for the next chunk, up to a second; a pause and the end let them go. */
-  private passOutput(category: 'stdout' | 'stderr', stream: Readable): void {
-    const send = (output: string): void => {
-      if (!this.hasEnded && output)
-        this.sendEvent('output', { category, output })
+      known: target.knownOutput,
     }
-    const { knownOutput } = this.target
-    if (!knownOutput) {
-      stream.on('data', send)
-      return
-    }
-    const stage = createKnownValueMaskStage(knownOutput, {
-      holdMs: NODE_SERVER_OUTPUT_ROOT_HOLD_MS,
-      schedule: scheduleWithRealTimer,
-      release: send,
-    })
-    const release = (): void => send(stage.end())
-    this.heldOutputs.push(release)
-    stream.on('data', (text: string) => {
-      send(stage.write(text))
-      // The pause came before this text of the line above it.
-      if (this.paused) release()
-    })
-  }
-
-  /** Sends what waits at the end of both streams, a secret that has only begun masked too. */
-  private releaseOutputs(): void {
-    for (const release of this.heldOutputs) release()
   }
 
   /**
    * Tells the run's end once: to the run, then to the editor.
    * @param end - How the script's process ended; `undefined` when Bash never started.
    */
-  private finish(end: BashProcessEnd | undefined): void {
+  protected finish(end: DebuggedProcessEnd | undefined): void {
     if (this.hasEnded) return
-    this.releaseOutputs()
-    this.hasEnded = true
-    this.listener?.close()
-    for (const socket of this.openSockets) socket.destroy()
-    this.waitingShells.length = 0
+    this.stopServing()
     this.tellRun(end)
     this.isStarting = false
     if (end && this.hasRun(end))
       this.sendEvent('exited', { exitCode: end.exitCode })
     this.sendEvent('terminated')
-    for (const listener of this.exitListeners)
-      listener(end?.exitCode ?? null, null)
+    this.tellExit(end?.exitCode)
+    this.closeConnections()
   }
 
   /** Whether anything of the script ran: Bash reached the debugger, or it ended otherwise than the shell half ends without an answer. */
-  private hasRun({ exitCode }: BashProcessEnd): boolean {
+  private hasRun({ exitCode }: DebuggedProcessEnd): boolean {
     return this.hasContact || !ENDED_WITHOUT_ANSWER.has(exitCode)
   }
 
-  private tellRun(end: BashProcessEnd | undefined): void {
+  private tellRun(end: DebuggedProcessEnd | undefined): void {
     const declined = this.declinedSoFar
     // A breakpoint of the learner has no run to tell it.
     for (const { path, line, doubt } of declined)
@@ -458,7 +262,7 @@ export class BashDebugServer implements SpawnedLldbProcess {
   private tellLeftPrograms({
     hasEndedPrograms,
     leftGroup,
-  }: BashProcessEnd): void {
+  }: DebuggedProcessEnd): void {
     if (hasEndedPrograms && this.steps.isOneOpen)
       this.tellConsole(ENDS_JOBS_WITH_STEP)
     if (leftGroup !== undefined)
@@ -467,28 +271,9 @@ export class BashDebugServer implements SpawnedLldbProcess {
       )
   }
 
-  /** One connection of a shell: its first contact, a command it asks about, a file it read, or a line it stopped on. */
-  private receive(socket: Socket): void {
-    this.openSockets.add(socket)
-    socket.once('close', () => this.openSockets.delete(socket))
-    socket.setNoDelay(true)
-    const tooLate = setTimeout(
-      () => socket.destroy(),
-      BASH_DEBUG_GREETING_TIMEOUT_MS,
-    )
+  /** One connection of a shell: its first contact, a command it asks about, a file it read, or a line it stopped on. When it is refused the shell reads the end of its connection and ends the script. */
+  protected async greet(socket: Socket, onKnown: () => void): Promise<void> {
     const fields = new BashFieldReader(socket)
-    this.greet(socket, fields, () => clearTimeout(tooLate)).catch(() => {
-      clearTimeout(tooLate)
-      // The shell reads the end of its connection and ends the script.
-      socket.destroy()
-    })
-  }
-
-  private async greet(
-    socket: Socket,
-    fields: BashFieldReader,
-    onKnown: () => void,
-  ): Promise<void> {
     const kind = await fields.next()
     if (!isSameSecret(await fields.next(), this.secret))
       throw new Error('A connection named another secret.')
@@ -583,26 +368,8 @@ export class BashDebugServer implements SpawnedLldbProcess {
     )
     const paused = { ...pause, shell, values }
     this.steps.end(report)
-    this.waitingShells.push(paused)
-    socket.once('close', () => this.dropShell(paused))
-    // One shell is shown at a time; another waits until this one goes on.
-    if (this.waitingShells.length === 1) this.publishPause()
-  }
-
-  /** Takes back the pause of a shell that died at it; one that went on, or was told to end, is not in the list any more. */
-  private dropShell(paused: PausedBash): void {
-    const index = this.waitingShells.indexOf(paused)
-    if (index === -1 || this.isEnding || this.hasEnded) return
-    const threadId = this.thread().id
-    this.waitingShells.splice(index, 1)
-    if (index > 0) return
-    this.tellResumed(threadId)
-    this.publishPause()
-  }
-
-  /** Tells the editor that a shell is not paused any more. When the chat let it go on, the editor asked for nothing and would show the pause until the next one. */
-  private tellResumed(threadId: number): void {
-    this.sendEvent('continued', { threadId, allThreadsContinued: false })
+    socket.once('close', () => this.dropPause(paused))
+    this.addPause(paused)
   }
 
   private requireBreakpoints(): BashBreakpoints {
@@ -645,7 +412,7 @@ export class BashDebugServer implements SpawnedLldbProcess {
     return undefined
   }
 
-  private publishPause(): void {
+  protected publishPause(): void {
     const { paused } = this
     if (!paused) return
     this.releaseOutputs()
@@ -653,11 +420,11 @@ export class BashDebugServer implements SpawnedLldbProcess {
     this.steps.end(paused.shell.report)
     this.variables = new BashVariableTree(paused.values)
     const threadId = this.thread().id
-    if (paused.breakpointId !== undefined) {
+    if (paused.breakpointIds) {
       this.sendEvent('stopped', {
         reason: 'breakpoint',
         threadId,
-        hitBreakpointIds: [paused.breakpointId],
+        hitBreakpointIds: paused.breakpointIds,
         allThreadsStopped: false,
       })
       return
@@ -688,19 +455,13 @@ export class BashDebugServer implements SpawnedLldbProcess {
     }
   }
 
-  private thread(): DebugProtocol.Thread {
+  protected thread(): DebugProtocol.Thread {
     const { shownName } = this.target
     const report = this.paused?.shell.report
     if (!report || report.isScriptShell) return { id: 1, name: shownName }
     const depth = Math.max(Number(report.subshell) || 0, 1)
     const what = report.isScriptShell === undefined ? 'may be a ' : ''
     return { id: depth + 1, name: `${shownName} (${what}subshell ${depth})` }
-  }
-
-  private requirePause(): PausedBash {
-    const { paused } = this
-    if (!paused) throw new Error(NOT_PAUSED)
-    return paused
   }
 
   private stackTrace(): DebugProtocol.StackTraceResponse['body'] {
@@ -722,7 +483,7 @@ export class BashDebugServer implements SpawnedLldbProcess {
     args: unknown,
   ): Promise<unknown> {
     this.requirePause()
-    if (!this.variables) throw new Error(NOT_PAUSED)
+    if (!this.variables) throw new Error(this.notPaused)
     if (command === 'scopes') {
       const { frameId } = args as DebugProtocol.ScopesArguments
       return { scopes: await this.variables.scopesOf(frameId) }
@@ -732,23 +493,14 @@ export class BashDebugServer implements SpawnedLldbProcess {
   }
 
   /** Lets the paused shell go on: up to its next breakpoint, or as far as a step goes. */
-  private async resume(
+  private resume(
     kind?: BashStepKind,
   ): Promise<DebugProtocol.ContinueResponse['body']> {
-    const paused = this.requirePause()
-    // A key that repeats, or the learner beside the chat: a second request must not let the next shell go, whose pause nobody has seen.
-    if (paused === this.leaving || this.isEnding) throw new Error(NOT_PAUSED)
-    this.leaving = paused
-    const threadId = this.thread().id
     const lines = this.breakpoints?.lineTable() ?? '|'
-    await this.letGo(paused.shell, lines, kind)
-    const index = this.waitingShells.indexOf(paused)
-    // It died meanwhile, and the editor has heard so; or Stop came first, and the signal has to find it here.
-    if (index === -1 || this.isEnding) throw new Error(NOT_PAUSED)
-    this.waitingShells.splice(index, 1)
-    if (!kind) await this.releaseSteps(lines)
-    this.tellResumed(threadId)
-    return { allThreadsContinued: false }
+    return this.leavePause(
+      ({ shell }) => this.letGo(shell, lines, kind),
+      kind ? undefined : (): Promise<void> => this.releaseSteps(lines),
+    )
   }
 
   private async letGo(
@@ -767,7 +519,7 @@ export class BashDebugServer implements SpawnedLldbProcess {
   /** Lets the shells go on that wait only because a step ended in them: nobody steps any more after Continue. */
   private async releaseSteps(lines: string): Promise<void> {
     const ended = this.waitingShells.filter(
-      ({ breakpointId }) => breakpointId === undefined,
+      ({ breakpointIds }) => breakpointIds === undefined,
     )
     for (const paused of ended)
       this.waitingShells.splice(this.waitingShells.indexOf(paused), 1)
@@ -775,19 +527,19 @@ export class BashDebugServer implements SpawnedLldbProcess {
   }
 
   /** Ends the script as `kill` from outside does, and lets every shell of it go. Before Bash was started, nothing starts any more. */
-  private end(): void {
+  protected end(): void {
     const isAsked = this.isEnding
     this.isEnding = true
-    const { script } = this
-    if (!script) this.finish(undefined)
+    const { program } = this
+    if (!program) this.finish(undefined)
     else if (!isAsked) {
       const waiting = this.waitingShells.map(({ shell }) => shell)
-      void this.endScript(script, waiting)
+      void this.endScript(program, waiting)
     }
   }
 
   private async endScript(
-    script: BashScriptProcess,
+    script: DebuggedProcess,
     waiting: readonly PausedBashShell[],
   ): Promise<void> {
     const late = delay(BASH_QUESTION_WAIT_MS)
@@ -802,37 +554,4 @@ export class BashDebugServer implements SpawnedLldbProcess {
     this.releaseLeft?.()
     for (const shell of waiting) shell.release()
   }
-
-  /** Writes one sentence of Codebook's own to the Debug Console. */
-  private tellConsole(sentence: string): void {
-    this.sendEvent('output', { category: 'console', output: `${sentence}\n` })
-  }
-
-  private sendEvent(event: string, body?: unknown): void {
-    this.send({ type: 'event', event, ...(body === undefined ? {} : { body }) })
-  }
-
-  private send(message: Record<string, unknown>): void {
-    const text = Buffer.from(
-      JSON.stringify({ seq: (this.lastSeq += 1), ...message }),
-    )
-    const frame = Buffer.concat([
-      Buffer.from(`Content-Length: ${text.length}${LLDB_DAP_HEADER_SEPARATOR}`),
-      text,
-    ])
-    for (const listener of this.outputListeners) listener(frame)
-  }
-}
-
-/** Opens the listener on a free port of 127.0.0.1 and gives the port. */
-function listenOnLoopback(listener: Server): Promise<number> {
-  return new Promise((resolve, reject) => {
-    listener.once('error', reject)
-    listener.listen(0, '127.0.0.1', () => {
-      const address = listener.address()
-      if (address === null || typeof address === 'string')
-        reject(new Error('Codebook could not open its local debugger port.'))
-      else resolve(address.port)
-    })
-  })
 }

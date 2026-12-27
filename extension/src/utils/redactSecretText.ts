@@ -6,9 +6,12 @@ import { secretStartBoundary } from './secretStartBoundary'
 const PRIVATE_KEY_BLOCK =
   /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY[A-Z0-9 ]{0,40}-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY[A-Z0-9 ]{0,40}-----|$)/g
 
+/** A slash as text or as JSON writes it: `json_encode` of PHP writes `\/`, and JSON inside JSON doubles the backslash. A regular-expression source; {@link createOutputRedactor} waits for the same URLs. */
+export const JSON_OR_PLAIN_SLASH = String.raw`\\*\/`
+
 /** A URL's userinfo password: `scheme://user:password@host`; the user name stays. */
 const URL_USERINFO_PASSWORD = new RegExp(
-  `(${secretStartBoundary('[a-z0-9+.-]')}[a-z][a-z0-9+.-]*:\\/\\/[^\\s:/?#@]*:)[^\\s/?#]*(@)`,
+  `(${secretStartBoundary('[a-z0-9+.-]')}[a-z][a-z0-9+.-]*:(?:${JSON_OR_PLAIN_SLASH}){2}[^\\s:/?#@]*:)[^\\s/?#]*(@)`,
   'gi',
 )
 
@@ -20,7 +23,7 @@ const JSON_WEB_TOKEN = new RegExp(
 
 /** `Bearer <token>`; the word stays. A token of fewer than 8 characters is not taken for one. */
 const BEARER_TOKEN = new RegExp(
-  `(${secretStartBoundary('\\w')}Bearer[ \\t]+)[A-Za-z0-9._~+/=-]{8,}`,
+  `(${secretStartBoundary('\\w')}Bearer[ \\t]+)(?:[A-Za-z0-9._~+=-]|${JSON_OR_PLAIN_SLASH}){8,}`,
   'gi',
 )
 
@@ -58,6 +61,7 @@ export const KNOWN_SECRET_SHAPES: readonly {
  * @returns The text with every match replaced; unchanged when nothing matches.
  * @example
  * redactSecretText('smtps://mailer:pw@smtp:465') // => 'smtps://mailer:[masked]@smtp:465'
+ * redactSecretText('mysql:\\/\\/root:pw@db') // => 'mysql:\\/\\/root:[masked]@db'
  * redactSecretText('Authorization: Bearer abcdefgh12345') // => 'Authorization: Bearer [masked]'
  * redactSecretText('token: \u001b[32mghp_' + 'x'.repeat(24) + '\u001b[0m') // => 'token: \u001b[32m[masked]\u001b[0m'
  */

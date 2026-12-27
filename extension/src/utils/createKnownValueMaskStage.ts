@@ -1,11 +1,16 @@
 import { NODE_SERVER_OUTPUT_PENDING_LIMIT_BYTES } from '../constants'
 
 import { continueSecretForms } from './continueSecretForms'
+import {
+  createFoundValueMaskStage,
+  type FoundValueMask,
+} from './createFoundValueMaskStage'
 import type { RootHoldTimer } from './createRootHidingStage'
 import {
   maskPartialSecretTail,
   type StartedSecretForm,
 } from './maskPartialSecretTail'
+import type { ValueMaskStage } from './valueMaskStage'
 
 /** What one run knows about its secret values, read at call time so the set can grow while the run's output is captured. */
 export type KnownValueMask = {
@@ -19,39 +24,33 @@ export type KnownValueMask = {
   onWithheld(bytes: number): void
 }
 
-/** One channel's streaming known-value masker: feed text to `write`, settle held text with `release`, `drop` or `end`. */
-type KnownValueMaskStage = {
-  /** Returns the text, known values masked, that is settled and safe to publish now. */
-  write(text: string): string
-  /** Re-runs the held text through the current mask and holdback; returns what is settled now (nothing under an infinite holdback). */
-  release(): string
-  /** The masked text that waits, because a known value may still continue in the next chunk. */
-  waiting(): string
-  /** Publishes what waits without more output, an ending that starts a known value masked with it; nothing under an infinite holdback. What a silent channel's timer does, for a caller that keeps the time itself. */
-  releaseNow(): string
-  /** Discards the held text and reports its UTF-8 byte count through {@link KnownValueMask.onWithheld} when it is not empty. */
-  drop(): void
-  /** Ends the channel: the held text is returned masked under a finite holdback, dropped (and reported) under an infinite one. */
-  end(): string
-}
-
 /** Matches a UTF-16 high surrogate, which must not end a published piece. */
 const HIGH_SURROGATE = /[\ud800-\udbff]/
 
 /**
  * Makes the stateful known-value masker of one output channel, so a secret split over two chunks is masked whole before the output is cut, joined or stored.
  * Masks the held text plus the new text and keeps the last `holdback() - 1` characters pending (as {@link launchDevelopmentServer} does for its log); an infinite holdback holds everything. With a `timer`, held text of a channel that stays silent for `holdMs` is released masked through `timer.release` when the holdback is finite. Called by {@link createStreamedOutput} and {@link ArrivalOrderedOutput} for each channel when the run names its known values.
- * @param known - The run's mask, holdback and withheld report ({@link KnownValueMask}); every member is read at call time.
- * @param timer - Optional timed release; without it held text waits for more output, {@link KnownValueMaskStage.release} or {@link KnownValueMaskStage.end}.
- * @returns A fresh {@link KnownValueMaskStage}; one per channel, never shared.
+ * @param known - The run's mask, holdback and withheld report ({@link KnownValueMask}); every member is read at call time. A run that finds its secrets without a list of forms gives its finder ({@link createFoundValueMaskStage}).
+ * @param timer - Optional timed release; without it held text waits for more output, {@link ValueMaskStage.release} or {@link ValueMaskStage.end}.
+ * @returns A fresh {@link ValueMaskStage}; one per channel, never shared.
  * @example
  * const stage = createKnownValueMaskStage({ mask: (text) => text.replaceAll('hunter2', '[masked]'), holdback: () => 7, onWithheld: () => undefined })
  * stage.write('pw hunt') + stage.write('er2 ok\n') + stage.end() // => 'pw [masked] ok\n'
  */
 export function createKnownValueMaskStage(
+  known: KnownValueMask | FoundValueMask,
+  timer?: RootHoldTimer,
+): ValueMaskStage {
+  return 'find' in known
+    ? createFoundValueMaskStage(known, timer)
+    : createListedValueMaskStage(known, timer)
+}
+
+/** The stage of a run that lists every form of its secrets. Called by {@link createKnownValueMaskStage}. */
+function createListedValueMaskStage(
   known: KnownValueMask,
   timer?: RootHoldTimer,
-): KnownValueMaskStage {
+): ValueMaskStage {
   // The masked text that is not yet settled: a known value may still continue in the next chunk.
   let held = ''
   let cancelRelease: (() => void) | undefined

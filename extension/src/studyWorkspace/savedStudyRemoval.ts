@@ -244,31 +244,26 @@ export class SavedStudyRemoval {
 
   /**
    * Returns the listed catalog summaries for one non-browser history profile.
-   * Called by {@link resolveRemovalTarget} and {@link listedStudyCount} so all six profiles stay in one switch.
+   * Called by {@link resolveRemovalTarget} and {@link listedStudyCount} so all profiles stay in one table.
    * @param profile - Exact non-browser history profile.
    * @returns Listed summaries of that profile.
    */
   nodeHistoryCatalogFor(
     profile: NodeHistoryProfile,
   ): readonly NodeHistorySummary[] {
-    switch (profile) {
-      case 'node-test':
-        return this.host.nodeHistoryCatalog
-      case 'node-server':
-        return this.host.nodeServerHistoryCatalog
-      case 'chrome-extension':
-        return this.host.nodeExtensionHistoryCatalog
-      case 'node-script':
-        return this.host.nodeScriptHistoryCatalog
-      case 'rust-test':
-        return this.host.nodeRustTestHistoryCatalog
-      case 'rust-bin':
-        return this.host.nodeRustBinHistoryCatalog
-      case 'swift-test':
-        return this.host.nodeSwiftTestHistoryCatalog
-      case 'bash-script':
-        return this.host.nodeBashScriptHistoryCatalog
-    }
+    const catalogs: Record<NodeHistoryProfile, readonly NodeHistorySummary[]> =
+      {
+        'node-test': this.host.nodeHistoryCatalog,
+        'node-server': this.host.nodeServerHistoryCatalog,
+        'chrome-extension': this.host.nodeExtensionHistoryCatalog,
+        'node-script': this.host.nodeScriptHistoryCatalog,
+        'rust-test': this.host.nodeRustTestHistoryCatalog,
+        'rust-bin': this.host.nodeRustBinHistoryCatalog,
+        'swift-test': this.host.nodeSwiftTestHistoryCatalog,
+        'bash-script': this.host.nodeBashScriptHistoryCatalog,
+        'php-test': this.host.nodePhpTestHistoryCatalog,
+      }
+    return catalogs[profile]
   }
 
   /** Reports whether the reader currently displays the exact `(profile, studyId)` non-browser replay. */

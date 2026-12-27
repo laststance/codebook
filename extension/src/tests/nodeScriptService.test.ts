@@ -144,7 +144,7 @@ test('stopping a script run at its first stop asks the chat to save an explanati
   const harness = await createHarness()
   context.after(() => harness.close())
   const { repository } = await openServerRepository(context)
-  harness.service.nodeServerHistoryStartBoundMs = 60_000
+  harness.service.oneTimeRunHistoryStartBoundMs = 60_000
   harness.service.nodeHistoryRepository = repository
   harness.service.nodeHistoryStore = repository.testHistories
   const { service, record, run } = await startFakeScriptRun(harness)

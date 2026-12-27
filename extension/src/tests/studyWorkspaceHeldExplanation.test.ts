@@ -1,13 +1,21 @@
 import assert from 'node:assert/strict'
-import { before, test } from 'node:test'
+import { before, test, type TestContext } from 'node:test'
 
+import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import { workspaceHarness } from './studyWorkspaceHarness'
+import { POPUP_SOURCE_TEXT } from './utils/chromeExtensionHistoryFixture'
+import {
+  openExtensionReplay,
+  selectExtensionEvent,
+  writeExtensionHistoryFor,
+} from './utils/extensionWorkspaceHarness'
 import {
   runScriptHistory,
   scriptMaterialCiting,
 } from './utils/nodeScriptHistoryFixture'
+import { recordPhpTestRun } from './utils/phpTestHarness'
 import { READER_RESULT_BOUND_MS } from './utils/readerResultBound'
 import { realProcessStart } from './utils/realProcessStart'
 import {
@@ -216,81 +224,125 @@ for (const { place, sequence, position } of [
     }
   })
 
-// Value: protects=the learner whose run printed nothing before the stop that is asked about: there is no moment to open at that hides the answer; fails_when=the replay opens at that stop, the source loses its column, Run and Debug stays behind the library or says nothing, or Play has nothing to start from; why_new=Cycle 0213; seam=the editor's API is the reader harness
-test('a script replay whose first event holds the answer opens in front of it, and Play goes there', async (context) => {
-  // Arrange
-  const harness = await workspaceHarness()
-  try {
-    const { studyId } = await runScriptHistory(
-      context,
-      {
-        declaredStops: 2,
-        hits: [0, 1],
-        end: {
-          kind: 'exited',
-          exitCode: 0,
-          stopsReached: [0, 1],
-          stopsNeverReached: [],
+/** Runs of two kinds that print nothing before their first stop, each with a value of that stop. */
+const SILENT_RUNS = {
+  'script replay': {
+    record: async (harness, context) =>
+      (
+        await runScriptHistory(
+          context,
+          {
+            declaredStops: 2,
+            hits: [0, 1],
+            end: {
+              kind: 'exited',
+              exitCode: 0,
+              stopsReached: [0, 1],
+              stopsNeverReached: [],
+            },
+          },
+          repositoryOf(harness),
+        )
+      ).studyId,
+    entriesOf: async (harness, studyId) =>
+      (await repositoryOf(harness).scriptHistories.read(studyId)).entries,
+    fact: 'id',
+    guesses: ['1', '2'],
+    answer: '7',
+  },
+  'PHP test replay': {
+    record: (harness) =>
+      recordPhpTestRun(repositoryOf(harness), harness.directory, {
+        drive: (run) => {
+          run.pauseAt(0)
+          run.pauseAt(1)
+          run.exit(0)
         },
-      },
-      repositoryOf(harness),
-    )
-    const { entries } =
-      await repositoryOf(harness).scriptHistories.read(studyId)
-    const [first] = entries.filter(({ type }) => type === 'stop')
-    await harness.service.explainNodeHistory({
-      studyId,
-      expectedRevision: 0,
-      content: scriptMaterialCiting([
-        { type: 'end', sequence: entries.at(-1)!.sequence },
-      ]),
-      explainers: [betOn('id', first!.sequence, ['1', '2'])],
-    })
-
-    // Act
-    await openServerReplay(harness, studyId)
-    const opened = lastView(harness)!
-    const source = harness.reader['nodeSourceSlot']?.text ?? ''
-    const debuggerAtOpen = harness.historicalDebugPresentations.map(
-      ({ label, snapshot }) => ({ label, snapshot }),
-    )
-    const revealsAtOpen = harness.variablesViewReveals.length
-    harness.receiveContext({
-      type: 'node-history-playback',
-      revision: opened.revision,
-      studyId,
-      action: 'play',
-    })
-    await waitUntil(
-      () => lastView(harness)?.nodeHistoryPosition?.sequence !== undefined,
-      'Play selects the first event',
-      READER_RESULT_BOUND_MS,
-    )
-
-    // Assert
-    assert.equal(opened.nodeHistoryPlayback?.firstSequence, first!.sequence)
-    assert.equal(opened.nodeHistoryPosition, undefined)
-    assert.equal(opened.nodeHistoryPlayback?.sequence, undefined)
-    assert.equal(opened.explanationHeld, true)
-    assert.match(source, /Not recorded at this moment/)
-    assert.deepEqual(debuggerAtOpen, [
-      { label: 'Not recorded at this moment', snapshot: undefined },
-    ])
-    assert.equal(revealsAtOpen, 1)
-    assert.equal(
-      lastView(harness)?.nodeHistoryPosition?.sequence,
-      first!.sequence,
-    )
-    // Whoever plays on without a guess sees the stop as it was recorded.
-    assert.equal(
-      harness.historicalDebugPresentations.at(-1)?.snapshot?.variables[0]
-        ?.value,
-      '7',
-    )
-  } finally {
-    await harness.close()
+      }),
+    entriesOf: async (harness, studyId) =>
+      (await repositoryOf(harness).phpTestHistories.read(studyId)).entries,
+    fact: '$price',
+    guesses: ['240', '960'],
+    answer: '480',
+  },
+} satisfies Record<
+  string,
+  {
+    record(harness: Harness, context: TestContext): Promise<string>
+    entriesOf(
+      harness: Harness,
+      studyId: string,
+    ): Promise<readonly { type: string; sequence: number }[]>
+    fact: string
+    guesses: string[]
+    answer: string
   }
-})
+>
+
+for (const kind of Object.keys(SILENT_RUNS) as (keyof typeof SILENT_RUNS)[])
+  // Value: protects=the learner whose run printed nothing before the stop that is asked about: there is no moment to open at that hides the answer; fails_when=the replay opens at that stop, the source loses its column, Run and Debug stays behind the library or says nothing, or Play has nothing to start from; why_new=Cycle 0213; seam=the editor's API is the reader harness
+  test(`a ${kind} whose first event holds the answer opens in front of it, and Play goes there`, async (context) => {
+    // Arrange
+    const harness = await workspaceHarness()
+    try {
+      const { record, entriesOf, fact, guesses, answer } = SILENT_RUNS[kind]
+      const studyId = await record(harness, context)
+      const entries = await entriesOf(harness, studyId)
+      const [first] = entries.filter(({ type }) => type === 'stop')
+      await harness.service.explainNodeHistory({
+        studyId,
+        expectedRevision: 0,
+        content: scriptMaterialCiting([
+          { type: 'end', sequence: entries.at(-1)!.sequence },
+        ]),
+        explainers: [betOn(fact, first!.sequence, guesses)],
+      })
+
+      // Act
+      await openServerReplay(harness, studyId)
+      const opened = lastView(harness)!
+      const source = harness.reader['nodeSourceSlot']?.text ?? ''
+      const debuggerAtOpen = harness.historicalDebugPresentations.map(
+        ({ label, snapshot }) => ({ label, snapshot }),
+      )
+      const revealsAtOpen = harness.variablesViewReveals.length
+      harness.receiveContext({
+        type: 'node-history-playback',
+        revision: opened.revision,
+        studyId,
+        action: 'play',
+      })
+      await waitUntil(
+        () => lastView(harness)?.nodeHistoryPosition?.sequence !== undefined,
+        'Play selects the first event',
+        READER_RESULT_BOUND_MS,
+      )
+
+      // Assert
+      assert.equal(opened.nodeHistoryPlayback?.firstSequence, first!.sequence)
+      assert.equal(opened.nodeHistoryPosition, undefined)
+      assert.equal(opened.nodeHistoryPlayback?.sequence, undefined)
+      assert.equal(opened.explanationHeld, true)
+      assert.match(source, /Not recorded at this moment/)
+      assert.deepEqual(debuggerAtOpen, [
+        { label: 'Not recorded at this moment', snapshot: undefined },
+      ])
+      assert.equal(revealsAtOpen, 1)
+      assert.equal(
+        lastView(harness)?.nodeHistoryPosition?.sequence,
+        first!.sequence,
+      )
+      // Whoever plays on without a guess sees the stop as it was recorded.
+      assert.equal(
+        harness.historicalDebugPresentations
+          .at(-1)
+          ?.snapshot?.variables.find(({ name }) => name === fact)?.value,
+        answer,
+      )
+    } finally {
+      await harness.close()
+    }
+  })
 
 /** Opens a saved test replay from the Learning Library over stops that both hold the answer. */
 const windowThatAsks = async () => {
@@ -416,6 +468,77 @@ test('the values come once the chat saves the explanation again without its ques
       'dark',
     )
     assert.equal(lastView(harness)?.nodeHistoryPosition?.sequence, 4)
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=the learner of a Chrome extension's replay who goes on inside the pause they returned to: the values of that pause come, as at any other move; fails_when=a frame of the same stop leaves "Values wait for your guess" in Run and Debug, because the stop did not change, or the same moment shown again tells the answer; no_claim=what a real editor draws
+test('in an extension’s replay the values wait no longer once the learner goes on to a frame of the same pause', async () => {
+  // Arrange: the learner left the replay at its pause (event 2), whose value answers the question; a frame (event 4) came during it.
+  const harness = await workspaceHarness()
+  try {
+    const { studyId } = await writeExtensionHistoryFor(harness, [
+      { at: 10, type: 'frame', kind: 'stream', salt: 'a' },
+      { at: 100, type: 'open', pauseId: 'p1', stopIndex: 1, context: 'page' },
+      {
+        at: 101,
+        type: 'capture',
+        pauseId: 'p1',
+        stopIndex: 1,
+        context: 'page',
+      },
+      { at: 150, type: 'frame', kind: 'stream', salt: 'b' },
+      { at: 200, type: 'close', pauseId: 'p1' },
+      { at: 500, type: 'result' },
+    ])
+    await harness.service.explainNodeHistory({
+      studyId,
+      expectedRevision: 0,
+      content: {
+        question: 'What does the popup send?',
+        title: 'The message',
+        summary: 'The popup sends one message.',
+        participants: [{ id: 'popup', label: 'Popup' }],
+        steps: [
+          {
+            id: 'send',
+            from: 'popup',
+            to: 'popup',
+            label: 'Send',
+            explanation: 'The message leaves the popup.',
+            evidence: 'observed',
+            reference: {
+              type: 'stop',
+              sequence: 3,
+              sourceHash: sha256(POPUP_SOURCE_TEXT),
+              context: 'page',
+            },
+          },
+        ],
+      },
+      explainers: [betOn('type', 3, ['"pong"', '"close"'])],
+    })
+    await openExtensionReplay(harness, studyId)
+    await selectExtensionEvent(harness, studyId, 2)
+    await harness.reader.savedReplays.open(`chrome-extension:${studyId}`)
+    const shownBefore = harness.historicalDebugPresentations.length
+
+    // Act
+    await selectExtensionEvent(harness, studyId, 2)
+    const atOpening = harness.historicalDebugPresentations.at(-1)
+    await selectExtensionEvent(harness, studyId, 4)
+    const atFrame = harness.historicalDebugPresentations.at(-1)
+
+    // Assert
+    assert.ok(shownBefore > 0)
+    assert.equal(atOpening?.label, 'Values wait for your guess')
+    assert.equal(lastView(harness)?.explanationHeld, true)
+    assert.equal(atFrame?.label, 'Recorded page stop 1 · popup.js:2')
+    assert.equal(
+      atFrame?.snapshot?.variables.find(({ name }) => name === 'type')?.value,
+      '"ping"',
+    )
   } finally {
     await harness.close()
   }

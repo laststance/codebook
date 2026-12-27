@@ -1,6 +1,7 @@
 import { extname } from 'node:path'
 
 import {
+  LARAVEL_CACHED_CONFIG,
   REPOSITORY_EXCLUDED_DIRECTORIES,
   REPOSITORY_SOURCE_EXTENSIONS,
 } from '../constants'
@@ -133,11 +134,11 @@ function isCargoTargetOutputPath(parts: readonly string[]): boolean {
 }
 
 /** The code whose extension no lockfile has, and whose names say in more ways than by separators that a file holds secrets ({@link isNamedForSecrets}). */
-const SWIFT_OR_SHELL_FILE = /\.(?:swift|sh|bash)$/i
+const CODE_NAMED_IN_WORDS = /\.(?:swift|php|sh|bash)$/i
 
-/** Tells whether a lowercased file name is a lockfile's. `Lock.swift` and `gui-lock.sh` are code. Called by {@link sourceExclusion}. @example isLockfileName('pnpm-lock.yaml') // => true */
+/** Tells whether a lowercased file name is a lockfile's. `Lock.swift`, `Lock.php` and `gui-lock.sh` are code. Called by {@link sourceExclusion}. @example isLockfileName('pnpm-lock.yaml') // => true */
 function isLockfileName(name: string): boolean {
-  if (SWIFT_OR_SHELL_FILE.test(name)) return false
+  if (CODE_NAMED_IN_WORDS.test(name)) return false
   return (
     /(?:^|[.-])lock(?:\.|$)/.test(name) ||
     name === 'package-lock.json' ||
@@ -145,7 +146,7 @@ function isLockfileName(name: string): boolean {
   )
 }
 
-/** Tells whether a path is named for a secret: by its separators in every language, and in Swift and Bash also by its words (`AppSecrets.swift`) and as a file that sets an environment (`env.sh`). Called by {@link sourceExclusion}. @example isSensitivePath(['config', 'api-secrets.ts'], 'config/api-secrets.ts') // => true */
+/** Tells whether a path is named for a secret: by its separators in every language, and in Swift, PHP and Bash also by its words (`AppSecrets.swift`) and as a file that sets an environment (`env.sh`); {@link LARAVEL_CACHED_CONFIG} by its place, since it holds the keys and passwords of the `.env` file. Called by {@link sourceExclusion}. @example isSensitivePath(['config', 'api-secrets.ts'], 'config/api-secrets.ts') // => true */
 function isSensitivePath(parts: readonly string[], path: string): boolean {
   return (
     parts.some((part) =>
@@ -154,7 +155,8 @@ function isSensitivePath(parts: readonly string[], path: string): boolean {
       ),
     ) ||
     /^(?:id_rsa|id_ed25519)(?:\.|$)/i.test(parts.at(-1) ?? '') ||
-    (SWIFT_OR_SHELL_FILE.test(path) && isNamedForSecrets(path))
+    (CODE_NAMED_IN_WORDS.test(path) && isNamedForSecrets(path)) ||
+    `/${path}`.toLowerCase().endsWith(`/${LARAVEL_CACHED_CONFIG}`)
   )
 }
 

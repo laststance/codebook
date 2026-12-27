@@ -752,6 +752,8 @@ test('every reader of saved debugger history is classified and each serving read
     'utils/buildRustStopSnapshot.ts',
     // A Bash stop's snapshot is built the same way, from names and values the paused shell gave, and passes the same sink.
     'utils/buildBashStopSnapshot.ts',
+    // A PHP stop's snapshot is built from the values the run's reader has judged and hidden, and passes the same sink.
+    'utils/buildPhpStopSnapshot.ts',
     'utils/captureReplayDebugSnapshot.ts',
   ]
   /** Parse a saved snapshot to serve or replay it. */

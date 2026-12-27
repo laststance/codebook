@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import type { BashScriptState } from '../bashScriptRuntimeTypes'
+import type { PhpTestState } from '../phpTestRuntimeTypes'
 import type { StudyService } from '../service'
 import { waitForRunNews } from '../utils/waitForRunNews'
 
@@ -184,10 +185,13 @@ test('a waiting read answers at once when the run is ready or is no run, and end
   assert.ok(cancelled.seen.length <= 3)
 })
 
-// Protects from: a chat that is sent back at once, again and again, while a Bash script runs, or that sleeps past its pause; a new state of the run has to be sorted here before it compiles.
-test('a waiting read knows for every state of a Bash script run whether the chat has something to do', async () => {
+// Protects from: a chat that is sent back at once, again and again, while a Bash script or a PHP test runs, or that sleeps past its pause; a new state of the run has to be sorted here before it compiles.
+test('a waiting read knows for every state of a Bash script and a PHP test run whether the chat has something to do', async () => {
   // Arrange
-  const answers: Record<BashScriptState | 'stopping', 'waits' | 'answers'> = {
+  const answers: Record<
+    BashScriptState | PhpTestState | 'stopping',
+    'waits' | 'answers'
+  > = {
     preparing: 'waits',
     confirming: 'answers',
     running: 'waits',

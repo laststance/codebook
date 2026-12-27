@@ -24,7 +24,7 @@ test('the list holds the groups Codebook views, Learning replay and DeepWiki rea
   ])
 })
 
-// Value: protects=the learner who opens the list from a replay: it names the keys of Codebook's views and of this replay, ten rows, for each of the eight profiles that step by event; fails_when=the rows of another kind of replay, of the content tabs such a replay does not show or of the Wiki's reader stand beside them, as 48 repeated rows did; why_new=Issue 512, criterion 7; seam=none; no_claim=which replay is open (shortcutListFromPanes.test.ts)
+// Value: protects=the learner who opens the list from a replay: it names the keys of Codebook's views and of this replay, ten rows, for each of the nine profiles that step by event; fails_when=the rows of another kind of replay, of the content tabs such a replay does not show or of the Wiki's reader stand beside them, as 48 repeated rows did; why_new=Issue 512, criterion 7; seam=none; no_claim=which replay is open (shortcutListFromPanes.test.ts)
 for (const [profile, timeline, firstKeyAction] of [
   ['node-test', 'Focused test replay timeline', 'Previous event'],
   ['node-server', 'Focused server replay timeline', 'Previous event'],
@@ -33,6 +33,7 @@ for (const [profile, timeline, firstKeyAction] of [
   ['rust-bin', 'Focused Rust binary replay timeline', 'Previous event'],
   ['swift-test', 'Focused Swift test replay timeline', 'Previous event'],
   ['bash-script', 'Focused Bash script replay timeline', 'Previous event'],
+  ['php-test', 'Focused PHP test replay timeline', 'Previous event'],
   ['chrome-extension', 'Focused Extension replay timeline', 'Previous event'],
 ] as const)
   test(`with an open replay the list names Codebook’s views and the keys under ${timeline} alone`, () => {

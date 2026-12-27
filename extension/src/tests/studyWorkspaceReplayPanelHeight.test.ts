@@ -386,6 +386,45 @@ test('a window that closes during a replay gives the bottom panel its earlier he
   }
 })
 
+// protects=the reader of the next folder, whose bottom panel an earlier reader moved because its way back came late; fails_when=the work that outlasts the wait of a reader that ends still sends its commands, or takes the record from the next reader; no_claim=how long an editor needs to answer
+test('a way back that outlasts the end of its reader moves no panel any more, and the next reader finds the record', async () => {
+  // Arrange: the editor does not say how its groups stand until the reader has ended.
+  const { harness, key } = await windowWithReplay()
+  let answerLayout = (): void => {}
+  try {
+    await openLowReplay(harness, key)
+    const readLayout = harness.reader['readEditorLayout'].bind(harness.reader)
+    const held = new Promise<void>((resolve) => (answerLayout = resolve))
+    harness.reader['readEditorLayout'] = async () => {
+      await held
+      return readLayout()
+    }
+
+    // Act
+    const ending = harness.reader.dispose()
+    await waitUntil(
+      () => harness.reader['disposed'],
+      'the reader stops waiting for the height',
+    )
+    answerLayout()
+    await ending
+    await harness.reader['replayPanelHeight'].settled()
+
+    // Assert
+    assert.equal(
+      harness.commands.includes('workbench.action.decreaseViewHeight'),
+      false,
+    )
+    assert.deepEqual(
+      harness.applicationGroupMarkers.get(REPLAY_PANEL_HEIGHT_KEY),
+      { beforePx: 227, setPx: 107, steps: 2 },
+    )
+  } finally {
+    answerLayout()
+    await harness.close()
+  }
+})
+
 // protects=the learner's terminal stays low for good after a window that ended without a word in the middle of a replay; fails_when=the record of the earlier window is not read, or the panel waits for a replay to get its height back; no_claim=what an editor restores after a crash.
 test('a low panel an ended window left behind gets its earlier height back once its page is there', async () => {
   // Arrange

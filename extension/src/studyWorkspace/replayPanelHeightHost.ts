@@ -14,6 +14,7 @@ import type { ReplayPanelHeightHost } from './replayPanelHeight'
  * Gives {@link ReplayPanelHeight} live access to the workspace: the strip's view, the replay that is shown, the editor's commands and the record that outlives a reload.
  *
  * Called once by the workspace's field initialiser; reaches private members with bracket access, which the type checker allows.
+ * A disposed reader has no panel any more: {@link StudyWorkspace.dispose} waits a second for the height, and what is still under way then sends the editor nothing and leaves the record as it stands, because both belong to the reader that took its place.
  *
  * @param workspace - The workspace the part belongs to.
  * @param panel - Whose the bottom panel is.
@@ -46,17 +47,20 @@ export function createReplayPanelHeightHost(
     yieldPanel: (): void => panel.forget(),
     hasOneRow: async () =>
       isOneRowOfColumns(await workspace['readEditorLayout']()),
-    readPaneHeight: () => workspace['readApplicationHeight'](),
+    readPane: () => workspace['readApplicationSize'](),
     // An editor that never answers holds up neither a run nor a close. A command alone is sent by its name: the editor tells the learner of a failure inside a batch, and a refusal here.
-    run: ([first, ...others]) =>
-      settledWithin(
+    run: async ([first, ...others]): Promise<void> => {
+      if (workspace['disposed'])
+        throw new Error('The reader of this bottom panel has ended.')
+      await settledWithin(
         typeof first === 'string' && !others.length
           ? workspace['executeEditorCommand'](first)
           : workspace['executeEditorCommand']('runCommands', {
               commands: [first, ...others],
             }),
         PRESENTATION_READY_TIMEOUT_MS,
-      ),
+      )
+    },
     noteOwnResize: (): Promise<void> => panel.noteOwnResize(),
     readRecord: () => {
       const saved = panelHeightRecordSchema.safeParse(
@@ -65,9 +69,11 @@ export function createReplayPanelHeightHost(
       return saved.success ? saved.data : undefined
     },
     // A storage that fails costs only the way back after a reload.
-    keepRecord: (record) =>
+    keepRecord: (record): void => {
+      if (workspace['disposed']) return
       void store()
         .update(REPLAY_PANEL_HEIGHT_KEY, record)
-        .then(undefined, () => undefined),
+        .then(undefined, () => undefined)
+    },
   }
 }

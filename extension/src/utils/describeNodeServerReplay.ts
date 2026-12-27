@@ -263,6 +263,15 @@ function holdLinesOf(
   return hold ? [describeRecordedHold(hold)] : []
 }
 
+/** The line that names the data set a PHP test's stop was reached in; none for a test without a data provider and for every other replay. */
+function dataSetLinesOf(
+  event: Extract<ServerReplayEvent, { type: 'stop' }>,
+): string[] {
+  return 'dataSet' in event && event.dataSet !== undefined
+    ? [`Data set: ${event.dataSet}`]
+    : []
+}
+
 /** Joins the texts that exist, one per line. @example joinLines(undefined, 'body') // => 'body' */
 function joinLines(...texts: ReadonlyArray<string | undefined>): string {
   return texts.filter((text) => text !== undefined).join('\n')
@@ -373,7 +382,7 @@ const SERVER_EVENT_NAMES = {
 } as const satisfies Record<Exclude<ServerReplayEvent['type'], 'stop'>, string>
 
 /**
- * Names where a server, script, Rust, Swift or Bash replay stands, for the strip of controls; called by {@link projectServerSection}.
+ * Names where a server, script, Rust, Swift, Bash or PHP replay stands, for the strip of controls; called by {@link projectServerSection}.
  * @param event - The selected event.
  * @param model - The replay model.
  * @param isUnverified - Whether the event is a stop whose recorded source is not shown.
@@ -462,6 +471,7 @@ const NO_ANSWER_WORDS: Record<ServerReplayModel['header']['profile'], string> =
     'rust-bin': 'No exit recorded',
     'swift-test': 'No result recorded',
     'bash-script': 'No result recorded',
+    'php-test': 'No result recorded',
   }
 
 /**
@@ -476,7 +486,7 @@ export function describeServerAnswer(
   profile: ServerReplayModel['header']['profile'] = 'node-server',
 ): string {
   if (terminal?.type === 'response') return describeResponseHeadline(terminal)
-  // A script, Rust test, Rust binary, Swift test or Bash script replay answers with how its run ended.
+  // A script, Rust test, Rust binary, Swift test, Bash script or PHP test replay answers with how its run ended.
   if (terminal?.type === 'end') return describeRunEndHeadline(terminal, profile)
   if (terminal?.type === 'sign-in')
     return `Sign-in failed: ${terminal.code ?? 'unknown'}`
@@ -526,7 +536,7 @@ export function listByRequest(
 }
 
 /**
- * Words one event of the server replay's event list: its heading with the time, and its body (the request line, the output text, a stop's frame and inspected values, the response's content type and body, the failure's message).
+ * Words one event of the server replay's event list: its heading with the time, and its body (the request line, the output text, a stop's frame, data set and inspected values, the response's content type and body, the failure's message).
  * The event comes from the shown model, so every text is free of terminal controls already.
  * @param event - The event.
  * @param model - The replay model.
@@ -570,6 +580,7 @@ export function describeServerEventRow(
         heading: `${describeServerStopOf(event, model)} · ${event.source.path}:${event.source.line}:${event.source.column}${place}`,
         body: [
           event.frame.name,
+          ...dataSetLinesOf(event),
           ...Object.entries(event.facts).map(([name, value]) =>
             stripTerminalControls(
               `${name}: ${typeof value === 'string' ? value : JSON.stringify(value)}`,

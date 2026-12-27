@@ -39,6 +39,17 @@ jobs:
         with:
           bun-version-file: .bun-version
 
+      # The measured suite includes the tests of the PHP debugger with a real PHP, which are skipped by name without one: their code would then be scored as if no test ran it. An Xdebug that cannot be set up fails the job (fail-fast).
+      - name: Setup PHP with Xdebug
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.4'
+          extensions: opcache, pcntl, posix
+          coverage: xdebug
+          tools: none
+        env:
+          fail-fast: true
+
       - name: Measure this shard of the suite
         run: pnpm --dir extension health --shard ${{ matrix.shard }}/3 --out "$RUNNER_TEMP/health-shard"
 

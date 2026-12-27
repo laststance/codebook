@@ -71,7 +71,7 @@ class HiddenValueReader {
     this.regionEnds = new Map(
       this.regions.map((region) => [region.end, region]),
     )
-    this.names = secretNamesIn(text)
+    this.names = secretNamesIn(text, path)
     this.language = languageOf(path, /^.*/.exec(text)![0])
   }
 

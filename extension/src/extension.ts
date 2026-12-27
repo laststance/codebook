@@ -173,6 +173,7 @@ import {
   type DevinBackgroundWorkKind,
   type DevinStorageStep,
 } from './devinWindowSentences'
+import { drawVariablesBeforeFirstStop } from './drawVariablesBeforeFirstStop'
 import { createEnvironment, requireWorkspace } from './environment'
 import { learningItemSchema } from './identitySchemas'
 import {
@@ -1128,6 +1129,7 @@ export function activate(
           savedSessions: savedSessionStore,
           showSignInRequired: (reason, reverseProxy) =>
             savedSessionInstall?.showSignInRequired(reason, reverseProxy),
+          logLine: diagnostics.info,
         },
         workspace().presentation,
       )
@@ -6181,6 +6183,7 @@ export function activate(
   })
   context.subscriptions.push(...learningLibrary.disposables)
   context.subscriptions.push(
+    drawVariablesBeforeFirstStop(vscode),
     registerCommand('codebook.startAgentServer', startOnRequest),
     registerCommand('codebook.stopAgentServer', stopOnRequest),
     registerCommand('codebook.copyAgentConnection', connect),

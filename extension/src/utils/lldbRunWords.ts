@@ -1,13 +1,14 @@
 import {
   BASH_SCRIPT_SESSION_NAME_PREFIX,
+  PHP_TEST_SESSION_NAME_PREFIX,
   RUST_BIN_LLDB_SESSION_NAME_PREFIX,
   RUST_LLDB_SESSION_NAME_PREFIX,
   SWIFT_TEST_LLDB_SESSION_NAME_PREFIX,
 } from '../constants'
 
-/** Which profile owns one debug session that ends in an adapter of Codebook's: `codebook-lldb`, or `codebook-bash` for `bash-script`. */
+/** Which profile owns one debug session that ends in an adapter of Codebook's: `codebook-lldb`, `codebook-bash` for `bash-script`, or `codebook-php` for `php-test`. */
 export type LldbRunProfile =
-  'rust-test' | 'rust-bin' | 'swift-test' | 'bash-script'
+  'rust-test' | 'rust-bin' | 'swift-test' | 'bash-script' | 'php-test'
 
 /** The error code of a failed debugger run, one per {@link LldbRunProfile}. */
 export type LldbRunFailureCode =
@@ -15,22 +16,23 @@ export type LldbRunFailureCode =
   | 'RUST_BIN_FAILED'
   | 'SWIFT_TEST_FAILED'
   | 'BASH_SCRIPT_FAILED'
+  | 'PHP_TEST_FAILED'
 
 /** The words by which the errors, the session name and the output of one profile's `codebook-lldb` run name it. */
 type LldbRunWords = {
   /** The language of the debugged source, as sentences name it. */
-  language: 'Rust' | 'Swift' | 'Bash'
+  language: 'Rust' | 'Swift' | 'Bash' | 'PHP'
   failureCode: LldbRunFailureCode
   /** What runs: `the test started`. */
   subject: 'test' | 'binary' | 'script'
-  /** The compiled file the debugger starts. */
-  program: 'test binary' | 'binary' | 'test program' | 'script'
+  /** The file the debugger starts. */
+  program: 'test binary' | 'binary' | 'test program' | 'script' | 'test file'
   /** The debugger's own process, as a sentence about one that did not end names it. */
-  debuggerProcess: 'lldb-dap' | 'bash'
+  debuggerProcess: 'lldb-dap' | 'bash' | 'php'
   /** Whether that process is the program itself, so that its end is the program's end; `lldb-dap` only reports it. */
   isProgramItself: boolean
   /** The debugger as a sentence about a failed start names it. */
-  debuggerName: 'codebook-lldb' | 'codebook-bash'
+  debuggerName: 'codebook-lldb' | 'codebook-bash' | 'codebook-php'
   /** How the started file can have become another one since it was checked. */
   changeHint: string
   /** What a launch that gives no sign of life should be checked for; empty when nothing is known. */
@@ -91,6 +93,20 @@ const LLDB_RUN_WORDS: Readonly<Record<LldbRunProfile, LldbRunWords>> = {
       'it may have been written, or a link in its path turned, since then',
     launchHint: '',
     sessionNamePrefix: BASH_SCRIPT_SESSION_NAME_PREFIX,
+    unboundSideEffects: 'none',
+  },
+  'php-test': {
+    language: 'PHP',
+    failureCode: 'PHP_TEST_FAILED',
+    subject: 'test',
+    program: 'test file',
+    debuggerProcess: 'php',
+    isProgramItself: true,
+    debuggerName: 'codebook-php',
+    changeHint:
+      'it may have been written, or a link in its path turned, since then',
+    launchHint: '',
+    sessionNamePrefix: PHP_TEST_SESSION_NAME_PREFIX,
     unboundSideEffects: 'none',
   },
 }

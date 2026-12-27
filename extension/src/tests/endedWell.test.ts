@@ -56,6 +56,13 @@ for (const [name, run] of [
       result: { exitCode: 2, expectedExitCode: 2 },
     }),
   ],
+  [
+    'a PHP test that was to fail and failed',
+    runThatEnded({
+      kind: 'exited',
+      result: { exitCode: 1, expectedExitCode: 1 },
+    }),
+  ],
   ['a server that answered 201', serverThatAnswered(201)],
   ['a server that answered 503', serverThatAnswered(503)],
 ] as const)
@@ -89,6 +96,13 @@ for (const [name, run] of [
     runThatEnded({
       kind: 'exited',
       result: { exitCode: 0, expectedExitCode: 2 },
+    }),
+  ],
+  [
+    'a PHP test that failed',
+    runThatEnded({
+      kind: 'exited',
+      result: { exitCode: 1, expectedExitCode: 0 },
     }),
   ],
   [

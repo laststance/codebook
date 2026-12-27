@@ -72,16 +72,6 @@
           "count": 1
         }
       },
-      "src/studyWorkspace/replayOpening.ts\u0000loadPlayback": {
-        "complexity_moderate": {
-          "count": 1
-        }
-      },
-      "src/studyWorkspace/replayOpening.ts\u0000openNodeHistoryFromHost": {
-        "complexity_moderate": {
-          "count": 1
-        }
-      },
       "src/utils/assertDevelopmentWorkspace.ts\u0000assertDevelopmentWorkspace": {
         "complexity_moderate": {
           "count": 1
@@ -147,7 +137,7 @@
       "src/extension.ts\u0000start": {
         "cyclomatic": 18,
         "cognitive": 18,
-        "lines": 146
+        "lines": 147
       },
       "src/ownedRepositoryBreakpoint.ts\u0000onRequest": {
         "cyclomatic": 21,
@@ -167,7 +157,7 @@
       "src/studyWorkspace.ts\u0000replacePresentationPanels": {
         "cyclomatic": 23,
         "cognitive": 23,
-        "lines": 215
+        "lines": 216
       },
       "src/studyWorkspace.ts\u0000understand": {
         "cyclomatic": 15,
@@ -175,24 +165,14 @@
         "lines": 68
       },
       "src/studyWorkspace/learningSummaryPlace.ts\u0000showNativeVariables": {
-        "cyclomatic": 17,
-        "cognitive": 21,
-        "lines": 50
+        "cyclomatic": 13,
+        "cognitive": 18,
+        "lines": 46
       },
       "src/studyWorkspace/presentationState.ts\u0000retained": {
         "cyclomatic": 22,
         "cognitive": 4,
         "lines": 17
-      },
-      "src/studyWorkspace/replayOpening.ts\u0000loadPlayback": {
-        "cyclomatic": 17,
-        "cognitive": 17,
-        "lines": 109
-      },
-      "src/studyWorkspace/replayOpening.ts\u0000openNodeHistoryFromHost": {
-        "cyclomatic": 20,
-        "cognitive": 23,
-        "lines": 95
       },
       "src/utils/assertDevelopmentWorkspace.ts\u0000assertDevelopmentWorkspace": {
         "cyclomatic": 15,

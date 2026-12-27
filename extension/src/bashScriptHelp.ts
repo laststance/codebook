@@ -4,7 +4,7 @@ import { bashScriptConfigSchema } from './bashScriptConfigSchemas'
 import {
   API_VERSION,
   BASH_LISTED_VARIABLES_LIMIT,
-  BASH_REPLAY_MAX_ELEMENTS,
+  STOP_REPLAY_MAX_ELEMENTS,
   BASH_SCRIPT_API,
   BASH_SCRIPT_PROFILE,
   BASH_SCRIPT_RUN_TIMEOUT_MS,
@@ -29,7 +29,7 @@ function bashScriptSaveHelp() {
     recorded: [
       "The script, its folder, how many arguments it got, the expected exit code, the script's first line and the version of Bash.",
       'Its output on both channels, with secrets masked and private folders hidden.',
-      `At each declared stop: the executed source, up to 16 stack frames, and what the editor shows open at the pause: the paused function's locals, or outside a function the script's own variables, the arguments, $?, PIPESTATUS and PWD. Whatever else the stop asks for stands under Declared values. An array keeps its first ${BASH_REPLAY_MAX_ELEMENTS} elements. A caller keeps its name and line, no values. An argument is recorded where the script holds it ($1), unless it says that it is a secret: by the name of its flag or variable (--token abc, --password=abc, --otp 123456, PGPASSWORD=abc), also inside an argument that holds a whole command (run -- --token abc), or by its shape (a known key form, a long random run of letters and digits).`,
+      `At each declared stop: the executed source, up to 16 stack frames, and what the editor shows open at the pause: the paused function's locals, or outside a function the script's own variables, the arguments, $?, PIPESTATUS and PWD. Whatever else the stop asks for stands under Declared values. An array keeps its first ${STOP_REPLAY_MAX_ELEMENTS} elements. A caller keeps its name and line, no values. An argument is recorded where the script holds it ($1), unless it says that it is a secret: by the name of its flag or variable (--token abc, --password=abc, --otp 123456, PGPASSWORD=abc), also inside an argument that holds a whole command (run -- --token abc), or by its shape (a known key form, a long random run of letters and digits).`,
       'The end: the exit code beside the expected one; or that the run failed, or that the learner or Codebook stopped it; and each stop that could not be shown for certain, with the reason.',
     ],
     complete:
@@ -94,7 +94,7 @@ export function bashScriptHelp() {
       "`$0`, `BASH_SOURCE`, `FUNCNAME`, `BASH_LINENO` and `LINENO` read as the script itself reads them at the stop's line, index 0 being the paused frame and each name in the form Bash has it (`bin/tool`, `./lib.sh`). `$0` is what one types to start the script: `./check.sh` when it lies in the folder of the run. Inspect `$0` and `BASH_SOURCE[0]` when the question is how a script finds its own place.",
       `Outside a function the editor opens Script variables: the first ${BASH_LISTED_VARIABLES_LIMIT} by name, and it says how many more there are. Ask for one of those by its name.`,
       `Inspect a name (\`files\`), an element (\`files[0]\`, \`count[apples]\`), or \`$1\`, \`$#\`, \`$?\`. A name that is not set reads as unavailable. When a value is there but Codebook cannot read it, \`unavailableReason\` says why: it works out no index such as \`files[i + 1]\` or \`files[-1]\`, and follows no name reference (\`local -n item=files\`), which shows as \`refers to files\`: ask for the name it refers to. A value of more than ${BASH_VALUE_MAX_CHARS} characters shows its length only.`,
-      'A variable whose name can hold a secret (`API_TOKEN`, `password`) reads as [masked]; Codebook never asks the shell for its value.',
+      'A variable whose name can hold a secret (`API_TOKEN`, `password`) reads as [masked]; Codebook never asks the shell for its value. So does a credential that its shape gives away, whatever the variable is called: a cookie, a `Basic` value, the `code` in a URL, a password inside the JSON of an answer. Do not repeat such a text in the chat.',
       "In a function that a trap handler calls, newer versions of Bash name the interrupted command as BASH_COMMAND. In Bash 3.2 a local that was declared without a value reads as an empty text; Bash 5 reads it as not set. Reading a script's variables changes none of them. A script that prints all its variables, functions or traps also prints the debugger's, whose names begin with __codebook_.",
       "Step Over, Step Into, Step Out and Continue are the learner's, at any pause: the run then reads `learner-paused` where a step ended, with nothing captured there, and a step that reaches a declared stop reads `paused` at that stop. Pause and the Debug Console answer with a sentence and change nothing: declare a stop, or ask the learner to set a breakpoint, on the line you want to see. A breakpoint added while the script runs counts from its next pause on.",
     ],

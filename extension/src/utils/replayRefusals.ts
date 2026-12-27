@@ -1,4 +1,4 @@
-/** Which replay a refusal sentence names: a test, server, script, Rust test, Rust binary, Swift test, Bash script or Extension replay. */
+/** Which replay a refusal sentence names: a test, server, script, Rust test, Rust binary, Swift test, Bash script, PHP test or Extension replay. */
 export type ReplayKind =
   | 'test'
   | 'server'
@@ -7,6 +7,7 @@ export type ReplayKind =
   | 'rust-bin'
   | 'swift-test'
   | 'bash-script'
+  | 'php-test'
   | 'extension'
 
 /**
@@ -22,6 +23,7 @@ export const REPLAY_REFUSALS = {
     'rust-bin': 'The selected Rust binary replay changed during playback.',
     'swift-test': 'The selected Swift test replay changed during playback.',
     'bash-script': 'The selected Bash script replay changed during playback.',
+    'php-test': 'The selected PHP test replay changed during playback.',
     extension: 'The selected Extension replay changed during playback.',
   },
   selectBeforePaging: {
@@ -32,6 +34,7 @@ export const REPLAY_REFUSALS = {
     'rust-bin': 'Select the matching Rust binary replay before paging.',
     'swift-test': 'Select the matching Swift test replay before paging.',
     'bash-script': 'Select the matching Bash script replay before paging.',
+    'php-test': 'Select the matching PHP test replay before paging.',
     extension: 'Select the matching Extension replay before paging.',
   },
   closeBrowserBeforeNavigating: {
@@ -43,6 +46,7 @@ export const REPLAY_REFUSALS = {
     'swift-test': 'Close browser replay before navigating a Swift test replay.',
     'bash-script':
       'Close browser replay before navigating a Bash script replay.',
+    'php-test': 'Close browser replay before navigating a PHP test replay.',
     extension: 'Close browser replay before navigating an Extension replay.',
   },
   selectSavedBeforeNavigating: {
@@ -59,6 +63,8 @@ export const REPLAY_REFUSALS = {
       'Select the matching saved Swift test replay before navigating its timeline.',
     'bash-script':
       'Select the matching saved Bash script replay before navigating its timeline.',
+    'php-test':
+      'Select the matching saved PHP test replay before navigating its timeline.',
     extension:
       'Select the matching saved Extension replay before navigating its timeline.',
   },
@@ -76,6 +82,8 @@ export const REPLAY_REFUSALS = {
       'Select the matching Swift test replay before saving an understanding choice.',
     'bash-script':
       'Select the matching Bash script replay before saving an understanding choice.',
+    'php-test':
+      'Select the matching PHP test replay before saving an understanding choice.',
     extension:
       'Select the matching Extension replay before saving an understanding choice.',
   },
@@ -93,6 +101,8 @@ export const REPLAY_REFUSALS = {
       'Select the matching Swift test replay before saving its learning material.',
     'bash-script':
       'Select the matching Bash script replay before saving its learning material.',
+    'php-test':
+      'Select the matching PHP test replay before saving its learning material.',
     extension:
       'Select the matching Extension replay before saving its learning material.',
   },
@@ -106,6 +116,7 @@ export const REPLAY_REFUSALS = {
       'The requested page of this Swift test replay is unavailable.',
     'bash-script':
       'The requested page of this Bash script replay is unavailable.',
+    'php-test': 'The requested page of this PHP test replay is unavailable.',
     extension: 'The requested page of this Extension replay is unavailable.',
   },
   closeBrowserBeforeInspecting: {
@@ -120,6 +131,8 @@ export const REPLAY_REFUSALS = {
       'Close browser replay before inspecting a stop of a Swift test replay.',
     'bash-script':
       'Close browser replay before inspecting a stop of a Bash script replay.',
+    'php-test':
+      'Close browser replay before inspecting a stop of a PHP test replay.',
     extension:
       'Close browser replay before inspecting a stop of an Extension replay.',
   },
@@ -137,6 +150,8 @@ export const REPLAY_REFUSALS = {
       'Select the matching saved Swift test replay before inspecting its debugger state.',
     'bash-script':
       'Select the matching saved Bash script replay before inspecting its debugger state.',
+    'php-test':
+      'Select the matching saved PHP test replay before inspecting its debugger state.',
     extension:
       'Select the matching saved Extension replay before inspecting its debugger state.',
   },
@@ -152,6 +167,8 @@ export const REPLAY_REFUSALS = {
       'The requested event of this Swift test replay is not a debugger stop.',
     'bash-script':
       'The requested event of this Bash script replay is not a debugger stop.',
+    'php-test':
+      'The requested event of this PHP test replay is not a debugger stop.',
     extension:
       'The requested event of this Extension replay is not a debugger stop.',
   },
@@ -165,6 +182,7 @@ export const REPLAY_REFUSALS = {
       'Close browser replay before controlling a Swift test replay.',
     'bash-script':
       'Close browser replay before controlling a Bash script replay.',
+    'php-test': 'Close browser replay before controlling a PHP test replay.',
     extension: 'Close browser replay before controlling an Extension replay.',
   },
   selectSavedBeforeControlling: {
@@ -181,6 +199,8 @@ export const REPLAY_REFUSALS = {
       'Select the matching saved Swift test replay before controlling its timeline.',
     'bash-script':
       'Select the matching saved Bash script replay before controlling its timeline.',
+    'php-test':
+      'Select the matching saved PHP test replay before controlling its timeline.',
     extension:
       'Select the matching saved Extension replay before controlling its timeline.',
   },
@@ -192,6 +212,7 @@ export const REPLAY_REFUSALS = {
     'rust-bin': 'Only a seek in a Rust binary replay accepts a position.',
     'swift-test': 'Only a seek in a Swift test replay accepts a position.',
     'bash-script': 'Only a seek in a Bash script replay accepts a position.',
+    'php-test': 'Only a seek in a PHP test replay accepts a position.',
     extension: 'Only a seek in an Extension replay accepts a position.',
   },
   seekNeedsTime: {
@@ -202,6 +223,7 @@ export const REPLAY_REFUSALS = {
     'rust-bin': 'A seek in a Rust binary replay needs a recorded time.',
     'swift-test': 'A seek in a Swift test replay needs a recorded time.',
     'bash-script': 'A seek in a Bash script replay needs a recorded time.',
+    'php-test': 'A seek in a PHP test replay needs a recorded time.',
     extension: 'A seek in an Extension replay needs a recorded time.',
   },
   seekOutsideRange: {
@@ -216,6 +238,7 @@ export const REPLAY_REFUSALS = {
       'Seek lies outside the verified range of this Swift test replay.',
     'bash-script':
       'Seek lies outside the verified range of this Bash script replay.',
+    'php-test': 'Seek lies outside the verified range of this PHP test replay.',
     extension: 'Seek lies outside the verified range of this Extension replay.',
   },
 } as const
@@ -244,6 +267,7 @@ const REPLAY_NAMES: Record<ReplayKind, string> = {
   'rust-bin': 'Rust binary replay',
   'swift-test': 'Swift test replay',
   'bash-script': 'Bash script replay',
+  'php-test': 'PHP test replay',
   extension: 'Extension replay',
 }
 

@@ -215,6 +215,14 @@ function projectRustUnavailableFields(
   }
 }
 
+/** Names the data set a stop was reached in, for a test with a data provider; every other stop gets no field. Called by {@link projectRustPauseAndCaptures}. */
+function projectDataSet(
+  { dataSet }: Pick<RustTestCapture, 'dataSet'>,
+  sanitize: (text: string) => string,
+): { dataSet?: string } {
+  return dataSet === undefined ? {} : { dataSet: sanitize(dataSet) }
+}
+
 /**
  * Projects the active declared pause and the full captures summary list for a Rust run resource.
  * Called by {@link projectRustTestState} and {@link projectRustBinState}.
@@ -246,6 +254,7 @@ function projectRustPauseAndCaptures(
             function: sanitize(capture.frame.name),
             facts: capture.facts,
             ...projectRustUnavailableFields(capture),
+            ...projectDataSet(capture, sanitize),
             capturedAtMs: capture.capturedAtMs,
           }
         : undefined,
@@ -256,6 +265,7 @@ function projectRustPauseAndCaptures(
       function: sanitize(reached.frame.name),
       facts: reached.facts,
       ...projectRustUnavailableFields(reached),
+      ...projectDataSet(reached, sanitize),
     })),
   }
 }

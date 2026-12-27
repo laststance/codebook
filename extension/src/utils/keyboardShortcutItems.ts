@@ -36,7 +36,7 @@ interface ShortcutGroup {
  * @param openReplay - The profile of the replay that is open.
  * @returns
  * - The Codebook views, Learning replay and DeepWiki reader groups
- * - With an open replay: the Codebook views and that replay's keys alone, so a learner need not look for them among those of eight others
+ * - With an open replay: the Codebook views and that replay's keys alone, so a learner need not look for them among those of nine others
  * @example
  * ```ts
  * shortcutGroups('linux').map(({ heading }) => heading) // ['Codebook views', 'Learning replay', 'DeepWiki reader']

@@ -67,8 +67,8 @@ const INDENTED_PATH = /\.(?:py|rb)$/i
 const SHELL_PATH = /(?:\.sh|(?:^|\/)[^./]+)$/i
 /** Languages that write the condition of a statement behind it. */
 const TRAILING_CONDITION_PATH = /\.rb$/i
-/** Languages whose texts run over lines in ways {@link textRegionsOf} does not read: `<<<JS` and plain quotes of PHP, `@"…"` of C#, `R"(…)"` of C++. */
-const OPEN_TEXT_PATH = /\.(?:php|cs|cc|cpp|h|hpp)$/i
+/** Languages whose texts run over lines in ways {@link textRegionsOf} does not read: `@"…"` of C#, `R"(…)"` of C++. */
+const OPEN_TEXT_PATH = /\.(?:cs|cc|cpp|h|hpp)$/i
 /** Languages that call a function without brackets. */
 const BARE_CALL_PATH = /(?:\.(?:sh|rb)|(?:^|\/)[^./]+)$/i
 const EXIT_WORDS: ReadonlySet<string> = new Set(['return', 'throw'])
@@ -189,7 +189,7 @@ export function sourceFlowOf(
   /** Where a text begins that nobody here can read to its end. */
   const openTexts = OPEN_TEXT_PATH.test(path)
     ? tokens.starts.flatMap((start, index) =>
-        /^(?:["'`]|<<<)/.test(text.slice(start, start + 3)) &&
+        /^["'`]/.test(text.slice(start, start + 1)) &&
         tokens.ends[index] === start + 1
           ? [index]
           : [],

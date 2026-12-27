@@ -4,6 +4,7 @@ import {
   NODE_SERVER_HISTORY_UNAVAILABLE_PATH_LIMIT_CHARS,
   NODE_SERVER_OUTPUT_COALESCE_MS,
   NODE_SERVER_OUTPUT_TEXT_LIMIT_CHARS,
+  PHP_DATA_SET_MAX_CHARS,
   REPLAY_SCOPE_NOT_CAPTURED_TEXT,
   VALUE_NOT_SET_REASON,
 } from './constants'
@@ -218,7 +219,7 @@ export abstract class NodeRunHistorySinkBase<
    * @param at - The entry's time, from {@link structural}.
    * @param pause - The pause the capture belongs to.
    * @param generation - The debug generation of the hit.
-   * @param read - The run's capture; `factsNotSet` names the unavailable inspections that were only not set.
+   * @param read - The run's capture; `factsNotSet` names the unavailable inspections that were only not set, and `dataSet` the data set of the test the stop was reached in.
    * @param cause - Which declared request the hit belongs to; only for a history that names requests.
    * @returns Settles when the stop is durable.
    * @example this.guard(() => this.captureStop(this.structural(elapsedMs), pause, generation, read))
@@ -227,7 +228,10 @@ export abstract class NodeRunHistorySinkBase<
     at: number,
     pause: Pick<NodeServerDebuggerPause, 'declaredStopIndex'>,
     generation: number,
-    read: NodeServerDebuggerCapture & { factsNotSet?: readonly string[] },
+    read: NodeServerDebuggerCapture & {
+      factsNotSet?: readonly string[]
+      dataSet?: string | undefined
+    },
     cause?: NodeServerStopCause,
   ): Promise<void> {
     const index = pause.declaredStopIndex ?? 0
@@ -239,7 +243,7 @@ export abstract class NodeRunHistorySinkBase<
       Object.fromEntries(
         read.facts.map((fact) => [
           this.hidePath(`${fact.mode}:${fact.path}`),
-          this.hide(fact.display),
+          this.hideValue(fact.display),
         ]),
       ),
     )
@@ -259,6 +263,7 @@ export abstract class NodeRunHistorySinkBase<
         this.hide(frameName),
         NODE_SERVER_HISTORY_FRAME_NAME_LIMIT_CHARS,
       ),
+      ...this.recordedDataSet(read.dataSet),
       facts,
       unavailable: read.unavailable.map((path) => ({
         path: cutTextToLength(
@@ -283,6 +288,15 @@ export abstract class NodeRunHistorySinkBase<
     })
   }
 
+  /** Keeps the name of a data set, which the learner's test chose: hidden whole first, and only then cut, so a cut leaves no half of a secret. */
+  private recordedDataSet(dataSet: string | undefined): { dataSet?: string } {
+    const kept = cutTextToLength(
+      this.hide(dataSet ?? ''),
+      PHP_DATA_SET_MAX_CHARS,
+    )
+    return kept ? { dataSet: kept } : {}
+  }
+
   /** Gives the rule for a snapshot's texts: a text the capture cut inside a private root loses that fragment first, since `mask` only matches whole roots. */
   private snapshotRuleOf(mask: TextRule): TextRule {
     const { roots } = this.input
@@ -292,6 +306,11 @@ export abstract class NodeRunHistorySinkBase<
   /** Hides private roots, then masks secrets, in one text. */
   protected hide(text: string): string {
     return redactSecretText(this.input.sanitize(text))
+  }
+
+  /** Hides the same in what a value was shown as; a language whose live view has a rule of its own for some values follows it here. */
+  protected hideValue(text: string): string {
+    return this.hide(text)
   }
 
   /** Hides private roots (without CLI-argument masking), then masks secrets, in one verified source path or non-runtime metadata string. */

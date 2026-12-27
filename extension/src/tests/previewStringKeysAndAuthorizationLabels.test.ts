@@ -87,6 +87,33 @@ test('a secret-named key inside an object printed in a string value is masked an
     assert.equal(text.includes(OPAQUE_VALUE), false)
 })
 
+// Value: protects=the readable rest of a JSON text or a printed object after its secret: each history masks again what it saved masked; fails_when=the second pass reads the mask as the beginning of a list and hides every member behind it, or takes a mask with more text behind it for a whole value and shows that text, or hides the name of a flag whose value is hidden already; no_claim=a secret outside of a member
+test('a text that is masked once more keeps the members behind its mask', () => {
+  // Arrange
+  const once = [
+    `'{"password":"${OPAQUE_VALUE}","total":3}'`,
+    `'{ token: ${OPAQUE_VALUE} , n: 1 }'`,
+    `"['password' => '${OPAQUE_VALUE}', 'total' => 3]"`,
+  ].map((preview) => maskFactString(preview))
+  // Act
+  const twice = once.map((preview) => maskFactString(preview))
+  const withRest = maskFactString(`'{ token: ${MASK}${OPAQUE_VALUE}, n: 1 }'`)
+  const pairs = [
+    `"--token=${MASK}"`,
+    `"--token=${MASK}${OPAQUE_VALUE}"`,
+    `'sid=${MASK}; theme=dark'`,
+  ].map((preview) => maskFactString(preview))
+  // Assert
+  assert.deepEqual(once, [
+    `'{"password":${MASK},"total":3}'`,
+    `'{ token: ${MASK} , n: 1 }'`,
+    `"['password' => ${MASK}, 'total' => 3]"`,
+  ])
+  assert.deepEqual(twice, once)
+  assert.equal(withRest, `'{ token: ${MASK}'`)
+  assert.deepEqual(pairs, [`"--token=${MASK}"`, MASK, MASK])
+})
+
 // protects=prose that holds a secret word and a colon beside the object rule; fails_when=a secret word after a word or at the start of a string, with a colon, is read as the key of an object member and the sentence loses its text; no_claim=a sentence whose secret word follows a comma, a bracket or a semicolon, which has the shape of a member
 test('prose with a secret word and a colon stays readable beside an object printed in a string', () => {
   // Arrange

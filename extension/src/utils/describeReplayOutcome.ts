@@ -10,6 +10,7 @@ export type ReplayLabel =
   | 'Rust binary'
   | 'Swift test'
   | 'Bash script'
+  | 'PHP test'
 
 /** The three notices that end a Save whose history was sealed and read. */
 export type ProfileSaveOutcome =

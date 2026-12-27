@@ -1,10 +1,5 @@
-import {
-  access,
-  constants as fsConstants,
-  readFile,
-  realpath,
-} from 'node:fs/promises'
-import { delimiter, isAbsolute, join, relative } from 'node:path'
+import { readFile, realpath } from 'node:fs/promises'
+import { join, relative } from 'node:path'
 
 import type { BashScriptConfiguration } from '../bashScriptConfigSchemas'
 import { BASH_SCRIPT_FILE_LIMIT_BYTES } from '../constants'
@@ -13,6 +8,7 @@ import { StudyError } from '../errors'
 import { checkDeclaredStops } from './checkDeclaredStops'
 import { describeBashLine } from './describeBashLine'
 import { findBashDebugConflict } from './findBashDebugConflict'
+import { findExecutable } from './findExecutable'
 import { formatCliArgsForModal } from './formatRustBinArgsForModal'
 import { isShellSource } from './isShellSource'
 import type { CheckedRustStop } from './planRustTestExecution'
@@ -67,27 +63,6 @@ function refusal(
     undefined,
     { reason, sideEffects: 'none', ...details },
   )
-}
-
-/** Finds a program as the system would: a path as it is, a name on `PATH`. */
-async function findExecutable(
-  program: string,
-  searchPath: string,
-): Promise<string | undefined> {
-  const candidates = isAbsolute(program)
-    ? [program]
-    : searchPath
-        .split(delimiter)
-        .filter(isAbsolute)
-        .map((folder) => join(folder, program))
-  for (const candidate of candidates) {
-    const isExecutable = await access(candidate, fsConstants.X_OK).then(
-      () => true,
-      () => false,
-    )
-    if (isExecutable) return candidate
-  }
-  return undefined
 }
 
 /** Refuses a file whose own traps or options the debugger would change. */

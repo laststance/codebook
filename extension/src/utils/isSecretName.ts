@@ -1,5 +1,8 @@
 import { splitNameIntoWords } from './splitNameIntoWords'
 
+/** Tells whether a name holds a secret in the language of a text: {@link isSecretName}, or {@link isSecretPhpName} in a PHP program. */
+export type SecretNameTest = (name: string) => boolean
+
 /**
  * Final words that make a name secret: `accessToken`, `db_passwd`, `set-cookie`, `dbPass`, `jwt`; `apikey`, `privatekey`, `secretkey` and `accesskey` are the one-word spellings.
  * The last six are the one-word session and CSRF cookie names that no hump or separator splits (`JSESSIONID`, `PHPSESSID`, `csrftoken`); the camelCase and snake_case spellings (`sessionId`, `csrf_token`) already end in a secret word.

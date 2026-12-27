@@ -6,7 +6,7 @@ import type { SavedFigure } from './resolveExplainer'
 type ReplayEvent = NodeTestHistoryIndex['entries'][number]
 
 /**
- * Projects the figures of a test replay, whose events the Study workspace holds as they are; a server, script, Rust, Swift, Bash or Extension replay has a model of its own ({@link projectServerReplayViews}, {@link projectExtensionReplayViews}).
+ * Projects the figures of a test replay, whose events the Study workspace holds as they are; a server, script, Rust, Swift, Bash, PHP or Extension replay has a model of its own ({@link projectServerReplayViews}, {@link projectExtensionReplayViews}).
  * Called by the Study workspace for each Study message while a test replay is shown.
  * @param figures - The figures saved with the replay's explanation.
  * @param events - The replay's events as its surfaces show them.

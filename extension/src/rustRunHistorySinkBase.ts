@@ -54,6 +54,7 @@ export abstract class RustRunHistorySinkBase<
           facts: capture.facts,
           unavailable: capture.unavailableFacts,
           factsNotSet: capture.factsNotSet,
+          dataSet: capture.dataSet,
           snapshot: snapshot ?? MISSING_RUST_SNAPSHOT,
         },
       )

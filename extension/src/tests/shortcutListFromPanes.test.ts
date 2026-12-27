@@ -5,6 +5,7 @@ import {
   recordedReaderHarness,
   workspaceHarness,
 } from './studyWorkspaceHarness'
+import { savePhpTestReplay } from './utils/savePhpTestReplay'
 import { writeServerHistory } from './utils/sealedServerHistory'
 import {
   openServerReplay,
@@ -120,8 +121,8 @@ test('a ? that arrives from a closed Application pane opens no list', async () =
   }
 })
 
-// Value: protects=the list naming the keys of the replay that is open, and of no other kind: the reader tells which one it is, for a page's recording, a test's and a server's replay, and none before one is open; fails_when=the reader names the kind of the replay before, or one while none is open; why_new=Issue 512, criterion 7: the list had 48 rows of eight kinds of replay; seam=the reader harness's editor; no_claim=what the list shows for each (keyboardShortcutItems.test.ts)
-test('the reader names the profile of the open replay for the list: none, a test, a server and a page’s recording', async () => {
+// Value: protects=the list naming the keys of the replay that is open, and of no other kind: the reader tells which one it is, for a page's recording, a test's, a server's and a PHP test's replay, and none before one is open; fails_when=the reader names the kind of the replay before, or one while none is open; why_new=Issue 512, criterion 7: the list had 48 rows of eight kinds of replay; seam=the reader harness's editor; no_claim=what the list shows for each (keyboardShortcutItems.test.ts)
+test('the reader names the profile of the open replay for the list: none, a test, a server, a PHP test and a page’s recording', async () => {
   // Arrange
   const harness = await workspaceHarness()
   const recorded = await recordedReaderHarness(true)
@@ -131,6 +132,10 @@ test('the reader names the profile of the open replay for the list: none, a test
       declaredStops: 1,
       hits: [[0, 1]],
     })
+    const php = await savePhpTestReplay(
+      repositoryOf(harness),
+      harness.directory,
+    )
 
     // Act
     const beforeAny = harness.reader.openReplayProfile()
@@ -138,14 +143,16 @@ test('the reader names the profile of the open replay for the list: none, a test
     const ofTest = harness.reader.openReplayProfile()
     await openServerReplay(harness, header.studyId)
     const ofServer = harness.reader.openReplayProfile()
+    await openServerReplay(harness, php.studyId)
+    const ofPhpTest = harness.reader.openReplayProfile()
     await recorded.reader.openRecording(recorded.studyId)
     await recorded.controller.settle()
     const ofPage = recorded.reader.openReplayProfile()
 
     // Assert
     assert.deepEqual(
-      [beforeAny, ofTest, ofServer, ofPage],
-      [undefined, 'node-test', 'node-server', 'browser'],
+      [beforeAny, ofTest, ofServer, ofPhpTest, ofPage],
+      [undefined, 'node-test', 'node-server', 'php-test', 'browser'],
     )
   } finally {
     await harness.close()

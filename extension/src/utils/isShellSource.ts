@@ -42,15 +42,26 @@ export function isShellSource(path: string, text: string): boolean {
   return kind === 'unknown' ? BASH_FIRST_LINE.test(text) : kind === 'yes'
 }
 
+/** The languages that keep many hundred kilobytes in one file, and of which nothing but the text is read: a command in Bash, and a PHP test class with all its cases (480 KB in Laravel). */
+const LONG_SOURCE = /\.(?:sh|bash|php)$/i
+
 /**
- * Gives the most bytes a cited file may have. A command written in Bash is often one long file, and nothing but its text is read from it; every other language keeps the smaller bound, under which its bundles and maps are checked too.
+ * Gives the most bytes a cited file may have: more for Bash and PHP ({@link LONG_SOURCE}); every other language keeps the smaller bound, under which its bundles and maps are checked too.
  * Called wherever a cited source is read or verified: {@link RepositorySourceService}, {@link validateRepositoryBook}, {@link assertCitedSourceStops} and the reader's check of an unsaved document.
  * @param path - The source's path; among cited sources only a Bash file has no extension.
  * @returns The bound in bytes.
  * @example sourceLimitBytesOf('scripts/check') // => 1_048_576
+ * @example sourceLimitBytesOf('tests/CartTest.php') // => 1_048_576
  */
 export function sourceLimitBytesOf(path: string): number {
-  return shellKindOfPath(path) === 'no'
-    ? REPOSITORY_SOURCE_LIMIT_BYTES
-    : BASH_SCRIPT_SOURCE_LIMIT_BYTES
+  return extname(path) === '' || LONG_SOURCE.test(path)
+    ? BASH_SCRIPT_SOURCE_LIMIT_BYTES
+    : REPOSITORY_SOURCE_LIMIT_BYTES
 }
+
+/** The most bytes of one cited source as the status, the source list and the repository help tell them to a chat: every language that {@link sourceLimitBytesOf} gives more than the ordinary bound has a name of its own here, so no answer forgets one. */
+export const NAMED_SOURCE_LIMITS = {
+  sourceBytes: REPOSITORY_SOURCE_LIMIT_BYTES,
+  bashSourceBytes: sourceLimitBytesOf('run.sh'),
+  phpSourceBytes: sourceLimitBytesOf('index.php'),
+} as const

@@ -26,6 +26,8 @@ type Home =
 const NO_NAME = /^$|(?:^|[.\s<(])anonymous(?:$|[\s>)])|\{\{closure\}\}/
 /** The languages whose debugger, LLDB, lists the variables of every open block in one scope. */
 const LLDB_SOURCE = /\.(?:rs|swift)$/i
+/** PHP has no blocks: every variable belongs to its function. */
+const PHP_SOURCE = /\.php$/i
 /** What a JavaScript debugger adds to the name of a scope for its function: `: poll` in `Block: poll`. */
 const SCOPE_OF_FUNCTION = /: .*$/s
 
@@ -103,7 +105,7 @@ function javaScriptHomeOf(
 /**
  * Finds where the variable a path begins with is bound at a stop, by the scopes the recording names.
  * Called by {@link createVariableCheck}.
- * @returns `undefined` for a Bash, Rust or Swift stop whose scopes do not hold the variable: there a name alone does not say which one it is.
+ * @returns `undefined` for a Bash, PHP, Rust or Swift stop whose scopes do not hold the variable: there a name alone does not say which one it is.
  * @example homeOf(stop, 'i') // => { kind: 'block', scope: '3 Block: poll' }
  */
 function homeOf(stop: RecordedStop, path: string): Home | undefined {
@@ -117,6 +119,8 @@ function homeOf(stop: RecordedStop, path: string): Home | undefined {
         scope: roots.map(({ variable }) => variable.name).join(', '),
       }
     )
+  // Which part of the Variables view a name stands in says nothing: one the article asks for stands apart from the other locals.
+  if (PHP_SOURCE.test(stop.path)) return root && { kind: 'function', scope: '' }
   const isBash = scopesOf(stop.snapshot).some(
     ({ name }) => name === BASH_SHELL_SCOPE_NAME,
   )

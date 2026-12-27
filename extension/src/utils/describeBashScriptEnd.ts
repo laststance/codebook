@@ -1,6 +1,7 @@
 import type { BashScriptEndEntry } from '../bashScriptHistorySchemas'
 
 import { describeBashStopDoubt } from './describeBashStopDoubt'
+import { describeObservedExitCode } from './describeObservedExitCode'
 import {
   describeRustEndFailureHeadline,
   rustStopsNotReachedNote,
@@ -9,25 +10,6 @@ import {
 /** Why a stop of a Bash script can stay unreached although the script ran to its end; said wherever one did. */
 export const BASH_STOP_NOT_REACHED_NOTE =
   'The line did not run, or it ran in another Bash process or as the text of an eval: Codebook pauses the script it starts and the files that script sources, not a script that one starts by its path or with bash. Or the line stands in a background job that still ran when the script ended: Codebook ends such jobs with the script.'
-
-/**
- * Words the exit code of a Bash script beside the one the article expects.
- * Called by {@link describeBashScriptEndHeadline}, the status item and the Saved studies row.
- * @param result - Both codes.
- * @returns The code, and the expected one when it differs.
- * @example describeBashExitCode({ exitCode: 2, expectedExitCode: 0 }) // => 'exit code 2 (0 expected)'
- */
-export function describeBashExitCode({
-  exitCode,
-  expectedExitCode,
-}: {
-  exitCode: number
-  expectedExitCode: number
-}): string {
-  return exitCode === expectedExitCode
-    ? `exit code ${exitCode}`
-    : `exit code ${exitCode} (${expectedExitCode} expected)`
-}
 
 /**
  * Words how a recorded Bash script run ended, in one line.
@@ -40,7 +22,8 @@ export function describeBashScriptEndHeadline(
   end: Pick<BashScriptEndEntry, 'kind' | 'result' | 'failure' | 'stoppedBy'>,
 ): string {
   if (end.kind === 'failed') return describeRustEndFailureHeadline(end.failure)
-  if (end.result) return `Script ended with ${describeBashExitCode(end.result)}`
+  if (end.result)
+    return `Script ended with ${describeObservedExitCode(end.result)}`
   return end.stoppedBy === 'learner'
     ? 'Stopped in the debugger before the script ended'
     : 'Stopped by Codebook before the script ended'

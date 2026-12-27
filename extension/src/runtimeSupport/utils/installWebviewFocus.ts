@@ -6,6 +6,8 @@ export type WebviewFocusReceipt = {
   focused: boolean
   /** The document's height in CSS pixels, which tells an editor area that shrank under it, as when the bottom panel opened. */
   height: number
+  /** How high the editor's window is, which tells an editor area that grew with it: a page in a frame of another process reads the window's own height too (measured in Chrome 159). */
+  windowHeight: number
 }
 
 /** Confirms native focus in owned Application/Context documents without issuing delayed focus effects; HTML generators pass their API. @example installWebviewFocus(api) */
@@ -26,6 +28,7 @@ export function installWebviewFocus(api: {
       epoch,
       focused: document.visibilityState === 'visible' && document.hasFocus(),
       height: window.innerHeight,
+      windowHeight: window.outerHeight,
     })
   const observe = (): void => {
     if (!committed || Date.now() >= committed.expiresAt) {

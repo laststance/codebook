@@ -34,7 +34,8 @@ export function describeNodeServerConfigurationIssues(
     | 'rust-test'
     | 'rust-bin'
     | 'swift-test'
-    | 'bash-script' = 'node-server',
+    | 'bash-script'
+    | 'php-test' = 'node-server',
 ): string {
   const sentences = issues.map((issue) => {
     const field = fieldPath(issue.path)

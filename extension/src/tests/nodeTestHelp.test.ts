@@ -377,7 +377,7 @@ test('the server instructions and tool descriptions carry the API 1.8 sentences 
     )
     assert.match(
       tools.get('codebook_explain_node_history')!,
-      /node-test, node-server, node-script, rust-test, rust-bin, swift-test, bash-script or chrome-extension/,
+      /node-test, node-server, node-script, rust-test, rust-bin, swift-test, bash-script, php-test or chrome-extension/,
     )
     assert.match(
       tools.get('codebook_explain_node_history')!,

@@ -134,12 +134,17 @@ export class HeldExplanation {
       opening.isHeld =
         Boolean(this.fieldFor(figures).explanationHeld) &&
         isBehindAnswer(figures, moment)
+    return this.isHoldingValues()
+  }
+
+  /** Says whether the debugger stands without the values of the shown moment now, so that it shows no other moment of the same stop yet. Asked as an Extension replay's moment is committed ({@link StudyWorkspace.commitExtensionMoment}). @example held.isHoldingValues() // => true until the learner has guessed or moved */
+  isHoldingValues(): boolean {
     return this.opening?.isHeld ?? false
   }
 
   /** Lets every moment show its values from now on: the learner moved on, asked for a stop in the debugger, or opened the explanation. @returns Whether the values of the shown moment were held. @example held.endHold() */
   endHold(): boolean {
-    const wasHeld = this.opening?.isHeld ?? false
+    const wasHeld = this.isHoldingValues()
     this.opening = undefined
     return wasHeld
   }

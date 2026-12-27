@@ -135,6 +135,8 @@ export class SummarySurfaces {
       if (this.pane !== pane) return
       this.pane = undefined
       this.host.summaryPlaceChanged()
+      // No replay is shown any more, or the reader closes: the view named a pane that is gone.
+      if (!this.holdsDocument()) this.writeViewsSentence()
     })
     // While no pane stood, the summary's own view showed it; two of them would tell two moments.
     if (this.paneInUse()) this.writeViewsSentence()

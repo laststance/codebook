@@ -36,6 +36,11 @@ import {
   type NodeTestHistorySummary,
 } from './nodeTestHistoryStore'
 import type {
+  PhpTestHistorySummary,
+  PhpTestHistoryTypes,
+} from './phpTestHistoryTypes'
+import { phpTestStorageDescriptor } from './phpTestStorageDescriptor'
+import type {
   RustBinHistorySummary,
   RustBinHistoryTypes,
 } from './rustBinHistoryTypes'
@@ -74,6 +79,7 @@ export const NODE_HISTORY_PROFILES = [
   'rust-bin',
   'swift-test',
   'bash-script',
+  'php-test',
 ] as const
 
 /** The profile of every history store the repository keeps. */
@@ -115,6 +121,7 @@ export type ResolvedNodeHistory =
   | { profile: 'rust-bin'; store: NodeHistoryStore<RustBinHistoryTypes> }
   | { profile: 'swift-test'; store: NodeHistoryStore<SwiftTestHistoryTypes> }
   | { profile: 'bash-script'; store: NodeHistoryStore<BashScriptHistoryTypes> }
+  | { profile: 'php-test'; store: NodeHistoryStore<PhpTestHistoryTypes> }
 
 /** The histories of one profile; none when its folder could not be listed. */
 function listedOf<Summary>(
@@ -138,6 +145,7 @@ export class NodeHistoryRepository {
   readonly rustBinHistories: NodeHistoryStore<RustBinHistoryTypes>
   readonly swiftTestHistories: NodeHistoryStore<SwiftTestHistoryTypes>
   readonly bashScriptHistories: NodeHistoryStore<BashScriptHistoryTypes>
+  readonly phpTestHistories: NodeHistoryStore<PhpTestHistoryTypes>
   /** The staged folders already proven by their header ({@link isStagedRemoval}); each has a UUID of its own, so a refresh does not read a header of some megabytes again. */
   private readonly provenRemovals = new Set<string>()
   /** Every store with its profile, in the order histories resolve and count; the one list admission, listing and resolving walk. */
@@ -229,6 +237,15 @@ export class NodeHistoryRepository {
       writerJudge,
       (places) => this.countOtherThan(this.bashScriptHistories, places),
     )
+    this.phpTestHistories = new NodeHistoryStore(
+      phpTestStorageDescriptor,
+      learningDirectory,
+      workspaceKey,
+      capacity,
+      savedArtifactCount,
+      writerJudge,
+      (places) => this.countOtherThan(this.phpTestHistories, places),
+    )
     this.stores = [
       { profile: 'node-test', store: this.testHistories },
       { profile: 'node-server', store: this.serverHistories },
@@ -238,6 +255,7 @@ export class NodeHistoryRepository {
       { profile: 'rust-bin', store: this.rustBinHistories },
       { profile: 'swift-test', store: this.swiftTestHistories },
       { profile: 'bash-script', store: this.bashScriptHistories },
+      { profile: 'php-test', store: this.phpTestHistories },
     ]
   }
 
@@ -277,6 +295,7 @@ export class NodeHistoryRepository {
       rustBins,
       swiftTests,
       bashScripts,
+      phpTests,
     } = await this.listByProfile()
     return [
       ...tests,
@@ -287,6 +306,7 @@ export class NodeHistoryRepository {
       ...rustBins,
       ...swiftTests,
       ...bashScripts,
+      ...phpTests,
     ].sort((left, right) =>
       right.createdAt === left.createdAt
         ? left.studyId.localeCompare(right.studyId)
@@ -309,6 +329,7 @@ export class NodeHistoryRepository {
     rustBins: RustBinHistorySummary[]
     swiftTests: SwiftTestHistorySummary[]
     bashScripts: BashScriptHistorySummary[]
+    phpTests: PhpTestHistorySummary[]
     unavailable: Array<{ profile: NodeHistoryProfile; error: unknown }>
   }> {
     const [
@@ -320,6 +341,7 @@ export class NodeHistoryRepository {
       rustBins,
       swiftTests,
       bashScripts,
+      phpTests,
     ] = await Promise.allSettled([
       this.testHistories.list(),
       this.serverHistories.list(),
@@ -329,6 +351,7 @@ export class NodeHistoryRepository {
       this.rustBinHistories.list(),
       this.swiftTestHistories.list(),
       this.bashScriptHistories.list(),
+      this.phpTestHistories.list(),
     ])
     // Only when no profile could be listed does the listing fail, with the first profile's cause.
     const settled = [
@@ -340,6 +363,7 @@ export class NodeHistoryRepository {
       rustBins,
       swiftTests,
       bashScripts,
+      phpTests,
     ]
     if (
       tests.status === 'rejected' &&
@@ -356,6 +380,7 @@ export class NodeHistoryRepository {
         ['rust-bin', rustBins],
         ['swift-test', swiftTests],
         ['bash-script', bashScripts],
+        ['php-test', phpTests],
       ]
     return {
       tests: listedOf(tests),
@@ -366,6 +391,7 @@ export class NodeHistoryRepository {
       rustBins: listedOf(rustBins),
       swiftTests: listedOf(swiftTests),
       bashScripts: listedOf(bashScripts),
+      phpTests: listedOf(phpTests),
       unavailable: failures.flatMap(([profile, settled]) =>
         settled.status === 'rejected'
           ? [{ profile, error: settled.reason }]

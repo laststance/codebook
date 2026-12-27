@@ -5,6 +5,7 @@ import { describeExtensionReplayRow } from './describeExtensionReplay'
 import { describeScriptReplayRow } from './describeNodeScriptReplay'
 import { describeServerReplayRow } from './describeNodeServerReplay'
 import { describeNodeTestReplay } from './describeNodeTestReplay'
+import { describePhpTestReplayRow } from './describePhpTestReplay'
 import { describeRustBinReplayRow } from './describeRustBinReplay'
 import { describeRustTestReplayRow } from './describeRustTestReplay'
 import { describeSwiftTestReplayRow } from './describeSwiftTestReplay'
@@ -30,6 +31,8 @@ export function describeHistoryReplayRow(history: NodeHistorySummary): string {
       return describeSwiftTestReplayRow(history)
     case 'bash-script':
       return describeBashScriptReplayRow(history)
+    case 'php-test':
+      return describePhpTestReplayRow(history)
     case 'chrome-extension':
       return describeExtensionReplayRow(history)
     case 'node-test':

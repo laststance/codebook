@@ -1,3 +1,6 @@
+import { REDACTION_MASK } from '../constants'
+
+import { isSecretName, type SecretNameTest } from './isSecretName'
 import { redactSecretText } from './redactSecretText'
 import { redactValuePreview } from './redactValuePreview'
 import { maskBareShape } from './secretShapes'
@@ -14,5 +17,25 @@ import { maskBareShape } from './secretShapes'
  * maskFactString('theme=dark') // => 'theme=dark'
  */
 export function maskFactString(text: string): string {
-  return redactSecretText(redactValuePreview(maskBareShape(text)))
+  return maskFactStringBy(isSecretName, text)
+}
+
+/**
+ * Does the same with the names of one language, so a text of a PHP program hides `password_confirmation` in its JSON too.
+ * Called by {@link maskFactString}, and by {@link writtenWithoutCredentials} for the texts of a debugger of Codebook's own.
+ * @param namesSecret - Says which names hide a value.
+ * @param text - The fact's string.
+ * @returns The text as {@link maskFactString} gives it.
+ * @example maskFactStringBy(isSecretPhpName, '{"password_confirmation":"opaque-77"}') // => '{"password_confirmation":[masked]}'
+ */
+export function maskFactStringBy(
+  namesSecret: SecretNameTest,
+  text: string,
+): string {
+  return redactSecretText(
+    redactValuePreview(
+      maskBareShape(text, REDACTION_MASK, namesSecret),
+      namesSecret,
+    ),
+  )
 }

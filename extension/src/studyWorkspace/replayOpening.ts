@@ -11,6 +11,7 @@ import {
   RUST_TEST_PROFILE,
   SWIFT_TEST_PROFILE,
   BASH_SCRIPT_PROFILE,
+  PHP_TEST_PROFILE,
   MILLISECONDS_PER_SECOND,
   OPEN_REPLAY_RESULT_WAIT_MS,
   RECORDED_APPLICATION_PANE_TITLE,
@@ -38,7 +39,12 @@ import {
   type NodeTestHistoryLearningDecision,
 } from '../nodeTestHistorySchemas'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
-import { type PlaybackBundle, type PlaybackData } from '../playbackController'
+import type { PhpTestHistoryTypes } from '../phpTestHistoryTypes'
+import {
+  type PlaybackAdmission,
+  type PlaybackBundle,
+  type PlaybackData,
+} from '../playbackController'
 import { type ReplayDebugger, type ReplayInspection } from '../replayDebugger'
 import {
   asksForGuess,
@@ -93,6 +99,10 @@ import {
   NODE_SERVER_REPLAY_TEXT,
 } from '../utils/describeNodeServerReplay'
 import {
+  describePhpTestSummaryFailure,
+  PHP_TEST_REPLAY_TEXT,
+} from '../utils/describePhpTestReplay'
+import {
   describeRustBinSummaryFailure,
   RUST_BIN_REPLAY_TEXT,
 } from '../utils/describeRustBinReplay'
@@ -117,6 +127,7 @@ import {
   presentRustBinHistory,
   presentSwiftTestHistory,
   presentBashScriptHistory,
+  presentPhpTestHistory,
   presentRustTestHistory,
   presentScriptHistory,
   presentServerHistory,
@@ -131,11 +142,18 @@ import { testReplayHistoryOf } from '../utils/testReplayHistoryOf'
 import { untilAborted } from '../utils/untilAborted'
 import { withoutErrorName } from '../utils/withoutErrorName'
 
-import { letLearnerPlaceReplay } from './chatOpenPlace'
+import {
+  isInChatsOpen,
+  isKeyboardWithheld,
+  tryWithoutKeyboard,
+  type ChatOpen,
+} from './chatOpenKeyboard'
+import { askToPlaceReplay, letLearnerPlaceReplay } from './chatOpenPlace'
 import type { PresentationStepTiming } from './formatPresentationTiming'
 import { PresentationStopwatch } from './presentationStopwatch'
 import type { ReaderEntryRequest } from './readerEntry'
 import type { ReplayOpeningHost } from './replayOpeningHost'
+import type { ReplayOpenIntents } from './replayOpenIntents'
 import {
   type NodeHistoryOpening,
   type RecordedSourceReturn,
@@ -199,6 +217,10 @@ const REPLAY_OPEN_IDENTITIES = [
     profile: BASH_SCRIPT_PROFILE,
   },
   {
+    surface: 'open:php-test-replay',
+    profile: PHP_TEST_PROFILE,
+  },
+  {
     surface: 'open:extension-replay',
     profile: CHROME_EXTENSION_PROFILE,
   },
@@ -213,6 +235,70 @@ const TEST_REPLAY_OPEN_IDENTITY = {
   profile: NODE_TEST_PROFILE,
 } as const
 
+/** The histories of the runs that share one server-shaped replay, by profile. */
+type RunHistoryTypes = {
+  'node-server': NodeServerHistoryTypes
+  'node-script': NodeScriptHistoryTypes
+  'rust-test': RustTestHistoryTypes
+  'rust-bin': RustBinHistoryTypes
+  'swift-test': SwiftTestHistoryTypes
+  'bash-script': BashScriptHistoryTypes
+  'php-test': PhpTestHistoryTypes
+}
+
+/** What differs when such a history is opened: two sentences, and how its journal is dressed for the replay. */
+type RunReplayFlavor<Types extends RunHistoryTypes[keyof RunHistoryTypes]> = {
+  /** Why it does not open while another window records it. */
+  stillRecording: string
+  /** Words a summary that could not be read. */
+  summaryFailure: (cause: string) => string
+  present: (
+    journal: HistoryIndexOf<Types>,
+    summary: Types['Summary'] | undefined,
+  ) => ServerReplayPresentation
+}
+
+/** The flavor of each profile; read by {@link ReplayOpening.readRunHistoryOpening}. */
+const RUN_REPLAY_FLAVORS: {
+  [Profile in keyof RunHistoryTypes]: RunReplayFlavor<RunHistoryTypes[Profile]>
+} = {
+  'node-server': {
+    stillRecording: NODE_SERVER_REPLAY_TEXT.stillRecording,
+    summaryFailure: describeServerSummaryFailure,
+    present: presentServerHistory,
+  },
+  'node-script': {
+    stillRecording: NODE_SCRIPT_REPLAY_TEXT.stillRecording,
+    summaryFailure: describeScriptSummaryFailure,
+    present: presentScriptHistory,
+  },
+  'rust-test': {
+    stillRecording: RUST_TEST_REPLAY_TEXT.stillRecording,
+    summaryFailure: describeRustTestSummaryFailure,
+    present: presentRustTestHistory,
+  },
+  'rust-bin': {
+    stillRecording: RUST_BIN_REPLAY_TEXT.stillRecording,
+    summaryFailure: describeRustBinSummaryFailure,
+    present: presentRustBinHistory,
+  },
+  'swift-test': {
+    stillRecording: SWIFT_TEST_REPLAY_TEXT.stillRecording,
+    summaryFailure: describeSwiftTestSummaryFailure,
+    present: presentSwiftTestHistory,
+  },
+  'bash-script': {
+    stillRecording: BASH_SCRIPT_REPLAY_TEXT.stillRecording,
+    summaryFailure: describeBashScriptSummaryFailure,
+    present: presentBashScriptHistory,
+  },
+  'php-test': {
+    stillRecording: PHP_TEST_REPLAY_TEXT.stillRecording,
+    summaryFailure: describePhpTestSummaryFailure,
+    present: presentPhpTestHistory,
+  },
+}
+
 /**
  * The surface and profile of the Output › Codebook entry a failed replay open writes.
  * Given by {@link ReplayOpening.replayOpenDiagnosticIdentity}.
@@ -223,10 +309,12 @@ export type ReplayOpenDiagnosticIdentity =
   | typeof TEST_REPLAY_OPEN_IDENTITY
 
 /** Who asked for the open that a recording load serves, by its study: the Wiki's evidence open (`repository`), an agent's open (`forAgent`) or the learner's own (`study`, not for an agent); {@link ReplayOpening.loadPlayback} keeps it for the loads that restart that open. */
-interface LoadOrigin {
+interface LoadOrigin extends ChatOpen {
   studyId: string
   origin: 'study' | 'repository'
   forAgent: boolean
+  /** The recording of a chat's open that was read while another replay still stood ({@link ReplayOpening.admission}); the load takes it. */
+  readAhead?: PlaybackData['index']
 }
 
 /**
@@ -264,8 +352,12 @@ export class ReplayOpening {
   /** How many test replay entries ({@link openNodeHistoryFromHost}) have not ended yet, from the turn they wait for to their open's end; the held-back replay is released when the last one ends. */
   private nodeHistoryEntriesInProgress = 0
 
-  /** The recording open an agent asked for through codebook_playback ({@link markAgentRecordingOpen}), by its study and the playback revision its load runs at; {@link loadPlayback} takes it for that load only (row 613). */
-  private agentRecordingOpen?: { studyId: string; revision: number }
+  /** The recording open an agent asked for through codebook_playback ({@link markAgentRecordingOpen}), by its study and the playback revision its load runs at; {@link loadPlayback} takes it for that load only (row 613). Once the open was admitted, `load` holds what {@link admission} found out for it. */
+  private agentRecordingOpen?: {
+    studyId: string
+    revision: number
+    load?: LoadOrigin
+  }
 
   /** The playback presentation revision of the request that a learner's own reader open queued ({@link sendForLearner}); {@link presentPlayback} takes it for that presentation only, so only that open places the recorded source again (Cycle 0161 D2). */
   private learnerPresentationRevision?: number
@@ -275,7 +367,7 @@ export class ReplayOpening {
 
   /** Whether the recording load that runs, or ran last, was asked for by an agent or by the Wiki ({@link loadPlayback}); {@link loadKeepsClosedSourceClosed} tells it to the source render, which keeps refusing to place a source the learner closed during such a load. */
   private backgroundLoad = false
-  /** The cancellation of the latest load a chat's open started; {@link windowWaitMs} knows that load by it. */
+  /** The cancellation of the latest load a chat's open started; {@link withLearnersPress} knows the load's first presentation by it. */
   private chatLoadSignal?: AbortSignal
 
   /** Who asked for the open that started the latest recording load: a load that a hidden Application pane cancelled and the next reveal restarts ({@link loadPlayback}'s `restartsHiddenLoad`) keeps it, because the agent's or the Wiki's mark was taken by the first load; an explicit new open replaces it. */
@@ -325,10 +417,24 @@ export class ReplayOpening {
     })
     try {
       await this.host.openRecording(studyId)
+      this.dropIntentAfterLoad(intent)
     } catch (error) {
       this.host.openIntents.drop(intent)
       throw error
     }
+  }
+
+  /**
+   * Drops an open once its load has ended, so that a load that fails leaves nothing for a later seek; the first moment of one that succeeds has spent the open by then ({@link ReplayOpenIntents.spend}).
+   * Called for each open whose caller does not wait for the load itself, which can take minutes: a chat's load waits for the learner.
+   * @param intent - What {@link ReplayOpenIntents.begin} gave.
+   * @example this.dropIntentAfterLoad(this.host.openIntents.begin({ studyId, profile: 'browser' }))
+   */
+  private dropIntentAfterLoad(
+    intent: ReturnType<ReplayOpenIntents['begin']>,
+  ): void {
+    const drop = (): void => this.host.openIntents.drop(intent)
+    void this.host.playback?.settle().then(drop, drop)
   }
 
   /**
@@ -658,10 +764,12 @@ export class ReplayOpening {
       studyId &&
       this.host.playback?.state().presentationRevision !== shownBefore
     )
-      this.host.openIntents.begin({
-        studyId,
-        profile: 'browser',
-      })
+      this.dropIntentAfterLoad(
+        this.host.openIntents.begin({
+          studyId,
+          profile: 'browser',
+        }),
+      )
   }
 
   /**
@@ -734,8 +842,9 @@ export class ReplayOpening {
       this.browserEntriesInProgress--
       overtaken.removeEventListener('abort', cancelLoad)
       // A load that outlasts the command still brings the values it was opened for; an open that failed leaves nothing for a later seek.
-      if (this.host.playback?.state().readiness !== 'loading')
-        this.host.openIntents.drop(intent)
+      if (this.host.playback?.state().readiness === 'loading')
+        this.dropIntentAfterLoad(intent)
+      else this.host.openIntents.drop(intent)
     }
   }
 
@@ -1660,90 +1769,36 @@ export class ReplayOpening {
     request: number,
     revision: number,
   ): Promise<NodeHistoryOpening | undefined> | undefined {
-    switch (resolved.profile) {
-      case 'node-server':
-        return this.readServerHistoryOpening(
-          resolved.store,
-          studyId,
-          request,
-          revision,
-          {
-            stillRecording: NODE_SERVER_REPLAY_TEXT.stillRecording,
-            summaryFailure: describeServerSummaryFailure,
-            present: presentServerHistory,
-          },
-        )
-      case 'node-script':
-        return this.readServerHistoryOpening(
-          resolved.store,
-          studyId,
-          request,
-          revision,
-          {
-            stillRecording: NODE_SCRIPT_REPLAY_TEXT.stillRecording,
-            summaryFailure: describeScriptSummaryFailure,
-            present: presentScriptHistory,
-          },
-        )
-      case 'chrome-extension':
-        return this.readExtensionHistoryOpening(
+    if (resolved.profile === 'node-test') return undefined
+    return resolved.profile === 'chrome-extension'
+      ? this.readExtensionHistoryOpening(
           resolved.store,
           studyId,
           request,
           revision,
         )
-      case 'rust-test':
-        return this.readServerHistoryOpening(
-          resolved.store,
-          studyId,
-          request,
-          revision,
-          {
-            stillRecording: RUST_TEST_REPLAY_TEXT.stillRecording,
-            summaryFailure: describeRustTestSummaryFailure,
-            present: presentRustTestHistory,
-          },
-        )
-      case 'rust-bin':
-        return this.readServerHistoryOpening(
-          resolved.store,
-          studyId,
-          request,
-          revision,
-          {
-            stillRecording: RUST_BIN_REPLAY_TEXT.stillRecording,
-            summaryFailure: describeRustBinSummaryFailure,
-            present: presentRustBinHistory,
-          },
-        )
-      case 'swift-test':
-        return this.readServerHistoryOpening(
-          resolved.store,
-          studyId,
-          request,
-          revision,
-          {
-            stillRecording: SWIFT_TEST_REPLAY_TEXT.stillRecording,
-            summaryFailure: describeSwiftTestSummaryFailure,
-            present: presentSwiftTestHistory,
-          },
-        )
-      case 'bash-script':
-        return this.readServerHistoryOpening(
-          resolved.store,
-          studyId,
-          request,
-          revision,
-          {
-            stillRecording: BASH_SCRIPT_REPLAY_TEXT.stillRecording,
-            summaryFailure: describeBashScriptSummaryFailure,
-            present: presentBashScriptHistory,
-          },
-        )
-      default:
-        // A test history has no opening path of its own here.
-        return undefined
-    }
+      : this.readRunHistoryOpening(resolved, studyId, request, revision)
+  }
+
+  /** Opens the history of a run with a server-shaped replay through the one path they share, in the words of its profile ({@link RUN_REPLAY_FLAVORS}). Called by {@link readOwnProfileOpening}. */
+  private readRunHistoryOpening<Profile extends keyof RunHistoryTypes>(
+    resolved: {
+      [Own in Profile]: {
+        profile: Own
+        store: NodeHistoryStore<RunHistoryTypes[Own]>
+      }
+    }[Profile],
+    studyId: string,
+    request: number,
+    revision: number,
+  ): Promise<NodeHistoryOpening | undefined> {
+    return this.readServerHistoryOpening<RunHistoryTypes[Profile]>(
+      resolved.store,
+      studyId,
+      request,
+      revision,
+      RUN_REPLAY_FLAVORS[resolved.profile],
+    )
   }
 
   /**
@@ -1758,26 +1813,13 @@ export class ReplayOpening {
    * @example await this.readServerHistoryOpening(store, studyId, request, this.revision) // => { history, serverReplay, savedSequence }
    */
   private async readServerHistoryOpening<
-    Types extends
-      | NodeServerHistoryTypes
-      | NodeScriptHistoryTypes
-      | RustTestHistoryTypes
-      | RustBinHistoryTypes
-      | SwiftTestHistoryTypes
-      | BashScriptHistoryTypes,
+    Types extends RunHistoryTypes[keyof RunHistoryTypes],
   >(
     store: NodeHistoryStore<Types>,
     studyId: string,
     request: number,
     revision: number,
-    flavor: {
-      stillRecording: string
-      summaryFailure: (cause: string) => string
-      present: (
-        journal: HistoryIndexOf<Types>,
-        summary: Types['Summary'] | undefined,
-      ) => ServerReplayPresentation
-    },
+    flavor: RunReplayFlavor<Types>,
   ): Promise<NodeHistoryOpening | undefined> {
     const journal = await this.readOpenableJournal(
       store,
@@ -2080,19 +2122,61 @@ export class ReplayOpening {
   /**
    * Takes the agent's mark of the recording open that started this load, if any; asked once by {@link loadPlayback} before it arranges the reader. A chat's open makes no open of {@link ReplayOpenIntents}: it changes no side bar.
    * @param studyId - The study whose recording loads.
-   * @returns `true` when an agent asked for this open ({@link markAgentRecordingOpen}); `false` for the learner's own open.
-   * @example const forAgent = this.takeAgentRecordingOpen(studyId)
+   * @returns The open an agent asked for ({@link markAgentRecordingOpen}), with what its {@link admission} found out; `undefined` for the learner's own open.
+   * @example const forAgent = this.takeAgentRecordingOpen(studyId) !== undefined
    */
-  private takeAgentRecordingOpen(studyId: string): boolean {
+  private takeAgentRecordingOpen(studyId: string): LoadOrigin | undefined {
     const mark = this.agentRecordingOpen
     // A mark for another study or another open belongs to no load of this one.
     if (
       mark?.studyId !== studyId ||
       mark.revision !== this.host.playback?.state().revision
     )
-      return false
+      return undefined
     this.agentRecordingOpen = undefined
-    return true
+    return mark.load ?? { studyId, origin: 'study', forAgent: true }
+  }
+
+  /**
+   * What the open of a chat waits for in the player, before it takes the place of the replay that stands; the workspace gives it to the {@link PlaybackController}.
+   * Why before the open and not in its load: the player lets go of what stands as an open begins, and the debugger of a test's replay is the same as a recording's. A learner who closes the notice then found their replay without its values.
+   * With another replay that stands the recording is read here too, because that takes the longest, and the window is looked at once more after it: the learner can have gone to another editor group meanwhile. Whatever they choose while it waits is newer and ends it ({@link StudyWorkspace.supersedeReplayEntries}).
+   */
+  readonly admission: PlaybackAdmission = {
+    // The mark names the revision the player goes to with this open.
+    isNeeded: (studyId) =>
+      this.agentRecordingOpen?.studyId === studyId &&
+      this.agentRecordingOpen.revision ===
+        (this.host.playback?.state().revision ?? 0) + 1,
+    wait: async (studyId, signal) => {
+      const load = this.takeAgentRecordingOpen(studyId)
+      if (!load) return
+      this.host.assertStudyNotMoving(studyId)
+      await this.untilOvertaken(
+        () => this.host.playback?.withdrawOpen(),
+        async () => {
+          await this.awaitPlaceForChatsReplay(load, signal)
+          if (!this.isOtherReplayStanding(studyId)) return
+          load.readAhead = await this.host.recordings!.read(studyId)
+          signal.throwIfAborted()
+          await this.awaitPlaceForChatsReplay(load, signal)
+        },
+      )
+      signal.throwIfAborted()
+      // The learner can have moved the replay that stood, so the load begins at the revision of now.
+      this.agentRecordingOpen = {
+        studyId,
+        revision: this.host.playback?.state().revision ?? 0,
+        load,
+      }
+    },
+  }
+
+  /** Whether the reader holds a replay of any kind, other than this recording's own; also a closed reader does that would bring it back. @example this.isOtherReplayStanding(studyId) // => false beside a live run, and for the recording on screen that is read again */
+  private isOtherReplayStanding(studyId: string): boolean {
+    return this.host.recordingActive
+      ? this.host.selection.studyId !== studyId
+      : this.host.selectedNodeHistory !== undefined
   }
 
   /**
@@ -2108,14 +2192,11 @@ export class ReplayOpening {
   /**
    * Tells how long an entry waits for the learner to come to its window; asked by {@link StudyWorkspace.waitForRecordingWindow}.
    * A chat that works for minutes opens its replay while the learner reads elsewhere. Its load failed after the ten seconds of the learner's own open and did not come when they returned; now it stays a load that waits, as one whose pane is covered does, until they are back or something newer cancels it.
-   * @param signal - The entry's cancellation, which tells the load of a chat's open from every other entry.
    * @returns No limit for the load of a chat's open; {@link RECORDING_WINDOW_FOCUS_WAIT_MS} for every other entry, whose learner is told to click in the window.
-   * @example this.replayOpening.windowWaitMs(signal) // => Infinity while a chat's open loads
+   * @example this.replayOpening.windowWaitMs() // => Infinity in the entry of a chat's open
    */
-  windowWaitMs(signal: AbortSignal | undefined): number {
-    return signal !== undefined && signal === this.chatLoadSignal
-      ? Infinity
-      : RECORDING_WINDOW_FOCUS_WAIT_MS
+  windowWaitMs(): number {
+    return isInChatsOpen() ? Infinity : RECORDING_WINDOW_FOCUS_WAIT_MS
   }
 
   /**
@@ -2134,45 +2215,93 @@ export class ReplayOpening {
     // Only a restart of the same study's load inherits; every explicit open (any study) reads its own marks.
     if (restartsHiddenLoad && restarted?.studyId === studyId) return restarted
     const intent = this.host.repositoryRecordingOpen
+    const chatsOpen = this.takeAgentRecordingOpen(studyId)
     const origin =
       intent?.studyId === studyId &&
       intent.revision === this.host.playback!.state().revision
         ? 'repository'
         : 'study'
     if (origin === 'repository') this.host.repositoryRecordingOpen = undefined
-    const opened: LoadOrigin = {
-      studyId,
-      origin,
-      forAgent: this.takeAgentRecordingOpen(studyId),
-    }
+    const opened = chatsOpen ?? { studyId, origin, forAgent: false }
     this.originatingLoad = opened
     return opened
   }
 
   /**
-   * Waits for the learner's press where a chat's open would take the keyboard ({@link letLearnerPlaceReplay}). They look at the replay then, so its values come forward too, as after their own open; for the rest the open stays the chat's. Asked by {@link loadPlayback} for a chat's load.
-   * Whatever the learner chooses meanwhile is newer: another replay, a Return, a Close or a run leaves the recording, so a late press of the old notice opens nothing, and the chat hears that its open was replaced.
-   * @param studyId - The study whose recording loads.
-   * @param signal - The load's cancellation.
+   * Waits for the learner's press where a chat's open would take the keyboard ({@link letLearnerPlaceReplay}); asked by {@link admission}, before anything of the window or of the reader changes.
+   * @param load - The chat's open, with the press it got already.
+   * @param signal - The open's cancellation.
    * @throws When the learner closed the notice, and the cancellation's reason.
-   * @example if (forAgent) await this.awaitPlaceForChatsReplay(studyId, signal)
+   * @example await this.awaitPlaceForChatsReplay(load, signal)
    */
   private async awaitPlaceForChatsReplay(
-    studyId: string,
+    load: LoadOrigin,
     signal: AbortSignal,
   ): Promise<void> {
+    if (await letLearnerPlaceReplay(this.host, load, load.studyId, signal))
+      this.notePress(load)
+  }
+
+  /**
+   * Does the load of a chat's open, or the presentation of its first moment, without the learner's keyboard ({@link tryWithoutKeyboard}): when a step would take it, the learner is asked, and the work is done again once they pressed. Used by {@link loadPlayback} and {@link presentPlayback}; the work of every other open is done as it is.
+   * Why the work is not held where it stopped: it stands in the queue of the window's layout, which every other arrangement waits for, and the groups it had measured can be others by the time of the press. A refused entry leaves the window as it was and is made to be retried.
+   * The reader shows this recording as loading by then, so whatever the learner chooses meanwhile leaves it, as it leaves any replay.
+   * @param signal - The load's cancellation.
+   * @param work - The work, with the cancellation it has to keep; it runs a second time at most, because the press holds for the whole open.
+   * @returns What `work` returns.
+   * @throws What `work` throws; when the learner closed the notice, and the cancellation's reason.
+   * @example await this.withLearnersPress(signal, (tried) => this.present(bundle, tried))
+   */
+  private async withLearnersPress<Result>(
+    signal: AbortSignal,
+    work: (signal: AbortSignal) => Promise<Result>,
+  ): Promise<Result> {
+    const load = this.originatingLoad
+    if (!load?.forAgent || signal !== this.chatLoadSignal) return work(signal)
+    const tried = await tryWithoutKeyboard(load, signal, work)
+    if (tried !== 'needs-press') return tried.result
+    await this.untilOvertaken(
+      () => this.host.leavePlayback(),
+      () => askToPlaceReplay(signal),
+    )
+    signal.throwIfAborted()
+    this.notePress(load)
+    return this.withLearnersPress(signal, work)
+  }
+
+  /** Notes the learner's press for a chat's open. They look at the replay then, so its values come forward too, as after their own open; for the rest the open stays the chat's. @example this.notePress(load) */
+  private notePress(load: LoadOrigin): void {
+    load.isKeyboardAllowed = true
+    this.dropIntentAfterLoad(
+      this.host.openIntents.begin({
+        studyId: load.studyId,
+        profile: 'browser',
+      }),
+    )
+  }
+
+  /**
+   * Waits for the learner's press, unless something newer takes over: another replay, a Return, a Close or a run. A late press of the old notice then opens nothing, and the chat hears that its open was replaced.
+   * @param withdraw - Leaves the load, which ends the wait through the load's own cancellation.
+   * @param wait - The wait.
+   * @returns What `wait` returns.
+   * @throws What `wait` throws.
+   * @example await this.untilOvertaken(() => this.host.leavePlayback(), () => askToPlaceReplay(signal))
+   */
+  private async untilOvertaken<Result>(
+    withdraw: () => void,
+    wait: () => Promise<Result>,
+  ): Promise<Result> {
     const overtaken = this.host.replayEntryCancellation.signal
-    const leave = (): void => this.leaveUnshownLoad(studyId)
-    overtaken.addEventListener('abort', leave, { once: true })
+    overtaken.addEventListener('abort', withdraw, { once: true })
     try {
-      if (await letLearnerPlaceReplay(this.host, signal))
-        this.host.openIntents.begin({ studyId, profile: 'browser' })
+      return await wait()
     } finally {
-      overtaken.removeEventListener('abort', leave)
+      overtaken.removeEventListener('abort', withdraw)
     }
   }
 
-  /** Notes for the load that begins what its origin decides: an agent's or the Wiki's load of a recording whose source the learner closed may not place that source again ({@link loadKeepsClosedSourceClosed}), the learner's own may; and a chat's waits for the learner without a limit ({@link windowWaitMs}). Called by {@link loadPlayback}. @example this.noteLoad('study', true, signal) */
+  /** Notes for the load that begins what its origin decides: an agent's or the Wiki's load of a recording whose source the learner closed may not place that source again ({@link loadKeepsClosedSourceClosed}), the learner's own may; and a chat's takes no keyboard without a press ({@link withLearnersPress}). Called by {@link loadPlayback}. @example this.noteLoad('study', true, signal) */
   private noteLoad(
     origin: LoadOrigin['origin'],
     forAgent: boolean,
@@ -2197,84 +2326,57 @@ export class ReplayOpening {
   ): Promise<PlaybackData> {
     // Capture the actual existing holder before I/O or composition changes; later learner choices are preserved by native reveal options too.
     const preserveRecordingKeyboard = this.bottomPaneHoldsKeyboard()
-    const { origin, forAgent } = this.originOfLoad(studyId, restartsHiddenLoad)
-    this.noteLoad(origin, forAgent, signal)
+    const load = this.originOfLoad(studyId, restartsHiddenLoad)
+    this.noteLoad(load.origin, load.forAgent, signal)
     // An agent's open reaches this loader without openRecording; the same study on its way to the Trash is refused here too.
     this.host.assertStudyNotMoving(studyId)
-    if (forAgent) await this.awaitPlaceForChatsReplay(studyId, signal)
-    this.host.replayLoadAwaitingReady = true
-    await this.host.replayDebuggers.replaceUnavailable(signal)
+    // A load that is done again after the learner's press keeps the recording it has read.
+    let reading = load.readAhead && Promise.resolve(load.readAhead)
+    load.readAhead = undefined
+    const readIndex = (): Promise<PlaybackData['index']> =>
+      (reading ??= this.host.recordings!.read(studyId))
+    return this.withLearnersPress(signal, (tried) =>
+      this.enterRecording(load, tried, {
+        readIndex,
+        restartsHiddenLoad,
+        preserveRecordingKeyboard,
+      }),
+    )
+  }
+
+  /**
+   * Makes a recording the reader's replay: the replay that stood leaves, the recording's saved parts are read, and the reader is arranged for it; the work of {@link loadPlayback}.
+   * @param load - Who asked for the load.
+   * @param signal - Cancels it, also right before a chat's open would take the keyboard.
+   * @param options - How to get the recording, whether the load restarts one that a hidden pane ended, and whether the replay's controls had the keyboard as it began.
+   * @returns What the player keeps of the recording.
+   * @throws What a read or the reader's entry throws, and the cancellation's reason.
+   * @example return this.enterRecording(load, signal, { readIndex, restartsHiddenLoad: false, preserveRecordingKeyboard: false })
+   */
+  private async enterRecording(
+    { studyId, origin, forAgent }: LoadOrigin,
+    signal: AbortSignal,
+    {
+      readIndex,
+      restartsHiddenLoad,
+      preserveRecordingKeyboard,
+    }: {
+      readIndex(): Promise<PlaybackData['index']>
+      restartsHiddenLoad: boolean
+      preserveRecordingKeyboard: boolean
+    },
+  ): Promise<PlaybackData> {
+    await this.leaveForRecording(studyId, restartsHiddenLoad, signal)
+    const index = await readIndex()
     signal.throwIfAborted()
-    // A recording that loads retires a selected test replay, as choosing a browser study does: the pane then shows the recording's own pages (D20).
-    // Only a selected replay is retired, so a load with none selected adds no wait before the recording becomes active.
-    if (this.host.selectedNodeHistory) {
-      await this.host.retireNodeHistorySelection()
-      signal.throwIfAborted()
-    }
-    this.host.markRecordingActive()
-    // A test replay retired for this recording left the summary its placeholder: the recording's loading, failure and retry need the reader's document there (Cycle 0052 task 35).
-    if (this.host.summaryComposition) {
-      this.host.giveSummaryItsDocument()
-      this.host.lastPublished = undefined
-    }
-    // The reloaded recording is active again: a same-study Reload's mark has served its turn.
-    this.host.recordingReloadStudyId = undefined
-    // A browser replay starting ends any earlier record of tabs to close (F474).
-    this.host.retiredBrowserReplayTabs = undefined
-    this.host.pendingHistory = undefined
-    // A study this window still holds (a run of this session) is selected with its own item: paired with the item shown before, every reader update until the recording is read failed with "Selected item belongs to another configured article.", and that line stayed.
-    const heldStudy =
-      studyId === this.host.activeArchive?.id
-        ? this.host.activeArchive
-        : this.host.selectedArchive?.id === studyId
-          ? this.host.selectedArchive
-          : undefined
-    this.host.selection = heldStudy
-      ? selectStudy(heldStudy, this.host.selection)
-      : { ...this.host.selection, studyId, follow: false }
-    this.showRecordingLoadingOnLiveViewport()
-    const index = await this.host.recordings!.read(studyId)
+    const { context, contextHash, contextReason } =
+      await this.readContextOf(studyId)
     signal.throwIfAborted()
-    let context: PlaybackData['context'],
-      contextHash: string | undefined,
-      contextReason: string | undefined
-    try {
-      const saved = await this.host.recordings!.readContext(studyId)
-      context = saved.context
-      contextHash = saved.hash
-    } catch (error) {
-      contextReason = `Recorded source/value context unavailable: ${String(error)}`
-    }
-    signal.throwIfAborted()
-    try {
-      const saved = await this.host.readSavedArchive(studyId)
-      signal.throwIfAborted()
-      this.host.selectedArchive = saved
-      if (context && sha256(JSON.stringify(saved)) !== context.studyHash)
-        this.host.report(
-          'playback-context',
-          new Error(
-            'Saved study changed after this recording context. Reload after its matching context is saved.',
-          ),
-        )
-      else this.host.errors.delete('playback-context')
-    } catch (error) {
-      this.host.report('playback-context', error)
-    }
+    await this.adoptArchiveOf(studyId, context, signal)
     signal.throwIfAborted()
     const figures = await this.readRecordingFigures(context)
     signal.throwIfAborted()
-    const definition = context
-      ? { ...context.study, captures: [] }
-      : this.host.selectedArchive?.id === studyId
-        ? this.host.selectedArchive
-        : undefined
-    if (definition)
-      this.host.selection = selectStudy(definition, this.host.selection)
-    else
-      throw new Error(
-        'Configured recording article context is unavailable. Reload its saved context.',
-      )
+    this.selectLoadedStudy(studyId, context)
     if (!restartsHiddenLoad) this.holdExplanationOfOpen(studyId, origin)
     const opening = await this.openingOfLoad(origin, {
       index,
@@ -2302,6 +2404,120 @@ export class ReplayOpening {
   }
 
   /**
+   * Leaves the replay that stands, and makes the loading recording the reader's; the first step of {@link enterRecording}, from which the earlier replay is gone.
+   * @param studyId - The study whose recording loads.
+   * @param restartsHiddenLoad - Whether a hidden pane restarts the load, which is no new open.
+   * @param signal - The load's cancellation.
+   * @throws The cancellation's reason, and what the start of a new recorded debugger throws.
+   * @example await this.leaveForRecording(studyId, false, signal)
+   */
+  private async leaveForRecording(
+    studyId: string,
+    restartsHiddenLoad: boolean,
+    signal: AbortSignal,
+  ): Promise<void> {
+    this.host.replayLoadAwaitingReady = true
+    await this.host.replayDebuggers.replaceUnavailable(signal)
+    signal.throwIfAborted()
+    // A recording that loads retires a selected test replay, as choosing a browser study does: the pane then shows the recording's own pages (D20).
+    // Only a selected replay is retired, so a load with none selected adds no wait before the recording becomes active.
+    if (this.host.selectedNodeHistory) {
+      await this.host.retireNodeHistorySelection()
+      signal.throwIfAborted()
+    }
+    this.host.markRecordingActive()
+    // A test replay retired for this recording left the summary its placeholder: the recording's loading, failure and retry need the reader's document there (Cycle 0052 task 35).
+    if (this.host.summaryComposition) {
+      this.host.giveSummaryItsDocument()
+      this.host.lastPublished = undefined
+    }
+    this.forgetStepOfEarlierOpen(studyId, restartsHiddenLoad)
+    // The reloaded recording is active again: a same-study Reload's mark has served its turn.
+    this.host.recordingReloadStudyId = undefined
+    // A browser replay starting ends any earlier record of tabs to close (F474).
+    this.host.retiredBrowserReplayTabs = undefined
+    this.host.pendingHistory = undefined
+    // A study this window still holds (a run of this session) is selected with its own item: paired with the item shown before, every reader update until the recording is read failed with "Selected item belongs to another configured article.", and that line stayed.
+    const heldStudy =
+      studyId === this.host.activeArchive?.id
+        ? this.host.activeArchive
+        : this.host.selectedArchive?.id === studyId
+          ? this.host.selectedArchive
+          : undefined
+    this.host.selection = heldStudy
+      ? selectStudy(heldStudy, this.host.selection)
+      : { ...this.host.selection, studyId, follow: false }
+    this.showRecordingLoadingOnLiveViewport()
+  }
+
+  /** Reads the source and the values a recording was saved with; asked by {@link enterRecording}. @returns The context, or why it cannot be read: the replay opens without it then. @example await this.readContextOf(studyId) // => { context, contextHash } */
+  private async readContextOf(
+    studyId: string,
+  ): Promise<Pick<PlaybackData, 'context' | 'contextHash' | 'contextReason'>> {
+    try {
+      const { context, hash } = await this.host.recordings!.readContext(studyId)
+      return { context, contextHash: hash }
+    } catch (error) {
+      return {
+        contextReason: `Recorded source/value context unavailable: ${String(error)}`,
+      }
+    }
+  }
+
+  /**
+   * Selects the saved study of a recording and tells the reader when it cannot be read, or changed since the recording's context was saved; asked by {@link enterRecording}.
+   * @param studyId - The study whose recording loads.
+   * @param context - The recording's saved context.
+   * @param signal - The load's cancellation, after which nothing is selected.
+   * @example await this.adoptArchiveOf(studyId, context, signal)
+   */
+  private async adoptArchiveOf(
+    studyId: string,
+    context: PlaybackData['context'],
+    signal: AbortSignal,
+  ): Promise<void> {
+    try {
+      const saved = await this.host.readSavedArchive(studyId)
+      signal.throwIfAborted()
+      this.host.selectedArchive = saved
+      if (context && sha256(JSON.stringify(saved)) !== context.studyHash)
+        this.host.report(
+          'playback-context',
+          new Error(
+            'Saved study changed after this recording context. Reload after its matching context is saved.',
+          ),
+        )
+      else this.host.errors.delete('playback-context')
+    } catch (error) {
+      this.host.report('playback-context', error)
+    }
+  }
+
+  /**
+   * Selects the study a loaded recording shows, from its context or else from the saved study; asked by {@link enterRecording}.
+   * @param studyId - The study whose recording loads.
+   * @param context - The recording's saved context.
+   * @throws When neither can be read.
+   * @example this.selectLoadedStudy(studyId, context)
+   */
+  private selectLoadedStudy(
+    studyId: string,
+    context: PlaybackData['context'],
+  ): void {
+    const definition = context
+      ? { ...context.study, captures: [] }
+      : this.host.selectedArchive?.id === studyId
+        ? this.host.selectedArchive
+        : undefined
+    if (definition)
+      this.host.selection = selectStudy(definition, this.host.selection)
+    else
+      throw new Error(
+        'Configured recording article context is unavailable. Reload its saved context.',
+      )
+  }
+
+  /**
    * Reads the figures of a recording's learning summary; asked by {@link loadPlayback}. Figures that cannot be read are told in the reader, and the replay opens without them.
    * @param context - The recording's saved context.
    * @returns The figures with their recorded values; none without a context.
@@ -2324,6 +2540,21 @@ export class ReplayOpening {
         )
       return undefined
     }
+  }
+
+  /**
+   * Lets an opened recording start with the first step of its moment, also when the learner pressed another one there before they looked at another replay; called by {@link loadPlayback}.
+   * @param studyId - The study whose recording loads.
+   * @param restartsHiddenLoad - Whether a hidden pane restarts the load, which is no new open; neither is a Reload.
+   * @example this.forgetStepOfEarlierOpen(studyId, false)
+   */
+  private forgetStepOfEarlierOpen(
+    studyId: string,
+    restartsHiddenLoad: boolean,
+  ): void {
+    if (restartsHiddenLoad || this.host.recordingReloadStudyId === studyId)
+      return
+    this.host.chosenReplayStep.forget()
   }
 
   /**
@@ -2356,8 +2587,6 @@ export class ReplayOpening {
         .catch(() => undefined)
       this.host.playback?.reveal()
     } else if (history && selectedNodeHistorySequence !== undefined) {
-      // An Extension replay repaints its native surfaces only for a moment they do not show yet.
-      this.host.extensionNativeShown = undefined
       await this.host.requestNodeHistoryEvent(
         history,
         selectedNodeHistorySequence,
@@ -2527,6 +2756,9 @@ export class ReplayOpening {
         released() {},
         assertCanReveal: (current) =>
           this.host.assertApplicationReveal(current),
+        // The pane of a chat's replay comes without the keyboard until the learner allowed it.
+        comesWithoutKeyboard: () =>
+          isKeyboardWithheld() ? Promise.resolve(true) : undefined,
         completePage: (page) => this.host.summarySurfaces.completePage(page),
       },
       undefined,
@@ -2556,7 +2788,14 @@ export class ReplayOpening {
    * @throws The signal's reason when the request was superseded, and the refusal or failure that kept the moment from showing (for example `Recorded source has not reached the matching native reader.`).
    * @example await this.presentPlayback(bundle, signal)
    */
-  async presentPlayback(
+  presentPlayback(bundle: PlaybackBundle, signal: AbortSignal): Promise<void> {
+    return this.withLearnersPress(signal, (tried) =>
+      this.presentMoment(bundle, tried),
+    )
+  }
+
+  /** Does what {@link presentPlayback} says, with the cancellation that also ends it before a chat's open would take the keyboard. @example await this.presentMoment(bundle, signal) */
+  private async presentMoment(
     bundle: PlaybackBundle,
     signal: AbortSignal,
   ): Promise<void> {

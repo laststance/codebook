@@ -273,6 +273,13 @@ test('unexplained and unrecorded moments say so in the section', () => {
     unverifiedStop.unverified,
     'Recorded source unavailable for this stop.',
   )
+  assert.deepEqual(
+    [unexplainedStop.moment, unverifiedStop.moment],
+    [
+      { kind: 'state', name: 'stop 2 of 2' },
+      { kind: 'missing', name: 'stop 2 of 2' },
+    ],
+  )
   assert.equal(plainOutput.position, 'Output · 0.60 s')
   assert.equal(plainOutput.explanation, undefined)
   assert.equal(

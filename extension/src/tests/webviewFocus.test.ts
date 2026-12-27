@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 
 import { installWebviewFocus } from '../runtimeSupport/utils/installWebviewFocus'
 import { focusWebview } from '../utils/focusWebview'
-import { readWebviewFocus, readWebviewHeight } from '../utils/readWebviewFocus'
+import { readWebviewFocus, readWebviewSize } from '../utils/readWebviewFocus'
 
 /** Executes the actual serialized renderer protocol with isolated document events, without claiming native focus proof. @example const renderer = focusRenderer(); renderer.send(request) */
 function focusRenderer(emit: (message: unknown) => void = () => {}) {
@@ -27,6 +27,7 @@ function focusRenderer(emit: (message: unknown) => void = () => {}) {
     },
     window: {
       innerHeight: 620,
+      outerHeight: 1_080,
       addEventListener: (
         name: string,
         listener: (event: { data?: unknown }) => void,
@@ -142,8 +143,8 @@ function focusHarness() {
       }),
     inspect: (timeoutMs = 1_000): Promise<boolean | undefined> =>
       readWebviewFocus(panel, timeoutMs),
-    height: (timeoutMs = 1_000): Promise<number | undefined> =>
-      readWebviewHeight(panel, timeoutMs),
+    size: (timeoutMs = 1_000): ReturnType<typeof readWebviewSize> =>
+      readWebviewSize(panel, timeoutMs),
     hidePanel(): void {
       panel.visible = false
     },
@@ -201,12 +202,12 @@ test('a pane tells how high it is drawn without taking the keyboard, and a hidde
   const harness = focusHarness()
 
   // Act
-  const shown = await harness.height()
+  const shown = await harness.size()
   harness.hidePanel()
-  const hidden = await harness.height()
+  const hidden = await harness.size()
 
   // Assert
-  assert.equal(shown, 620)
+  assert.deepEqual(shown, { heightPx: 620, windowPx: 1_080 })
   assert.equal(hidden, undefined)
   assert.deepEqual(harness.reveals, [])
   assert.equal(harness.listenerCount(), 0)
@@ -298,6 +299,7 @@ for (const failure of [
           epoch: randomUUID(),
           focused: true,
           height: 620,
+          windowHeight: 1_080,
         })
       }
       return Promise.resolve(true)
@@ -439,6 +441,7 @@ for (const wrong of ['request', 'epoch'] as const)
           epoch: wrong === 'epoch' ? randomUUID() : message.epoch,
           focused: true,
           height: 620,
+          windowHeight: 1_080,
         })
       return undefined
     })

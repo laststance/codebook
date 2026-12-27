@@ -236,6 +236,11 @@ test('the run kinds of SKILL.md send each of nine kinds of question to its profi
       '`bash-script`',
       '`references/test-extension-script-runs.md`',
     ],
+    [
+      'What PHP code does, through one of its PHPUnit tests',
+      '`php-test`',
+      '`references/test-extension-script-runs.md`',
+    ],
   ])
 })
 

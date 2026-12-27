@@ -36,7 +36,7 @@ export {
 export const repositorySourceSchema = z.strictObject({
   path: repositoryPathSchema,
   hash: repositoryHashSchema,
-  // A Bash file's bound; {@link validateRepositoryBook} holds each source to the bound of its own language.
+  // The bound of a Bash or PHP file; {@link validateRepositoryBook} holds each source to the bound of its own language.
   text: z.string().max(BASH_SCRIPT_SOURCE_LIMIT_BYTES),
   lineCount: z.number().int().positive(),
 })
@@ -57,7 +57,7 @@ export const sourceReadSchema = z.strictObject({
     .positive()
     .optional()
     .describe(
-      `The first line to answer, for a long file; hash and lineCount stay the whole file's. A Bash script may have up to ${BASH_SCRIPT_SOURCE_LIMIT_BYTES} bytes; one of more than ${REPOSITORY_SOURCE_LIMIT_BYTES} is only read in ranges.`,
+      `The first line to answer, for a long file; hash and lineCount stay the whole file's. A Bash script and a PHP file may have up to ${BASH_SCRIPT_SOURCE_LIMIT_BYTES} bytes; one of more than ${REPOSITORY_SOURCE_LIMIT_BYTES} is only read in ranges.`,
     ),
   endLine: z
     .number()

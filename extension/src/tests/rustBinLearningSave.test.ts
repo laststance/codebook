@@ -25,7 +25,7 @@ async function saveOverRustBinRun(
   const harness = await createRustBinHarness()
   context.after(() => harness.close())
   const { repository } = await openServerRepository(context)
-  harness.service.nodeServerHistoryStartBoundMs = 60_000
+  harness.service.oneTimeRunHistoryStartBoundMs = 60_000
   harness.service.nodeHistoryRepository = repository
   harness.service.nodeHistoryStore = repository.testHistories
   const run = new FakeRustBinRuntime()

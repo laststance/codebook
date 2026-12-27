@@ -13,8 +13,6 @@ import {
   REPOSITORY_GIT_LIMIT_BYTES,
   REPOSITORY_GIT_TIMEOUT_MS,
   REPOSITORY_MAX_TRACKED_FILES,
-  BASH_SCRIPT_SOURCE_LIMIT_BYTES,
-  REPOSITORY_SOURCE_LIMIT_BYTES,
   REPOSITORY_SOURCE_PAGE_SIZE,
 } from './constants'
 import { StudyError } from './errors'
@@ -29,7 +27,11 @@ import { describeNestedWorkspaceRefusal } from './utils/describeNestedWorkspace'
 import { gitEnvironmentWithoutInherited } from './utils/gitEnvironmentWithoutInherited'
 import { gitExecutablePath } from './utils/gitExecutablePath'
 import { isNamedForSecrets } from './utils/isNamedForSecrets'
-import { shellKindOfPath, sourceLimitBytesOf } from './utils/isShellSource'
+import {
+  NAMED_SOURCE_LIMITS,
+  shellKindOfPath,
+  sourceLimitBytesOf,
+} from './utils/isShellSource'
 import { sourceExclusion } from './utils/sourceExclusion'
 import { unchangedSource } from './utils/unchangedSource'
 
@@ -185,8 +187,7 @@ export class RepositorySourceService {
       limits: {
         pageSize: REPOSITORY_SOURCE_PAGE_SIZE,
         trackedFiles: REPOSITORY_MAX_TRACKED_FILES,
-        sourceBytes: REPOSITORY_SOURCE_LIMIT_BYTES,
-        bashSourceBytes: BASH_SCRIPT_SOURCE_LIMIT_BYTES,
+        ...NAMED_SOURCE_LIMITS,
       },
     }
   }

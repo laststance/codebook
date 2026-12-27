@@ -231,19 +231,34 @@ function keepIdentifier(
   return value
 }
 
-/** Internal masker reusing an already-filtered non-empty secret list across recursive deep walks, looping up to {@link MAX_MASK_RESCAN_PASSES} passes if a `[masked]` boundary synthesizes another active secret and conservatively returning {@link REDACTION_MASK} if matches still remain. */
-function maskRunSecretsWithActive(
+/**
+ * Puts the mask in place of the ranges that hold a secret, and looks again until none is left: a mask beside what stood there can read as another secret.
+ *
+ * Why it exists: a run that knows its secrets as they are ({@link maskRunSecrets}) and one that reads them in every form PHP writes ({@link PhpSecretFinder}) replace them alike.
+ * @param text - Any text of a run.
+ * @param rangesIn - Finds the secrets in a text, in order and none overlapping another; one inside a mask is passed over.
+ * @returns The text with one mask for each range; the mask alone when secrets are still found after {@link MAX_MASK_RESCAN_PASSES} passes.
+ * @example maskFoundRanges('pw hunter2', (text) => (text.endsWith('2') ? [{ start: 3, end: 10 }] : [])) // => 'pw [masked]'
+ */
+export function maskFoundRanges(
   text: string,
-  active: readonly string[],
+  rangesIn: (text: string) => readonly SecretSpan[],
 ): string {
-  if (active.length === 0 || text.length === 0) return text
+  const foundIn = (shown: string): readonly SecretSpan[] => {
+    const ranges = rangesIn(shown)
+    if (ranges.length === 0) return ranges
+    const tokens = findMaskTokenSpans(shown)
+    return ranges.filter(
+      ({ start, end }) => !isInsideMaskToken(start, end, tokens),
+    )
+  }
   let current = text
   for (let pass = 0; pass < MAX_MASK_RESCAN_PASSES; pass += 1) {
-    const merged = collectMergedSecretSpans(current, active)
-    if (merged.length === 0) return current
+    const found = foundIn(current)
+    if (found.length === 0) return current
     let cursor = 0
     let masked = ''
-    for (const span of merged) {
+    for (const span of found) {
       masked += current.slice(cursor, span.start) + REDACTION_MASK
       cursor = span.end
     }
@@ -251,9 +266,18 @@ function maskRunSecretsWithActive(
     if (next === current) return current
     current = next
   }
-  return collectMergedSecretSpans(current, active).length === 0
-    ? current
-    : REDACTION_MASK
+  return foundIn(current).length === 0 ? current : REDACTION_MASK
+}
+
+/** Internal masker reusing an already-filtered non-empty secret list across recursive deep walks. */
+function maskRunSecretsWithActive(
+  text: string,
+  active: readonly string[],
+): string {
+  if (active.length === 0 || text.length === 0) return text
+  return maskFoundRanges(text, (shown) =>
+    collectMergedSecretSpans(shown, active),
+  )
 }
 
 /**

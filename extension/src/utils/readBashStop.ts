@@ -2,24 +2,11 @@ import type { DebugProtocol } from '@vscode/debugprotocol'
 
 import type { BashStopValues, ShownBashVariable } from '../bashStopValues'
 import { REPOSITORY_LITERAL_LIMIT_CHARS } from '../constants'
-import type { ReplayDebugSnapshot } from '../replayDebugSchemas'
+import type { LldbStopReading } from '../vscodeRustLldbDebugger'
 
 import { buildBashStopSnapshot } from './buildBashStopSnapshot'
-import type { NodeTestFact } from './inspectNodeTestVariables'
 import type { CheckedRustStop } from './planRustTestExecution'
-
-/** What a declared stop of a Bash run told. */
-type BashStopReading = {
-  facts: NodeTestFact[]
-  /** The required inspections that gave no value, as `value:<path>`. */
-  unavailable: string[]
-  /** Those of them that were only not set. */
-  factsNotSet: string[]
-  /** Why, for the ones Codebook could not read; absent when each was only not set. */
-  unavailableReason?: string
-  /** Present while a history records the run. */
-  replaySnapshot?: ReplayDebugSnapshot
-}
+import { readStopFacts } from './readStopFacts'
 
 /** An array as the chat reads it: `([0]="a b" [1]="c")`, or its size when that is too long. */
 function displayOf(variable: ShownBashVariable): string {
@@ -51,43 +38,13 @@ export async function readBashStop(input: {
   hideRoots: (text: string) => string
   hidePathRoots: (text: string) => string
   records: boolean
-}): Promise<BashStopReading> {
+}): Promise<LldbStopReading> {
   const { values, stop } = input
-  const facts: NodeTestFact[] = []
-  const missing: Array<{ fact: string; why: string }> = []
-  const declared: ShownBashVariable[] = []
-  for (const { path, mode, required } of stop.inspections) {
-    const inspection = await values.at(path)
-    if ('missing' in inspection) {
-      if (required)
-        missing.push({ fact: `${mode}:${path}`, why: inspection.missing })
-      continue
-    }
-    const { variable } = inspection
-    declared.push(variable)
-    const { type } = variable
-    facts.push({
-      path,
-      mode,
-      display: mode === 'type' ? type : displayOf(variable),
-      type,
-    })
-  }
-  const unread = missing.filter(({ why }) => why.startsWith('could not'))
-  const reading: BashStopReading = {
-    facts,
-    unavailable: missing.map(({ fact }) => fact),
-    factsNotSet: missing
-      .filter((inspection) => !unread.includes(inspection))
-      .map(({ fact }) => fact),
-    ...(unread.length > 0
-      ? {
-          unavailableReason: unread
-            .map(({ fact, why }) => `${fact} ${why}.`)
-            .join(' '),
-        }
-      : {}),
-  }
+  const { reading, declared, missing } = await readStopFacts(
+    stop.inspections,
+    (path) => values.at(path),
+    displayOf,
+  )
   if (!input.records) return reading
   const scopes: Array<{ name: string; variables: ShownBashVariable[] }> = []
   for (const { name, isFolded, read } of await values.scopes())

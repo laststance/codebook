@@ -1,3 +1,4 @@
+import { isSecretName, type SecretNameTest } from './isSecretName'
 import {
   applyTextReplacements,
   findQuotedElement,
@@ -96,6 +97,8 @@ type RecordScan = {
   noCloserBefore: Map<string, number>
   replacements: TextReplacement[]
   mask: string
+  /** Which names hide the value beside them. */
+  namesSecret: SecretNameTest
 }
 
 /**
@@ -126,12 +129,14 @@ function closeScope(scan: RecordScan, scope: RecordScope): void {
  * @param scope - The innermost scope.
  * @param text - The text.
  * @param member - The member just read.
+ * @param namesSecret - Which names hide the value beside them.
  * @example noteMember(scope, "{ name: 'sid' }", { keyName: 'name', valueStart: 8, valueEnd: 13 }) // sets scope.namesASecret
  */
 function noteMember(
   scope: RecordScope,
   text: string,
   member: RecordMember,
+  namesSecret: SecretNameTest,
 ): void {
   if (member.keyName === 'value') {
     scope.valueRanges.push({ start: member.valueStart, end: member.valueEnd })
@@ -140,7 +145,8 @@ function noteMember(
   const name = unquotePreviewString(
     text.slice(member.valueStart, member.valueEnd),
   )
-  if (name !== undefined && isSecretHeaderName(name)) scope.namesASecret = true
+  if (name !== undefined && isSecretHeaderName(name, namesSecret))
+    scope.namesASecret = true
 }
 
 /**
@@ -167,7 +173,7 @@ function readAt(text: string, index: number, scan: RecordScan): number {
   } else {
     const member = readRecordMember(text, index, scan.noCloserBefore)
     if (member !== undefined) {
-      noteMember(innermost, text, member)
+      noteMember(innermost, text, member, scan.namesSecret)
       return member.valueEnd - 1
     }
     const element = findQuotedElement(text, index, scan.noCloserBefore)
@@ -181,18 +187,24 @@ function readAt(text: string, index: number, scan: RecordScan): number {
  * Why: a data function logs `req.cookies` or a cookie jar; the value of a record is an opaque string that only its neighbour marks as a credential. Called by {@link maskSecretShapesInOutput} on each released run of lines. A record is judged inside one text: a record split over two writes is not paired. Each position is read once, so the time is linear.
  * @param text - Output of one or more lines.
  * @param mask - What replaces a masked value.
+ * @param namesSecret - Says which names hide a value: those of every language, unless the text is of a PHP program ({@link isSecretPhpName}).
  * @returns The text with each such value replaced by `mask`; the `name` and the other members stay readable. A record named by a plain word (`{ name: 'theme', value: 'dark' }`) is unchanged.
  * @example
  * maskSecretRecordValues("{ name: 'sid', value: 'abc' }", '[masked]') // => "{ name: 'sid', value: [masked] }"
  * maskSecretRecordValues("{ name: 'theme', value: 'dark' }", '[masked]') // => "{ name: 'theme', value: 'dark' }"
  */
-export function maskSecretRecordValues(text: string, mask: string): string {
+export function maskSecretRecordValues(
+  text: string,
+  mask: string,
+  namesSecret: SecretNameTest = isSecretName,
+): string {
   // The text's top level is one scope, for members printed without braces.
   const scan: RecordScan = {
     scopes: [newScope()],
     noCloserBefore: new Map<string, number>(),
     replacements: [],
     mask,
+    namesSecret,
   }
   for (let index = 0; index < text.length; index++)
     index = readAt(text, index, scan)

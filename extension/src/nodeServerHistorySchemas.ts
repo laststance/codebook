@@ -160,7 +160,7 @@ export const nodeRunSourceEntrySchema = z
     ...base,
     path: repositoryPath,
     hash: repositoryHashSchema,
-    // The bound of a Bash file; {@link appendStopEvidence} holds each text to the bound of its own language.
+    // The bound of a Bash or PHP file; {@link appendStopEvidence} holds each text to the bound of its own language.
     text: z.string().max(BASH_SCRIPT_SOURCE_LIMIT_BYTES).optional(),
     sourceUnavailable: z.enum(['too large', 'not captured']).optional(),
   })
@@ -391,7 +391,10 @@ export type NodeServerSourceEntry = Extract<
 export type NodeRunEvidenceEntryInput =
   | Omit<z.infer<typeof nodeRunOutputEntrySchema>, 'sequence'>
   | Omit<z.infer<typeof nodeRunSourceEntrySchema>, 'sequence'>
-  | Omit<z.infer<typeof nodeServerStopEntrySchema>, 'sequence'>
+  | (Omit<z.infer<typeof nodeServerStopEntrySchema>, 'sequence'> & {
+      /** The data set of a test the stop was reached in; only the `stop` entry of a php-test journal takes it. */
+      dataSet?: string
+    })
   | Omit<z.infer<typeof nodeRunOutputTruncatedEntrySchema>, 'sequence'>
 /** A journal entry before its sequence is assigned, as the writer accepts it. */
 export type NodeServerHistoryEntryInput =

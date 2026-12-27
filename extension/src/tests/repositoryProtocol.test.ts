@@ -26,6 +26,13 @@ const executeFile = promisify(execFile),
   sourceHash =
     '5e707638ceba927d6f9dbef0ee9935ebc85198b1f6bc55531c8dc64a1e13846b'
 
+/** The most bytes of one cited source, as each answer about the repository names them. */
+const SOURCE_LIMITS_NAMED = [
+  ['sourceBytes', 262_144],
+  ['bashSourceBytes', 1_048_576],
+  ['phpSourceBytes', 1_048_576],
+]
+
 /** Connects actual MCP/HTTP/SDK boundaries to real tracked files while leaving all runtime prerequisites absent. @example const harness = await repositoryProtocolHarness() */
 async function repositoryProtocolHarness() {
   const harness = await createHarness({
@@ -171,6 +178,46 @@ test('installed SDK advertises object-shaped repository tools and source-only au
     assert.match(JSON.stringify(source), /5e707638ceba927d6f/)
     assert.equal(harness.runtimes.length, 0)
     assert.equal((await harness.library.readProgress()).decisions.length, 0)
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=a chat that decides from the limits whether it can cite a large PHP test class or a long Bash script; fails_when=one of the three answers leaves a language out, so a file that can be cited reads there as too large, or gives another number than the reading does; no_claim=the bound itself, which phpSourceCatalog.test.ts reads files against
+test('the status, the source list and the repository help name the same source limits, those of Bash and PHP files among them', async () => {
+  // Arrange
+  const harness = await repositoryProtocolHarness()
+  try {
+    const { instanceId } = harness.service
+    const contentOf = async (uri: string) => {
+      const { structuredContent } = await harness.client.callTool({
+        name: 'codebook_read_resource',
+        arguments: { uri },
+      })
+      return JSON.stringify(structuredContent)
+    }
+    // Act
+    const { structuredContent } = await harness.client.callTool({
+      name: 'codebook_sources',
+      arguments: { instanceId },
+    })
+    const answers = [
+      await contentOf(`codebook://${instanceId}/status`),
+      JSON.stringify(structuredContent),
+      await contentOf('codebook://help/repository'),
+    ]
+    // Assert
+    const limits = answers.map((answer) =>
+      Array.from(
+        answer.matchAll(/\\?"((?:bash|php)?[sS]ourceBytes)\\?":(\d+)/g),
+        ([, name, bytes]) => [name, Number(bytes)],
+      ),
+    )
+    assert.deepEqual(limits, [
+      SOURCE_LIMITS_NAMED,
+      SOURCE_LIMITS_NAMED,
+      SOURCE_LIMITS_NAMED,
+    ])
   } finally {
     await harness.close()
   }

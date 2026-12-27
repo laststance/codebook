@@ -72,6 +72,7 @@ async function cursorLeftForBrowser() {
 for (const [host, run] of [
   ['Visual Studio Code', 'test'],
   ['Visual Studio Code', 'script'],
+  ['Visual Studio Code', 'PHP test'],
   ['Devin', 'test'],
 ] as const)
   // protects=the output of a run the learner asked for before they went to the browser covers the paused source for the whole run (Devin Desktop 3.18.13), or shows up only after they came back; fails_when=the column is refused without the window's focus although no focus command is needed, or the chat loses the keyboard to it.
@@ -88,6 +89,7 @@ for (const [host, run] of [
           undefined,
           undefined,
           '19700001-run',
+          run === 'script' ? 'Script' : 'Test',
         )
         return {
           print: (text: string): void => slot.writeText(text),
@@ -96,7 +98,7 @@ for (const [host, run] of [
       }
       const output = await start()
       output.print('RUN\n')
-      const label = run === 'test' ? TEST_OUTPUT : SCRIPT_OUTPUT
+      const label = run === 'script' ? SCRIPT_OUTPUT : TEST_OUTPUT
       const behindBrowser = {
         columns: columns(harness),
         widths: widths(harness),

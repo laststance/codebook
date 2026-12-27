@@ -244,13 +244,88 @@ test('an Extension replay names the stop its values belong to, also at a frame i
   )
 
   // Assert
-  const declared = replay.model.header.declaredStops.length,
-    stop = { kind: 'state', name: `page stop 1 of ${declared}` }
+  const stop = { kind: 'state', name: 'page stop 1 of 2' }
   assert.deepEqual(places, [
     { kind: 'event', name: 'recorded frame' },
     stop,
     stop,
     { kind: 'missing', name: 'this moment' },
     { kind: 'event', name: 'recorded result' },
+  ])
+})
+
+// protects=the strip of a Chrome extension's replay says that a state is recorded while the summary beside it says that its source is unavailable; fails_when=a stop with values alone, or a frame inside its pause, is named as a recorded one; no_claim=how a source comes to differ, and the words around the names (describeReplayMoment.test.ts)
+test('an Extension replay’s stop whose source was not proven is no recorded state for the strip either', async (context) => {
+  // Arrange: the source of the first stop is another one by the time it was captured, the second one's is proven.
+  const { store, learningDirectory } = await openExtensionStore(context)
+  const written = await writeExtensionHistory(
+    learningDirectory,
+    EXTENSION_WORKSPACE_KEY,
+    [
+      { at: 100, type: 'open', pauseId: 'p1', stopIndex: 1, context: 'page' },
+      {
+        at: 110,
+        type: 'capture',
+        pauseId: 'p1',
+        stopIndex: 1,
+        context: 'page',
+        staleSource: true,
+      },
+      { at: 150, type: 'frame', kind: 'stream', salt: 'inside' },
+      { at: 200, type: 'close', pauseId: 'p1' },
+      {
+        at: 300,
+        type: 'open',
+        pauseId: 'p2',
+        stopIndex: 2,
+        context: 'service-worker',
+      },
+      {
+        at: 310,
+        type: 'capture',
+        pauseId: 'p2',
+        stopIndex: 2,
+        context: 'service-worker',
+      },
+      { at: 400, type: 'close', pauseId: 'p2' },
+    ],
+  )
+  const replay = adaptExtensionReplay(await store.read(written.studyId))
+
+  // Act
+  const seen = [100, 150, 300].map((timeMs) => {
+    const { sequence } = replay.model.events.find(
+      (event) => event.timeMs === timeMs,
+    )!
+    const section = projectExtensionReplayViews({
+      replay,
+      selected: replay.history.entries.find(
+        (entry) => entry.sequence === sequence,
+      ),
+      leavingPosition: undefined,
+      opening: false,
+      shownFrame: undefined,
+      memo: undefined,
+      nextGeneration: () => 1,
+      applicationClosed: false,
+      timeline: undefined,
+    }).views.nodeHistorySection
+    return { moment: section?.moment, unverified: section?.unverified }
+  })
+
+  // Assert
+  assert.deepEqual(seen, [
+    {
+      moment: { kind: 'missing', name: 'page stop 1 of 2' },
+      unverified: 'Recorded source unavailable for this stop.',
+    },
+    {
+      moment: { kind: 'missing', name: 'page stop 1 of 2' },
+      unverified: 'Recorded source unavailable for this stop.',
+    },
+    {
+      moment: { kind: 'state', name: 'service worker stop 2 of 2' },
+      unverified: undefined,
+    },
   ])
 })

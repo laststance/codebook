@@ -94,6 +94,8 @@ test('the Learning summary’s page in the Application pane has the pane’s non
     policyOf(page),
     "default-src 'none'; style-src 'nonce-frame'; script-src 'nonce-frame'; img-src data:;",
   )
+  // A script that is missing would stand "before" everything.
+  assert.ok(page.includes('codebookSummaryHost'))
   assert.ok(
     page.indexOf('codebookSummaryHost') < page.indexOf('<style nonce="frame">'),
   )
