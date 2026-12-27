@@ -1,3 +1,5 @@
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
+
 /**
  * Words the refusal of a breakpoint the debugger bound on another line than its stop was declared on, for an owner that captures its stop on exactly that line (at the column the debugger binds there, D16, F299); {@link OwnedRepositoryBreakpoint.assertBoundAsDeclared} and {@link OwnedNodeTestRun} throw it before a test is resumed towards a stop that cannot be captured, or as soon as the adapter's news names the other place.
  * @param declared - The one-based line and column the stop was declared at.
@@ -12,8 +14,8 @@
  * // => 'Declared breakpoint 20:1 is bound on line 22; this stop is captured on its declared line, so declare a statement of line 22 or another statement.'
  */
 export function boundElsewhereRefusalText(
-  declared: { line: number; column: number },
-  bound: { line: number; column?: number },
+  declared: { line: OneBasedLine; column: OneBasedColumn },
+  bound: { line: OneBasedLine; column?: OneBasedColumn },
 ): string {
   const opening = `Declared breakpoint ${declared.line}:${declared.column} is bound`,
     reason = 'this stop is captured on its declared line'

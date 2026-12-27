@@ -1,3 +1,5 @@
+import type { ZeroBasedLine } from '../domainTypes'
+
 import {
   declarationLinesOf,
   indentationOf,
@@ -7,7 +9,7 @@ import { escapeRegExp } from './escapeRegExp'
 import { linesAround } from './linesAround'
 
 /** A line of an owner's body with the text of it that stands directly in the body. */
-type BodyLine = { line: number; code: string }
+type BodyLine = { line: ZeroBasedLine; code: string }
 
 /** The head of a type; the head of a function, a loop or a condition can hold one of these words too. */
 const TYPE_HEAD =
@@ -82,7 +84,7 @@ function indentedBodyOf(
 }
 
 /** Tells whether a declaration without a brace yet goes on to one on the next line. Called by {@link directBodyOf}. */
-function goesOnToBody(source: DeclarationSource, line: number): boolean {
+function goesOnToBody(source: DeclarationSource, line: ZeroBasedLine): boolean {
   const next = source.codeLines[line + 1] ?? ''
   return (
     /[=(,:|&<]\s*$/.test(source.codeLines[line]!) ||

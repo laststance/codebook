@@ -1,4 +1,5 @@
 import type { ConfiguredDescriptor } from '../configuredStudySchemas'
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
 import type { RetainedRepositoryConfiguration } from '../repositoryConfigSchemas'
 
 import { configuredStopFields } from './configuredStopFields'
@@ -18,7 +19,7 @@ import { takenStopPosition } from './takenStopPosition'
  */
 function describeColumnPastEndOf(
   field: string,
-  position: { path: string; line: number; column: number },
+  position: { path: string; line: OneBasedLine; column: OneBasedColumn },
   lineText: string,
 ): string {
   const { path, line, column } = position

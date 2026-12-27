@@ -6,6 +6,7 @@ import {
   ENTRY_LOAD_OPERATION_KEY,
   OPERATIONS_CONFIG_VERSION,
 } from '../constants'
+import type { OperationNumber } from '../domainTypes'
 
 import { afterOperationOf } from './afterOperationOf'
 import { configuredStops } from './configuredStops'
@@ -93,7 +94,7 @@ function assertSentTimes(records: readonly ConfiguredOperationRecord[]): void {
 function areStopsContinuedUpTo(
   study: StudyWithoutImages,
   stops: ReturnType<typeof configuredStops>,
-  operationIndex: number,
+  operationIndex: OperationNumber,
 ): boolean {
   const continuedPosition = study.observations.findIndex(
     (observation) =>

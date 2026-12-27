@@ -5,10 +5,15 @@ import type {
   CdpSessionId,
   DebugSessionId,
   InstanceId,
+  OneBasedColumn,
+  OneBasedLine,
   RunId,
   RuntimeId,
+  StopIndex,
+  StopNumber,
   StudyId,
   WorkspaceKey,
+  ZeroBasedLine,
 } from '../domainTypes'
 import type { RecordingBinding } from '../recordingSchemas'
 import type { StudyService } from '../service'
@@ -52,12 +57,37 @@ test('an id of one concept is refused where another one belongs', () => {
   assert.equal(exchanged.runId, RUNTIME_ID)
 })
 
-// Value: protects=everyone who makes an id: a value of the editor, a saved file or a template needs no cast; fails_when=the mark becomes a hard brand and every maker of a value must cast; no_claim=that the plain value is the right one
-test('a plain string is accepted as an id', () => {
+// Value: protects=a stop, a line and a column that count from 0 cannot be passed where one is counted from 1, nor a column as a line; fails_when=the mark is lost and TypeScript accepts them (an unused @ts-expect-error is an error); no_claim=whether a value's own type says the right base
+test('a number that is counted another way is refused', () => {
+  // Arrange
+  const stopNumber: StopNumber = 1
+  const shownLine: OneBasedLine = 138
+  const shownColumn: OneBasedColumn = 9
+
+  // Act
+  // @ts-expect-error a stop's number is counted from 1, its place in the list from 0
+  const stopIndex: StopIndex = stopNumber
+  // @ts-expect-error the line an editor shows is one above its place in an array of lines
+  const placeInLines: ZeroBasedLine = shownLine
+  // @ts-expect-error a column is no line
+  const line: OneBasedLine = shownColumn
+
+  // Assert: the values themselves are plain numbers, so only the compiler can tell them apart
+  assert.equal(stopIndex, 1)
+  assert.equal(placeInLines, 138)
+  assert.equal(line, 9)
+})
+
+// Value: protects=everyone who makes an id: a value of the editor, a saved file, a template or a sum needs no cast; fails_when=the mark becomes a hard brand and every maker of a value must cast; no_claim=that the plain value is the right one
+test('a plain string is accepted as an id, and the result of a sum as a line', () => {
+  // Arrange
+  const shownLine: OneBasedLine = 138
+
   // Act
   const study: StudyId = `${INSTANCE_ID}_${RUN_ID}`
   const run: RunId = JSON.parse('"1e75d823-f253-46ae-ac79-d51382202c6b"')
   const text: string = study
+  const placeInLines: ZeroBasedLine = shownLine - 1
 
   // Assert
   assert.equal(
@@ -65,4 +95,5 @@ test('a plain string is accepted as an id', () => {
     '9cd980a6-1a72-4ffd-a6d4-6790ac57d488_1e75d823-f253-46ae-ac79-d51382202c6b',
   )
   assert.equal(run, RUN_ID)
+  assert.equal(placeInLines, 137)
 })

@@ -1,5 +1,7 @@
 import { posix } from 'node:path'
 
+import type { OneBasedLine } from '../domainTypes'
+
 import { isComponentSourcePath } from './componentScriptLines'
 import {
   declarationAt,
@@ -51,7 +53,7 @@ export function isNameOfFile(name: string, path: string): boolean {
 /** What a script exports as its default from a line, without a name of its own. Called by {@link codePartOf}. */
 const namelessDefaultAt = (
   { exports }: ScriptSyntax,
-  line: number,
+  line: OneBasedLine,
 ): ScriptDeclaration | undefined =>
   exports.find(
     (entry) =>
@@ -76,7 +78,7 @@ const namelessDefaultAt = (
  * codePartOf({ line: 3, name: 'load' }, { path: 'src/a.ts', lineCount: 9, syntax, endOf })?.endLine // => 5
  */
 export function codePartOf(
-  { line, name }: { line: number; name: string },
+  { line, name }: { line: OneBasedLine; name: string },
   {
     path,
     lineCount,
@@ -86,7 +88,7 @@ export function codePartOf(
     path: string
     lineCount: number
     syntax: ScriptSyntax | undefined
-    endOf: (line: number, word: string) => number | undefined
+    endOf: (line: OneBasedLine, word: string) => number | undefined
   },
 ): (CodePart & { isNameless: boolean }) | undefined {
   const word = calledWordOf(name, path)
@@ -143,7 +145,7 @@ const canDraw = (
  * @example componentAt(6, { path: 'ui/cover.tsx', syntax }) // => 'Cover'
  */
 export function componentAt(
-  line: number,
+  line: OneBasedLine,
   { path, syntax }: { path: string; syntax: ScriptSyntax },
 ): string | undefined {
   const holders = syntax.declarations.filter(

@@ -1,8 +1,10 @@
+import type { ZeroBasedColumn, ZeroBasedLine } from '../domainTypes'
+
 /** Bounds zero-based UTF-16 coordinates for exact bundle verification without allocating all source lines. @example isSourcePosition('a\r\nb', 1, 1) // true */
 export function isSourcePosition(
   source: string,
-  line: number,
-  column: number,
+  line: ZeroBasedLine,
+  column: ZeroBasedColumn,
 ): boolean {
   if (
     !Number.isSafeInteger(line) ||

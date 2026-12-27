@@ -1,3 +1,5 @@
+import type { ZeroBasedColumn, ZeroBasedLine } from '../domainTypes'
+
 /** The base64 digits a source map's VLQ values are written in. */
 const BASE64_DIGITS =
   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
@@ -40,9 +42,9 @@ type IdentityScriptMapInput = Readonly<{
   /** The script's text as the browser executes it. */
   scriptText: string
   /** The zero-based line of the file where the script's text starts (0 for a script file). */
-  startLine: number
+  startLine: ZeroBasedLine
   /** The zero-based column of that line where the script's text starts (0 for a script file). */
-  startColumn: number
+  startColumn: ZeroBasedColumn
 }>
 
 /**

@@ -1,4 +1,8 @@
-import type { CdpScriptId } from '../domainTypes'
+import type {
+  CdpScriptId,
+  ZeroBasedColumn,
+  ZeroBasedLine,
+} from '../domainTypes'
 
 import type {
   PagesAsyncCallFrame,
@@ -15,9 +19,9 @@ export type PagesStackFrame = {
   /** The script address; `''` when no source of the run announced the script. */
   url: string
   /** 0-based, as V8 reports it. */
-  lineNumber: number
+  lineNumber: ZeroBasedLine
   /** 0-based, as V8 reports it. */
-  columnNumber: number
+  columnNumber: ZeroBasedColumn
 }
 
 /** The frames of one part of a paused stack: the synchronous call frames, or the frames of one async level. */

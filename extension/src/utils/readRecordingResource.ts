@@ -2,7 +2,7 @@ import {
   CAPTURE_HASH_WITHHELD_TEXT,
   RECORDING_FRAME_PAGE_SIZE,
 } from '../constants'
-import type { StudyId } from '../domainTypes'
+import type { OneBasedColumn, OneBasedLine, StudyId } from '../domainTypes'
 import { StudyError } from '../errors'
 import type { RecordingContext, RecordingIndex } from '../recordingSchemas'
 import type { ResourceContent } from '../resources'
@@ -72,7 +72,7 @@ function savedBoundPlace(
  */
 function declaredPlaceOf(
   boundPlace: BoundPlace | undefined,
-): { line: number; column: number } | undefined {
+): { line: OneBasedLine; column: OneBasedColumn } | undefined {
   return (
     boundPlace && {
       line: boundPlace.declaredLine,

@@ -1,7 +1,9 @@
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
+
 import { isNode, parsedScriptOf, type SyntaxNode } from './parsedScriptOf'
 
 /** A place in a source: its line, and its column when one is known, both counted from 1. */
-type Place = { line: number; column?: number | undefined }
+type Place = { line: OneBasedLine; column?: OneBasedColumn | undefined }
 
 /** What a place stands in: the innermost function, and the innermost statement. */
 type Surroundings = {
@@ -15,7 +17,7 @@ type StopMove = 'same-statement' | 'elsewhere' | 'unreadable'
 /** A server or script run's rule for the line the debugger may bind a declared stop on: {@link createBindingLineRule} is that of a page's run. */
 type StatementLineRule = {
   /** Tells whether a later place the debugger chose is still this stop. */
-  accepts(line: number, column?: number): boolean
+  accepts(line: OneBasedLine, column?: OneBasedColumn): boolean
   /** Names what a place is to the stop. */
   moveTo(place: Place): StopMove
 }
@@ -99,7 +101,7 @@ function offsetOf(text: string, { line, column = 1 }: Place): number {
  */
 export function createStatementLineRule(
   source: { path: string; text: string } | undefined,
-  declared: { line: number; column: number },
+  declared: { line: OneBasedLine; column: OneBasedColumn },
 ): StatementLineRule {
   let program: SyntaxNode | undefined
   let isRead = false

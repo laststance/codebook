@@ -8,6 +8,7 @@ import {
   REPOSITORY_BINDING_HINT_EDGE_LINES,
   REPOSITORY_BINDING_HINT_NEAR_LINES,
 } from '../constants'
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
 import {
   OwnedBreakpointMovedError,
   OwnedBreakpointRemovedError,
@@ -199,7 +200,7 @@ export class StopBinding {
    */
   private async assertBindingAccepted(
     stop: PreparedStop,
-    binding: { line: number; column: number },
+    binding: { line: OneBasedLine; column: OneBasedColumn },
   ): Promise<void> {
     const accepted = await this.acceptsByBreakLocations(stop, binding)
     this.host.alive()
@@ -220,7 +221,7 @@ export class StopBinding {
    */
   private async acknowledgedOnRequestedLine(
     stop: PreparedStop,
-    firstRequest: { line: number; column: number },
+    firstRequest: { line: OneBasedLine; column: OneBasedColumn },
   ): Promise<void> {
     let acknowledged = await this.serverAcknowledgement(stop)
     const laterPlace = placeAfterLine(acknowledged.place, firstRequest.line)
@@ -283,7 +284,7 @@ export class StopBinding {
    */
   private async requestAgainUnderBreakLocations(
     stop: PreparedStop,
-    place: { line: number; column: number },
+    place: { line: OneBasedLine; column: OneBasedColumn },
   ): Promise<Awaited<ReturnType<StopBinding['serverAcknowledgement']>>> {
     try {
       await this.retireForNewRequest(stop)
@@ -322,7 +323,7 @@ export class StopBinding {
    */
   private async secondServerAcknowledgement(
     stop: PreparedStop,
-    firstRequest: { line: number; column: number },
+    firstRequest: { line: OneBasedLine; column: OneBasedColumn },
   ): Promise<Awaited<ReturnType<StopBinding['serverAcknowledgement']>>> {
     const acknowledged = await this.serverAcknowledgement(stop)
     const laterPlace = placeAfterLine(acknowledged.place, firstRequest.line)
@@ -344,7 +345,7 @@ export class StopBinding {
    * ```
    */
   private async serverAcknowledgement(stop: PreparedStop): Promise<{
-    place: { line: number; column: number } | undefined
+    place: { line: OneBasedLine; column: OneBasedColumn } | undefined
     refusal?: unknown
   }> {
     try {
@@ -468,7 +469,7 @@ export class StopBinding {
    */
   completedPlace(
     stop: PreparedStop,
-    binding: { line: number; column?: number } | undefined,
+    binding: { line: OneBasedLine; column?: OneBasedColumn } | undefined,
     pausedAt?: Protocol.Debugger.Location,
   ): CompletedBindingPlace | undefined {
     if (!binding) return undefined
@@ -494,7 +495,7 @@ export class StopBinding {
     stop: PreparedStop,
     location: Pick<Protocol.Debugger.Location, 'lineNumber' | 'columnNumber'> &
       Partial<Pick<Protocol.Debugger.Location, 'scriptId'>>,
-  ): { line: number; column: number } | undefined {
+  ): { line: OneBasedLine; column: OneBasedColumn } | undefined {
     // A location in an instance of the module for another layer is mapped by that instance's own map.
     const { verifier } = moduleOf(stop, location.scriptId),
       line = verifier.originalLine(location),
@@ -552,7 +553,7 @@ export class StopBinding {
    */
   private async rearmOnRequestedLine(
     stop: PreparedStop,
-    binding: { line: number; column: number },
+    binding: { line: OneBasedLine; column: OneBasedColumn },
   ): Promise<boolean> {
     // A server module the runtime has not announced has no break locations to ask for.
     if (!stop.script) return false
@@ -604,7 +605,7 @@ export class StopBinding {
    */
   private acceptBindingInsideRequestedStatement(
     stop: PreparedStop,
-    binding: { line: number; column: number },
+    binding: { line: OneBasedLine; column: OneBasedColumn },
   ): boolean {
     if (
       stop.library ||
@@ -658,7 +659,7 @@ export class StopBinding {
    */
   private secondRequestColumn(
     stop: PreparedStop,
-    binding: { line: number; column: number },
+    binding: { line: OneBasedLine; column: OneBasedColumn },
     pausableColumns: number[],
     requestedColumn: number,
   ): number {
@@ -691,9 +692,9 @@ export class StopBinding {
    */
   private retirementFailure(
     stop: PreparedStop,
-    binding: { line: number; column: number },
+    binding: { line: OneBasedLine; column: OneBasedColumn },
     requestedLine: number,
-    column: number,
+    column: OneBasedColumn,
     error: unknown,
   ): unknown {
     if (this.host.abort.signal.aborted) return error
@@ -778,7 +779,7 @@ export class StopBinding {
    */
   private async moduleAnnouncedForJudgement(
     stop: PreparedStop,
-    line: number,
+    line: OneBasedLine,
   ): Promise<void> {
     const citation = this.host.citationOf(stop)
     // A parsed module can be asked at once; a line before the requested one or after the citation (or SFC `<script>` block) is refused whatever the debugger lists.
@@ -860,7 +861,7 @@ export class StopBinding {
   /** Words a binding the stop's rule refuses, naming the condition that refused it, for {@link armStop} and {@link ConfiguredBrowserRun.inspect}. @example this.refusedBindingText(stop, { line: 3, column: 1 }) // 'Declared stop src/theme.ts:1 bound at 3:1, refused: line 2 between the declared line 1 and line 3 has a mapped position' */
   refusedBindingText(
     stop: PreparedStop,
-    place: { line: number; column: number },
+    place: { line: OneBasedLine; column: OneBasedColumn },
   ): string {
     if (!isPositionAllowedForStop(stop, place.line, place.column))
       return `Declared stop ${this.declaredAt(stop)} bound at ${place.line}:${place.column}, refused: position ${place.line}:${place.column} lies outside the declared SFC ${stop.sfcRegion!.kind} block`
@@ -879,7 +880,7 @@ export class StopBinding {
    */
   bindBoundPlace(
     stop: PreparedStop,
-    place: { line: number; column: number },
+    place: { line: OneBasedLine; column: OneBasedColumn },
   ): void {
     if (!isPositionAllowedForStop(stop, place.line, place.column))
       throw this.bindingFailure(
@@ -916,7 +917,7 @@ export class StopBinding {
    */
   async journalSlidePastPausableLine(
     stop: PreparedStop,
-    bound: { line: number; column: number },
+    bound: { line: OneBasedLine; column: OneBasedColumn },
   ): Promise<void> {
     if (bound.line <= stop.armed.line || !stop.script) return
     // The answer only words the stop's place, so it gets the short capture bound: an adapter that does not answer delays the stop's commit by that bound and no longer.
@@ -952,8 +953,8 @@ export class StopBinding {
    */
   private slideRefusal(
     stop: PreparedStop,
-    binding: { line: number; column: number },
-    firstRequest?: { line: number; column: number },
+    binding: { line: OneBasedLine; column: OneBasedColumn },
+    firstRequest?: { line: OneBasedLine; column: OneBasedColumn },
     firstBreakColumn?: number,
   ): Error {
     const { armed, source } = stop,
@@ -1017,7 +1018,7 @@ export class StopBinding {
    */
   private async pausableColumns(
     stop: PreparedStop,
-    line: number,
+    line: OneBasedLine,
     timeoutMs?: number,
   ): Promise<number[] | undefined> {
     const { range, complete } = stop.verifier.generatedRangeOfLine(line)
@@ -1168,7 +1169,7 @@ export class StopBinding {
    */
   async acceptsByBreakLocations(
     stop: PreparedStop,
-    bound: { line: number; column: number },
+    bound: { line: OneBasedLine; column: OneBasedColumn },
     pausedAt?: Protocol.Debugger.Location,
   ): Promise<boolean> {
     if (!isPositionAllowedForStop(stop, bound.line, bound.column)) return false
@@ -1211,7 +1212,7 @@ export class StopBinding {
    */
   private pausedOnLine(
     stop: PreparedStop,
-    line: number,
+    line: OneBasedLine,
     pausedAt: Protocol.Debugger.Location | undefined,
   ): GeneratedPosition | undefined {
     if (!pausedAt || !this.isInModuleOnLine(stop, pausedAt, line))
@@ -1224,7 +1225,7 @@ export class StopBinding {
   private isInModuleOnLine(
     stop: PreparedStop,
     location: Protocol.Debugger.Location,
-    line: number,
+    line: OneBasedLine,
   ): boolean {
     // The pause is placed by the map of the script it is in: the sealed module or an accepted instance for another layer.
     return (
@@ -1247,7 +1248,7 @@ export class StopBinding {
    */
   private acceptsAsJudged(
     stop: PreparedStop,
-    line: number,
+    line: OneBasedLine,
     pausedThere: GeneratedPosition | undefined,
     module: StopModule = stop,
   ): boolean {
@@ -1276,8 +1277,8 @@ export class StopBinding {
    */
   private acceptsUnderBreakLocations(
     stop: PreparedStop,
-    bound: { line: number; column: number },
-    citation: { endLine: number },
+    bound: { line: OneBasedLine; column: OneBasedColumn },
+    citation: { endLine: OneBasedLine },
     places: MappedBreakLocation[] | undefined,
     pausedThere: GeneratedPosition | undefined,
     module: StopModule = stop,
@@ -1312,8 +1313,8 @@ export class StopBinding {
    */
   private rebuildRuleFromBreakLocations(
     stop: PreparedStop,
-    bound: { line: number; column: number },
-    citation: { endLine: number },
+    bound: { line: OneBasedLine; column: OneBasedColumn },
+    citation: { endLine: OneBasedLine },
     places: MappedBreakLocation[],
     pausedThere: GeneratedPosition | undefined,
     module: StopModule = stop,
@@ -1369,8 +1370,8 @@ export class StopBinding {
    */
   private journalRuleFromBreakLocations(
     stop: PreparedStop,
-    boundLine: number,
-    citation: { endLine: number },
+    boundLine: OneBasedLine,
+    citation: { endLine: OneBasedLine },
     counted: BreakLocationsOnTheWay | readonly number[],
   ): void {
     const oneBased = (place: GeneratedPosition) => ({
@@ -1434,7 +1435,9 @@ export class StopBinding {
    * this.movedPlace(stop) // { line: 23, column: 5 } for a stop declared at 22:3
    * ```
    */
-  movedPlace(stop: PreparedStop): { line: number; column: number } | undefined {
+  movedPlace(
+    stop: PreparedStop,
+  ): { line: OneBasedLine; column: OneBasedColumn } | undefined {
     if (stop.bound)
       return stop.bound.line === stop.source.line ? undefined : stop.bound
     const session = this.host.participants[stop.participant].selected
@@ -1593,7 +1596,7 @@ export class StopBinding {
    */
   private movedToRefusedLineText(
     stop: PreparedStop,
-    movedTo: { line: number; column: number },
+    movedTo: { line: OneBasedLine; column: OneBasedColumn },
   ): string {
     const { line, column } = movedTo
     return `the debugger moved its breakpoint to ${line}:${column}, refused: ${stop.bindingRefusal(line) ?? 'the binding rule refused that line'}, so the stop could not be captured there. Declare the bound place instead (${this.declaredField(stop)}), in a citation that covers it.`

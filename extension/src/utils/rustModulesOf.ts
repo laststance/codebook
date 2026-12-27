@@ -1,3 +1,5 @@
+import type { OneBasedLine } from '../domainTypes'
+
 import type { TokenizedSource } from './functionBodiesOf'
 import { tokenFrom } from './sourcePlaces'
 import { tokenTextOf } from './sourceTokens'
@@ -17,7 +19,7 @@ type RustUse = {
 type RustModules = {
   uses: readonly RustUse[]
   /** The module a line stands in that the file writes out itself (`mod tests { … }`), by its path in the file; `''` for the file itself. A name tells which one on a line that holds several. */
-  moduleAt: (line: number, name?: string) => string
+  moduleAt: (line: OneBasedLine, name?: string) => string
 }
 
 const PATH_SIGN = '::'
@@ -83,7 +85,7 @@ function pathFromFile(
 /** The token of a name on a line, and the first one of the line where it does not stand there. Called by {@link rustModulesOf}. */
 function tokenOnLine(
   { text, tokens, lineStarts }: TokenizedSource,
-  line: number,
+  line: OneBasedLine,
   name: string | undefined,
 ): number {
   const first = tokenFrom(tokens.starts, lineStarts[line - 1] ?? 0)

@@ -1,10 +1,12 @@
+import type { OneBasedLine } from '../domainTypes'
+
 import { lineStartsOf, type TextRange } from './maskedSource'
 import { lineAt } from './sourcePlaces'
 
 /** A part of one line of a source. */
 export type LineRange = TextRange & {
   /** The line's number, counted from 1. */
-  line: number
+  line: OneBasedLine
 }
 
 /**

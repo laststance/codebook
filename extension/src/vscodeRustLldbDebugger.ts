@@ -14,7 +14,13 @@ import {
   RUST_REPLAY_DEBUG_MAX_FRAMES,
   RUST_TEST_LAUNCH_TIMEOUT_MS,
 } from './constants'
-import type { RunId } from './domainTypes'
+import type {
+  DebugFrameId,
+  DebugThreadId,
+  OneBasedLine,
+  RunId,
+  StopIndex,
+} from './domainTypes'
 import { StudyError } from './errors'
 import type {
   ClaimedLldbLaunch,
@@ -115,7 +121,7 @@ export type RustLldbLaunchInput = {
   /** The program reached {@link RustLldbLaunchInput.testEntry}; `functionName` is the function that holds the test's body. */
   onTestEntered?(functionName: string): void
   /** A declared stop was hit on a thread without the test's body while the test ran, and the program went on. */
-  onUnattributedHit?(stopIndex: number): void
+  onUnattributedHit?(stopIndex: StopIndex): void
   /** Whether a value's text says that the debugger could not read it; without it every text counts as the value. */
   isUnreadableValue?(value: string): boolean
   onOutput(text: string, channel: 'stdout' | 'stderr'): void
@@ -217,7 +223,7 @@ type OwnedRustStopBinding = {
 
 /** A pause as the adapter numbered it: the only thing Codebook's `continue` names, so the adapter can refuse it once that pause is over. */
 type ArrivedRustPause = {
-  readonly threadId: number
+  readonly threadId: DebugThreadId
   readonly generation: number
 }
 
@@ -239,7 +245,7 @@ const DEBUG_CONSOLE_TAKES_PAUSE =
 /** A pause at a declared stop: Codebook may resume it, and only while its {@link ArrivedRustPause} is the debugger's current pause. */
 type DeclaredRustPause = {
   identity: PauseIdentity
-  stopIndex: number
+  stopIndex: StopIndex
   arrived: ArrivedRustPause
 }
 
@@ -510,7 +516,7 @@ function valuesNotFromStopFrame(
 function createScopedVariablesReader(options: {
   claimed: ClaimedLldbLaunch
   generation: number
-  frameId: number
+  frameId: DebugFrameId
   scopeReferences: ReadonlySet<number>
   allocateReadId: () => number
   read: (
@@ -1486,7 +1492,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
    * @param stopIndex - The stop whose breakpoint a successful `setBreakpoints` answer no longer carried.
    * @example this.resolveDisarmWaitersOf(0) // stop 0's disarm goes on to its continue
    */
-  private resolveDisarmWaitersOf(stopIndex: number): void {
+  private resolveDisarmWaitersOf(stopIndex: StopIndex): void {
     const waiters = this.disarmWaiters.get(stopIndex)
     this.disarmWaiters.delete(stopIndex)
     for (const resolve of waiters ?? []) resolve()
@@ -1601,7 +1607,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   /** Checks whether the learner has an enabled breakpoint of their own on the exact same canonical file and line. */
   private async hasCompetingLearnerBreakpoint(
     realPath: string,
-    line: number,
+    line: OneBasedLine,
   ): Promise<boolean> {
     for (const path of this.learnerBreakpointsOn(line))
       if ((await this.canonicalizePath(path)) === realPath) return true
@@ -1609,7 +1615,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   }
 
   /** The files in which the learner has an enabled breakpoint of their own on this line. */
-  private learnerBreakpointsOn(line: number): string[] {
+  private learnerBreakpointsOn(line: OneBasedLine): string[] {
     return this.editor.debug.breakpoints.flatMap((breakpoint) =>
       breakpoint.enabled &&
       !this.ownedBreakpointSet.has(breakpoint) &&
@@ -1893,7 +1899,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   private async readMatchingTopFrame(
     claimed: ClaimedLldbLaunch,
     binding: OwnedRustStopBinding,
-    threadId: number,
+    threadId: DebugThreadId,
     signal: AbortSignal,
   ): Promise<AttributedRustFrame | undefined> {
     const levels = this.launchInput?.capturesReplay
@@ -1939,7 +1945,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   private async readRustFrameFacts(
     claimed: ClaimedLldbLaunch,
     generation: number,
-    frameId: number,
+    frameId: DebugFrameId,
     stop: Pick<CheckedRustStop, 'inspections' | 'line'> & { path: string },
     signal: AbortSignal,
   ): Promise<RustFrameFacts> {

@@ -1,5 +1,5 @@
 import { NODE_TEST_ATTACH_TIMEOUT_MS } from '../constants'
-import type { DebugSessionId } from '../domainTypes'
+import type { DebugSessionId, DebugThreadId } from '../domainTypes'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 /**
@@ -28,7 +28,10 @@ export class ApiEntryGate {
    * @returns `true` while the gate is closed (the event is the entry pause and the run must ignore it); `false` once the entry was released.
    * @example gate.capture('child', 1) // => true
    */
-  capture(sessionId: DebugSessionId, threadId: number | undefined): boolean {
+  capture(
+    sessionId: DebugSessionId,
+    threadId: DebugThreadId | undefined,
+  ): boolean {
     if (this.released) return false
     if (Number.isInteger(threadId)) this.stops.set(sessionId, threadId!)
     return true
@@ -45,7 +48,7 @@ export class ApiEntryGate {
    */
   async release(
     sessionId: DebugSessionId,
-    send: (threadId: number) => Promise<void>,
+    send: (threadId: DebugThreadId) => Promise<void>,
     signal: AbortSignal,
   ): Promise<void> {
     if (this.released || this.cancelled) return

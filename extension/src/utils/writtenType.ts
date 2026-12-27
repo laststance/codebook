@@ -1,3 +1,5 @@
+import type { OneBasedLine } from '../domainTypes'
+
 /** How closely the parts of a written type hold together; a type stands in brackets where something beside it binds closer. */
 export const TYPE_BINDING = {
   /** A function or a condition: its signs reach to its end. */
@@ -44,10 +46,10 @@ export type TypeField = {
   hasColon: boolean
   /** The type behind the name; an empty text where none is written. */
   type: WrittenType
-  line: number
+  line: OneBasedLine
 }
 /** What a type is made of. Every part keeps the text it is written with. */
-export type TypeShape = WrittenType & { line: number } & (
+export type TypeShape = WrittenType & { line: OneBasedLine } & (
     | { form: 'fields'; fields: readonly TypeField[] }
     /** The cases of an `enum`. */
     | { form: 'cases'; fields: readonly TypeField[] }
@@ -67,7 +69,7 @@ export type TypeShape = WrittenType & { line: number } & (
 export type SourceType = {
   name: string
   /** The line its name stands on, counted from 1. */
-  line: number
+  line: OneBasedLine
   /** The names of the types it is given, each with what stands for one that is left out. */
   parameters: readonly { name: string; default: TypeShape | undefined }[]
   shape: TypeShape
@@ -83,13 +85,13 @@ export type SourceTypes = {
   /** Whether the source could be read at all; a file with a mistake in its syntax cannot. */
   isRead: boolean
   /** The type whose declaration begins on a line. */
-  at: (line: number) => SourceType | undefined
+  at: (line: OneBasedLine) => SourceType | undefined
   /** The type a name stands for on a line; `undefined` where the source declares none, or several that are not one. */
-  named: (name: string, line: number) => SourceType | undefined
+  named: (name: string, line: OneBasedLine) => SourceType | undefined
   /** The lines on which a type begins. */
   lines: readonly number[]
   /** Where a name leads that the source does not declare, as it is meant on a line; `undefined` for one of the language or of a library. */
-  wayOf: (name: string, line: number) => TypeWay | undefined
+  wayOf: (name: string, line: OneBasedLine) => TypeWay | undefined
   /** What the source gives to others under a name: a type of its own, or a way to another module. Several ways for a name that may stand in any of them (`export * from`). In Rust the name of a module the file writes out stands before it: `tests::Ship`. */
   given: (exported: string) => readonly (SourceType | TypeWay)[]
 }

@@ -3,6 +3,7 @@ import {
   NODE_SERVER_REQUEST_CAPTURE_LIMIT,
   VALUE_NOT_SET_REASON,
 } from '../constants'
+import type { StopIndex, StopNumber } from '../domainTypes'
 import type {
   NodeServerHistoryEntry,
   NodeServerHistoryHeader,
@@ -50,7 +51,7 @@ export type NodeServerCaptureFacts = {
 export function describeLastNodeServerEntry(entry: {
   type: string
   sequence: number
-  declaredStopIndex?: number
+  declaredStopIndex?: StopIndex
 }): string {
   const where = `(entry ${entry.sequence})`
   if (entry.type === 'stop' && entry.declaredStopIndex !== undefined)
@@ -244,7 +245,7 @@ function unsentReason(
 export function unreachedStopReasons(
   header: Pick<NodeServerHistoryHeader, 'declaredStops'>,
   stops: readonly NodeServerStopEntry[],
-  reasonOf: (declaredStopIndex: number) => NodeServerSealReason,
+  reasonOf: (declaredStopIndex: StopIndex) => NodeServerSealReason,
 ): NodeServerSealReason[] {
   const reached = new Set(stops.map((stop) => stop.declaredStopIndex))
   return header.declaredStops.flatMap((_declared, index) =>
@@ -274,7 +275,7 @@ export function stopNotReachedReason(
 function valueUnavailableText(
   { reason }: NodeServerStopEntry['unavailable'][number],
   path: string,
-  stopNumber: number,
+  stopNumber: StopNumber,
 ): string {
   return reason === VALUE_NOT_SET_REASON
     ? `${path} was not set at stop ${stopNumber}.`

@@ -1,3 +1,5 @@
+import type { OneBasedLine } from '../domainTypes'
+
 import {
   firstLineOf,
   isNode,
@@ -17,7 +19,7 @@ export type SourceExpression = {
   flags: string
   /** As it is written, with its slashes or with `RegExp(…)`. */
   written: string
-  line: number
+  line: OneBasedLine
   /** Whether it is all there is to the value of a name: `const CODE = /^[a-z]+$/`. Elsewhere something else can decide as well, as in `z.string().min(3).regex(/^[a-z]+$/)`. */
   isWhole: boolean
 }

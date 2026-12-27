@@ -16,6 +16,7 @@ import {
   REPLAY_SCOPE_NOT_CAPTURED_TEXT,
   SECRET_SHAPE_SCAN_LIMIT_CHARS,
 } from '../constants'
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
 import {
   replayDebugSnapshotSchema,
   type ReplayDebugSnapshot,
@@ -68,11 +69,13 @@ interface CaptureInput {
   stack: DebugProtocol.StackTraceResponse['body']
   verifiedSource: NonNullable<ReplayDebugSnapshot['frames'][number]['source']>
   /** The top frame's recorded line and column when they differ from the debugger's (a library stop paused in its built file records the library source place). */
-  topFrame?: { line: number; column: number }
+  topFrame?: { line: OneBasedLine; column: OneBasedColumn }
   /** Translates a caller frame the frozen maps cover to its source name, path, line and column; a frame it leaves `undefined` keeps what the debugger reported. */
   translateFrame?(
     frame: DebugProtocol.StackFrame,
-  ): { name: string; path: string; line: number; column: number } | undefined
+  ):
+    | { name: string; path: string; line: OneBasedLine; column: OneBasedColumn }
+    | undefined
   request(
     command: 'scopes' | 'variables',
     arguments_: Record<string, number>,
@@ -229,7 +232,7 @@ function recordedPlaceOfFrame(
   frame: DebugProtocol.StackFrame,
   input: Pick<CaptureInput, 'topFrame' | 'translateFrame'>,
 ): {
-  place: { line: number; column: number }
+  place: { line: OneBasedLine; column: OneBasedColumn }
   translated?: ReturnType<NonNullable<CaptureInput['translateFrame']>>
 } {
   if (index === 0) return { place: input.topFrame ?? frame }

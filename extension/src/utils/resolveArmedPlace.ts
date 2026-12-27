@@ -1,3 +1,5 @@
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
+
 import type { MappedPositionsScan } from './sourceMapMappedPositions'
 
 /**
@@ -13,9 +15,9 @@ import type { MappedPositionsScan } from './sourceMapMappedPositions'
  * resolveArmedPlace({ line: 39, column: 9 }, { positions: [{ line: 39, column: 9 }], complete: true }) // => the declared position
  */
 export function resolveArmedPlace(
-  declared: { line: number; column: number },
+  declared: { line: OneBasedLine; column: OneBasedColumn },
   scan: MappedPositionsScan,
-): { line: number; column: number } {
+): { line: OneBasedLine; column: OneBasedColumn } {
   const first = scan.positions[0]
   if (!scan.complete || !first || first.line === declared.line) return declared
   return { line: first.line, column: first.column }

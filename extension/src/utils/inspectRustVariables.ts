@@ -6,6 +6,7 @@ import {
   REDACTION_MASK,
   REPOSITORY_LITERAL_LIMIT_CHARS,
 } from '../constants'
+import type { OneBasedLine } from '../domainTypes'
 import type { RepositoryInspection } from '../repositoryConfigSchemas'
 
 import { findRustSecretSiblingIndexes } from './findRustSecretSiblingIndexes'
@@ -57,7 +58,7 @@ function cachedVariablesReader(
 function findVariableWithSiblingMask(
   variables: readonly DebugProtocol.Variable[],
   name: string,
-  stop?: { line: number; path: string },
+  stop?: { line: OneBasedLine; path: string },
 ): { variable: DebugProtocol.Variable; siblingSecret: boolean } | undefined {
   const isNamed = (candidate: DebugProtocol.Variable) => candidate.name === name
   const first = variables.findIndex(isNamed)
@@ -85,7 +86,7 @@ async function walkRustPath(
   read: RustVariablesRequester,
   scopes: readonly DebugProtocol.Scope[],
   path: string,
-  stop: { line: number; path: string } | undefined,
+  stop: { line: OneBasedLine; path: string } | undefined,
 ): Promise<WalkedRustPath | undefined> {
   const [root = '', ...segments] = path.split('.')
   let current:
@@ -259,7 +260,7 @@ export async function inspectRustVariables(
   signal: AbortSignal,
   hideRoots: (text: string) => string = (text) => text,
   isUnreadable: (value: string) => boolean = () => false,
-  stop?: { line: number; path: string },
+  stop?: { line: OneBasedLine; path: string },
 ): Promise<{ facts: NodeTestFact[]; unavailable: string[] }> {
   const allowedScopes = scopes.filter(isAllowedRustScope)
   const read = cachedVariablesReader(requestVariables, signal)

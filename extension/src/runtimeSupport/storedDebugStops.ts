@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import type { DebugSessionId } from '../domainTypes'
+import type { DebugSessionId, DebugThreadId } from '../domainTypes'
 
 import { RESUME_COMMANDS } from './constants'
 import type { debugStopOf } from './utils/debugStopOf'
@@ -37,7 +37,7 @@ const continuedEventSchema = z.object({
 /** The editor's resume or step request that waits for the adapter's answer. */
 interface PendingResume {
   command: string
-  threadId: number | undefined
+  threadId: DebugThreadId | undefined
 }
 
 /**
@@ -187,7 +187,7 @@ export class StoredDebugStops {
   private drop(
     sessionId: DebugSessionId,
     allThreads: boolean,
-    threadId: number | undefined,
+    threadId: DebugThreadId | undefined,
   ): void {
     const stored = this.stops.get(sessionId)
     if (!stored) return

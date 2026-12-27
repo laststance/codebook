@@ -1,6 +1,6 @@
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
-import type { DebugSessionId } from '../domainTypes'
+import type { DebugSessionId, DebugThreadId } from '../domainTypes'
 import { RESUME_COMMANDS } from '../runtimeSupport/constants'
 
 /** A resume or step request of a run's debug session that waits for the adapter's answer. */
@@ -8,7 +8,7 @@ interface PendingResume {
   /** The request's own sequence number, so a caller can name the request an answer will settle. */
   requestSeq: number
   command: string
-  threadId?: number
+  threadId?: DebugThreadId
   singleThread: boolean
   /** The token of the newest stop that existed when the request was sent. */
   newestStopToken?: number
@@ -81,7 +81,7 @@ export class PendingResumeRequests {
    */
   coveringRequestSeqs(
     sessionId: DebugSessionId,
-    stop: { threadId: number; token: number },
+    stop: { threadId: DebugThreadId; token: number },
   ): number[] {
     const prefix = `${sessionId}:`
     const covering: number[] = []
@@ -106,7 +106,7 @@ export class PendingResumeRequests {
    * @returns `true` for the first stop behind a step; a continue accepted since, or a stop before this one, ends that.
    * @example resumes.takeStepTo('session-1', 2) // => true after an accepted `next` of thread 2, and false for its stop after that
    */
-  takeStepTo(sessionId: DebugSessionId, threadId: number): boolean {
+  takeStepTo(sessionId: DebugSessionId, threadId: DebugThreadId): boolean {
     const stepped = this.steppedThreads.get(sessionId)
     const wasStepped = [threadId, undefined].filter((thread) =>
       stepped?.delete(thread),
@@ -164,7 +164,9 @@ export class PendingResumeRequests {
   takeAnswered(
     sessionId: DebugSessionId,
     response: DebugProtocol.Response,
-  ): { threadId: number | undefined; newestStopToken?: number } | undefined {
+  ):
+    | { threadId: DebugThreadId | undefined; newestStopToken?: number }
+    | undefined {
     const key = `${sessionId}:${response.request_seq}`
     const pending = this.pending.get(key)
     if (!pending) return undefined

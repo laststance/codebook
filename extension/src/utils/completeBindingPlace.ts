@@ -1,5 +1,7 @@
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
+
 /** A one-based source position. */
-type SourcePlace = { line: number; column: number }
+type SourcePlace = { line: OneBasedLine; column: OneBasedColumn }
 
 /** A binding's whole place, with where its column was taken from: the binding itself, the adapter's own report of that breakpoint, or the paused top frame. */
 export type CompletedBindingPlace = SourcePlace & {
@@ -16,7 +18,7 @@ export type CompletedBindingPlace = SourcePlace & {
  * columnOnLine(32, { line: 35, column: 5 })  // => undefined
  */
 function columnOnLine(
-  line: number,
+  line: OneBasedLine,
   place: SourcePlace | undefined,
 ): number | undefined {
   return place?.line === line ? place.column : undefined
@@ -39,7 +41,7 @@ function columnOnLine(
  * completeBindingPlace({ line: 32 }, undefined, { line: 35, column: 5 }) // => undefined
  */
 export function completeBindingPlace(
-  binding: { line: number; column?: number },
+  binding: { line: OneBasedLine; column?: OneBasedColumn },
   reported: SourcePlace | undefined,
   paused?: SourcePlace,
 ): CompletedBindingPlace | undefined {

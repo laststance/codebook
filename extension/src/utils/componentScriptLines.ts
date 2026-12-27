@@ -1,5 +1,7 @@
 import { extname } from 'node:path'
 
+import type { OneBasedLine, ZeroBasedLine } from '../domainTypes'
+
 /** Single-file component source extensions admitted for repository source reading, Wiki freshness, and browser Q&A (kept separate from Next.js Pages server-bundle citations). */
 export const COMPONENT_SOURCE_EXTENSIONS = [
   '.svelte',
@@ -114,9 +116,9 @@ export interface ComponentScriptBlock {
   /** Whether the block came from Astro leading `--- ... ---` frontmatter or an HTML `<script>` element. */
   kind: 'frontmatter' | 'script'
   /** Zero-based physical line index of the block's first line (`startLine + 1` is the 1-based physical line). */
-  startLine: number
+  startLine: ZeroBasedLine
   /** Zero-based physical line index of the block's last line, inclusive. */
-  endLine: number
+  endLine: ZeroBasedLine
   /** Script text for each physical line from `startLine` through `endLine`, preserving exact 1-to-1 line alignment. */
   lines: string[]
 }
@@ -124,7 +126,7 @@ export interface ComponentScriptBlock {
 /** One executable script line extracted from a source file with its exact 1-based physical line number. */
 interface ComponentScriptLine {
   /** One-based physical line number in the original file. */
-  line: number
+  line: OneBasedLine
   /** Zero-based physical line index in the original file (`line - 1`). */
   index: number
   /** Executable script text on that physical line. */
@@ -861,8 +863,8 @@ function astroFrontmatterOpenLine(
  */
 function buildFrontmatterBlock(
   lines: readonly string[],
-  startLine: number,
-  endLine: number,
+  startLine: ZeroBasedLine,
+  endLine: ZeroBasedLine,
 ): ComponentScriptBlock | undefined {
   if (startLine > endLine) return undefined
   const bodyLines = lines.slice(startLine, endLine + 1)

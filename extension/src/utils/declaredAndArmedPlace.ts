@@ -1,5 +1,7 @@
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
+
 /** A one-based source position. */
-type SourcePosition = { line: number; column: number }
+type SourcePosition = { line: OneBasedLine; column: OneBasedColumn }
 
 /**
  * Names a stop's declared place and, only when it differs, the place its breakpoint was requested at, for the journal entries `breakpoint.bound` and `breakpoint.pause-binding` that {@link ConfiguredBrowserRun} writes when a stop is bound; {@link journaledBindingOfSnapshot} reads the same two fields back for the live inspection resource.

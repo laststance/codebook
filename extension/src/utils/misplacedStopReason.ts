@@ -1,3 +1,5 @@
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
+
 /**
  * Says why a declared stop that the debugger put elsewhere holds when it is hit, and what to declare instead.
  *
@@ -9,8 +11,8 @@
  * @example misplacedStopReason({ line: 20 }, { line: 24, column: 3 }, true) // => 'its declared line 20 holds no code the debugger can stop at, and the debugger put it at 24:3, in another statement; nothing is recorded here, so declare 24:3 or another statement in a new run'
  */
 export function misplacedStopReason(
-  declared: { line: number },
-  bound: { line: number; column: number },
+  declared: { line: OneBasedLine },
+  bound: { line: OneBasedLine; column: OneBasedColumn },
   isReadable: boolean,
 ): string {
   const place = `${bound.line}:${bound.column}`

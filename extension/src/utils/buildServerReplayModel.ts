@@ -3,7 +3,7 @@ import type {
   BashScriptHistoryEntry,
   BashScriptHistoryHeader,
 } from '../bashScriptHistorySchemas'
-import type { StudyId } from '../domainTypes'
+import type { StopNumber, StudyId } from '../domainTypes'
 import type {
   NodeScriptEndEntry,
   NodeScriptHistoryEntry,
@@ -485,7 +485,7 @@ export function neighbourServerStop(
  */
 export function findServerStop(
   model: ServerReplayModel,
-  stopNumber: number,
+  stopNumber: StopNumber,
   hit: number,
 ): NodeServerStopEntry | undefined {
   return model.events.find(

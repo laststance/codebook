@@ -13,6 +13,7 @@ import {
   MAX_EXPLANATION_CHARS,
   REPOSITORY_PATH_LIMIT_CHARS,
 } from './constants'
+import type { OneBasedLine, StopNumber } from './domainTypes'
 import type { historySealReasonSchema } from './historySealSchemas'
 import { buildStructuredHistorySealSchema } from './historySealSchemas'
 import { studyIdSchema } from './legacyStudySchemas'
@@ -29,7 +30,11 @@ const repositoryPath = z.string().min(1).max(REPOSITORY_PATH_LIMIT_CHARS)
 /** An open string set: this build reads `page`, `service-worker` and `content-script`; {@link assertKnownExtensionContext} refuses any other on read so a later context needs no format bump. */
 const context = z.string().min(1).max(64)
 const pauseId = z.string().min(1).max(256)
-const stopIndex = z.number().int().min(1).max(EXTENSION_STOP_LIMIT)
+const stopIndex: z.ZodType<StopNumber, StopNumber> = z
+  .number()
+  .int()
+  .min(1)
+  .max(EXTENSION_STOP_LIMIT)
 
 /** The fields every header format carries; `formatVersion`, `surface`, `declaredStops`, and `build` are constrained per format. */
 const extensionHistoryHeaderCommon = {
@@ -222,7 +227,7 @@ export type ExtensionHistoryHeader = Omit<
   declaredStops: {
     index: number
     path: string
-    line: number
+    line: OneBasedLine
     context: string
   }[]
   build?: z.infer<typeof extensionHistoryBuildSchema>

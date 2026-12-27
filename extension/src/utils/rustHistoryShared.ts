@@ -10,7 +10,7 @@ import {
   RUST_MAX_FEATURES,
   RUST_TEST_TOOL_VERSION_LIMIT_CHARS,
 } from '../constants'
-import type { StudyId, WorkspaceKey } from '../domainTypes'
+import type { OneBasedLine, StudyId, WorkspaceKey } from '../domainTypes'
 import { citableRunEvidenceEvent } from '../nodeRunStorageParts'
 import {
   nodeRunRepositoryRevisionSchema,
@@ -512,7 +512,7 @@ export function buildRustHistoryBeginOptions<
  * @example evaluateRustCommonCapture(header, entries, {}, codes, "Cargo's resolved package and binary were not recorded.")
  */
 export function evaluateRustCommonCapture(
-  header: { declaredStops: Array<{ path: string; line: number }> },
+  header: { declaredStops: Array<{ path: string; line: OneBasedLine }> },
   entries: ReadonlyArray<
     | NodeRunStopEntry
     | NodeRunSourceEntry

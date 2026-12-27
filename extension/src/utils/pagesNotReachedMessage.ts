@@ -1,3 +1,5 @@
+import type { OperationNumber } from '../domainTypes'
+
 import type { PagesResumedHitCount } from './pagesHitLedger'
 
 /** What {@link pagesNotReachedMessage} words. */
@@ -9,7 +11,7 @@ type PagesNotReachedWordingFacts = {
   /** `load-first`: the page finished loading before the stop was hit (entry render only); `not-hit`: the active bound expired first; `hit-limit`: the stop's resumed hits reached the limit, which can be seconds after arming, so its wording claims no time. */
   how: 'load-first' | 'not-hit' | 'hit-limit'
   /** The operation (1-based) of an `after-operation` stop. */
-  operationIndex?: number
+  operationIndex?: OperationNumber
   /** The active bound, in seconds; the `hit-limit` wording does not name it. */
   seconds: number
   /** The hits of this stop the run resumed, by reason. */

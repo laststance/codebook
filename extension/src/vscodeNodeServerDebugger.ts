@@ -19,7 +19,14 @@ import {
   NODE_SERVER_SESSION_NAME_PREFIX,
   NODE_TEST_ATTACH_TIMEOUT_MS,
 } from './constants'
-import type { DebugSessionId, RunId } from './domainTypes'
+import type {
+  DebugSessionId,
+  DebugThreadId,
+  OneBasedColumn,
+  OneBasedLine,
+  RunId,
+  StopIndex,
+} from './domainTypes'
 import { StudyError } from './errors'
 import type {
   BunScriptGateOutcome,
@@ -92,7 +99,7 @@ const SKIPPED_FILES = [
 type NativeStop = {
   token: number
   sessionId: DebugSessionId
-  threadId: number
+  threadId: DebugThreadId
   reason: string
   hitBreakpointIds?: number[]
   /** Whether the request window was open when the adapter's `stopped` arrived, so a classification that finishes later still tells a pause before the request from one it caused. Absent for a run that does not judge its stops by the arrival window ({@link NodeServerDebuggerInput.stopsJudgedByArrivalWindow}). */
@@ -123,31 +130,31 @@ type NativeStop = {
 type ResumeBasis = { heldTokens: number[]; requestSeqs: number[] }
 
 /** The place of one breakpoint the learner set: the resolved file path and the one-based line. */
-type LearnerBreakpointPlace = { file: string; line: number }
+type LearnerBreakpointPlace = { file: string; line: OneBasedLine }
 
 /** One owned breakpoint the adapter named as hit when a stop arrived: the declared stop it arms, its file and the line the stop is accepted on. */
 type OwnedHit = {
-  declaredStopIndex: number
+  declaredStopIndex: StopIndex
   file: string
-  line: number
+  line: OneBasedLine
   /** Why the hit holds and is not recorded, when the debugger put the stop elsewhere ({@link misplacedStopReason}). */
   heldBecause?: string
 }
 
 /** The verified place of one declared stop's owned breakpoint: the stop it arms, its file, the verified one-based line and the column when the adapter verified one. */
 type OwnedStopPlace = {
-  declaredStopIndex: number
+  declaredStopIndex: StopIndex
   file: string
-  line: number
-  column?: number
-  declaredColumn?: number
+  line: OneBasedLine
+  column?: OneBasedColumn
+  declaredColumn?: OneBasedColumn
 }
 
 /** One `pause` request of the editor (the learner's Pause), until the first stop after its acceptance settles it. */
 type LearnerPauseRequest = {
   sessionId: DebugSessionId
   /** The thread the Pause names; absent when the request names none, which any stop of the session may settle (fail closed). */
-  threadId?: number
+  threadId?: DebugThreadId
   /** Whether the adapter accepted the request; an unanswered request is not accepted yet. */
   accepted: boolean
   /** The token of the stop that arrived while the request was unanswered and is taken as the one the request asked for: the adapter's answer, accepted or refused, then ends the request, and the stop stays held until it runs on. */
@@ -575,7 +582,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
    * @example this.supersedeEarlierStop(1, new Map([[1, 4]])) // stop 4 of thread 1 is dropped from the queue and the run hears onResume(4)
    */
   private supersedeEarlierStop(
-    threadId: number,
+    threadId: DebugThreadId,
     threads: Map<number, number>,
   ): void {
     const earlierToken = threads.get(threadId)
@@ -867,7 +874,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
    * @example this.settleAcceptedLearnerPause({ sessionId: 's1', threadId: 1 }, false) // => true after an accepted Pause of thread 1, false for a stop of thread 2
    */
   private settleAcceptedLearnerPause(
-    stop: Pick<NativeStop, 'sessionId'> & { threadId?: number },
+    stop: Pick<NativeStop, 'sessionId'> & { threadId?: DebugThreadId },
     allThreadsStopped: boolean,
   ): boolean {
     for (const [key, pauseRequest] of this.learnerPauseRequests)
@@ -892,7 +899,9 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
    * @example this.claimUnansweredLearnerPause({ sessionId: 's1', threadId: 1, token: 4 }) // => true between the editor's Pause request for thread 1 and the adapter's answer
    */
   private claimUnansweredLearnerPause(
-    stop: Pick<NativeStop, 'sessionId' | 'token'> & { threadId?: number },
+    stop: Pick<NativeStop, 'sessionId' | 'token'> & {
+      threadId?: DebugThreadId
+    },
   ): boolean {
     for (const pauseRequest of this.learnerPauseRequests.values())
       if (
@@ -949,7 +958,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
    */
   private resumeThreads(
     sessionId: DebugSessionId,
-    threadId?: number,
+    threadId?: DebugThreadId,
     newestStopToken = Number.POSITIVE_INFINITY,
   ): void {
     // A stop of every thread (`allThreadsStopped`) ends only when every thread runs: a Continue of one thread proves nothing about the others.
@@ -988,7 +997,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
    */
   private releasePausedThreads(
     sessionId: DebugSessionId,
-    threadId: number | undefined,
+    threadId: DebugThreadId | undefined,
     newestStopToken: number,
   ): void {
     const threads = this.pausedThreads.get(sessionId)
@@ -1351,7 +1360,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   /** What an armed stop's answer says of its place: the line, and that it is another one than declared. @example this.boundLineAnswer(target, { line: 178, column: 14 }) // => { boundLine: 178, movedTo: { line: 178, column: 14 } } for a stop declared on 177 */
   private boundLineAnswer(
     target: NodeServerStopTarget,
-    place: { line: number; column?: number } | undefined,
+    place: { line: OneBasedLine; column?: OneBasedColumn } | undefined,
   ): Pick<NodeServerArmedStop, 'boundLine' | 'movedTo'> {
     return {
       boundLine: place?.line,
@@ -1410,7 +1419,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     breakpoint: OwnedRepositoryBreakpoint,
     session: vscode.DebugSession,
     signal: AbortSignal,
-  ): Promise<{ line: number; column?: number } | undefined> {
+  ): Promise<{ line: OneBasedLine; column?: OneBasedColumn } | undefined> {
     const now = breakpoint.boundPlace(session)
     if (now !== undefined || this.runtime !== 'bun') return now
     try {
@@ -1968,7 +1977,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   private enqueuePromotedGateStop(
     stop: NativeStop,
     trace: StackBody,
-    declaredStopIndex: number,
+    declaredStopIndex: StopIndex,
   ): void {
     const session = this.active.get(stop.sessionId)
     if (!session || session.id !== this.bound?.session.id) return
@@ -1990,7 +1999,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     session: vscode.DebugSession,
     stop: NativeStop,
     trace: StackBody,
-    declaredStopIndex: number,
+    declaredStopIndex: StopIndex,
   ): void {
     if (!this.unreportedStops.has(stop.token)) return
     const frame = trace.stackFrames[0]
@@ -2131,7 +2140,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
    */
   private isCodebooksHit(
     stop: NativeStop,
-    declaredStopIndex: number | undefined,
+    declaredStopIndex: StopIndex | undefined,
     requestContext: NodeServerRequestContext | undefined,
   ): boolean {
     if (declaredStopIndex === undefined) return false
@@ -2333,7 +2342,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   private learnerHeldBreakpointAt(
     stop: NativeStop,
     file: string,
-    line: number,
+    line: OneBasedLine,
   ): boolean {
     const canonicalFile = canonicalFsPath(file)
     return (stop.learnerBreakpoints ?? []).some(
@@ -2345,7 +2354,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   /** Names the top frame for an event: the repository-relative path when backed by an existing workspace file (keeping uncited repository files verbatim under 1-char CLI args), else the masked file name marked `synthetic: true`. */
   private locationOf(
     frame: DebugProtocol.StackFrame | undefined,
-  ): { path: string; line: number; synthetic?: boolean } | undefined {
+  ): { path: string; line: OneBasedLine; synthetic?: boolean } | undefined {
     const filePath = frame?.source?.path
     if (!frame || filePath === undefined) return undefined
     const inside = relative(this.input.workspace, filePath)

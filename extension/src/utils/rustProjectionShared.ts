@@ -1,5 +1,10 @@
 import { EXPLAIN_STOP_BEFORE_CONTINUING } from '../constants'
-import type { InstanceId, LearningItemId, RunId } from '../domainTypes'
+import type {
+  InstanceId,
+  LearningItemId,
+  RunId,
+  StopIndex,
+} from '../domainTypes'
 import type {
   RustTestCapture,
   RustTestHeldPause,
@@ -284,7 +289,7 @@ function projectRustPauseAndCaptures(
 export function describeRustCommonViewStatus<TState extends string>(
   view: {
     state: TState
-    pause?: { stopIndex: number }
+    pause?: { stopIndex: StopIndex }
     stops: readonly unknown[]
     runFailure?: { code: string }
     buildState?: string

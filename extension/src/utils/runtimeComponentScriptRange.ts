@@ -1,6 +1,7 @@
 import { extname } from 'node:path'
 
 import { VITE_SFC_EXTENSIONS } from '../constants'
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
 
 /** 1-based physical line and 1-based UTF-16 column span of a top-level `<script>` or `<style>` block in a `.svelte` or `.vue` file. */
 type RuntimeSfcBlock = Readonly<{
@@ -11,9 +12,9 @@ type RuntimeSfcBlock = Readonly<{
   tagEndOffset: number
   tagStartLine: number
   tagStartColumn: number
-  startLine: number
-  startColumn: number
-  endLine: number
+  startLine: OneBasedLine
+  startColumn: OneBasedColumn
+  endLine: OneBasedLine
   endColumnExclusive: number
   tagEndLine: number
   tagEndColumnExclusive: number
@@ -213,7 +214,7 @@ function computeLineStarts(text: string): number[] {
 function offsetToLineColumn(
   lineStarts: readonly number[],
   offset: number,
-): { line: number; column: number } {
+): { line: OneBasedLine; column: OneBasedColumn } {
   let lo = 0
   let hi = lineStarts.length - 1
   while (lo < hi) {
@@ -1299,8 +1300,8 @@ export function scanRuntimeComponentBlocks(
 /** Checks whether a 1-based `(line, column)` lies strictly inside one block's inner content span `[startLine:startColumn, endLine:endColumnExclusive)`. */
 function isPositionInBlockContent(
   block: RuntimeSfcBlock,
-  line: number,
-  column: number,
+  line: OneBasedLine,
+  column: OneBasedColumn,
 ): boolean {
   if (line < block.startLine || line > block.endLine) return false
   if (line === block.startLine && column < block.startColumn) return false
@@ -1311,8 +1312,8 @@ function isPositionInBlockContent(
 /** Checks whether a 1-based `(line, column)` lies anywhere within a block's outer tag span `[tagStartLine:tagStartColumn, tagEndLine:tagEndColumnExclusive)`. */
 function isPositionInBlockOuterSpan(
   block: RuntimeSfcBlock,
-  line: number,
-  column: number,
+  line: OneBasedLine,
+  column: OneBasedColumn,
 ): boolean {
   if (line < block.tagStartLine || line > block.tagEndLine) return false
   if (line === block.tagStartLine && column < block.tagStartColumn) return false
@@ -1336,8 +1337,8 @@ export function scriptBlockLastContentLine(block: RuntimeSfcBlock): number {
 /** Checks whether a 1-based `(line, column)` lies inside a sealed SFC stop's allowed region. */
 export function isPositionInSfcRegion(
   region: SfcStopRegion,
-  line: number,
-  column: number,
+  line: OneBasedLine,
+  column: OneBasedColumn,
 ): boolean {
   if (region.kind === 'script')
     return isPositionInBlockContent(region.block, line, column)
@@ -1349,7 +1350,7 @@ export function isPositionInSfcRegion(
 /** Checks whether a 1-based line can contain any executable position inside `region` (used by line-level binding rules). */
 export function isLineAllowedBySfcRegion(
   region: SfcStopRegion,
-  line: number,
+  line: OneBasedLine,
 ): boolean {
   if (region.kind === 'script') {
     const lastLine = scriptBlockLastContentLine(region.block)
@@ -1369,7 +1370,7 @@ export function isLineAllowedBySfcRegion(
 /** Strips any forbidden `<script>`/`<style>` outer tag spans on `line` so template checks ignore sibling script/style tags sharing the same physical line. */
 function stripForbiddenSpansOnLine(
   lineText: string,
-  line: number,
+  line: OneBasedLine,
   forbiddenBlocks: readonly RuntimeSfcBlock[],
 ): string {
   let result = lineText
@@ -1413,8 +1414,8 @@ function computeForbiddenOnlyLines(
 function resolveLineTagHit(
   lineBlocks: readonly RuntimeSfcBlock[],
   lineText: string,
-  line: number,
-  column: number,
+  line: OneBasedLine,
+  column: OneBasedColumn,
 ): RuntimeSfcBlock | undefined {
   const direct = lineBlocks.find((block) =>
     isPositionInBlockOuterSpan(block, line, column),
@@ -1434,7 +1435,7 @@ function resolveLineTagHit(
 /** Classifies a line that contains only `<script>`/`<style>` tag spans and whitespace when the declared column landed outside the tag span (such as trailing whitespace after `</style>` or whitespace between sibling blocks). */
 function classifyBlockOnlyLine(
   lineBlocks: readonly RuntimeSfcBlock[],
-  line: number,
+  line: OneBasedLine,
 ): SfcDeclaredRegionOutcome {
   if (lineBlocks.length > 1)
     return {
@@ -1467,7 +1468,7 @@ function classifyBlockOnlyLine(
 export function resolveSfcStopRegion(
   sourceText: string,
   sourcePath: string,
-  line: number,
+  line: OneBasedLine,
   column = 1,
   preSplitLines?: readonly string[],
 ): SfcDeclaredRegionOutcome {
@@ -1509,7 +1510,7 @@ export function resolveSfcStopRegion(
 /** Returns the script-content slice of one 1-based physical line inside `block`, space-padded to preserve UTF-16 column offsets. */
 function sliceScriptBlockLine(
   lineText: string,
-  line: number,
+  line: OneBasedLine,
   block: RuntimeSfcBlock,
 ): string {
   if (line < block.startLine || line > block.endLine) return ''
@@ -1543,7 +1544,7 @@ export function extractScriptBlockLines(
 /** Checks whether a line of an SFC file contains non-blank, non-comment code allowed by `region` (used for oversized-map incomplete-scan fallback without treating `<template>`/`<style>` as script code). */
 export function isBlankOrCommentInSfcRegion(
   sourceLines: readonly string[],
-  line: number,
+  line: OneBasedLine,
   region: SfcStopRegion,
   isBlankOrCommentText: (lineText: string) => boolean,
 ): boolean {

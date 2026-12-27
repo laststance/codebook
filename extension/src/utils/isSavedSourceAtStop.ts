@@ -1,5 +1,7 @@
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
+
 /** A one-based source position. */
-type SourcePosition = { line: number; column: number }
+type SourcePosition = { line: OneBasedLine; column: OneBasedColumn }
 
 /**
  * Tells whether the position a saved observation was captured at is the place of its declared stop, for {@link validateConfiguredStudyEvidence} when a study is decoded or reopened.
@@ -20,7 +22,7 @@ export function isSavedSourceAtStop(
   observed: SourcePosition,
   hasDebuggerState: boolean,
   declared: SourcePosition,
-  citation: { endLine: number } | undefined,
+  citation: { endLine: OneBasedLine } | undefined,
 ): boolean {
   if (observed.line === declared.line && observed.column === declared.column)
     return true
@@ -33,9 +35,9 @@ export function isSavedSourceAtStop(
 
 /** Tells {@link isSavedSourceAtStop} whether a line lies from the declared line to the last line of the stop's citation; without a citation only the declared line does. @example isFromDeclaredLineToCitationEnd(23, 22, { endLine: 95 }) // true */
 function isFromDeclaredLineToCitationEnd(
-  line: number,
-  declaredLine: number,
-  citation: { endLine: number } | undefined,
+  line: OneBasedLine,
+  declaredLine: OneBasedLine,
+  citation: { endLine: OneBasedLine } | undefined,
 ): boolean {
   return line >= declaredLine && line <= (citation?.endLine ?? declaredLine)
 }

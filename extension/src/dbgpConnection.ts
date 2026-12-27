@@ -1,6 +1,7 @@
 import type { Socket } from 'node:net'
 
 import { DBGP_MESSAGE_LIMIT_BYTES } from './constants'
+import type { OneBasedLine } from './domainTypes'
 import type { PhpEvaluator } from './phpDebugTypes'
 import { dbgpUriOf, pathOfDbgpUri } from './utils/dbgpFileUri'
 import { type DbgpElement, readDbgpMessage } from './utils/readDbgpMessage'
@@ -15,7 +16,7 @@ export type DbgpInit = {
 }
 
 /** A place in the program; without a path in code that no file holds, as in an `eval`. */
-export type DbgpPlace = { path: string | undefined; line: number }
+export type DbgpPlace = { path: string | undefined; line: OneBasedLine }
 
 /** One frame of a paused process as Xdebug names it, the paused one first. */
 export type DbgpFrame = {
@@ -23,7 +24,7 @@ export type DbgpFrame = {
   /** `Illuminate\Pipeline\Pipeline->then`, `include`, `{main}`. */
   where: string
   path?: string
-  line: number
+  line: OneBasedLine
 }
 
 /** What a connection tells by itself, in the order it came. */
@@ -32,7 +33,7 @@ export type DbgpEvent =
   /** The last statement ran; PHP ends with its own exit code once it is told to `run` again. */
   | { kind: 'stopping' }
   /** PHP loaded the file of a breakpoint and names the line it stands on. */
-  | { kind: 'resolved'; id: string; line: number }
+  | { kind: 'resolved'; id: string; line: OneBasedLine }
   | { kind: 'closed'; sawStopping: boolean }
 
 export type DbgpResume = 'run' | 'step_into' | 'step_over' | 'step_out'
@@ -220,7 +221,7 @@ export class DbgpConnection implements Pick<PhpEvaluator, 'evaluate'> {
    * @returns Its id; a `resolved` event for it comes after this answer, never before.
    * @throws A {@link DbgpRefusal} for a line that has one already.
    */
-  async setBreakpoint(path: string, line: number): Promise<string> {
+  async setBreakpoint(path: string, line: OneBasedLine): Promise<string> {
     const answer = await this.ask(
       'breakpoint_set',
       `-t line -f ${dbgpUriOf(path)} -n ${line}`,

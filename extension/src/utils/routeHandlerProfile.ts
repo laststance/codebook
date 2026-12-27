@@ -1,5 +1,7 @@
 import { pathToFileURL } from 'node:url'
 
+import type { OneBasedLine } from '../domainTypes'
+
 import { isSameExistingFile } from './isSameExistingFile'
 import {
   APP_ROUTE_CALLER,
@@ -168,9 +170,9 @@ export function isViteServerHit(
  */
 export function routeHandlerAcceptsLine(
   kind: RouteHandlerKind,
-  line: number,
+  line: OneBasedLine,
   place: {
-    declaredLine: number
+    declaredLine: OneBasedLine
     requestedLine: number
     citationEndLine: number
   },

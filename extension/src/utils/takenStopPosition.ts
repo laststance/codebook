@@ -1,4 +1,5 @@
 import type { ConfiguredDescriptor } from '../configuredStudySchemas'
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
 
 import { sourceLineText } from './sourceLineText'
 
@@ -16,7 +17,7 @@ import { sourceLineText } from './sourceLineText'
  * takenStopPosition({ path: 'src/theme.ts', line: 1, column: 9 }, [{ path: 'src/theme.ts', text: 'a()\n\nb()' }]) // => the declared position
  */
 export function takenStopPosition<
-  Position extends { path: string; line: number; column: number },
+  Position extends { path: string; line: OneBasedLine; column: OneBasedColumn },
 >(position: Position, sources: ConfiguredDescriptor['sources']): Position {
   const lineText = sourceLineText(sources, position.path, position.line)
   // Only a blank line (empty or only white space) has no column to choose; any other line keeps the declared column and its bound.

@@ -45,7 +45,16 @@ import type {
   PHP_TEST_PROFILE,
 } from './constants'
 import type { DevelopmentServerAdapterName } from './developmentServerAdapter'
-import type { DebugSessionId, RunId, RuntimeId } from './domainTypes'
+import type {
+  DebugSessionId,
+  DebugThreadId,
+  OneBasedLine,
+  OperationNumber,
+  RunId,
+  RuntimeId,
+  StopIndex,
+  StopNumber,
+} from './domainTypes'
 import type { ErrorCode, StudyError } from './errors'
 import type { NodeScriptConfiguration } from './nodeScriptConfigSchemas'
 import type { NodeScriptHistorySink } from './nodeScriptHistorySink'
@@ -163,26 +172,26 @@ export type NodeServerState =
 
 /** One declared stop of a node-server run as armed: index 0 is the configuration's `source`, then its `additionalStops` in order. */
 export type NodeServerStop = {
-  declaredStopIndex: number
+  declaredStopIndex: StopIndex
   path: string
-  declaredLine: number
+  declaredLine: OneBasedLine
   /** The line the debugger bound the stop to, once it verified the breakpoint; another one than declared is a later line of the same statement, unless `heldBecause` says otherwise. */
-  boundLine?: number
+  boundLine?: OneBasedLine
   /** Why a hit there holds and is not recorded: the debugger put the stop in another statement than the declared one. */
   heldBecause?: string
 }
 
 /** What one hit of a declared stop inside the request window captured, already redacted; kept in memory for the run's lifetime in a shape the next cycle's durable server journal can serialize. */
 export type NodeServerCapture = {
-  declaredStopIndex: number
+  declaredStopIndex: StopIndex
   /** One-based: `declaredStopIndex + 1`. */
-  stopNumber: number
+  stopNumber: StopNumber
   pauseGeneration: number
   path: string
   /** The line the stop stood on. */
-  line: number
+  line: OneBasedLine
   /** The line it was declared on, present only when the debugger moved it to a later line of the same statement. */
-  declaredLine?: number
+  declaredLine?: OneBasedLine
   /** SHA-256 of the executed source file's text at the hit. */
   sourceHash: string
   /** The declared inspections' values by `<mode>:<path>` (`value:user.id`, `type:user.id`), redacted ({@link redactInspectedValue}). */
@@ -225,8 +234,8 @@ export type NodeServerStopCause = Pick<
 
 /** The current pause at a declared stop inside the request window, with the identity a continuation copies; `generation` is the run-wide pause generation. */
 export type NodeServerPause = PauseIdentity & {
-  declaredStopIndex: number
-  stopNumber: number
+  declaredStopIndex: StopIndex
+  stopNumber: StopNumber
   /** Index into {@link NodeServerView.captures} of this pause's capture. */
   captureIndex: number
   /** Why a stop that goes on by itself (`hold: "record"`) stands here all the same, or why nothing is recorded of a stop the debugger put elsewhere. */
@@ -239,9 +248,9 @@ export type NodeServerHeldPause = {
   /** The debug adapter's stopped reason, such as `breakpoint`, `exception` or `pause`. */
   reason: string
   sessionId: DebugSessionId
-  threadId: number
+  threadId: DebugThreadId
   path?: string
-  line?: number
+  line?: OneBasedLine
 }
 
 /** The declared request as it was sent. */
@@ -566,7 +575,7 @@ export type ConfiguredRuntimeSnapshot = Omit<
   /** Set only when `execution` is `api-route`: the Pages API route handler's request method, its route pattern from the file path and the request's masked pathname. */
   apiRoute?: { method: string; route: string; path: string }
   /** The position of the stop in the declared stop list. */
-  declaredIndex?: number
+  declaredIndex?: StopIndex
   /** The order in which the run paused its stops (0-based). */
   executionIndex?: number
   /** Server-render pauses only: why the pause is attributed to the entry route's render; `preparation` is a pause in a request Codebook itself made while preparing the run (its readiness request or a saved-session warm load), see {@link ConfiguredRuntimeSnapshot.preparationRequest}. */
@@ -576,7 +585,7 @@ export type ConfiguredRuntimeSnapshot = Omit<
   /** With `preparation`: which of Codebook's own requests evaluated the module; a live field only, never saved in a study. */
   preparationRequest?: 'readiness' | 'warm-load'
   /** With `after-operation`: the operation (k >= 1) after which the render was observed. */
-  operationIndex?: number
+  operationIndex?: OperationNumber
 }
 export type RuntimeSnapshot = ConfiguredRuntimeSnapshot
 export type RuntimeAction =
@@ -603,7 +612,7 @@ export type OperationRecord = {
 }
 /** The operation a version 3 run refused before anything reached the page and can still take (API 1.68): the run stays `ready` for it, so a wrong selector costs no new run. */
 export type OperationRefused = {
-  operationIndex: number
+  operationIndex: OperationNumber
   code: string
   reason?: string
   /** The configuration path that was refused, such as `operations[1].selector`. */
@@ -616,7 +625,7 @@ export type OperationRefused = {
 /** A declared stop of a version 3 run that its operation did not reach in time (API 1.68): the page went on without pausing there, which says nothing about later runs of the line. */
 export type StopNotReached = {
   /** The stop's position in the declared stop list. */
-  declaredIndex: number
+  declaredIndex: StopIndex
   /** The operation (1-based) the stop was declared after. */
   afterOperation: number
   /** `<path>:<line>` as declared. */
@@ -629,7 +638,7 @@ export type StopNotReached = {
 /** The first failure of an operation of a version 3 run, with the fields that decide a retry (DX-5); the service adds the run's address. */
 export type OperationFailure = {
   code: string
-  operationIndex: number
+  operationIndex: OperationNumber
   /** The configuration path the fix is made at, such as `operations[2].selector`. */
   path?: string
   sent: 'not-sent' | 'sent'
@@ -907,7 +916,7 @@ export interface StudyRuntime {
     key: string,
     action: RuntimeAction,
     options?: { learnerSecret?: string; correctedSelector?: string },
-  ): { id: string; operationIndex?: number }
+  ): { id: string; operationIndex?: OperationNumber }
   continue(participant: Participant, pause: PauseIdentity): Promise<void>
   stop(): Promise<void>
   fail(reason: string): void

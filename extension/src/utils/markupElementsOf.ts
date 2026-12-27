@@ -1,3 +1,5 @@
+import type { OneBasedLine } from '../domainTypes'
+
 import { lineStartsOf } from './maskedSource'
 import { lineAt } from './sourcePlaces'
 
@@ -6,11 +8,11 @@ export type MarkupElement = {
   /** Its name as written, `book-cover` too. */
   name: string
   /** The line its tag begins on, counted from 1. */
-  line: number
+  line: OneBasedLine
   /** The element it stands in. */
   around: MarkupElement | undefined
   /** The names given to it, each with its line: `rows` of `:rows`, `rows` of `{rows}`. A directive such as `v-if` gives nothing. */
-  given: { name: string; line: number }[]
+  given: { name: string; line: OneBasedLine }[]
   /** Whether it is given more in `{...props}` or `v-bind="props"`. */
   hasSpread: boolean
 }

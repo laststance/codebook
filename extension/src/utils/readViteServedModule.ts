@@ -12,6 +12,7 @@ import {
   REPOSITORY_SOURCE_LIMIT_BYTES,
   VITE_MODULE_FETCH_TIMEOUT_MS,
 } from '../constants'
+import type { OneBasedLine } from '../domainTypes'
 import type { BundleSource } from '../repositoryBundle'
 import type { RepositoryConfiguration } from '../repositoryConfigSchemas'
 import { sha256 } from '../runtimeSupport/utils/sha256'
@@ -225,7 +226,7 @@ export type VerifiedImportRewriteProof = Readonly<{
 /** Optional launcher-verified raw-JS import-rewrite options passed into {@link normalizeServedMap}. */
 type NormalizeServedMapOptions = Readonly<{
   /** Inclusive 1-based line range of the stop's citation; required when invoking `verifyImportRewrite`. */
-  citationRange?: { startLine: number; endLine: number }
+  citationRange?: { startLine: OneBasedLine; endLine: OneBasedLine }
   /** Launcher IPC verifier for direct unbuilt plain-JS modules; omitted for packed or built modules. */
   verifyImportRewrite?: ViteImportRewriteVerifier
   /** Bound proof token from {@link selectViteLibraryCandidate} when this exact module already passed import-rewrite verification. */

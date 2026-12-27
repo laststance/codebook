@@ -1,3 +1,5 @@
+import type { ZeroBasedColumn, ZeroBasedLine } from '../domainTypes'
+
 /** Character offset range `[start, end)` and kind of a comment inside a JavaScript module. */
 type CommentSpan = readonly [start: number, end: number, kind: 'line' | 'block']
 
@@ -574,7 +576,7 @@ function isCommentOnlyLineAt(
   spans: readonly CommentSpan[],
   lineStart: number,
   lineEnd: number,
-  column: number,
+  column: ZeroBasedColumn,
 ): boolean {
   if (text.slice(lineStart + column, lineEnd).trim() !== '') return false
   const scan = scanLineCommentContent(text, spans, lineStart, lineEnd)
@@ -598,7 +600,7 @@ function isBlockingCommentSpan(
 function lineContentEnd(
   text: string,
   starts: readonly number[],
-  line: number,
+  line: ZeroBasedLine,
   lineStart: number,
 ): number {
   let end = line + 1 < starts.length ? starts[line + 1]! - 1 : text.length
@@ -627,7 +629,7 @@ function lineContentEnd(
 export function createCommentPositionChecker(
   text: string,
   options: { blockComments?: boolean } = {},
-): (line: number, column: number) => boolean {
+): (line: ZeroBasedLine, column: ZeroBasedColumn) => boolean {
   const includeBlockComments = options.blockComments !== false
   let prepared:
     { starts: readonly number[]; spans: readonly CommentSpan[] } | undefined
@@ -641,7 +643,7 @@ export function createCommentPositionChecker(
     prepared = { starts: lineStartOffsets(text), spans }
     return prepared
   }
-  return (line: number, column: number): boolean => {
+  return (line: ZeroBasedLine, column: ZeroBasedColumn): boolean => {
     const { starts, spans } = ensurePrepared()
     const lineStart = starts[line]
     if (lineStart === undefined || column < 0) return false

@@ -38,8 +38,8 @@ async function reportedLines(code, filePath = 'src/sample.ts') {
   return result.messages.map(({ line }) => lines[line - 1].trim())
 }
 
-// Value: protects=the next person who writes a function that takes a study's id: `pnpm lint` tells them to name the concept; fails_when=a bare string of one of the names passes in one of the five places an annotation can stand; no_claim=whether the type they then choose is the right one
-test('a named id that is written as a plain string is reported wherever its annotation stands', async () => {
+// Value: protects=the next person who writes a function that takes a study's id: `pnpm lint` tells them to name the concept; fails_when=a bare string or number of one of the names passes in one of the five places an annotation can stand; no_claim=whether the type they then choose is the right one
+test('a named id or stop that is written as a plain string or number is reported wherever its annotation stands', async () => {
   // Arrange
   const code = `
     function open(studyId: string): void {}
@@ -47,6 +47,7 @@ test('a named id that is written as a plain string is reported wherever its anno
     type Saved = { readonly expectedStudyId: string }
     class Hold { private sessionId: string | undefined }
     type OnStep = (stepId: string) => void
+    type Pause = { stopIndex: number }
   `
 
   // Act
@@ -59,15 +60,17 @@ test('a named id that is written as a plain string is reported wherever its anno
     'type Saved = { readonly expectedStudyId: string }',
     'class Hold { private sessionId: string | undefined }',
     'type OnStep = (stepId: string) => void',
+    'type Pause = { stopIndex: number }',
   ])
 })
 
 // Value: protects=code that names its concept already, the browser protocol's frame number, and the tests, which write plain ids; fails_when=the rule reports one of them, so somebody would have to switch it off; no_claim=collections and results, which the rule does not see
-test('a typed id, a frame number called sessionId, a name that only holds one of the names, and a test are not reported', async () => {
+test('a typed id or stop, a frame number called sessionId, a line, a name that only holds one of the names, and a test are not reported', async () => {
   // Arrange
   const code = `
     function open(studyId: StudyId, studyIds: string[], id: string): void {}
     type Acknowledged = { sessionId: number }
+    type Shown = { stopIndex: StopIndex; line: number }
   `
 
   // Act

@@ -1,3 +1,5 @@
+import type { OneBasedLine } from '../domainTypes'
+
 import { bindsItsNameInFile } from './bindsItsNameInFile'
 import { escapeRegExp } from './escapeRegExp'
 import {
@@ -19,17 +21,21 @@ import {
 } from './tryHandlersOf'
 
 /** Lines a figure cites, counted from 1, with the piece of the first one that its author named. */
-type CitedLines = { line: number; endLine?: number | undefined; has: string }
+type CitedLines = {
+  line: OneBasedLine
+  endLine?: OneBasedLine | undefined
+  has: string
+}
 /** The end of a function in cited lines: the line of the statement, the last line it reaches, whether a condition on its line decides it, and the lines of a `try` around it that can run after it. */
 type SourceExit = {
-  line: number
-  lastLine: number
+  line: OneBasedLine
+  lastLine: OneBasedLine
   isConditional: boolean
   handlers: readonly SourceHandler[]
 }
 /** A place that names a function. */
 export type NamedPlace = {
-  line: number
+  line: OneBasedLine
   isCall: boolean
   holder: string | undefined
   /** The name with what it belongs to, as the code writes it: `$this->load`. */
@@ -42,7 +48,7 @@ export type NamedPlace = {
 /** What the lines of a source do to the function they stand in. */
 export type SourceFlow = {
   /** The function a line runs in; `undefined` outside every function this reader understands. */
-  functionAt: (line: number) => SourceFunction | undefined
+  functionAt: (line: OneBasedLine) => SourceFunction | undefined
   /** Where the cited lines end their function; `undefined` when a path can go on behind them. */
   exitIn: (cited: CitedLines) => SourceExit | undefined
   /** Whether the cited lines call a function by its name, on whatever it belongs to. */
@@ -56,7 +62,7 @@ export type SourceFlow = {
   /** Each place from one line to another that calls a function by its name, or hands it on (`map(load, rows)`), with what the name belongs to there: `queue` of `queue.work()`, an empty text for something without a name. For the languages no parser reads here. */
   namedIn: (first: number, last: number, name: string) => NamedPlace[]
   /** The last line of what a line declares under a name: a function, a class, or a value it is given to. `undefined` when the line declares no such name. For the languages no parser reads here. */
-  endOfDeclaration: (line: number, name: string) => number | undefined
+  endOfDeclaration: (line: OneBasedLine, name: string) => number | undefined
   /** Whether a piece of the source has to be true, or false, for the cited line to return; `undefined` when the line does not tell. */
   truthNeededBy: (cited: CitedLines, piece: string) => boolean | undefined
 }
@@ -108,7 +114,7 @@ const INDENTED_FUNCTION = /^\s*(?:async\s+)?def\s+(?:self\.)?([\w?!]+)/
 /** Finds the function a line stands in by indentation. Called by {@link sourceFlowOf} for Python and Ruby. @example indentedFunctionAt(['def a():', '    return 1'], 2) // => { firstLine: 1, name: 'a' } */
 function indentedFunctionAt(
   lines: readonly string[],
-  line: number,
+  line: OneBasedLine,
 ): SourceFunction | undefined {
   const indentOf = (text: string): number =>
     text.length - text.trimStart().length
@@ -129,7 +135,7 @@ function indentedFunctionAt(
 /** Finds the last line of what a line declares, by indentation. Called by {@link sourceFlowOf} for Python and Ruby. @example indentedEndOf(['def a():', '    return 1', 'a()'], 1, 'a') // => 2 */
 function indentedEndOf(
   lines: readonly string[],
-  line: number,
+  line: OneBasedLine,
   name: string,
 ): number | undefined {
   const indentOf = (text: string): number =>
@@ -203,7 +209,7 @@ export function sourceFlowOf(
     return tokens.kinds[at] === undefined ? undefined : at
   }
   /** The tokens of a range of lines, without comments. */
-  const tokensOn = (line: number, endLine = line): number[] => {
+  const tokensOn = (line: OneBasedLine, endLine = line): number[] => {
     const from = tokenFrom(tokens.starts, source.lineStarts[line - 1] ?? 0)
     const to = tokenFrom(
       tokens.starts,
@@ -238,7 +244,7 @@ export function sourceFlowOf(
     }
     return holder
   }
-  const functionAt = (line: number): SourceFunction | undefined => {
+  const functionAt = (line: OneBasedLine): SourceFunction | undefined => {
     if (INDENTED_PATH.test(path)) return indentedFunctionAt(indentedLines, line)
     const body = bodyOf(tokensOn(line)[0])
     return body === undefined ? undefined : bodies.get(body)
@@ -544,7 +550,7 @@ export function sourceFlowOf(
   const functionsAround = (index: number, first: number): SourceFunction[] => {
     const around: SourceFunction[] = []
     if (INDENTED_PATH.test(path)) {
-      const outside = (line: number): SourceFunction | undefined =>
+      const outside = (line: OneBasedLine): SourceFunction | undefined =>
         indentedFunctionAt(indentedLines, line)
       let at = outside(lineOf(index))
       for (; at && at.firstLine > first; at = outside(at.firstLine))
@@ -585,7 +591,10 @@ export function sourceFlowOf(
     const after = besideOf(index, 1) ?? -1
     return wordAt(after) === '=' && wordAt(besideOf(after, 1) ?? -1) !== '='
   }
-  const endOfDeclaration = (line: number, name: string): number | undefined => {
+  const endOfDeclaration = (
+    line: OneBasedLine,
+    name: string,
+  ): number | undefined => {
     if (INDENTED_PATH.test(path))
       return indentedEndOf(indentedLines, line, name)
     const named = tokensOn(line).filter((index) => isNameAt(index, name))
@@ -600,7 +609,7 @@ export function sourceFlowOf(
   }
   /** The end of a function of shell code whose name holds a `-`. */
   const endOfLongFunction = (
-    line: number,
+    line: OneBasedLine,
     name: string,
   ): number | undefined => {
     const head = new RegExp(

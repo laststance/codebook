@@ -1,3 +1,4 @@
+import type { ZeroBasedColumn, ZeroBasedLine } from '../domainTypes'
 import {
   DEFAULT_SOURCE_MAP_LIMITS,
   type SourceMapLimits,
@@ -34,12 +35,16 @@ export function stripTrailingInlineSourceMap(
 /** Checks that one decoded source-map segment maps strictly 1:1 from `(line, column)` of source index 0 to the same in-bounds coordinate in `lines`, in non-decreasing column order. */
 function isIdentitySegment(
   segment: {
-    generatedLine: number
-    generatedColumn: number
-    original?: { sourceIndex: number; line: number; column: number }
+    generatedLine: ZeroBasedLine
+    generatedColumn: ZeroBasedColumn
+    original?: {
+      sourceIndex: number
+      line: ZeroBasedLine
+      column: ZeroBasedColumn
+    }
   },
   lines: readonly string[],
-  cursor: { line: number; column: number },
+  cursor: { line: ZeroBasedLine; column: ZeroBasedColumn },
 ): boolean {
   const { original, generatedLine, generatedColumn } = segment
   if (

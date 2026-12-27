@@ -8,6 +8,7 @@ import {
   type BashStopDoubt,
   readBashFile,
 } from './bashSourceReads'
+import type { OneBasedLine } from './domainTypes'
 import { type BreakpointPlace, EditorBreakpoints } from './editorBreakpoints'
 import type { BashFileReport, BashStopReport } from './pausedBashShell'
 import { sha256 } from './runtimeSupport/utils/sha256'
@@ -22,8 +23,8 @@ import { type BashLine, scanBashLines } from './utils/scanBashLines'
 /** A command with a breakpoint as it stands in its file; its `line` is where it begins, which the editor shows. */
 type PlacedCommand = BreakpointPlace & {
   /** Every line Bash may report the command on. */
-  readonly firstLine: number
-  readonly lastLine: number
+  readonly firstLine: OneBasedLine
+  readonly lastLine: OneBasedLine
   /** The first command the line paused with; the line's other commands do not pause. */
   command?: string
   /** Whether it has paused, with that command or in a trap handler: it is not lost because other code runs under its number later. */
@@ -39,21 +40,25 @@ type BashSource = {
 }
 
 /** A frame of a stop, with its file when it is known which text of which file ran. */
-export type LocatedBashFrame = { name: string; path?: string; line: number }
+export type LocatedBashFrame = {
+  name: string
+  path?: string
+  line: OneBasedLine
+}
 
 /** The breakpoints of a line a shell reached, their place, and the stack. */
 export type BashHit = {
   /** More than one when the learner has a breakpoint there too, inside the line or under another address of the file. */
   breakpointIds: number[]
   path: string
-  line: number
+  line: OneBasedLine
   frames: LocatedBashFrame[]
 }
 
 /** A breakpoint that may have been reached: its command, or the text that ran, is not certain. */
 export type BashDecline = {
   path: string
-  line: number
+  line: OneBasedLine
   doubt: BashStopDoubt
 }
 
@@ -379,7 +384,7 @@ export class BashBreakpoints {
   /** Whether the body of a function begins on a line: beside its name, or on the next row with text. */
   private beginsFunction(
     path: string,
-    line: number,
+    line: OneBasedLine,
     name: string | undefined,
   ): boolean {
     const rows = this.sourceOf(path)?.rows.slice(0, line) ?? []
@@ -401,7 +406,7 @@ export class BashBreakpoints {
   /** The command a line belongs to, if any; none on line 0, which stands for a line Bash does not tell. Of a file whose reading says nothing, the line itself. */
   private commandAround(
     path: string,
-    line: number,
+    line: OneBasedLine,
   ): Pick<PlacedCommand, 'firstLine' | 'lastLine'> | undefined {
     const lines = this.sourceOf(path)?.lines
     if (line === 0) return undefined
@@ -441,7 +446,7 @@ export class BashBreakpoints {
   private isCertainCall(
     report: BashStopReport,
     path: string,
-    line: number,
+    line: OneBasedLine,
     called: string | undefined,
   ): boolean {
     return !mayRepeatLines(report) || this.callsOn(path, line, called)
@@ -463,7 +468,7 @@ export class BashBreakpoints {
   private isHandlerCall(
     { trapHandlers, command }: BashStopReport,
     name: string | undefined,
-    line: number,
+    line: OneBasedLine,
     path: string | undefined,
   ): boolean {
     const names = (text: string): boolean => namesFunction(text, name)
@@ -481,7 +486,7 @@ export class BashBreakpoints {
   /** Whether the command a line belongs to names the function it seems to call. Else Bash may have numbered other code by this line: that of an `eval`, of a trap handler, or of a `$( … )` of several lines. */
   private callsOn(
     path: string,
-    line: number,
+    line: OneBasedLine,
     name: string | undefined,
   ): boolean {
     const source = this.sourceOf(path)
@@ -496,7 +501,7 @@ export class BashBreakpoints {
   /** Whether a function stands around a line of the file: the definition nearest above the line is its own, and no trap handler defines another one of that name. */
   private standsIn(
     path: string,
-    line: number,
+    line: OneBasedLine,
     name: string | undefined,
     trapHandlers: readonly string[],
   ): boolean {
@@ -514,7 +519,10 @@ export class BashBreakpoints {
     )
   }
 
-  private placedOn(path: string, line: number): PlacedCommand | undefined {
+  private placedOn(
+    path: string,
+    line: OneBasedLine,
+  ): PlacedCommand | undefined {
     return this.editors.places.find(
       (placed) =>
         placed.path === path &&
@@ -527,7 +535,7 @@ export class BashBreakpoints {
   private declinesOf(
     name: string,
     { doubt, paths }: Extract<BashFrameFile, { doubt: BashStopDoubt }>,
-    line: number,
+    line: OneBasedLine,
   ): BashDecline[] {
     const candidates =
       paths.length > 0

@@ -1,3 +1,9 @@
+import type {
+  OneBasedColumn,
+  OneBasedLine,
+  ZeroBasedColumn,
+  ZeroBasedLine,
+} from '../domainTypes'
 import {
   DEFAULT_SOURCE_MAP_LIMITS,
   type SourceMapLimits,
@@ -8,7 +14,7 @@ import {
   type SourceMapSegment,
 } from './walkSourceMapSegments'
 
-type MappedPosition = { line: number; column: number }
+type MappedPosition = { line: OneBasedLine; column: OneBasedColumn }
 
 /** One scan of a sealed map over a range of original lines: the first mapped column of each line the scan found, in line order, and whether the scan read the whole map. A position it found is a position; a line it did not find is unmapped only when the scan is complete. {@link ConfiguredBrowserRun} keeps one per stop and hands it to {@link resolveArmedPlace}, {@link createBindingLineRule} and {@link findUnmappedDeclaredStop}. */
 export interface MappedPositionsScan {
@@ -32,13 +38,17 @@ export interface MappedPositionsScan {
 export function sourceMapMappedPositions(
   mappings: string,
   selectedSourceIndex: number,
-  startLine: number,
-  endLine: number,
-  isCodeAt: (generatedLine: number, generatedColumn: number) => boolean = () =>
-    true,
+  startLine: OneBasedLine,
+  endLine: OneBasedLine,
+  isCodeAt: (
+    generatedLine: ZeroBasedLine,
+    generatedColumn: ZeroBasedColumn,
+  ) => boolean = () => true,
   limits: SourceMapLimits = DEFAULT_SOURCE_MAP_LIMITS,
-  isOriginalPositionAllowed: (line: number, column: number) => boolean = () =>
-    true,
+  isOriginalPositionAllowed: (
+    line: OneBasedLine,
+    column: OneBasedColumn,
+  ) => boolean = () => true,
 ): { positions: MappedPosition[]; complete: boolean } {
   const columns = new Map<number, number>()
   const complete = walkSourceMapSegments(
@@ -91,8 +101,8 @@ function mappedPositionOf(
 function isEarlierColumnInRange(
   columns: ReadonlyMap<number, number>,
   position: MappedPosition,
-  startLine: number,
-  endLine: number,
+  startLine: OneBasedLine,
+  endLine: OneBasedLine,
 ): boolean {
   return (
     position.line >= startLine &&

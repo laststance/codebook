@@ -1,3 +1,4 @@
+import type { OneBasedLine } from '../domainTypes'
 import type { PhpCall } from '../phpDebugTypes'
 
 /** The end of a function's name: `total` of `App\Cart->total` and of `App\Cart::total`. */
@@ -12,7 +13,7 @@ const STAND_IN = /^__call(?:Static)?$/
 const COUNTS_CALL_TWICE = /^3\.[0-2]\./
 
 /** One call of either list: the plain name of its function, and the line it stands at, 0 where nobody knows it. */
-type Call = { name: string; line: number }
+type Call = { name: string; line: OneBasedLine }
 
 /** Names a function as both lists do. PHP and Xdebug name the class of an anonymous object and the place of a closure in ways of their own, so both are left out. Called by {@link placesInPhpTrace}. @example plainNameOf('App\\Cart->total') // => 'total' */
 function plainNameOf(where: string): string {

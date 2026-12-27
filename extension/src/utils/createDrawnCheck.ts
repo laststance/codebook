@@ -1,3 +1,5 @@
+import type { OneBasedLine } from '../domainTypes'
+
 import { isComponentSourcePath } from './componentScriptLines'
 import { templateOf } from './markupElementsOf'
 import type { ScriptSyntax } from './scriptSyntaxOf'
@@ -37,7 +39,7 @@ export function createDrawnCheck(
       .replace(BRACED_COMMENT, (comment) => comment.replace(/[^\n]/g, ' '))
       .replace(COMMENT_LINE, ''),
   )
-  const isDrawn = (line: number): boolean =>
+  const isDrawn = (line: OneBasedLine): boolean =>
     inTemplate[line - 1] === true ||
     (inScript[line - 1] === true &&
       elements.some(

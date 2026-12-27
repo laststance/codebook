@@ -1,8 +1,10 @@
+import type { OneBasedLine } from '../domainTypes'
+
 import type { MappedPositionsScan } from './sourceMapMappedPositions'
 
 /** What {@link findUnmappedDeclaredStop} reads of a prepared stop: its declared line and the one scan of its sealed map, which starts at that line. */
 interface ScannedStop {
-  source: { line: number }
+  source: { line: OneBasedLine }
   scan: MappedPositionsScan
 }
 

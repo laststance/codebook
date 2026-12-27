@@ -1,4 +1,4 @@
-import type { DebugSessionId } from '../domainTypes'
+import type { DebugSessionId, DebugThreadId } from '../domainTypes'
 
 import { editorsPausedFrame } from './utils/editorsPausedFrame'
 import {
@@ -14,7 +14,7 @@ import {
 /** What the adapter's `stopped` event said of a stop, as {@link debugStopOf} reads it; every part is optional for a stop the editor handles again without such an event. */
 interface StoppedThread {
   keepsFocus?: boolean
-  threadId?: number
+  threadId?: DebugThreadId
   reason?: string
 }
 
@@ -45,7 +45,7 @@ class StoppedThreadFrames {
    * @param reason - The stop's reason, which decides whether the editor focuses a deemphasized frame ({@link editorsPausedFrame}).
    */
   constructor(
-    private readonly threadId: number | undefined,
+    private readonly threadId: DebugThreadId | undefined,
     private readonly reason: string | undefined,
   ) {}
 

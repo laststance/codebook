@@ -2,6 +2,7 @@ import {
   WIKI_CONTEXT_LINE_LIMIT,
   WIKI_CONTEXT_UNIT_LINE_LIMIT,
 } from '../constants'
+import type { ZeroBasedLine } from '../domainTypes'
 
 import {
   resolveComponentScriptBlocks,
@@ -145,7 +146,7 @@ function lineCommentRunAround(
   lines: readonly string[],
   index: number,
 ): LineRange {
-  const isLineComment = (line: number): boolean =>
+  const isLineComment = (line: ZeroBasedLine): boolean =>
     Math.abs(line - index) <= WIKI_CONTEXT_LINE_LIMIT &&
     Boolean(lines[line]?.trim().startsWith('//'))
   let first = index
@@ -571,7 +572,7 @@ function longDeclarationLastLine(
  */
 function signatureLineAbove(
   lines: readonly string[],
-  line: number,
+  line: ZeroBasedLine,
   indentation: number,
 ): number | undefined {
   for (let above = line - 1; above >= 0; above--) {

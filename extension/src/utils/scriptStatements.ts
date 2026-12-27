@@ -1,3 +1,5 @@
+import type { OneBasedLine, ZeroBasedColumn } from '../domainTypes'
+
 import { extractComponentScriptBlocks } from './componentScriptLines'
 import {
   firstLineOf,
@@ -35,8 +37,8 @@ export type TouchedPlace = {
 }
 /** A function of a script with where it stands. */
 export type ScriptFunction = {
-  firstLine: number
-  lastLine: number
+  firstLine: OneBasedLine
+  lastLine: OneBasedLine
   /** Where its text begins and ends in its script. */
   start: number
   end: number
@@ -44,8 +46,8 @@ export type ScriptFunction = {
 }
 /** A statement of a script with what it does. */
 export type ScriptStatement = {
-  firstLine: number
-  lastLine: number
+  firstLine: OneBasedLine
+  lastLine: OneBasedLine
   /** Whether nothing stands before it on its first line. */
   isFirstOnLine: boolean
   isImport: boolean
@@ -128,7 +130,8 @@ const offsetOf = (node: SyntaxNode, side: 'start' | 'end'): number =>
   Number(node[side] ?? 0)
 /** The column a node begins at, counted from 0. Called by {@link StatementReader}. @example columnOf(node) // => 2 */
 const columnOf = (node: SyntaxNode): number => {
-  const start: { line: number; column?: number } | undefined = node.loc?.start
+  const start: { line: OneBasedLine; column?: ZeroBasedColumn } | undefined =
+    node.loc?.start
   return start?.column ?? 0
 }
 

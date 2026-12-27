@@ -1,4 +1,5 @@
 import { HTTP_METHOD_NAMES } from '../constants'
+import type { OperationNumber } from '../domainTypes'
 
 import { routeHandlerPathMatches } from './routeHandlerPathMatches'
 
@@ -59,7 +60,7 @@ export function routeHandlerHitVerdictOf(input: {
   hitRoute: string | undefined
   handlerName: string | undefined
   handlerMethods?: readonly string[]
-  operationIndex: number
+  operationIndex: OperationNumber
   requests: readonly RouteHandlerBrowserRequest[]
   kind?: 'app-route' | 'pages-api'
   hitRequest?: RouteHandlerHitRequest
@@ -136,7 +137,7 @@ export function routeHandlerHitVerdictOf(input: {
 function pagesApiHitVerdictOf(input: {
   stopRoute: string
   handlerName: string | undefined
-  operationIndex: number
+  operationIndex: OperationNumber
   requests: readonly RouteHandlerBrowserRequest[]
   hitRequest?: RouteHandlerHitRequest
 }): RouteHandlerHitVerdict {

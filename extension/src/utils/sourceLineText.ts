@@ -1,4 +1,5 @@
 import type { ConfiguredDescriptor } from '../configuredStudySchemas'
+import type { OneBasedLine } from '../domainTypes'
 
 /**
  * Reads the text of one line of a retained source, so a declared stop can be judged against the line it names; called by {@link takenStopPosition} for every declared stop.
@@ -16,7 +17,7 @@ import type { ConfiguredDescriptor } from '../configuredStudySchemas'
 export function sourceLineText(
   sources: ConfiguredDescriptor['sources'],
   path: string,
-  line: number,
+  line: OneBasedLine,
 ): string | undefined {
   return sources
     .find((source) => source.path === path)

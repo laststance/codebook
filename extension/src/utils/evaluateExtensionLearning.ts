@@ -1,4 +1,5 @@
 import type { ExtensionHistoryEntry } from '../chromeExtensionHistorySchemas'
+import type { StopNumber } from '../domainTypes'
 
 import type { NodeServerLearningCoverage } from './evaluateNodeServerLearning'
 
@@ -8,7 +9,7 @@ export type ExtensionLearningPart =
   | {
       type: 'stop'
       sequence: number
-      stopIndex: number
+      stopIndex: StopNumber
       context: string
     }
 

@@ -1,3 +1,4 @@
+import type { StopIndex } from '../domainTypes'
 import {
   operationsRepositoryConfigSchema,
   type RetainedRepositoryConfiguration,
@@ -15,7 +16,7 @@ import {
  * @example moduleNotLoadedReason({ place: 'src/app.tsx:22', declaredIndex: 1 }, configuration, 'when operation 2 was sent') // => 'The page had not loaded the file of declared stop src/app.tsx:22 when operation 2 was sent, so …'
  */
 export function moduleNotLoadedReason(
-  stop: { place: string; declaredIndex: number },
+  stop: { place: string; declaredIndex: StopIndex },
   configuration: RetainedRepositoryConfiguration,
   moment: string,
 ): string {
@@ -37,7 +38,7 @@ export function moduleNotLoadedReason(
  */
 function acceptsServerStop(
   configuration: RetainedRepositoryConfiguration,
-  declaredIndex: number,
+  declaredIndex: StopIndex,
 ): boolean {
   if (configuration.version !== 3) return false
   const participant = 'server' as const

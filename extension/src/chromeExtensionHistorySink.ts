@@ -3,6 +3,7 @@ import type {
   ExtensionStopContext,
   ExtensionSurfaceKind,
 } from './chromeExtensionContracts'
+import type { OneBasedLine, StopNumber } from './domainTypes'
 import type { ChromeExtensionObserved } from './runtime'
 import type { ViewportRecordingObserver } from './runtimeSupport/browserViewport'
 
@@ -13,7 +14,7 @@ export type ExtensionHistoryPause = {
   generation: number
   context: ExtensionStopContext
   /** 1-based index of the declared stop. */
-  stopIndex: number
+  stopIndex: StopNumber
   /** The surface URL for a page or content-script stop; `chrome-extension://<id>/<workerPath>` for a worker stop. */
   targetUrl: string
   /** Incremented for each new worker child session; 0 for page and content-script stops. */
@@ -65,7 +66,7 @@ export type ExtensionHistoryIdentity = {
   declaredStops: readonly {
     index: number
     path: string
-    line: number
+    line: OneBasedLine
     context: ExtensionStopContext
   }[]
   /** The Chrome that runs the extension, as `--version` reports it. */

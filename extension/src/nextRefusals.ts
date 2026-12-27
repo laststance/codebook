@@ -4,6 +4,7 @@ import {
   NEXT_SETUP_STEPS,
   type NextSetupStep,
 } from './constants'
+import type { OneBasedLine } from './domainTypes'
 import { StudyError, type ErrorCode } from './errors'
 import {
   ROUTE_HANDLER_REFUSAL_RECOVERY,
@@ -493,7 +494,7 @@ export function libraryPlaceAmbiguousRefusal(
   packageRoot: string,
   libraryName: string,
   file: string,
-  line: number,
+  line: OneBasedLine,
   why: string,
   router: 'pages' | 'app' = 'pages',
   sideEffects: 'none' | 'unknown' = 'unknown',

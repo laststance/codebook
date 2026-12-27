@@ -7,6 +7,7 @@ import {
   RUST_TEST_MANIFEST_MAX_BYTES,
   RUST_TEST_MAX_AVAILABLE_PACKAGES,
 } from '../constants'
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
 import { StudyError } from '../errors'
 import {
   type CargoFeatureSelection,
@@ -70,8 +71,8 @@ export type CheckedRustStop = {
   /** Canonical filesystem realpath verified inside the opened workspace. */
   realPath: string
   hash: string
-  line: number
-  column: number
+  line: OneBasedLine
+  column: OneBasedColumn
   inspections: RustTestConfiguration['inspections']
 }
 

@@ -11,6 +11,7 @@ import {
   NODE_SERVER_WRITER_QUEUE_LIMIT_BYTES,
   NODE_SERVER_WRITER_QUEUE_LIMIT_ENTRIES,
 } from './constants'
+import type { OneBasedColumn, OneBasedLine, StopIndex } from './domainTypes'
 import type {
   NodeRunEvidenceEntryInput,
   nodeRunStopEntrySchema,
@@ -24,10 +25,15 @@ import { sourceLimitBytesOf } from './utils/isShellSource'
 /** What the history sink hands a writer for one stop hit: the run's capture, shaped for the journal ({@link NodeServerStopCapture} is what the debugger reads). */
 export type NodeRunWriterStop = {
   elapsedMs: number
-  declaredStopIndex: number
+  declaredStopIndex: StopIndex
   hit: number
   generation: number
-  source: { path: string; hash: string; line: number; column: number }
+  source: {
+    path: string
+    hash: string
+    line: OneBasedLine
+    column: OneBasedColumn
+  }
   frameName: string
   facts: z.infer<typeof nodeRunStopEntrySchema>['facts']
   unavailable: Array<{ path: string; reason: string }>

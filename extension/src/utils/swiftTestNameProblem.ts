@@ -1,4 +1,5 @@
 import { SWIFT_TEST_NAME_SEARCH_LINES } from '../constants'
+import type { OneBasedLine } from '../domainTypes'
 import type { SwiftTestConfiguration } from '../swiftTestConfigSchemas'
 
 import { holdsWholeName, isWholeNameAt } from './holdsWholeName'
@@ -219,7 +220,7 @@ export function swiftTestNameProblem(
 ): string | undefined {
   const { testName, testLine } = test
   const lines = text.split('\n')
-  const offsetOf = (line: number): number =>
+  const offsetOf = (line: OneBasedLine): number =>
     lines.slice(0, line - 1).reduce((sum, { length }) => sum + length + 1, 0)
   const lineText = lines[testLine - 1]
   if (lineText === undefined) return `The file ends before line ${testLine}.`

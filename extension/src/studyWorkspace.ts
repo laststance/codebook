@@ -82,6 +82,7 @@ import {
 } from './constants'
 import type {
   LearningStepId,
+  OneBasedLine,
   RunId,
   RuntimeId,
   StudyId,
@@ -2439,7 +2440,7 @@ export class StudyWorkspace {
   private sourceIdentityDecoration(
     model: ReturnType<StudyWorkspace['message']>['model'],
     source: ReturnType<StudyWorkspace['message']>['model']['source'],
-    declaredSourcePosition: { path: string; line: number } | undefined,
+    declaredSourcePosition: { path: string; line: OneBasedLine } | undefined,
     position: vscode.Position,
   ): vscode.DecorationOptions {
     const sourceName = declaredSourcePosition?.path ?? model.selection.itemId

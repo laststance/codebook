@@ -18,6 +18,7 @@ import {
 } from './dbgpConnection'
 import type { DebuggedProcessEnd } from './debuggedProcess'
 import { DebugVariableTree } from './debugVariableTree'
+import type { DebugThreadId, OneBasedLine } from './domainTypes'
 import {
   OwnDebugServer,
   type OwnLaunchArguments,
@@ -44,7 +45,7 @@ type ConnectedPhp = {
   readonly connection: DbgpConnection
   process: PhpProcess
   /** The number of its process in the editor. */
-  readonly threadId: number
+  readonly threadId: DebugThreadId
   /** The stack it connected with; empty before the process's first statement. */
   atStart: readonly DbgpFrame[]
   /** Counts its breaks; what was read at an earlier one names nothing any more. */
@@ -380,7 +381,7 @@ export class PhpDebugServer extends OwnDebugServer<PhpPause> {
   }
 
   /** PHP loaded the file of a breakpoint and put it on a line. */
-  private takeLine(php: ConnectedPhp, name: string, line: number): void {
+  private takeLine(php: ConnectedPhp, name: string, line: OneBasedLine): void {
     this.tellChanged(this.breakpoints.resolved(php.connection, name, line))
   }
 

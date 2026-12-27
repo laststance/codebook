@@ -7,6 +7,7 @@ import {
   SOURCE_MAP_VLQ_SIGN_DIVISOR,
   SOURCE_MAP_VLQ_VALUE_MASK,
 } from '../constants'
+import type { ZeroBasedColumn, ZeroBasedLine } from '../domainTypes'
 import {
   DEFAULT_SOURCE_MAP_LIMITS,
   type SourceMapLimits,
@@ -14,13 +15,13 @@ import {
 
 /** One decoded segment of a source map's `mappings`: a generated position and, unless the segment has no original, the original position it maps to. All coordinates are zero-based, as the map holds them. */
 export interface SourceMapSegment {
-  generatedLine: number
-  generatedColumn: number
+  generatedLine: ZeroBasedLine
+  generatedColumn: ZeroBasedColumn
   /** Absent for a segment that maps its generated code to no original. */
   original?: {
     sourceIndex: number
-    line: number
-    column: number
+    line: ZeroBasedLine
+    column: ZeroBasedColumn
     /** Index into the map's `names`, only for a segment that carries a fifth field. */
     nameIndex?: number
   }
@@ -37,11 +38,11 @@ interface SourceMapScan {
   /** Position in `mappings` of the first character of the segment being read. */
   segmentStart: number
   /** Zero-based generated column of the last segment of the current generated line. */
-  generatedColumn: number
+  generatedColumn: ZeroBasedColumn
   /** Zero-based original position of the last mapped segment. */
   sourceIndex: number
-  originalLine: number
-  originalColumn: number
+  originalLine: ZeroBasedLine
+  originalColumn: ZeroBasedColumn
   /** Running index into the map's `names`; moved only by segments with a fifth field. */
   nameIndex: number
 }

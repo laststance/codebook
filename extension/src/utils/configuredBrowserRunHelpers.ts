@@ -9,7 +9,13 @@ import {
   REPOSITORY_CONDITION_LIMIT,
   REPOSITORY_PATH_LIMIT_CHARS,
 } from '../constants'
-import type { CdpScriptId } from '../domainTypes'
+import type {
+  CdpScriptId,
+  OneBasedColumn,
+  OneBasedLine,
+  OperationNumber,
+  StopIndex,
+} from '../domainTypes'
 import type { OwnedRepositoryBreakpoint } from '../ownedRepositoryBreakpoint'
 import type { BundleSource } from '../repositoryBundle'
 import {
@@ -78,7 +84,11 @@ export type StopModule = {
 /** An accepted instance of a declared stop's module for another webpack layer: its own bundle and map, and the column its map puts the stop's bound statement at. */
 export type StopInstance = StopModule & {
   script: Protocol.Debugger.ScriptParsedEvent
-  boundColumn?: { line: number; column: number; instanceColumn: number }
+  boundColumn?: {
+    line: OneBasedLine
+    column: OneBasedColumn
+    instanceColumn: number
+  }
 }
 
 /** What a hit of an armed server stop means: App Router's verdict or a Pages data-function verdict. */
@@ -99,7 +109,7 @@ export type EntryBrowserServerCopyVerdict = {
   action: 'resume'
   event: 'breakpoint.server-copy-resumed'
   file: string
-  line: number
+  line: OneBasedLine
 }
 
 /** The verdict for a hit of a provisional breakpoint that is no module evaluation. */
@@ -113,14 +123,14 @@ export type RouteHandlerHitResumeVerdict = {
   action: 'resume'
   event: 'breakpoint.route-handler-resumed'
   reason: RouteHandlerResumeReason
-  declaredIndex: number
+  declaredIndex: StopIndex
 }
 
 /** The verdict for a hit of an armed API stop that came before its operation's input was dispatched. */
 export type ApiBeforeInputVerdict = {
   action: 'resume'
   event: 'breakpoint.api-before-input'
-  declaredIndex: number
+  declaredIndex: StopIndex
 }
 
 /** The verdict for a server pause in a server library stop's file that is nobody's stop. */
@@ -154,7 +164,7 @@ export function isPreparationOrigin(
 
 /** What the handling of a page pause at a server stop's breakpoint reads of that stop, whether it has paused already or still waits for its request. */
 export type ServerStopPlace = Pick<PreparedStop, 'participant' | 'source'> &
-  Partial<Pick<PreparedStop, 'library'>> & { declaredIndex: number }
+  Partial<Pick<PreparedStop, 'library'>> & { declaredIndex: StopIndex }
 
 /** A declared stop whose breakpoint the editor sets in the page's session too: a prepared stop, or one that still waits in the Vite dev server's process. The breakpoint is the same one before and after the stop paused, so it tells the stop. */
 export type PageBreakpointStop = ServerStopPlace &
@@ -176,7 +186,7 @@ export type LibraryFreeze = {
 export type LibraryStopState = LibraryFreeze & {
   builtPath: string
   builtLine: number
-  declared: { line: number; column: number }
+  declared: { line: OneBasedLine; column: OneBasedColumn }
   runtimePath: string
 }
 
@@ -198,7 +208,7 @@ export type RouteHandlerStop = {
   stop: ReturnType<typeof configuredStops>[number]
   index: number
   route: string
-  operationIndex: number
+  operationIndex: OperationNumber
   sourcePath: string
   sourceText: string
   packageRelative: string
@@ -228,7 +238,7 @@ export type PreparedStop = ReturnType<typeof configuredStops>[number] & {
   sfcRegion?: SfcStopRegion
   /** Pre-split physical lines of `bundle.source`, retained for SFC-aware fallback and declaration checks without re-splitting per line. */
   sourceLines?: readonly string[]
-  declaredIndex: number
+  declaredIndex: StopIndex
   bundle: BundleSource
   verifier: ReturnType<typeof createBundleVerifier>
   script?: Protocol.Debugger.ScriptParsedEvent
@@ -239,15 +249,15 @@ export type PreparedStop = ReturnType<typeof configuredStops>[number] & {
   sealedLayer?: DevelopmentServerLayer
   breakpoint?: OwnedRepositoryBreakpoint
   scan: MappedPositionsScan
-  armed: { line: number; column: number }
+  armed: { line: OneBasedLine; column: OneBasedColumn }
   earliestRequestLine: number
-  firstRequest?: { line: number; column: number }
-  bound?: { line: number; column: number }
-  acceptsBoundLine: (line: number) => boolean
-  bindingRefusal: (line: number) => string | undefined
+  firstRequest?: { line: OneBasedLine; column: OneBasedColumn }
+  bound?: { line: OneBasedLine; column: OneBasedColumn }
+  acceptsBoundLine: (line: OneBasedLine) => boolean
+  bindingRefusal: (line: OneBasedLine) => string | undefined
   judgedBinding?: {
-    line: number
-    column: number
+    line: OneBasedLine
+    column: OneBasedColumn
     generated?: GeneratedPosition
     scriptId?: CdpScriptId
   }
@@ -262,7 +272,7 @@ export type RegistrationStatus =
   | {
       status: 'refused'
       reason: string
-      movedTo?: { line: number; column: number }
+      movedTo?: { line: OneBasedLine; column: OneBasedColumn }
     }
 
 export type DebugParticipant = {
@@ -434,8 +444,8 @@ export function heldRequestPauseOf(
 /** Keys a stop's library freeze by its declared place. */
 export function libraryFreezeKey(source: {
   path: string
-  line: number
-  column: number
+  line: OneBasedLine
+  column: OneBasedColumn
 }): string {
   return `${source.path}:${source.line}:${source.column}`
 }
@@ -449,8 +459,8 @@ export function declaredLineOf(
 
 /** Gives the declared and the armed place of a prepared stop in the terms of the file its `source.path` names. */
 export function sourceTermsOf(stop: PreparedStop): {
-  declared: { line: number; column: number }
-  armed: { line: number; column: number }
+  declared: { line: OneBasedLine; column: OneBasedColumn }
+  armed: { line: OneBasedLine; column: OneBasedColumn }
 } {
   const { library } = stop
   if (!library) return { declared: stop.source, armed: stop.armed }
@@ -470,7 +480,7 @@ export function sourceTermsOf(stop: PreparedStop): {
 }
 
 /** Gives the source line of a built line of a library stop for an agent-facing text; any other stop's line is already a source line. */
-export function sourceLineOf(stop: PreparedStop, line: number): number {
+export function sourceLineOf(stop: PreparedStop, line: OneBasedLine): number {
   const { library } = stop
   if (!library) return line
   return (

@@ -2,6 +2,7 @@ import {
   NEXT_PAGES_RENDERER_PATTERNS,
   NEXT_PAGES_TRACED_AWAIT_WINDOW_CHARS,
 } from '../constants'
+import type { ZeroBasedColumn, ZeroBasedLine } from '../domainTypes'
 
 /** The data function a renderer frame calls, and which text told. */
 export type NextPagesDataFunctionCall = {
@@ -44,8 +45,8 @@ let lastLineIndex: LineIndex | undefined
  */
 export function nextPagesDataFunctionCallAt(
   rendererText: string,
-  lineNumber: number,
-  columnNumber: number,
+  lineNumber: ZeroBasedLine,
+  columnNumber: ZeroBasedColumn,
 ): NextPagesDataFunctionCall | undefined {
   const sourceAtLocation = lineOf(rendererText, lineNumber).slice(columnNumber)
   const call = NEXT_PAGES_RENDERER_PATTERNS.find((pattern) =>
@@ -65,7 +66,7 @@ export function nextPagesDataFunctionCallAt(
 }
 
 /** Reads one line of a text as V8 numbers its lines, `''` past the last; the text's lines are numbered once and kept for the next lookup of the same text. */
-function lineOf(text: string, lineNumber: number): string {
+function lineOf(text: string, lineNumber: ZeroBasedLine): string {
   // A different text replaces the kept numbering; the same text (the common case) reuses it.
   if (lastLineIndex?.text !== text) lastLineIndex = lineIndexOf(text)
   const start = lastLineIndex.lineStarts[lineNumber]

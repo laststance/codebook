@@ -1,3 +1,5 @@
+import type { OneBasedLine } from '../domainTypes'
+
 import {
   blocksSentence,
   insideSentence,
@@ -208,7 +210,7 @@ function throughWhat(
 /** The innermost statement around a line that begins none. Called by {@link orderAcross}. @example statementAround(read, 5)?.firstLine // => 4 for the second line of a statement */
 const statementAround = (
   { statements }: ScriptStatements,
-  line: number,
+  line: OneBasedLine,
 ): ScriptStatement | undefined =>
   statements.findLast(
     ({ firstLine, lastLine }) => firstLine <= line && line <= lastLine,
@@ -216,7 +218,7 @@ const statementAround = (
 /** Compares pieces of which one or both begin no statement: a part of one has its place in it. Called by {@link orderAcross}. */
 function orderOfParts(
   read: ScriptStatements,
-  pieces: readonly { line: number; isWhole: boolean }[],
+  pieces: readonly { line: OneBasedLine; isWhole: boolean }[],
 ): LineOrder {
   const parts = pieces.flatMap(({ line, isWhole }) => {
     const around = isWhole ? undefined : statementAround(read, line)

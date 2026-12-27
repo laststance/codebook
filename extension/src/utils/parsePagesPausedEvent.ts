@@ -1,14 +1,22 @@
 import type { Protocol } from 'devtools-protocol'
 import { z } from 'zod'
 
-import type { CdpScriptId } from '../domainTypes'
+import type {
+  CdpScriptId,
+  ZeroBasedColumn,
+  ZeroBasedLine,
+} from '../domainTypes'
 
 /** A synchronous call frame of a paused event, with the fields a Pages verdict reads. */
 export type PagesSyncCallFrame = {
   /** Valid only while the debugger is paused; the frame `pathname` is evaluated on needs it. */
   callFrameId?: string
   functionName: string
-  location: { scriptId: CdpScriptId; lineNumber: number; columnNumber: number }
+  location: {
+    scriptId: CdpScriptId
+    lineNumber: ZeroBasedLine
+    columnNumber: ZeroBasedColumn
+  }
   /** Always `''` in events that js-debug's CDP proxy forwards; the script address comes from `Debugger.scriptParsed`. */
   url: string
 }
@@ -19,8 +27,8 @@ export type PagesAsyncCallFrame = {
   scriptId: CdpScriptId
   /** The script address; async frames carry it directly. */
   url: string
-  lineNumber: number
-  columnNumber: number
+  lineNumber: ZeroBasedLine
+  columnNumber: ZeroBasedColumn
 }
 
 /** One level of an async stack trace, as `Runtime.StackTrace` lays it out. */

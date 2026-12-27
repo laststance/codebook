@@ -1,3 +1,5 @@
+import type { OneBasedLine } from '../domainTypes'
+
 /**
  * Writes a source text with each line after its one-based number and a tab, so an agent takes the line of a citation or a stop from Codebook's answer instead of counting lines; called by {@link StudyService.source} for `codebook_source` and by {@link readRepositoryResource} for a book's cited source.
  * Lines are split as `lineCount` and every citation check split them (CRLF, CR and LF each end one line), so the numbers are the ones Codebook checks; the numbered copy is computed for the answer and never stored.
@@ -16,7 +18,7 @@
 export function numberSourceLines(
   text: string,
   firstLine = 1,
-  lastLine?: number,
+  lastLine?: OneBasedLine,
 ): string {
   return text
     .split(/\r\n|\r|\n/)

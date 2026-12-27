@@ -4,7 +4,13 @@ import { fileURLToPath } from 'node:url'
 
 import type { Protocol } from 'devtools-protocol'
 
-import type { CdpScriptId } from '../domainTypes'
+import type {
+  CdpScriptId,
+  OneBasedColumn,
+  OneBasedLine,
+  ZeroBasedColumn,
+  ZeroBasedLine,
+} from '../domainTypes'
 import {
   bundleSchemaOf,
   mapSchema,
@@ -81,7 +87,7 @@ export function createBundleVerifier(
   /** Reads the sealed original position of a generated location for `originalLine` and `originalColumn`; unmapped generated code has none. */
   const originalPosition = (
     location: Pick<Protocol.Debugger.Location, 'lineNumber' | 'columnNumber'>,
-  ): { line: number; column: number } | undefined => {
+  ): { line: OneBasedLine; column: OneBasedColumn } | undefined => {
     const generatedColumn = location.columnNumber ?? 0
     // A location past the end of the executed module is no place of it; the once-split lines answer without another pass over the module text.
     if (
@@ -107,7 +113,10 @@ export function createBundleVerifier(
     pageCoordinateJavascript,
     { blockComments: bundle.strictCommentPositions === true },
   )
-  const isCodeAt = (generatedLine: number, generatedColumn: number): boolean =>
+  const isCodeAt = (
+    generatedLine: ZeroBasedLine,
+    generatedColumn: ZeroBasedColumn,
+  ): boolean =>
     !isCommentAt(generatedLines()[generatedLine], generatedColumn) &&
     !isInsideComment(generatedLine, generatedColumn)
   const hashes = Object.freeze({
@@ -120,9 +129,12 @@ export function createBundleVerifier(
     limits,
     /** Reports frozen-map positions in a line range, leaving out mappings onto a comment the generated module kept and (when provided) original positions outside the declared SFC region: preparation asks whether a declared line is mapped at all, the binding rule asks which later line is the first that could run, and a binding failure lists the selected citation's lines as hints; callers must still verify a real pause. @example verifier.mappedPositions(1, 3).positions // [{ line: 1, column: 1 }] */
     mappedPositions(
-      startLine: number,
-      endLine: number,
-      isOriginalPositionAllowed?: (line: number, column: number) => boolean,
+      startLine: OneBasedLine,
+      endLine: OneBasedLine,
+      isOriginalPositionAllowed?: (
+        line: OneBasedLine,
+        column: OneBasedColumn,
+      ) => boolean,
     ) {
       return sourceMapMappedPositions(
         payload.mappings,
@@ -141,7 +153,7 @@ export function createBundleVerifier(
      * @example
      * verifier.mappedColumnsOfLine(1) // => [1, 9] for a line with two mapped statements
      */
-    mappedColumnsOfLine(line: number): number[] {
+    mappedColumnsOfLine(line: OneBasedLine): number[] {
       const columns = new Set<number>()
       walkSourceMapSegments(
         payload.mappings,
@@ -164,7 +176,7 @@ export function createBundleVerifier(
      * @example
      * verifier.generatedRangeOfLine(2) // => { range: { start: { lineNumber: 1, columnNumber: 0 }, end: { lineNumber: 2, columnNumber: 0 } }, complete: true }
      */
-    generatedRangeOfLine(line: number) {
+    generatedRangeOfLine(line: OneBasedLine) {
       return sourceMapGeneratedRange(
         payload.mappings,
         matches[0]!,
@@ -284,7 +296,7 @@ export function createBundleVerifier(
  */
 function isColumnOfGeneratedLine(
   generatedLineText: string | undefined,
-  generatedColumn: number,
+  generatedColumn: ZeroBasedColumn,
 ): boolean {
   return (
     generatedLineText !== undefined &&
@@ -325,8 +337,8 @@ function sourceMappingOf(
  */
 function originalMappingOfLine(
   sourceMap: SourceMap,
-  generatedLine: number,
-  generatedColumn: number,
+  generatedLine: ZeroBasedLine,
+  generatedColumn: ZeroBasedColumn,
   originalPath: string,
 ): SourceMapping | undefined {
   const mapping = sourceMappingOf(

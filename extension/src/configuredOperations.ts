@@ -11,6 +11,7 @@ import {
   type PressRefusalReason,
   type SignInRequiredReason,
 } from './constants'
+import type { OperationNumber } from './domainTypes'
 import type { OperationConfirmationFact } from './operationsConfirmationTypes'
 import type { RepositoryOperation } from './repositoryConfigSchemas'
 import type { Cdp } from './runtimeSupport/cdp'
@@ -60,7 +61,7 @@ type OperationSideEffects = 'none' | 'unknown'
  * @example throw new OperationRefusal('OPTION_NOT_AVAILABLE', 'Operation 1 …', { operationIndex: 1, path: 'operations[0].value', sent: 'not-sent' })
  */
 export class OperationRefusal extends Error {
-  readonly operationIndex: number
+  readonly operationIndex: OperationNumber
   /** The configuration path the fix is made at, such as `operations[2].selector`; absent when no field is to blame. */
   readonly path: string | undefined
   readonly sent: 'not-sent' | 'sent'
@@ -71,7 +72,7 @@ export class OperationRefusal extends Error {
     readonly code: OperationRefusalCode,
     message: string,
     where: {
-      operationIndex: number
+      operationIndex: OperationNumber
       path?: string
       sent?: 'not-sent' | 'sent'
       sideEffects?: OperationSideEffects
@@ -558,7 +559,7 @@ function controlKindName(description: ControlDescription): string {
  */
 export async function waitForSettledPage(
   port: OperationPort,
-  operationIndex: number,
+  operationIndex: OperationNumber,
   boundMs: number = OPERATION_SETTLE_BOUND_MS,
 ): Promise<void> {
   const startedAt = performance.now()

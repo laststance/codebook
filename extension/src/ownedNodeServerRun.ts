@@ -8,7 +8,7 @@ import {
   NODE_SERVER_REQUEST_WALL_LIMIT_MS,
   NODE_SERVER_STOP_DEADLINE_MS,
 } from './constants'
-import type { RunId } from './domainTypes'
+import type { RunId, StopIndex } from './domainTypes'
 import { StudyError } from './errors'
 import {
   NodeProcessRun,
@@ -1191,7 +1191,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
    * @example this.passesStop(1, { attribution: 'request', requestNumber: 1 }) // => true for a stop with afterRequest 2
    */
   private passesStop(
-    declaredStopIndex: number,
+    declaredStopIndex: StopIndex,
     cause: NodeServerStopCause,
   ): boolean {
     const { source, additionalStops } = this.input.configuration

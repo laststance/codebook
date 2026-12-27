@@ -1,3 +1,5 @@
+import type { OneBasedLine } from '../domainTypes'
+
 import { lineOfToken, type SourceFunction } from './functionBodiesOf'
 import {
   blocksSentence,
@@ -24,7 +26,7 @@ const LINE_END_CHARS = 80
 /** The number of characters before the first word of a line. Called by {@link blockEndOf}. @example indentOf('  a') // => 2 */
 const indentOf = (line: string): number => line.length - line.trimStart().length
 /** The last line of what stands further to the right below a line: its block, or the rest of a statement over several lines. Called by {@link textLineOrder}. @example blockEndOf(['if a:', '  b()', 'c()'], 1) // => 2 */
-function blockEndOf(lines: readonly string[], line: number): number {
+function blockEndOf(lines: readonly string[], line: OneBasedLine): number {
   const indent = indentOf(lines[line - 1] ?? '')
   const next = lines.findIndex(
     (text, at) => at >= line && text.trim() !== '' && indentOf(text) <= indent,
@@ -82,7 +84,7 @@ export function textLineOrder(
   const source = tokenizedSourceOf(lines, path)
   const { tokens, lineStarts, text } = source
   /** The tokens of a range of lines, without comments. */
-  const tokensOn = (line: number, endLine: number): number[] => {
+  const tokensOn = (line: OneBasedLine, endLine: OneBasedLine): number[] => {
     const from = tokenFrom(tokens.starts, lineStarts[line - 1] ?? 0)
     const to = tokenFrom(tokens.starts, lineStarts[endLine] ?? text.length + 1)
     return Array.from({ length: to - from }, (_unused, by) => from + by).filter(
@@ -165,7 +167,7 @@ export function textLineOrder(
     return { kind: 'open' }
   }
   /** The first line of the outermost function around a line; `undefined` for one without a name, because two of those can follow each other in one chain of calls. */
-  const outerFunctionAt = (line: number): number | undefined => {
+  const outerFunctionAt = (line: OneBasedLine): number | undefined => {
     let outer: SourceFunction | undefined
     let around = flow.functionAt(line)
     while (around && around.firstLine !== outer?.firstLine) {

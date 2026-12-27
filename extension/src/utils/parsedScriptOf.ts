@@ -3,6 +3,7 @@ import { extname } from 'node:path'
 import type * as Babel from '@babel/parser' with { 'resolution-mode': 'import' }
 
 import { SCRIPT_SYNTAX_MAX_DEPTH } from '../constants'
+import type { OneBasedLine } from '../domainTypes'
 
 // Node24 can load this ESM package synchronously; the VSIX build bundles it as CJS.
 const { parse }: typeof Babel = require('@babel/parser')
@@ -13,7 +14,7 @@ type Plugins = readonly Babel.ParserPlugin[]
 /** A node of a parsed script: its type, its lines, and its parts under the names the parser gives them. */
 export type SyntaxNode = {
   type: string
-  loc?: { start: { line: number }; end: { line: number } } | null
+  loc?: { start: { line: OneBasedLine }; end: { line: OneBasedLine } } | null
   [part: string]: unknown
 }
 

@@ -25,6 +25,12 @@ import {
   REPOSITORY_JAVASCRIPT_LIMIT_BYTES,
   REPOSITORY_MAP_LIMIT_BYTES,
 } from '../constants'
+import type {
+  OneBasedColumn,
+  OneBasedLine,
+  ZeroBasedColumn,
+  ZeroBasedLine,
+} from '../domainTypes'
 import {
   libraryBuildStaleRefusal,
   libraryBuildUnmappedRefusal,
@@ -73,7 +79,7 @@ export type FreezeLibraryBuildRequest = Readonly<{
     /** The SHA-256 of the checked-out file the configuration accepted. */
     sha256: string
     /** The one-based declared stop line. */
-    line: number
+    line: OneBasedLine
     /** The one-based last line of the stop's citation; a place after it is never the stop. */
     citationEndLine: number
   }>
@@ -103,7 +109,7 @@ export type LibraryBuildCandidate = Readonly<{
 type BuiltPlace = Readonly<{ builtPath: string; builtLine: number }>
 
 /** A place of the library source, one-based line and column. */
-type SourcePlace = Readonly<{ line: number; column: number }>
+type SourcePlace = Readonly<{ line: OneBasedLine; column: OneBasedColumn }>
 
 /** The triple (source, build map, built file) of every candidate, frozen before any process starts, with the translations between source and build. */
 export type FrozenLibraryBuild = Readonly<{
@@ -516,13 +522,18 @@ async function indexOfStopSource(
 /** The decoded mapping table of one candidate. */
 type MappingTable = {
   /** The first generated position (zero-based) of each one-based source line. */
-  firstByLine: Map<number, { line: number; column: number }>
+  firstByLine: Map<number, { line: ZeroBasedLine; column: ZeroBasedColumn }>
   /** Every zero-based generated line that holds a segment of each one-based source line, ascending and without repeats; the first equals {@link firstByLine}'s line. */
   generatedLinesByLine: Map<number, number[]>
   /** The segments of each zero-based generated line, in generated order; `source` is `false` for a segment of another source. */
   byGeneratedLine: Map<
     number,
-    { column: number; source: boolean; line: number; originalColumn: number }[]
+    {
+      column: ZeroBasedColumn
+      source: boolean
+      line: OneBasedLine
+      originalColumn: OneBasedColumn
+    }[]
   >
 }
 
@@ -880,7 +891,7 @@ function armedLineOf(
   candidates: readonly FrozenCandidate[],
 ): number {
   const { line, citationEndLine } = request.stop
-  const positions: { line: number; column: number }[] = []
+  const positions: { line: OneBasedLine; column: OneBasedColumn }[] = []
   for (let current = line; current <= citationEndLine; current++) {
     // A line counts only when every build flavour maps it.
     if (candidates.every(({ table }) => table.firstByLine.has(current)))

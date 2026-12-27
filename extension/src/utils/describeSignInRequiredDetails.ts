@@ -1,6 +1,6 @@
 import { SET_UP_SAVED_SESSION_COMMAND } from '../constants'
 import type { SignInRequiredReason } from '../constants'
-import type { RunId } from '../domainTypes'
+import type { OperationNumber, RunId } from '../domainTypes'
 import type { SavedSessionStatus } from '../runtimeSupport/savedSessionTypes'
 
 /** What the service knows of a run when it words a sign-in refusal: the service's run id, which profile the run used and the saved-session status it read at admission. */
@@ -28,7 +28,7 @@ export function describeSignInRequiredDetails(input: {
   savedSession?: SavedSessionStatus
   sent: 'sent' | 'not-sent'
   sideEffects?: 'none' | 'unknown'
-  operationIndex?: number
+  operationIndex?: OperationNumber
   runUri?: string
   logId: string
 }): Record<string, unknown> {

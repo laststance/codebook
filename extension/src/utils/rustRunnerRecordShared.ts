@@ -1,6 +1,8 @@
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 
+import type { StopIndex } from '../domainTypes'
+
 import type { RustCommandEnd } from './runRustCommand'
 
 const PRIVATE_FOLDER_WORDS = '<private folder>'
@@ -131,7 +133,7 @@ function readRunnerArguments(
 function readRunnerEnvironment(
   fields: ReadonlyArray<string | undefined>,
   from: number,
-): { environment: Record<string, string>; stopIndex: number } {
+): { environment: Record<string, string>; stopIndex: StopIndex } {
   const entries: Array<[string, string]> = []
   let cursor = from
   for (; cursor < fields.length && fields[cursor] !== 'end'; cursor++) {

@@ -3,6 +3,7 @@ import type {
   ExtensionSurfaceKind,
 } from '../chromeExtensionContracts'
 import { extensionObservationResult } from '../chromeExtensionObservation'
+import type { StopNumber } from '../domainTypes'
 import type { ChromeExtensionPhase, ChromeExtensionView } from '../runtime'
 
 import { classifyChromeExtensionFailure } from './classifyChromeExtensionFailure'
@@ -22,7 +23,7 @@ export type ChromeExtensionStatusInput = {
   /** Title of the click a call has dispatched and whose work goes on, or of the last performed click when no further click waits. */
   dispatchedClickTitle?: string
   /** The declared pause the run stands at, when `phase` is `paused`. */
-  pause?: { stopIndex: number; context: ExtensionStopContext }
+  pause?: { stopIndex: StopNumber; context: ExtensionStopContext }
   stopsDeclared: number
   stopsNotReached: number
   /** How the observation read, once completed. */

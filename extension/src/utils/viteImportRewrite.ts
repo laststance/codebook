@@ -1,3 +1,4 @@
+import type { OneBasedLine } from '../domainTypes'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
 /** AST node kinds whose `.source` property holds an ESM module specifier rewritten by `vite:import-analysis`. */
@@ -182,7 +183,7 @@ function isViteRewrittenSpecifier(value: string): boolean {
 /** Advances a monotonic 1-based line cursor through `text` up to `targetOffset` so specifier line lookup stays linear across large modules. */
 function advanceLineCursor(
   text: string,
-  cursor: { offset: number; line: number },
+  cursor: { offset: number; line: OneBasedLine },
   targetOffset: number,
 ): number {
   for (let index = cursor.offset; index < targetOffset; index += 1) {
@@ -200,7 +201,7 @@ function compareSpecifierPair(
   postCode: string,
   preSpan: EsmSpecifierSpan,
   postSpan: EsmSpecifierSpan,
-  lineCursor: { offset: number; line: number },
+  lineCursor: { offset: number; line: OneBasedLine },
 ): { ok: true; changedLine: number | null } | { ok: false; reason: string } {
   if (preSpan.kind !== postSpan.kind)
     return { ok: false, reason: 'specifier-kind-changed' }
@@ -291,8 +292,8 @@ export function verifyImportSpecifierRewrite(
 /** Tells whether any 1-based line in `changedLines` falls inside `[startLine, endLine]` inclusive. */
 export function lineIntersectsRange(
   changedLines: readonly number[],
-  startLine: number,
-  endLine: number,
+  startLine: OneBasedLine,
+  endLine: OneBasedLine,
 ): boolean {
   return changedLines.some((line) => line >= startLine && line <= endLine)
 }

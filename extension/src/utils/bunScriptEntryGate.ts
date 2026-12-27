@@ -1,5 +1,6 @@
 import { pathToFileURL } from 'node:url'
 
+import type { OneBasedColumn, OneBasedLine, StopIndex } from '../domainTypes'
 import type { Cdp } from '../runtimeSupport/cdp'
 
 import { canonicalFsPath } from './canonicalFsPath'
@@ -13,17 +14,17 @@ export type BunScriptGateCdp = Pick<
 
 /** One verified declared stop location read from `OwnedRepositoryBreakpoint.boundPlace()` right after arming at the Bun script entry gate. */
 type PromotedGateStopPlace = {
-  declaredStopIndex: number
+  declaredStopIndex: StopIndex
   file: string
-  line: number
-  column?: number
-  declaredColumn?: number
+  line: OneBasedLine
+  column?: OneBasedColumn
+  declaredColumn?: OneBasedColumn
 }
 
 /** Whether a positively owned Bun script entry-gate pause stands on zero, one, or multiple verified declared stops. */
 type GateDeclaredStopMatch =
   | { kind: 'none' }
-  | { kind: 'unique'; declaredStopIndex: number }
+  | { kind: 'unique'; declaredStopIndex: StopIndex }
   | { kind: 'ambiguous' }
 
 /**
@@ -194,7 +195,11 @@ function classifyPromotedColumn(
  * ```
  */
 export function matchPromotedGateDeclaredStop(
-  frame: { source?: { path?: string }; line: number; column?: number },
+  frame: {
+    source?: { path?: string }
+    line: OneBasedLine
+    column?: OneBasedColumn
+  },
   verifiedPlaces: readonly PromotedGateStopPlace[],
 ): GateDeclaredStopMatch {
   const framePath = frame.source?.path

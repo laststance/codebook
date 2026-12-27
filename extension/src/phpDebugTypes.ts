@@ -1,7 +1,8 @@
+import type { OneBasedLine } from './domainTypes'
 import type { PhpPassedStop, PhpRunMask } from './phpTestRuntimeTypes'
 
 /** One call of a stack: the function's name as PHP or Xdebug writes it (`App\Cart->total`, `{main}`), and a line. */
-export type PhpCall = { where: string; line: number }
+export type PhpCall = { where: string; line: OneBasedLine }
 
 /** One paused PHP process, for Codebook's reader of values. */
 export interface PhpEvaluator {
@@ -62,7 +63,7 @@ export type PhpFrame = {
   name: string
   /** The file's real path; absent for code without a file. */
   path?: string
-  line: number
+  line: OneBasedLine
   /** Whether its file is not the project's own: below `vendor/` or `.phpunit/`, or outside of the project. */
   isDependency: boolean
 }
@@ -148,7 +149,7 @@ export type PhpDebugTarget = {
   /** The project's real folder, which tells its own frames from the others. */
   projectRoot: string
   /** The declared stops; a hit of one counts only in the chosen test, and only in the runner or an isolated test. */
-  stops: ReadonlyArray<{ index: number; realPath: string; line: number }>
+  stops: ReadonlyArray<{ index: number; realPath: string; line: OneBasedLine }>
   /**
    * Whether the file of a declared stop holds another text now than the run checked. Asked each time a process has loaded it, because PHP does not tell which text it read.
    * @param realPath - The stop's file.

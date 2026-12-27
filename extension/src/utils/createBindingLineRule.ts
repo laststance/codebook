@@ -1,11 +1,13 @@
+import type { OneBasedLine } from '../domainTypes'
+
 import type { MappedPositionsScan } from './sourceMapMappedPositions'
 
 /** A declared stop's rule for the line the debugger binds its breakpoint on, decided once from the sealed map. */
 interface BindingLineRule {
   /** Tells whether a line the debugger chose is this stop's place. */
-  accepts(line: number): boolean
+  accepts(line: OneBasedLine): boolean
   /** Names the condition that refuses a line, for the failure an agent reads; `undefined` for an accepted line. */
-  refusal(line: number): string | undefined
+  refusal(line: OneBasedLine): string | undefined
 }
 
 /**
@@ -30,13 +32,13 @@ interface BindingLineRule {
  * createBindingLineRule(26, { endLine: 41 }, verifier.mappedPositions(26, 41), 26, [27, 32], { line: 32, breakLocationLinesBetween: [] }).accepts(32) // => true: line 27 has a break location, but at the end of the generated module, after the binding's
  */
 export function createBindingLineRule(
-  declaredLine: number,
-  citation: { endLine: number },
+  declaredLine: OneBasedLine,
+  citation: { endLine: OneBasedLine },
   scan: MappedPositionsScan,
   requestedLine: number,
   breakLocationLines?: readonly number[],
   judgedBinding?: {
-    line: number
+    line: OneBasedLine
     breakLocationLinesBetween: readonly number[]
   },
 ): BindingLineRule {
@@ -58,7 +60,7 @@ export function createBindingLineRule(
    * @example
    * outsideStopRefusal(21) // => 'line 21 is before the declared line 22'
    */
-  const outsideStopRefusal = (line: number): string | undefined => {
+  const outsideStopRefusal = (line: OneBasedLine): string | undefined => {
     if (line < declaredLine)
       return `line ${line} is before the declared line ${declaredLine}`
     if (line > citation.endLine)
@@ -72,7 +74,7 @@ export function createBindingLineRule(
    * @example
    * linesMeasuring(32) // => [] for a judged binding on line 32 that nothing lies before in the generated module
    */
-  const linesMeasuring = (line: number): readonly number[] =>
+  const linesMeasuring = (line: OneBasedLine): readonly number[] =>
     line === judgedBinding?.line
       ? judgedBinding.breakLocationLinesBetween
       : linesThatCouldRun
@@ -83,7 +85,7 @@ export function createBindingLineRule(
    * @example
    * lineBetweenRefusal(30) // => 'line 25 between the declared line 22 and line 30 has a mapped position'
    */
-  const lineBetweenRefusal = (line: number): string | undefined => {
+  const lineBetweenRefusal = (line: OneBasedLine): string | undefined => {
     const firstLineBetween = linesMeasuring(line)
       .filter((candidate) => candidate > requestedLine)
       .sort((left, right) => left - right)[0]
@@ -98,7 +100,7 @@ export function createBindingLineRule(
    * @example
    * incompleteScanRefusal(30) // => 'the sealed map was too large to scan completely, so lines 23 to 29 between the declared line 22 and line 30 may hold code; declare the stop on line 30, where the debugger bound it'
    */
-  const incompleteScanRefusal = (line: number): string | undefined =>
+  const incompleteScanRefusal = (line: OneBasedLine): string | undefined =>
     // A scan that stopped at its size limit proves nothing about the lines it did not reach; the debugger's own list of break locations covers them.
     !scan.complete && !breakLocationLines
       ? `the sealed map was too large to scan completely, so lines ${requestedLine + 1} to ${line - 1} between ${requestedAt} and line ${line} may hold code; declare the stop on line ${line}, where the debugger bound it`
@@ -110,7 +112,7 @@ export function createBindingLineRule(
    * @example
    * unprovenGapRefusal(30) // => 'line 25 between the declared line 22 and line 30 has a mapped position'
    */
-  const unprovenGapRefusal = (line: number): string | undefined =>
+  const unprovenGapRefusal = (line: OneBasedLine): string | undefined =>
     lineBetweenRefusal(line) ?? incompleteScanRefusal(line)
   /**
    * Measures a line within the stop from the requested line; called by {@link refusal} once the line lies between the declared line and the citation's end.
@@ -119,7 +121,7 @@ export function createBindingLineRule(
    * @example
    * gapRefusal(23) // => undefined: the line after the requested line 22
    */
-  const gapRefusal = (line: number): string | undefined => {
+  const gapRefusal = (line: OneBasedLine): string | undefined => {
     // No line from the declared one up to the requested one has a mapped position before the requested line itself.
     if (line <= requestedLine) return undefined
     // The next line has nothing between, whatever the scan could cover.
@@ -134,7 +136,7 @@ export function createBindingLineRule(
    * refusal(21) // => 'line 21 is before the declared line 22'
    * refusal(22) // => undefined
    */
-  const refusal = (line: number): string | undefined => {
+  const refusal = (line: OneBasedLine): string | undefined => {
     if (!Number.isInteger(line)) return `${line} is not a whole line number`
     if (line === declaredLine) return undefined
     return outsideStopRefusal(line) ?? gapRefusal(line)

@@ -1,4 +1,9 @@
-import type { CdpSessionId, RunId } from './domainTypes'
+import type {
+  CdpSessionId,
+  OneBasedLine,
+  RunId,
+  StopNumber,
+} from './domainTypes'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { ViewportRecordingObserver } from './runtimeSupport/browserViewport'
 
@@ -17,13 +22,13 @@ export type ExtensionActionKind = 'click' | 'dblclick' | 'reload'
  */
 export interface ResolvedExtensionStop {
   /** 1-based position among the declared stops (SR25). */
-  index: number
+  index: StopNumber
   /** Path relative to the extension root, forward slashes; for a `wxt-build` run the source's path relative to the repository, which is what the history names. */
   path: string
   /** Canonical absolute path inside the repository (for `wxt-build`, the project source the map lists). */
   absolutePath: string
   /** 1-based line. */
-  line: number
+  line: OneBasedLine
   context: ExtensionStopContext
   /** SHA-256 of the file's bytes when the run started. */
   sha256: string
@@ -251,11 +256,11 @@ export interface OwnedExtensionBrowser {
 
 /** One captured stop, ready for the run resource and the later save cycle (CR11). */
 export interface CapturedExtensionStop {
-  stopIndex: number
+  stopIndex: StopNumber
   /** The declared stop's file, relative to the extension root, so an explanation cites where it paused without guessing. */
   path: string
   /** The declared stop's 1-based line. */
-  line: number
+  line: OneBasedLine
   context: ExtensionStopContext
   /** Incremented for each new worker child session; 0 for page stops. */
   workerGeneration: number

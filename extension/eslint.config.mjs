@@ -129,6 +129,9 @@ const plainEditorTexts = {
 const NAMED_VALUES = {
   TSStringKeyword:
     'studyId|expectedStudyId|savedStudyId|runId|instanceId|workspaceKey|stepId|itemId|sessionId|otherSessionId|scriptId',
+  // Lines and columns are not here: `column` is an editor group's number too, and a line without a proof of its base stays a number.
+  TSNumberKeyword:
+    'stopIndex|declaredStopIndex|declaredIndex|stopNumber|operationIndex|threadId|frameId',
 }
 
 /**
@@ -219,8 +222,9 @@ export default defineConfig([
     rules: { 'codebook/plain-editor-texts': 'error' },
   },
   {
-    // An id that is written as a plain string says nothing of what it names, and the compiler then accepts another
-    // concept's id in its place. A frame number of the browser protocol is called `sessionId` too: it is a number.
+    // An id or a stop's number that is written as a plain string or number says nothing of what it names, and the
+    // compiler then accepts another concept in its place. A frame number of the browser protocol is called
+    // `sessionId` too: it is a number.
     files: ['src/**/*.ts'],
     ignores: ['src/tests/**'],
     rules: {

@@ -5,7 +5,7 @@ import {
   NODE_TEST_HISTORY_STOPS_NOT_REACHED_HEADER_VERSION,
   NODE_TEST_HISTORY_VERSION,
 } from './constants'
-import type { StudyId } from './domainTypes'
+import type { StopIndex, StudyId } from './domainTypes'
 import type { HistoryWriterRules } from './historyStorageDescriptor'
 import { HistoryJournalWriter } from './nodeHistoryJournalWriter'
 import {
@@ -179,7 +179,7 @@ class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
  */
 function stopsNotReachedOf(observed: {
   stopsNotReached?: readonly NodeTestStopNotReached[]
-}): { stopsNotReached?: { declaredIndex: number; reason: string }[] } {
+}): { stopsNotReached?: { declaredIndex: StopIndex; reason: string }[] } {
   if (!observed.stopsNotReached?.length) return {}
   return {
     stopsNotReached: observed.stopsNotReached.map(

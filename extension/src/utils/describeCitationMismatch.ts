@@ -1,4 +1,5 @@
 import type { ConfiguredDescriptor } from '../configuredStudySchemas'
+import type { OneBasedLine, StopIndex } from '../domainTypes'
 import type { RetainedRepositoryConfiguration } from '../repositoryConfigSchemas'
 
 import { configuredStopFields } from './configuredStopFields'
@@ -18,7 +19,7 @@ import { configuredStops } from './configuredStops'
 function isLineInCitation(
   anchor: ConfiguredDescriptor['anchors'][number],
   path: string,
-  line: number,
+  line: OneBasedLine,
 ): boolean {
   return (
     anchor.path === path && line >= anchor.startLine && line <= anchor.endLine
@@ -39,7 +40,7 @@ function isLineInCitation(
 function describeStopOutsideCitation(
   configuration: RetainedRepositoryConfiguration,
   anchors: ConfiguredDescriptor['anchors'],
-  stopIndex: number,
+  stopIndex: StopIndex,
   stop: ReturnType<typeof configuredStops>[number],
 ): string {
   const { path, line } = stop.source

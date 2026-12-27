@@ -1,3 +1,5 @@
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
+
 import {
   isGeneratedPositionBefore,
   type GeneratedPosition,
@@ -5,8 +7,8 @@ import {
 
 /** One break location the debugger listed for a module: where it lies in the generated module, and the one-based place the sealed map gives it in the stop's original. */
 export interface MappedBreakLocation {
-  line: number
-  column: number
+  line: OneBasedLine
+  column: OneBasedColumn
   generated: GeneratedPosition
 }
 
@@ -33,7 +35,7 @@ export interface BreakLocationsOnTheWay {
 function boundGeneratedPlace(
   locations: readonly MappedBreakLocation[],
   requestedAt: GeneratedPosition,
-  bound: { line: number; column: number },
+  bound: { line: OneBasedLine; column: OneBasedColumn },
   pausedAt: GeneratedPosition | undefined,
 ): GeneratedPosition | undefined {
   if (pausedAt) return pausedAt
@@ -70,7 +72,7 @@ function boundGeneratedPlace(
 export function breakLocationLinesOnTheWay(
   locations: readonly MappedBreakLocation[],
   requestedAt: GeneratedPosition | undefined,
-  bound: { line: number; column: number },
+  bound: { line: OneBasedLine; column: OneBasedColumn },
   pausedAt?: GeneratedPosition,
 ): BreakLocationsOnTheWay | undefined {
   if (!requestedAt) return undefined

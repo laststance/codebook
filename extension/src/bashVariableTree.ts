@@ -2,6 +2,7 @@ import type { DebugProtocol } from '@vscode/debugprotocol'
 
 import type { BashStopValues, ShownBashVariable } from './bashStopValues'
 import { DebugVariableTree } from './debugVariableTree'
+import type { DebugFrameId } from './domainTypes'
 
 /** What a calling function's frame says in place of its variables. */
 const CALLER_LOCALS_NOTE: ShownBashVariable = {
@@ -26,7 +27,7 @@ export class BashVariableTree extends DebugVariableTree<ShownBashVariable> {
   }
 
   /** The scopes of a frame, 1 being the one that is paused. The editor opens the first one by itself, and an expensive one only on demand. */
-  async scopesOf(frameId: number): Promise<DebugProtocol.Scope[]> {
+  async scopesOf(frameId: DebugFrameId): Promise<DebugProtocol.Scope[]> {
     if (frameId !== 1)
       return [
         {

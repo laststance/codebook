@@ -10,6 +10,7 @@ import {
   NODE_SERVER_OUTPUT_ROOT_HOLD_MS,
 } from './constants'
 import { DebuggedProcess, type DebuggedProcessEnd } from './debuggedProcess'
+import type { DebugThreadId } from './domainTypes'
 import type { SpawnedLldbProcess } from './lldbDebugAdapter'
 import { scheduleWithRealTimer } from './utils/captureProcessOutput'
 import type { FoundValueMask } from './utils/createFoundValueMaskStage'
@@ -395,7 +396,7 @@ export abstract class OwnDebugServer<
   }
 
   /** Tells the editor that a pause is over. When the chat let the program go on, the editor asked for nothing and would show the pause until the next one. */
-  private tellResumed(threadId: number): void {
+  private tellResumed(threadId: DebugThreadId): void {
     this.sendEvent('continued', { threadId, allThreadsContinued: false })
   }
 

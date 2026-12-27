@@ -1,4 +1,5 @@
 import { REDACTION_MASK } from '../constants'
+import type { OneBasedLine } from '../domainTypes'
 
 import { createValueSearch, type FoundValue } from './createValueSearch'
 import type { HiddenValue } from './hiddenValuesOf'
@@ -28,7 +29,7 @@ type OwnedValue = HiddenValue & { source: GuardedSource }
 /** What a text repeats: the source that hides it, its line there, and whether the text holds it in pieces (`'low-' + 'entropy'`), so that only what is made of the text shows it whole. */
 type RepeatedValue = {
   source: GuardedSource
-  line: number
+  line: OneBasedLine
   isInPieces: boolean
 }
 

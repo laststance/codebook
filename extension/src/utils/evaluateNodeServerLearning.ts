@@ -1,3 +1,4 @@
+import type { StopIndex } from '../domainTypes'
 import type { NodeServerHistoryEntry } from '../nodeServerHistorySchemas'
 
 import {
@@ -13,7 +14,7 @@ export type LearningNeed<Part> = { part: Part; satisfiedBy: number[] }
 export type StopLearningPart = {
   type: 'stop'
   sequence: number
-  declaredStopIndex: number
+  declaredStopIndex: StopIndex
   hit: number
 }
 
@@ -27,7 +28,7 @@ export function stopLearningNeeds(
   entries: ReadonlyArray<{
     type: string
     sequence: number
-    declaredStopIndex?: number
+    declaredStopIndex?: StopIndex
     hit?: number
   }>,
 ): Array<LearningNeed<StopLearningPart>> {
@@ -78,7 +79,12 @@ export type NodeServerLearningPart =
       type: 'sign-in' | 'request' | 'response' | 'request-failed'
       sequence: number
     }
-  | { type: 'stop'; sequence: number; declaredStopIndex: number; hit: number }
+  | {
+      type: 'stop'
+      sequence: number
+      declaredStopIndex: StopIndex
+      hit: number
+    }
 
 /** How much of a server history the chat's material explains: `none` before any needed entry is cited, `complete` when every need is, else `partial`. */
 export type NodeServerLearningCoverage = 'none' | 'partial' | 'complete'

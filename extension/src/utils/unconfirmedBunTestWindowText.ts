@@ -1,3 +1,5 @@
+import type { StopNumber } from '../domainTypes'
+
 /**
  * Words why a Bun run's stops are attributed to no test once a declared stop paused while Codebook could not read the cited test's window: the pause may have come from a `beforeAll` or `afterAll` hook or from another timer's work, and Bun's report shows which test ran, never where a pause came from, so no report makes the stops citable again. When the test bootstrap kept no window at all, the sentence names its reason (a `bunfig.toml` test preload that names `bun:test`, for example), which the learner can change, besides the hooks and timers it then cannot tell apart (/gstack-ship pass 3, red team).
  *
@@ -18,7 +20,7 @@
  */
 export function unconfirmedBunTestWindowText(
   testFile: string,
-  stopNumber: number | string,
+  stopNumber: StopNumber | string,
   absence?: string,
 ): string {
   // A bootstrap that kept no window names its reason, the cause the learner can change, before the hooks and timers it then cannot tell apart.

@@ -1,3 +1,5 @@
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
+
 import {
   assertOneStopPerLine,
   checkDeclaredSourceFile,
@@ -10,8 +12,8 @@ import { resolveRustDeclaredStops } from './rustCargoShared'
 type DeclaredPlace = {
   path: string
   hash: string
-  line: number
-  column: number
+  line: OneBasedLine
+  column: OneBasedColumn
 }
 
 /**

@@ -13,6 +13,8 @@ import {
   type YAMLSeq,
 } from 'yaml'
 
+import type { ZeroBasedColumn } from '../domainTypes'
+
 import type { TextRange } from './maskedSource'
 import { lineAt } from './sourcePlaces'
 
@@ -197,7 +199,7 @@ function anchoredIn(roots: readonly Node[]): Map<string, Node[]> {
 /** What the lines below a key may still belong to, in a text that no parser reads. */
 type OpenValue = {
   /** The column of the key: whatever stands deeper is a part of its value. */
-  column: number
+  column: ZeroBasedColumn
   /** Whether nothing stands behind the key, so items at its own column belong to it. */
   takesItems: boolean
   /** The sign that ends the value, for one that may go on at any column. */
@@ -296,7 +298,7 @@ function valuesByLine(
 /** Says what may still belong to a key's value on the lines below it. Called by {@link valuesByLine}. @returns `undefined` for a key that only holds other keys. @example openValueOf('|', 2, { isParent: true })?.column // => 2 */
 const openValueOf = (
   written: string,
-  column: number,
+  column: ZeroBasedColumn,
   { isParent }: { isParent: boolean },
 ): OpenValue | undefined =>
   written === '' && isParent

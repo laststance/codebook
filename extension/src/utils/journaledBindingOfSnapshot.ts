@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import type { StopIndex } from '../domainTypes'
 import type { RecordedEvent } from '../runtimeSupport/evidence'
 
 import type { BindingAcknowledgement } from './describeBoundPlace'
@@ -113,7 +114,7 @@ function armedPlaceOf(
 function wasRegisteredAsBound(
   ownEntries: readonly RecordedEvent[],
   earlierEntries: readonly RecordedEvent[],
-  declaredIndex: number,
+  declaredIndex: StopIndex,
 ): boolean {
   const registrations = (entries: readonly RecordedEvent[]) =>
     entries
@@ -148,7 +149,7 @@ function acknowledgementOf(
   binding: RecordedEvent,
   ownEntries: readonly RecordedEvent[],
   earlierEntries: readonly RecordedEvent[],
-  declaredIndex: number,
+  declaredIndex: StopIndex,
 ): BindingAcknowledgement {
   const wasAcknowledgedWhileArmed =
     binding.type === 'breakpoint.bound' ||
@@ -198,7 +199,7 @@ function pausablePlaceOf(
  */
 export function journaledBindingOfSnapshot(
   events: readonly RecordedEvent[],
-  committedSnapshots: readonly { id: string; declaredIndex?: number }[],
+  committedSnapshots: readonly { id: string; declaredIndex?: StopIndex }[],
   snapshotId: string,
 ): {
   armed?: z.infer<typeof journaledPlaceSchema>

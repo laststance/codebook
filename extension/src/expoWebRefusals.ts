@@ -5,6 +5,7 @@ import {
   REPOSITORY_SETUP_TIMEOUT_MS,
   VITE_SETUP_STEPS,
 } from './constants'
+import type { OneBasedLine } from './domainTypes'
 import { StudyError, type ErrorCode } from './errors'
 import { reactScriptsInstallCommandOf } from './reactScriptsRefusals'
 
@@ -572,7 +573,7 @@ export function expoWebSealedNodeModulesRefusal(
  */
 export function expoWebUnmappedLineRefusal(
   file: string,
-  line: number,
+  line: OneBasedLine,
   citationEndLine: number,
 ): StudyError {
   return expoWebRefusal(

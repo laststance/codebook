@@ -1,3 +1,5 @@
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
+
 import type { createBundleVerifier } from './createBundleVerifier'
 
 type ColumnsOfLine = Pick<
@@ -21,7 +23,7 @@ type ColumnsOfLine = Pick<
 export function boundColumnOfInstance(
   sealed: ColumnsOfLine,
   instance: ColumnsOfLine,
-  bound: { line: number; column: number },
+  bound: { line: OneBasedLine; column: OneBasedColumn },
 ): number {
   const sealedColumns = sealed.mappedColumnsOfLine(bound.line),
     instanceColumns = instance.mappedColumnsOfLine(bound.line),

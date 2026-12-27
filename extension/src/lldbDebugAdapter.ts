@@ -17,7 +17,7 @@ import {
   RUST_LLDB_DEBUG_TYPE,
   RUST_LLDB_LAUNCH_TOKEN_TTL_MS,
 } from './constants'
-import type { DebugSessionId } from './domainTypes'
+import type { DebugSessionId, StopIndex } from './domainTypes'
 import { isProcessGroupGone } from './utils/isProcessGroupGone'
 import { isUnchangedFile } from './utils/isUnchangedFile'
 import type { LldbTestEntry } from './utils/lldbBreakpointTables'
@@ -106,9 +106,9 @@ export type ExpectedLldbLaunch = {
     /** The program reached the test; `functionName` is the function that holds the test's body. */
     onEntered(functionName: string): void
     /** A declared stop was hit on a thread that does not hold the test's body, while another one does; it was not shown. */
-    onUnattributedHit(stopIndex: number): void
+    onUnattributedHit(stopIndex: StopIndex): void
     /** Whether the learner has a breakpoint of their own on the line of this stop. */
-    hasLearnerBreakpoint(stopIndex: number): boolean
+    hasLearnerBreakpoint(stopIndex: StopIndex): boolean
   }
   /** Rewrites the debugger's text of a value before anyone reads it ({@link readableSwiftValue}); without it a value stays as `lldb-dap` wrote it. */
   readableValue?(value: string, type: string | undefined): string

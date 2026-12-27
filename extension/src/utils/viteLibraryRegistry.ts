@@ -1,8 +1,14 @@
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
+
 import type { LibraryPackage } from './libraryBuildStop'
 import type { ViteLibraryModuleSource } from './selectViteLibraryCandidate'
 
 /** The place a stop is declared at: the key a run keeps its per-stop library facts under. */
-type StopPlace = Readonly<{ path: string; line: number; column: number }>
+type StopPlace = Readonly<{
+  path: string
+  line: OneBasedLine
+  column: OneBasedColumn
+}>
 
 /** Where the run's packed copy of the declared library is, as the route planned it. */
 type PackedRoute = Readonly<{

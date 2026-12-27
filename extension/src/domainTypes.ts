@@ -88,3 +88,67 @@ export type CdpSessionId = Named<string, 'CdpSessionId'>
  * @example '42'
  */
 export type CdpScriptId = Named<string, 'CdpScriptId'>
+
+/**
+ * A declared stop's place in its run's list of stops, counted from 0; a page's, a server's, a test's and a script's runs write it.
+ * Made when a run takes its declared stops. A Chrome Extension run counts its stops from 1 ({@link StopNumber}).
+ * @example 0 // the first declared stop
+ */
+export type StopIndex = Named<number, 'StopIndex'>
+
+/**
+ * A stop's number as a person reads it, counted from 1; "Paused at stop 1 of 2" shows it, and Chrome Extension runs save it.
+ * Made from a {@link StopIndex} with `+ 1`, or by a Chrome Extension run when it takes its stops.
+ * @example 1 // the first declared stop
+ */
+export type StopNumber = Named<number, 'StopNumber'>
+
+/**
+ * An operation's number in a page's run, counted from 1; 0 is the load of the entry page, before the first operation.
+ * Made when the run sends the operation.
+ * @example 3 // the third operation, such as the press that saves a form
+ */
+export type OperationNumber = Named<number, 'OperationNumber'>
+
+/**
+ * A thread of a debug session (`DebugProtocol.Thread.id`); it holds for that session only.
+ * Made by the debug adapter.
+ * @example 1
+ */
+export type DebugThreadId = Named<number, 'DebugThreadId'>
+
+/**
+ * A frame of a paused call stack (`DebugProtocol.StackFrame.id`); it holds until the thread goes on.
+ * Made by the debug adapter with each stack it answers.
+ * @example 1000
+ */
+export type DebugFrameId = Named<number, 'DebugFrameId'>
+
+/**
+ * A line of a text, counted from 1, as an editor shows it, a chat cites it and Codebook saves it.
+ * Made from a {@link ZeroBasedLine} with `+ 1`, or by a debugger or a parser that counts from 1.
+ * A debugger of a script or of PHP writes 0 where it knows no line.
+ * @example 138 // `Pipeline.php:138`
+ */
+export type OneBasedLine = Named<number, 'OneBasedLine'>
+
+/**
+ * A line of a text, counted from 0, as `vscode.Position`, the Chrome DevTools Protocol, a source map and an array of lines count it.
+ * Made by those, or from a {@link OneBasedLine} with `- 1`.
+ * @example 137 // `lines[137]` is the line an editor shows as 138
+ */
+export type ZeroBasedLine = Named<number, 'ZeroBasedLine'>
+
+/**
+ * A column of a line, counted from 1 in UTF-16 units, as a chat declares it and the debug protocol of the editor carries it.
+ * Made from a {@link ZeroBasedColumn} with `+ 1`, or by a chat's declaration.
+ * @example 1 // the first character of the line
+ */
+export type OneBasedColumn = Named<number, 'OneBasedColumn'>
+
+/**
+ * A column of a line, counted from 0 in UTF-16 units, as `vscode.Position`, the Chrome DevTools Protocol and a source map count it.
+ * Made by those, or from a {@link OneBasedColumn} with `- 1`.
+ * @example 0 // the first character of the line
+ */
+export type ZeroBasedColumn = Named<number, 'ZeroBasedColumn'>

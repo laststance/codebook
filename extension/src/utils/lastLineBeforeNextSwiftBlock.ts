@@ -1,7 +1,9 @@
+import type { OneBasedLine } from '../domainTypes'
+
 import { scanSwiftBlocks } from './scanSwiftBlocks'
 
 /** Where a line of a text begins, and where its first sign that is no blank stands. */
-function statementAt(text: string, line: number): number {
+function statementAt(text: string, line: OneBasedLine): number {
   let start = 0
   for (let passed = 1; passed < line; passed += 1) {
     const end = text.indexOf('\n', start)
@@ -24,7 +26,7 @@ function statementAt(text: string, line: number): number {
  */
 export function lastLineBeforeNextSwiftBlock(
   text: string,
-  line: number,
+  line: OneBasedLine,
 ): number | undefined {
   const statement = statementAt(text, line)
   const { blocks, isBalanced } = scanSwiftBlocks(text)

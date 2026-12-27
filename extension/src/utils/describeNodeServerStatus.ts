@@ -1,3 +1,4 @@
+import type { StopNumber } from '../domainTypes'
 import { ERROR_RECOVERY } from '../errors'
 
 import { cutCauseForDisplay } from './cutCauseForDisplay'
@@ -11,7 +12,7 @@ type NodeServerStatusInput = {
     | {
         address?: { port: number } | undefined
         stops: readonly unknown[]
-        pause?: { stopNumber: number } | undefined
+        pause?: { stopNumber: StopNumber } | undefined
         response?: { status: number } | undefined
         /** Every declared request of a run with several. */
         requests?: readonly { state: string }[] | undefined

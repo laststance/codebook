@@ -1,5 +1,5 @@
 import type { BashStopDoubt } from './bashSourceReads'
-import type { RunId } from './domainTypes'
+import type { RunId, StopIndex } from './domainTypes'
 import type {
   ConfirmedLldbRunState,
   DebuggedRunEnd,
@@ -46,7 +46,7 @@ export type BashScriptTargetFacts = {
 /** A declared stop that may have been reached, without certain evidence for its command and its text; it was not shown. */
 export type BashDeclinedStop = {
   /** Zero-based index of the declared stop. */
-  stopIndex: number
+  stopIndex: StopIndex
   doubt: BashStopDoubt
 }
 

@@ -32,7 +32,16 @@ import {
   NODE_TEST_STACK_LEVELS,
   REDACTION_MASK,
 } from './constants'
-import type { DebugSessionId, RuntimeId } from './domainTypes'
+import type {
+  DebugFrameId,
+  DebugSessionId,
+  DebugThreadId,
+  OneBasedColumn,
+  OneBasedLine,
+  RuntimeId,
+  StopIndex,
+  StopNumber,
+} from './domainTypes'
 import {
   NODE_TEST_BUN_FAILED_RECOVERY,
   NODE_TEST_VITEST_FAILED_RECOVERY,
@@ -183,12 +192,12 @@ import { VITEST_WORKER_CALL_RELEASE_EXPRESSION } from './utils/vitestWorkerCallD
 import { withoutBunTestBootstrapFrames } from './utils/withoutBunTestBootstrapFrames'
 
 /** The place of one source breakpoint the learner set: its file as the editor names it, resolved (compared with the declared source in one path form, {@link canonicalFsPath}), and the one-based line. */
-type LearnerBreakpointPlace = { file: string; line: number }
+type LearnerBreakpointPlace = { file: string; line: OneBasedLine }
 
 /** One DAP `stopped` event observed on an owned session, in arrival order; `hitBreakpointIds` names the breakpoints the adapter says caused it. */
 type NativePause = {
   sessionId: DebugSessionId
-  threadId: number
+  threadId: DebugThreadId
   reason: string
   afterClientResume: boolean
   hitBreakpointIds?: number[]
@@ -210,7 +219,7 @@ type StopCandidate = {
 /** A declared stop the debugger could not place, so the test ran on without it (API 1.68); the run resource lists it as a browser run lists its own. */
 export type NodeTestStopNotReached = {
   /** The stop's position in the declared stop list. */
-  declaredIndex: number
+  declaredIndex: StopIndex
   /** `<path>:<line>` as declared. */
   stop: string
   /** What the debugger answered, with the position it would take. */
@@ -221,7 +230,7 @@ export type NodeTestSourceStop = {
   index: number
   runId: RuntimeId
   sessionId: DebugSessionId
-  threadId: number
+  threadId: DebugThreadId
   elapsedMs: number
   worker: Awaited<ReturnType<typeof bindOwnedNodeTestDebugSession>>['identity']
   source: NodeTestConfiguration['source']
@@ -656,7 +665,7 @@ function bunTestEntriesFileOf(
  */
 function earlyExitSentence(
   exit: { exitCode: number | null; signal: NodeJS.Signals | null },
-  stopNumber: number,
+  stopNumber: StopNumber,
 ): string {
   return `Owned Node test exited with ${exit.signal ? `signal ${exit.signal}` : `code ${exit.exitCode}`} before declared stop ${stopNumber}.`
 }
@@ -667,7 +676,7 @@ function earlyExitSentence(
  * @returns The clause, without its full stop.
  * @example stopReachClause(1) // => 'The first declared stop is reached only when the test runs its line'
  */
-function stopReachClause(stopNumber: number): string {
+function stopReachClause(stopNumber: StopNumber): string {
   return stopNumber === 1
     ? 'The first declared stop is reached only when the test runs its line'
     : 'A declared stop is reached only when the test runs its line after the previous stop'
@@ -1570,7 +1579,7 @@ export class OwnedNodeTestRun {
    */
   private async readVitestOwnTimeout(
     index: number,
-    frameId: number,
+    frameId: DebugFrameId,
   ): Promise<void> {
     if (this.tracksTestWindow || index > 0) return
     let answer: unknown
@@ -2444,7 +2453,7 @@ export class OwnedNodeTestRun {
    * ```
    */
   private async registeredAsDeclared(
-    declared: { line: number; column: number },
+    declared: { line: OneBasedLine; column: OneBasedColumn },
     signal: AbortSignal,
   ): Promise<Awaited<ReturnType<OwnedRepositoryBreakpoint['registered']>>> {
     try {
@@ -2470,8 +2479,8 @@ export class OwnedNodeTestRun {
    * ```
    */
   private assertNotMovedByNews(declared: {
-    line: number
-    column: number
+    line: OneBasedLine
+    column: OneBasedColumn
   }): void {
     const place = this.breakpoint?.refusedPlace(this.bound!.session)
     if (place)
@@ -2490,7 +2499,10 @@ export class OwnedNodeTestRun {
    */
   private checkFrameAtBoundColumn(
     frames: DebugProtocol.StackFrame[],
-    selected: { file: string; source: { line: number; column: number } },
+    selected: {
+      file: string
+      source: { line: OneBasedLine; column: OneBasedColumn }
+    },
     pause: Pick<
       NativePause,
       'reason' | 'hitBreakpointIds' | 'learnerBreakpoints'
@@ -2557,7 +2569,7 @@ export class OwnedNodeTestRun {
   private isAtBoundPlace(
     file: string,
     observedColumn: number,
-    line: number,
+    line: OneBasedLine,
     pause: Pick<NativePause, 'learnerBreakpoints'>,
   ): boolean {
     const bound = this.breakpoint?.boundPlace(this.bound!.session)
@@ -3241,7 +3253,7 @@ export class OwnedNodeTestRun {
    * @example await this.readVitestTestWindowOnFrame(1)
    */
   private async readVitestTestWindowOnFrame(
-    frameId: number,
+    frameId: DebugFrameId,
   ): Promise<VitestTestWindow | undefined> {
     this.abort.signal.throwIfAborted()
     const session = this.bound?.session
@@ -3295,7 +3307,7 @@ export class OwnedNodeTestRun {
    */
   private async readVitestTestWindow(
     index: number,
-    frameId: number,
+    frameId: DebugFrameId,
     stop: NativePause,
   ): Promise<Exclude<VitestTestWindow, { kind: 'absent' }> | undefined> {
     this.windowAbsenceReason = undefined
@@ -3475,7 +3487,7 @@ export class OwnedNodeTestRun {
   private async handleOutsideTestPause(
     index: number,
     candidate: StopCandidate,
-    stop: { file: string; source: { line: number } },
+    stop: { file: string; source: { line: OneBasedLine } },
     testsEntered: number,
     phase?: NodeNativeTestWindowPhase,
     reason?: string,
@@ -3791,7 +3803,7 @@ export class OwnedNodeTestRun {
    */
   private isOwnedBreakpointPauseAlone(
     pause: NativePause,
-    selected: { file: string; source: { line: number } },
+    selected: { file: string; source: { line: OneBasedLine } },
   ): boolean {
     // The adapter names the breakpoint that a step lands on, so the learner's step shows only in the request before the pause.
     if (pause.reason !== 'breakpoint' || pause.afterLearnerStep) return false
@@ -3821,7 +3833,7 @@ export class OwnedNodeTestRun {
   private learnerHeldBreakpointAt(
     pause: Pick<NativePause, 'learnerBreakpoints'>,
     file: string,
-    line: number,
+    line: OneBasedLine,
   ): boolean {
     const declaredFile = canonicalFsPath(file)
     // Only a breakpoint on the line is resolved: the line is compared first.
@@ -4134,7 +4146,7 @@ export class OwnedNodeTestRun {
   private async resumeToEnd(
     session: vscode.DebugSession,
     owned: Awaited<ReturnType<typeof launchNodeTest>>,
-    threadId: number,
+    threadId: DebugThreadId,
   ): Promise<void> {
     try {
       await awaitResponse(
@@ -4327,7 +4339,7 @@ export class OwnedNodeTestRun {
    */
   private earlyExitMessageFor(
     exit: { exitCode: number | null; signal: NodeJS.Signals | null },
-    stopNumber: number,
+    stopNumber: StopNumber,
   ): Promise<string> {
     if (this.runsOnBun)
       return this.reportedEarlyExitText(
@@ -4366,7 +4378,7 @@ export class OwnedNodeTestRun {
 
   private async explainEarlyExit(
     error: unknown,
-    stopNumber: number,
+    stopNumber: StopNumber,
   ): Promise<unknown> {
     if (this.abort.signal.aborted || !this.owned) return error
     // A still-attached session means the process is alive, so this failure has another cause.
@@ -4401,7 +4413,7 @@ export class OwnedNodeTestRun {
    */
   private async reportedEarlyExitText(
     exit: { exitCode: number | null; signal: NodeJS.Signals | null },
-    stopNumber: number,
+    stopNumber: StopNumber,
     outsideStopText: string,
     unreachedStopText: string,
   ): Promise<string> {

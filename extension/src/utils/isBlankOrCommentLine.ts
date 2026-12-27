@@ -1,3 +1,5 @@
+import type { OneBasedLine } from '../domainTypes'
+
 import { isCommentAt } from './isCommentAt'
 
 /**
@@ -18,7 +20,10 @@ export function isBlankOrCommentLineText(lineText: string): boolean {
   return lineText.trim() === '' || isCommentAt(lineText, 0)
 }
 
-export function isBlankOrCommentLine(source: string, line: number): boolean {
+export function isBlankOrCommentLine(
+  source: string,
+  line: OneBasedLine,
+): boolean {
   const lineText = source.split(/\r\n|\r|\n/)[line - 1]
   if (lineText === undefined) return false
   return isBlankOrCommentLineText(lineText)

@@ -1,12 +1,14 @@
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
+import type { StopIndex } from '../domainTypes'
+
 import { type LldbGateStop, plainEntryPosition } from './lldbSessionGate'
 import { mayBindOnLine } from './mayBindOnLine'
 
 /** The first statement of the test's body, among the stops of the launch. */
 export type LldbTestEntry = {
   /** Its index in the launch's stops. */
-  readonly stopIndex: number
+  readonly stopIndex: StopIndex
   /** Whether it is there for the scope alone; `false` when the chat declared a stop on the same line, whose pause is shown. */
   readonly isHidden: boolean
 }
@@ -71,7 +73,7 @@ export class LldbBreakpointTables {
   constructor(
     private readonly stops: readonly LldbGateStop[],
     private readonly entry: LldbTestEntry,
-    private readonly hasLearnerBreakpoint: (stopIndex: number) => boolean,
+    private readonly hasLearnerBreakpoint: (stopIndex: StopIndex) => boolean,
   ) {}
 
   /** The files that have a table. */

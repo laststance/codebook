@@ -1,4 +1,5 @@
 import { WIKI_HIDDEN_VALUE_MIN_CHARS } from '../constants'
+import type { OneBasedLine } from '../domainTypes'
 
 import { isSecretName } from './isSecretName'
 import { isWordIn } from './isWordIn'
@@ -23,7 +24,12 @@ const PLAIN_WORD = /^\p{L}+$/u
 const TOKEN_SCHEME = 'Bearer'
 
 /** A place where a value can begin: from a sign of a run of characters without a blank, up to the first sign that makes it long enough. */
-type ValueStart = { run: string; start: number; end: number; line: number }
+type ValueStart = {
+  run: string
+  start: number
+  end: number
+  line: OneBasedLine
+}
 
 /** Finds the end of the next part between signs behind a place of a run. Called by {@link valueStartsIn} and {@link createHiddenTextCheck}. @returns The place, or `undefined` at the run's end. @example nextEndIn('user=admin', 4) // => 10 */
 function nextEndIn(run: string, from: number): number | undefined {
@@ -39,7 +45,7 @@ function nextEndIn(run: string, from: number): number | undefined {
  * Called by {@link createHiddenTextCheck} for each run of each hidden line.
  * @example valueStartsIn('":"low-entropy"', 1) // => [{ run: '":"low-entropy"', start: 3, end: 14, line: 1 }]
  */
-const valueStartsIn = (run: string, line: number): ValueStart[] =>
+const valueStartsIn = (run: string, line: OneBasedLine): ValueStart[] =>
   Array.from(run.matchAll(BETWEEN_SIGNS)).flatMap(({ index: start }) => {
     let end = nextEndIn(run, start)
     while (end !== undefined && end - start < WIKI_HIDDEN_VALUE_MIN_CHARS)

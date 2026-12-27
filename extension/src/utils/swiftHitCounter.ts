@@ -1,3 +1,4 @@
+import type { StopIndex } from '../domainTypes'
 import type { SwiftUnattributedHits } from '../swiftTestHistorySchemas'
 
 /**
@@ -19,7 +20,7 @@ export class SwiftHitCounter {
    * Counts one hit.
    * @param stopIndex - The declared stop.
    */
-  add(stopIndex: number): void {
+  add(stopIndex: StopIndex): void {
     this.hits.set(stopIndex, (this.hits.get(stopIndex) ?? 0) + 1)
   }
 

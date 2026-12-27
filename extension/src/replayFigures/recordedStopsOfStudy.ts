@@ -3,7 +3,12 @@ import type {
   ConfiguredObservation,
   ConfiguredStudy,
 } from '../configuredStudySchemas'
-import type { CdpScriptId, DebugSessionId } from '../domainTypes'
+import type {
+  CdpScriptId,
+  DebugSessionId,
+  OneBasedColumn,
+  OneBasedLine,
+} from '../domainTypes'
 import type { ReplayDebugSnapshot } from '../replayDebugSchemas'
 import { declaredStopOfSnapshot } from '../utils/declaredStopOfSnapshot'
 import type { NodeTestFact } from '../utils/inspectNodeTestVariables'
@@ -20,7 +25,12 @@ type BrowserStop = Pick<
   'id' | 'participant' | 'elapsedMs' | 'values' | 'debugger' | 'declaredIndex'
 > & {
   pause: { sessionId: DebugSessionId }
-  source: { text: string; line: number; column: number; scriptId: CdpScriptId }
+  source: {
+    text: string
+    line: OneBasedLine
+    column: OneBasedColumn
+    scriptId: CdpScriptId
+  }
 }
 
 /** The debugger's state of a stop that recorded none: its inspected values stay readable. */

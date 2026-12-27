@@ -1,4 +1,5 @@
 import { WIKI_HIDDEN_CODE_VALUE_MIN_CHARS } from '../constants'
+import type { OneBasedLine } from '../domainTypes'
 
 import { giverOf, type Giver } from './giverOf'
 import { isWordIn } from './isWordIn'
@@ -16,7 +17,7 @@ export type HiddenValue = {
   /** As the source writes it, with its punctuation and without the quote marks around it. */
   written: string
   /** The number of the line it begins on. */
-  line: number
+  line: OneBasedLine
   /** Where no figure may show it. */
   reach: ValueReach
 }

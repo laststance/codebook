@@ -1,3 +1,5 @@
+import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
+
 import type { DeclaredStopOfSnapshot } from './declaredStopOfSnapshot'
 
 /** When the run first knew where the debugger bound a stop: the adapter acknowledged the binding while the stop was armed, or it was first seen at the stop's pause. */
@@ -9,20 +11,20 @@ export interface BoundPlace {
   path: string
   /** Where the configuration holds the stop's line and column ({@link DeclaredStopOfSnapshot.configurationPath}). */
   configurationPath: string
-  declaredLine: number
-  declaredColumn: number
+  declaredLine: OneBasedLine
+  declaredColumn: OneBasedColumn
   /**
    * The line and column the debugger paused at the stop's breakpoint, which is where the snapshot was committed and what the replay shows.
    * For most stops the debugger also bound the breakpoint there. For a server stop whose pause the run attributed to the paused frame ({@link ConfiguredBrowserRun}, journal entry `breakpoint.frame-place-attributed`) it is the frame's place, which can lie before the line the adapter reported for the binding: the fields claim a pause at the breakpoint and never a binding the debugger reported.
    */
-  boundLine: number
+  boundLine: OneBasedLine
   boundColumn: number
   /** Where Codebook requested the breakpoint, present only when that differs from the declared place. A saved study keeps the line only. */
-  armed?: { line: number; column?: number }
+  armed?: { line: OneBasedLine; column?: OneBasedColumn }
   /** Present for a live run whose journal tells it; a saved study does not keep it. */
   acknowledged?: BindingAcknowledgement
   /** The line the breakpoint was requested on and a column the debugger can pause at there, present only for a live stop whose binding was first known at its pause and lies past that line. */
-  pausable?: { line: number; column: number }
+  pausable?: { line: OneBasedLine; column: OneBasedColumn }
   /** Whether the stop paused on another line than the declared one ({@link BoundPlace.boundLine}). */
   isMoved: boolean
   /** The sentence that names the paused line and asks for it; present only for a moved stop. */
@@ -66,7 +68,7 @@ function knownPlaces(
  */
 function declaredAndBoundSentence(
   declared: DeclaredStopOfSnapshot,
-  bound: { line: number; column: number },
+  bound: { line: OneBasedLine; column: OneBasedColumn },
   armed: BoundPlace['armed'],
 ): string {
   const source = declared.stop.source
@@ -92,7 +94,7 @@ function declaredAndBoundSentence(
  */
 function describeMovedStop(
   declared: DeclaredStopOfSnapshot,
-  bound: { line: number; column: number },
+  bound: { line: OneBasedLine; column: OneBasedColumn },
   pausable: BoundPlace['pausable'],
   armed: BoundPlace['armed'],
 ): string {
@@ -128,10 +130,10 @@ function describeMovedStop(
  */
 export function describeBoundPlace(input: {
   declared: DeclaredStopOfSnapshot
-  bound: { line: number; column: number }
-  armed?: { line: number; column?: number }
+  bound: { line: OneBasedLine; column: OneBasedColumn }
+  armed?: { line: OneBasedLine; column?: OneBasedColumn }
   acknowledged?: BindingAcknowledgement
-  pausable?: { line: number; column: number }
+  pausable?: { line: OneBasedLine; column: OneBasedColumn }
 }): BoundPlace {
   const { declared, bound, pausable, armed } = input,
     source = declared.stop.source,

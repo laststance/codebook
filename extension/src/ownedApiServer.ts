@@ -9,6 +9,7 @@ import {
   OWNED_API_SERVER_OUTPUT_SETTLE_MS,
   PROCESS_OUTPUT_EVENT_LIMIT_CHARS,
 } from './constants'
+import type { DebugThreadId } from './domainTypes'
 import { StudyError } from './errors'
 import {
   withDefaultNodeLoader,
@@ -115,7 +116,7 @@ type OwnedApiServerIdentity = {
   /** The API's real package root. */
   workspace: string
   isMainThread: boolean
-  threadId: number
+  threadId: DebugThreadId
 }
 
 /** The loopback endpoint the API accepts on, with its listener verified as the launched process's. */

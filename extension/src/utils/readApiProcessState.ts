@@ -1,12 +1,14 @@
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 
+import type { DebugThreadId, OneBasedLine } from '../domainTypes'
+
 /** What the run measured of the API process when an API stop's not-reached deadline ran out. */
 export type ApiProcessState = {
   /** `paused`: js-debug returned a frame; `not-paused`: js-debug said the thread is not paused; `unknown`: nothing was read. */
   state: 'paused' | 'not-paused' | 'unknown'
   /** Set only for `paused` when the top frame maps to a repository file: its repository-relative path and one-based line. */
-  at?: { path: string; line: number }
+  at?: { path: string; line: OneBasedLine }
 }
 
 /** The session's `customRequest`, the only part of the debug session the probe uses. */
@@ -102,7 +104,7 @@ async function pausedAt(
  */
 async function readTopFrame(
   customRequest: CustomRequest,
-  threadId: number,
+  threadId: DebugThreadId,
 ): Promise<TopFrameAnswer> {
   try {
     const answer: unknown = await customRequest('stackTrace', {
@@ -135,7 +137,7 @@ async function readTopFrame(
 async function locationOf(
   frame: unknown,
   repositoryRoot: string,
-): Promise<{ at?: { path: string; line: number } }> {
+): Promise<{ at?: { path: string; line: OneBasedLine } }> {
   const framePath: unknown = Reflect.get(
     Object(Reflect.get(Object(frame), 'source')),
     'path',

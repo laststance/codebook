@@ -1,3 +1,5 @@
+import type { ZeroBasedColumn, ZeroBasedLine } from '../domainTypes'
+
 import { mappedIdentifiersOf } from './mappedIdentifiersOf'
 import { walkSourceMapSegments } from './walkSourceMapSegments'
 
@@ -63,7 +65,7 @@ type RanLine = {
   /** That file's text. */
   sourceText: string
   /** The zero-based line of the pause. */
-  line: number
+  line: ZeroBasedLine
 }
 
 /**
@@ -102,7 +104,10 @@ function lineWithSourceNames(
 }
 
 /** Reads the name that begins at a column of a source line. @example wordAt('use(note)', 4) // => 'note' */
-function wordAt(line: string | undefined, column: number): string | undefined {
+function wordAt(
+  line: string | undefined,
+  column: ZeroBasedColumn,
+): string | undefined {
   return /^[A-Za-z_$][\w$]*/.exec(line?.slice(column) ?? '')?.[0]
 }
 
@@ -116,7 +121,7 @@ function wordAt(line: string | undefined, column: number): string | undefined {
  * isRanLineOfSource({ scriptSource: 'const a = 1', map: { mappings: 'AAAA', names: [] }, sourceIndex: 0, sourceText: 'const a: number = 1', line: 0 }) // => true
  */
 export function isRanLineOfSource(ran: RanLine): boolean {
-  const places: { line: number; column: number }[] = []
+  const places: { line: ZeroBasedLine; column: ZeroBasedColumn }[] = []
   const isWholeMapRead = walkSourceMapSegments(ran.map.mappings, (segment) => {
     if (
       segment.generatedLine === ran.line &&

@@ -9,6 +9,7 @@ import {
   REPOSITORY_SETUP_TIMEOUT_MS,
   START_OPTIONS_API,
 } from './constants'
+import type { OneBasedLine } from './domainTypes'
 import { StudyError, type ErrorCode } from './errors'
 import { encodeViteLibraryVariant } from './utils/viteLibraryFailureIdentity'
 
@@ -598,7 +599,7 @@ export function reactScriptsSealedNodeModulesRefusal(
  */
 export function reactScriptsUnmappedLineRefusal(
   file: string,
-  line: number,
+  line: OneBasedLine,
   citationEndLine: number,
 ): StudyError {
   return reactScriptsRefusal(

@@ -1,7 +1,9 @@
+import type { ZeroBasedColumn, ZeroBasedLine } from '../domainTypes'
+
 /** A zero-based position in generated code, named as the debugger protocol names a location's line and column. */
 export interface GeneratedPosition {
-  lineNumber: number
-  columnNumber: number
+  lineNumber: ZeroBasedLine
+  columnNumber: ZeroBasedColumn
 }
 
 /**

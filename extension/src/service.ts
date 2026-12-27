@@ -88,7 +88,7 @@ import {
   SWIFT_TEST_PROFILE,
   WHILE_EDITOR_ASKS,
 } from './constants'
-import type { InstanceId, RunId, StudyId } from './domainTypes'
+import type { InstanceId, OperationNumber, RunId, StudyId } from './domainTypes'
 import {
   BUSY_AWAITING_CONFIRMATION_RECOVERY,
   NodeLearningRevisionChangedError,
@@ -800,7 +800,7 @@ interface StudyRecordState {
       operationId: string
       runUri: string
       key: string
-      operationIndex?: number
+      operationIndex?: OperationNumber
       accepted?: true
     }
   }

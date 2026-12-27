@@ -2,6 +2,7 @@ import {
   REPOSITORY_SOURCE_LIMIT_BYTES,
   SOURCE_RANGE_MAX_LINES,
 } from '../constants'
+import type { OneBasedLine } from '../domainTypes'
 import { StudyError } from '../errors'
 import type { RepositorySource } from '../repositorySchemas'
 
@@ -19,8 +20,8 @@ import type { RepositorySource } from '../repositorySchemas'
  */
 export function sourceRangeOf(
   source: Pick<RepositorySource, 'path' | 'text' | 'lineCount'>,
-  asked: { startLine?: number; endLine?: number },
-): { startLine: number; endLine: number } | undefined {
+  asked: { startLine?: OneBasedLine; endLine?: OneBasedLine },
+): { startLine: OneBasedLine; endLine: OneBasedLine } | undefined {
   const { path, text, lineCount } = source
   if (asked.startLine === undefined && asked.endLine === undefined) {
     const bytes = Buffer.byteLength(text)

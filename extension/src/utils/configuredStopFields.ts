@@ -1,3 +1,4 @@
+import type { StopIndex } from '../domainTypes'
 import type { RetainedRepositoryConfiguration } from '../repositoryConfigSchemas'
 
 /**
@@ -15,7 +16,7 @@ import type { RetainedRepositoryConfiguration } from '../repositoryConfigSchemas
  */
 export function configuredStopFields(
   version: RetainedRepositoryConfiguration['version'],
-  stopIndex: number,
+  stopIndex: StopIndex,
 ): { source: string; anchorIndex: string } {
   const firstStop = {
     source: 'configuration.source',

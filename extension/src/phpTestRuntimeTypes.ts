@@ -1,6 +1,6 @@
 import type { ConfiguredDescriptor } from './configuredStudySchemas'
 import type { PHPUNIT_RUNNERS } from './constants'
-import type { RunId } from './domainTypes'
+import type { RunId, StopIndex } from './domainTypes'
 import type {
   ConfirmedLldbRunState,
   DebuggedRunEnd,
@@ -72,7 +72,7 @@ export type PhpRunMask = {
 /** How often the program ran over a declared stop outside the chosen test (a bootstrap file, a data provider, a forked or another PHP process); it went on each time. */
 export type PhpPassedStop = {
   /** Zero-based index of the declared stop. */
-  stopIndex: number
+  stopIndex: StopIndex
   count: number
 }
 

@@ -5,7 +5,12 @@ import type {
   ResolvedExtensionRun,
   WorkerStart,
 } from './chromeExtensionContracts'
-import type { DebugSessionId, RunId } from './domainTypes'
+import type {
+  DebugSessionId,
+  DebugThreadId,
+  RunId,
+  StopNumber,
+} from './domainTypes'
 import type { StudyError } from './errors'
 import type { CdpTargetInfo } from './runtimeSupport/utils/cdpFieldReaders'
 import type { CauseRoots } from './utils/sanitizeCause'
@@ -14,7 +19,7 @@ import type { CauseRoots } from './utils/sanitizeCause'
 export type ExtensionContinueArguments = {
   participant: 'extension'
   sessionId: DebugSessionId
-  threadId: number
+  threadId: DebugThreadId
   generation: number
 }
 
@@ -27,14 +32,14 @@ export type ExtensionPauseView = {
   /** Identifies this pause until it ends; also the `generation` of its continue arguments. */
   generation: number
   sessionId: DebugSessionId
-  threadId: number
+  threadId: DebugThreadId
   context: ExtensionStopContext
   /** The adapter's stopped reason, such as `breakpoint`, `pause` or `exception`. */
   reason: string
   /** `declared` for the hit of a declared stop Codebook captures; `learner` for a pause that stays the learner's (ER13). */
   kind: 'declared' | 'learner'
   /** 1-based index of the declared stop; only for a declared pause. */
-  stopIndex?: number
+  stopIndex?: StopNumber
   status: ExtensionPauseStatus
   captured?: CapturedExtensionStop
   /** Why the capture failed. */

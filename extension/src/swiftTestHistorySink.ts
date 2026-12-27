@@ -1,4 +1,5 @@
 import { SWIFT_TEST_RESULT_LINE_CHARS } from './constants'
+import type { StopIndex } from './domainTypes'
 import type { NodeRunHistorySinkInput } from './nodeRunHistorySink'
 import { RustRunHistorySinkBase } from './rustRunHistorySinkBase'
 import {
@@ -55,7 +56,7 @@ export class SwiftTestHistorySinkImpl
     })
   }
 
-  unattributedHit(stopIndex: number): void {
+  unattributedHit(stopIndex: StopIndex): void {
     this.guard(() => {
       if (!this.ended) this.input.writer.countUnattributedHit(stopIndex)
     })

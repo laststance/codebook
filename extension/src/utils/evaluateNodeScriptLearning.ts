@@ -1,3 +1,5 @@
+import type { StopIndex } from '../domainTypes'
+
 import {
   settleLearningNeeds,
   stopLearningNeeds,
@@ -22,7 +24,7 @@ export function evaluateNodeScriptLearning(
   entries: ReadonlyArray<{
     type: string
     sequence: number
-    declaredStopIndex?: number
+    declaredStopIndex?: StopIndex
     hit?: number
   }>,
   citedSequences: ReadonlySet<number> | undefined,

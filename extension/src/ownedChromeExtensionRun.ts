@@ -42,7 +42,7 @@ import {
   REPOSITORY_RUN_TIMEOUT_MS,
   REPOSITORY_SETUP_TIMEOUT_MS,
 } from './constants'
-import type { CdpSessionId, RunId } from './domainTypes'
+import type { CdpSessionId, RunId, StopNumber } from './domainTypes'
 import { StudyError } from './errors'
 import type { ExtensionSource } from './extensionSource'
 import type { resolveChromeExtensionRun } from './resolveChromeExtensionRun'
@@ -1468,7 +1468,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   private async deliverPinnedFrame(
     viewport: ChromeExtensionViewport,
     generation: number,
-    stopIndex: number | undefined,
+    stopIndex: StopNumber | undefined,
     context: ExtensionStopContext,
     pngBase64: string,
   ): Promise<void> {
@@ -1505,7 +1505,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   /** Pins the surface's frame of a declared pause under its phase text (DR3); a paused page may not answer the capture, then the live frame stays. */
   private async pinPause(
     generation: number,
-    stopIndex: number | undefined,
+    stopIndex: StopNumber | undefined,
     context: ExtensionStopContext,
   ): Promise<void> {
     const pauseId = this.historyPauses?.pauseIdOf(generation)

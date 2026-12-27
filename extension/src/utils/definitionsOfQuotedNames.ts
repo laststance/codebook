@@ -3,6 +3,7 @@ import {
   WIKI_DEFINITION_LIMIT,
   WIKI_DEFINITION_UNIT_LIMIT,
 } from '../constants'
+import type { ZeroBasedLine } from '../domainTypes'
 
 import { isComponentSourcePath } from './componentScriptLines'
 import {
@@ -29,7 +30,7 @@ import {
 } from './quotedNamesOf'
 
 /** Where a name is declared. */
-type Place<Source> = { source: Source; line: number }
+type Place<Source> = { source: Source; line: ZeroBasedLine }
 
 /** What the search for one name found: its places; `unseen` for a name of this repository whose definition the model does not get to see; `foreign` for a parameter, a name of a package or of the language, which nobody misses. */
 type Found<Source> = Place<Source>[] | 'unseen' | 'foreign'

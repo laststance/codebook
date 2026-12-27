@@ -7,6 +7,7 @@ import {
   type DbgpPlace,
   DbgpRefusal,
 } from './dbgpConnection'
+import type { OneBasedLine, StopIndex } from './domainTypes'
 import { type BreakpointPlace, EditorBreakpoints } from './editorBreakpoints'
 import type { PhpDebugTarget } from './phpDebugTypes'
 import { isPlainBreakpoint } from './utils/isPlainBreakpoint'
@@ -17,7 +18,7 @@ import { realPathOf } from './utils/realPathOf'
 /** A line with a breakpoint, and what PHP made of it. Xdebug takes one breakpoint for each line of a file and refuses a second one. */
 type PhpLine = BreakpointPlace & {
   /** Where PHP put the breakpoint; the asked line until PHP says. */
-  boundLine: number
+  boundLine: OneBasedLine
   /** Whether PHP named its line. */
   isBound: boolean
   /** Why a declared stop pauses nowhere on this line any more: a process loaded another text than Codebook checked. */
@@ -27,7 +28,7 @@ type PhpLine = BreakpointPlace & {
 }
 
 /** A breakpoint that stands where PHP paused. */
-export type PhpHit = { breakpointId: number; declaredStopIndex?: number }
+export type PhpHit = { breakpointId: number; declaredStopIndex?: StopIndex }
 
 const NOT_PLAIN = "Codebook's PHP debugger takes plain breakpoints only."
 const NOT_LOADED = 'PHP names its line when it loads the file.'
@@ -152,7 +153,7 @@ export class PhpBreakpoints {
   resolved(
     connection: DbgpConnection,
     name: string,
-    boundLine: number,
+    boundLine: OneBasedLine,
   ): DebugProtocol.Breakpoint[] {
     const names = [...(this.namesIn.get(connection) ?? [])]
     const line = names.find(([, known]) => known === name)?.[0]
@@ -177,7 +178,7 @@ export class PhpBreakpoints {
   /** Says why a declared stop cannot stand in the text a process loaded, if so. */
   private whyStopLostIn(
     { path, line }: PhpLine,
-    boundLine: number,
+    boundLine: OneBasedLine,
   ): string | undefined {
     if (boundLine !== line)
       return `Line ${line} holds no code PHP can pause on any more: the file changed after Codebook checked it. This stop is not shown.`

@@ -6,6 +6,7 @@ import { z } from 'zod'
 
 import { PHP_CHECK_TIMEOUT_MS, PHP_LINE_WINDOW } from '../constants'
 import { DbgpConnection, type DbgpEvent } from '../dbgpConnection'
+import type { OneBasedLine } from '../domainTypes'
 import { listenOnLoopback } from '../ownDebugServer'
 import type { PhpCompiler, ReadPhpCodeLines } from '../phpDebugTypes'
 import { PHP_LINE_CHECK } from '../phpLineCheckPaths'
@@ -25,7 +26,7 @@ const fileReportSchema = z.object({
 type FileReport = z.infer<typeof fileReportSchema>
 
 /** A line of a file, asked about by a breakpoint. */
-type AskedLine = { path: string; line: number }
+type AskedLine = { path: string; line: OneBasedLine }
 
 /** The lines around each asked one, so a refusal can name the nearest that hold code. */
 function windowOf(lines: readonly number[]): number[] {
@@ -152,7 +153,7 @@ async function compileFiles(
 }
 
 /** PHP's sentence about a file it cannot compile, with the line it names. */
-function syntaxErrorOf(message: string, line: number | null): string {
+function syntaxErrorOf(message: string, line: OneBasedLine | null): string {
   return line === null || / on line \d+$/.test(message)
     ? message
     : `${message} on line ${line}`
