@@ -7428,6 +7428,13 @@ async function check(page, options, collected) {
           ]),
       })
       // protects=a learner who points at the slider of a low strip sees neither the slider nor the buttons beside it; fails_when=the tooltip with the six keys covers the row it belongs to, or leaves the panel; no_claim=the wording of the keys (shortcutTooltip.test.ts) and the fonts of an editor.
+      // The two names have the same letter widths on a Mac and on the runner, whose own font is wider than those of the editors.
+      await page.evaluate(() =>
+        document.documentElement.style.setProperty(
+          '--vscode-font-family',
+          'Arial, "Liberation Sans"',
+        ),
+      )
       const stripTooltips = []
       for (const [width, height, message] of [
         [1300, 138, stripRecording],
@@ -7467,6 +7474,9 @@ async function check(page, options, collected) {
         )
         await page.mouse.move(0, 0)
       }
+      await page.evaluate(() =>
+        document.documentElement.style.removeProperty('--vscode-font-family'),
+      )
       cases.push({
         name: 'the tooltip of the strip’s slider stands inside the panel, below the slider and the buttons of its row, also in the lowest panel',
         actual: stripTooltips,
