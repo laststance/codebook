@@ -34,6 +34,13 @@ export const REQUIRED_PACKAGE_FILES = [
   'src/assets/learning.svg',
   // The debugger's half that runs inside a learner's Bash, read through BASH_ENV as it is.
   'src/assets/codebook-debug.bash',
+  // Codebook's reader of values, evaluated inside a paused PHP as it is.
+  'src/assets/codebook-php-reader.php',
+  // What a learner's PHP compiles files with before a run, and the file whose lines are known.
+  'src/assets/codebook-php-lines.php',
+  'src/assets/codebook-php-lines-known.php',
+  // The questions to a learner's PHP before a test may run, read by that PHP as it is.
+  'src/assets/codebook-php-check.php',
   'skills/codebook/SKILL.md',
   'skills/codebook/references/browser-and-server-runs.md',
   'skills/codebook/references/test-extension-script-runs.md',

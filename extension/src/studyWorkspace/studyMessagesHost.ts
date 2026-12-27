@@ -28,6 +28,7 @@ export interface StudyMessagesHost {
   readonly loadedHistory: StudyWorkspace['loadedHistory']
   readonly loading: StudyWorkspace['loading']
   readonly nodeBashScriptHistoryCatalog: StudyWorkspace['nodeBashScriptHistoryCatalog']
+  readonly nodePhpTestHistoryCatalog: StudyWorkspace['nodePhpTestHistoryCatalog']
   readonly nodeExtensionHistoryCatalog: StudyWorkspace['nodeExtensionHistoryCatalog']
   readonly nodeHistoryCatalog: StudyWorkspace['nodeHistoryCatalog']
   readonly nodeHistoryEventPosition: StudyWorkspace['nodeHistoryEventPosition']
@@ -151,6 +152,9 @@ export function createStudyMessagesHost(
     },
     get nodeBashScriptHistoryCatalog() {
       return workspace['nodeBashScriptHistoryCatalog']
+    },
+    get nodePhpTestHistoryCatalog() {
+      return workspace['nodePhpTestHistoryCatalog']
     },
     get nodeExtensionHistoryCatalog() {
       return workspace['nodeExtensionHistoryCatalog']

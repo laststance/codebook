@@ -13,6 +13,7 @@ import {
   LLDB_DAP_MAX_HEADER_BYTES,
   LLDB_DAP_SIGTERM_MIN_WAIT_MS,
   LLDB_DAP_TREE_POLL_MAX_MS,
+  PHP_DEBUG_TYPE,
   RUST_LLDB_DEBUG_TYPE,
   RUST_LLDB_LAUNCH_TOKEN_TTL_MS,
 } from './constants'
@@ -129,10 +130,10 @@ export type ExpectedLldbLaunch = {
   onProtocolFailure(reason: string): void
 }
 
-/** A debugger of Codebook's own that speaks `lldb-dap`'s framed messages ({@link BashDebugServer}). */
+/** A debugger of Codebook's own that speaks `lldb-dap`'s framed messages ({@link BashDebugServer}, {@link PhpDebugServer}). */
 export type OwnDebugger = {
   /** The session's contributed debug type. */
-  readonly debugType: typeof BASH_DEBUG_TYPE
+  readonly debugType: typeof BASH_DEBUG_TYPE | typeof PHP_DEBUG_TYPE
   /** Creates the debugger of one session; nothing of the repository runs yet. */
   start(): SpawnedLldbProcess
   /** Gives the sentence a request is answered with instead of reaching the debugger and the gate; a pause then stays whose it was. */
@@ -1029,12 +1030,15 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
     private readonly spawnLldb: LldbProcessSpawner = spawnLldbDapProcess,
     private readonly nowMs: () => number = () => Date.now(),
   ) {
-    this.disposables = [RUST_LLDB_DEBUG_TYPE, BASH_DEBUG_TYPE].map(
-      (debugType) =>
-        this.editor.debug.registerDebugAdapterDescriptorFactory(debugType, {
-          createDebugAdapterDescriptor: (session) =>
-            this.createDescriptor(session),
-        }),
+    this.disposables = [
+      RUST_LLDB_DEBUG_TYPE,
+      BASH_DEBUG_TYPE,
+      PHP_DEBUG_TYPE,
+    ].map((debugType) =>
+      this.editor.debug.registerDebugAdapterDescriptorFactory(debugType, {
+        createDebugAdapterDescriptor: (session) =>
+          this.createDescriptor(session),
+      }),
     )
   }
 

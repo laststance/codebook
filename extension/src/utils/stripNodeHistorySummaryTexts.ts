@@ -2,6 +2,7 @@ import type { BashScriptHistorySummary } from '../bashScriptHistoryTypes'
 import type { NodeHistorySummary } from '../nodeHistorySummary'
 import type { NodeScriptHistorySummary } from '../nodeScriptHistoryTypes'
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
+import type { PhpTestHistorySummary } from '../phpTestHistoryTypes'
 import type { RustBinHistorySummary } from '../rustBinHistoryTypes'
 import type { RustTestHistorySummary } from '../rustTestHistoryTypes'
 import type { SwiftTestHistorySummary } from '../swiftTestHistoryTypes'
@@ -26,7 +27,8 @@ function stripRunSummaryTexts(
     | RustTestHistorySummary
     | RustBinHistorySummary
     | SwiftTestHistorySummary
-    | BashScriptHistorySummary,
+    | BashScriptHistorySummary
+    | PhpTestHistorySummary,
 ) {
   return {
     question: stripTerminalControls(summary.question),
@@ -65,7 +67,7 @@ function stripServerSummaryTexts(
   }
 }
 
-/** The declared test of a Rust or Swift test history, free of controls. Called by {@link stripNodeHistorySummaryTexts}. @example stripNamedTest({ testFile: 'a.rs', testName: 'x\u202Ey' }).testName // => 'xy' */
+/** The declared test of a Rust, Swift or PHP test history, free of controls. Called by {@link stripNodeHistorySummaryTexts}. @example stripNamedTest({ testFile: 'a.rs', testName: 'x\u202Ey' }).testName // => 'xy' */
 function stripNamedTest(summary: { testFile: string; testName: string }) {
   return {
     testFile: stripTerminalControls(summary.testFile),
@@ -73,11 +75,17 @@ function stripNamedTest(summary: { testFile: string; testName: string }) {
   }
 }
 
-/** The recorded words of a Rust binary history (package, binary, example and folder), a Swift test history (command, test file and name) or a Bash script history (script and folder), beside its question, title and capture reasons. Called by {@link stripNodeHistorySummaryTexts}. */
+/** The histories {@link stripCommandSummaryTexts} strips. */
+type CommandHistorySummary =
+  | RustBinHistorySummary
+  | SwiftTestHistorySummary
+  | BashScriptHistorySummary
+  | PhpTestHistorySummary
+
+/** The recorded words of a Rust binary history (package, binary, example and folder), a Swift test history (command, test file and name) a Bash script history (script and folder) or a PHP test history (folder, test file and name), beside its question, title and capture reasons. Called by {@link stripNodeHistorySummaryTexts}. */
 function stripCommandSummaryTexts(
-  summary:
-    RustBinHistorySummary | SwiftTestHistorySummary | BashScriptHistorySummary,
-): RustBinHistorySummary | SwiftTestHistorySummary | BashScriptHistorySummary {
+  summary: CommandHistorySummary,
+): CommandHistorySummary {
   if (summary.profile === 'rust-bin') return stripRustBinSummaryTexts(summary)
   if (summary.profile === 'swift-test')
     return {
@@ -85,6 +93,13 @@ function stripCommandSummaryTexts(
       ...stripRunSummaryTexts(summary),
       ...stripNamedTest(summary),
       command: stripTerminalControls(summary.command),
+    }
+  if (summary.profile === 'php-test')
+    return {
+      ...summary,
+      ...stripRunSummaryTexts(summary),
+      ...stripNamedTest(summary),
+      packageRoot: stripTerminalControls(summary.packageRoot),
     }
   return {
     ...summary,
@@ -176,6 +191,9 @@ export function stripNodeHistorySummaryTexts(
   summary: BashScriptHistorySummary,
 ): BashScriptHistorySummary
 export function stripNodeHistorySummaryTexts(
+  summary: PhpTestHistorySummary,
+): PhpTestHistorySummary
+export function stripNodeHistorySummaryTexts(
   summary: NodeHistorySummary | { testFile: string; testTitles?: string[] },
 ): unknown {
   if ('profile' in summary && summary.profile === 'node-server')
@@ -193,7 +211,8 @@ export function stripNodeHistorySummaryTexts(
     'profile' in summary &&
     (summary.profile === 'rust-bin' ||
       summary.profile === 'swift-test' ||
-      summary.profile === 'bash-script')
+      summary.profile === 'bash-script' ||
+      summary.profile === 'php-test')
   )
     return stripCommandSummaryTexts(summary)
   return 'testFile' in summary ? stripTestSummaryTexts(summary) : summary

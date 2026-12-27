@@ -404,7 +404,7 @@ function recordedResponseRegion(
 }
 
 /**
- * Words what the replay's header declares the run was: a server's request line, a script's entry file, a Bash script's path, or a Rust test's libtest path.
+ * Words what the replay's header declares the run was: a server's request line, a script's entry file, a Bash script's path, or the name of a Rust, Swift or PHP test.
  * @param header - The replay model's header.
  * @returns `<METHOD> <path>`, the script's entry or the test's name, free of terminal controls.
  * @example describeDeclaredRun(model.header) // => 'POST /api/items'
@@ -417,6 +417,7 @@ function describeDeclaredRun(header: ServerReplayModel['header']): string {
       return stripTerminalControls(header.script)
     case 'rust-test':
     case 'swift-test':
+    case 'php-test':
       return stripTerminalControls(header.testName)
     case 'rust-bin':
       return stripTerminalControls(describeDeclaredProgram(header))

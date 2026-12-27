@@ -49,6 +49,7 @@ const REPLAY_ICONS: Record<NodeHistoryProfile, string> = {
   'rust-bin': 'terminal',
   'swift-test': 'beaker',
   'bash-script': 'terminal',
+  'php-test': 'beaker',
 }
 
 /** What stands before the kind of a replay that does not open. */

@@ -472,9 +472,13 @@ export class LeftoverGroups {
           vscode.window.tabGroups.activeTabGroup.viewColumn === column &&
           vscode.window.tabGroups.all.length === grid.groupCount
         )
+        if (takesKeyboard) {
+          // A chat's replay that needs the learner's press for it stops here, with the keyboard where it was.
+          this.host.assertKeyboardMayMove(signal)
+          // Told before the focus command: a proof that throws after it moved the keyboard returns nothing.
+          onKeyboardTaken?.()
+        }
         tookKeyboard ||= takesKeyboard
-        // Told before the focus command: a proof that throws after it moved the keyboard returns nothing.
-        if (takesKeyboard) onKeyboardTaken?.()
         const left = await this.host.retireProvenLeftoverGroup(
           { column, groupCount: grid.groupCount, layout: grid.layout },
           takesKeyboard ? focusCommand : undefined,

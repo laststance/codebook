@@ -13,6 +13,10 @@ import type {
   NodeServerHistoryTypes,
 } from '../nodeServerHistoryTypes'
 import type {
+  PhpTestHistorySummary,
+  PhpTestHistoryTypes,
+} from '../phpTestHistoryTypes'
+import type {
   RustBinHistorySummary,
   RustBinHistoryTypes,
 } from '../rustBinHistoryTypes'
@@ -40,6 +44,7 @@ type RunReplayProfile =
   | 'rust-bin'
   | 'swift-test'
   | 'bash-script'
+  | 'php-test'
 
 /** Words a stored capture reason for a node run replay's surfaces, by the one rule a test replay's reasons follow (controls and line breaks gone, one bounded line). */
 function wordServerCaptureReason(
@@ -220,8 +225,24 @@ export function presentBashScriptHistory(
 }
 
 /**
+ * Reads a verified PHP test history once into the replay presentation used by `StudyWorkspace`.
+ * Called by `ReplayOpening` when opening a `php-test` replay.
+ *
+ * @param history - Verified `php-test` history read from `NodeHistoryStore`.
+ * @param summary - Summary for learning coverage verdict, or `undefined`.
+ * @returns Adapted replay presentation.
+ * @example const replay = presentPhpTestHistory(history, summary)
+ */
+export function presentPhpTestHistory(
+  history: HistoryIndexOf<PhpTestHistoryTypes>,
+  summary: PhpTestHistorySummary | undefined,
+): ServerReplayPresentation {
+  return presentEndClosedHistory(history, summary)
+}
+
+/**
  * Presents a history whose `end` closes its replay (a script's, a Rust test's or a Rust binary's): the model with its verdicts and every capture reason worded for its profile; such a run has no response, so it has no no-response reason.
- * Called by {@link presentScriptHistory}, {@link presentRustTestHistory}, {@link presentRustBinHistory}, {@link presentSwiftTestHistory} and {@link presentBashScriptHistory}.
+ * Called by {@link presentScriptHistory}, {@link presentRustTestHistory}, {@link presentRustBinHistory}, {@link presentSwiftTestHistory}, {@link presentBashScriptHistory} and {@link presentPhpTestHistory}.
  * @param history - The verified history.
  * @param summary - Its summary, for the learning verdict.
  * @returns The presentation.
@@ -233,13 +254,15 @@ function presentEndClosedHistory(
     | HistoryIndexOf<RustTestHistoryTypes>
     | HistoryIndexOf<RustBinHistoryTypes>
     | HistoryIndexOf<SwiftTestHistoryTypes>
-    | HistoryIndexOf<BashScriptHistoryTypes>,
+    | HistoryIndexOf<BashScriptHistoryTypes>
+    | HistoryIndexOf<PhpTestHistoryTypes>,
   summary:
     | NodeScriptHistorySummary
     | RustTestHistorySummary
     | RustBinHistorySummary
     | SwiftTestHistorySummary
     | BashScriptHistorySummary
+    | PhpTestHistorySummary
     | undefined,
 ): ServerReplayPresentation {
   const model = buildServerReplayModel(history, {

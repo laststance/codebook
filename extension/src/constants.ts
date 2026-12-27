@@ -11,6 +11,7 @@ import {
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
  * 1.71 changed two answers: `codebook_playback` `open` answers once the replay is on the screen (1.69 answered at once, with `readiness: "loading"`), and `codebook://<instance>/library` lists eight recordings a page. An `open` takes the `runId` of an ended run of this window in place of its `studyId` and needs no `expectedRevision`; the ended run holds that call as `openReplayArguments`. It waits for a recording that is still being written and then for the screen; one that is not there in time has a `nextStep` and goes on by itself. A run that has not ended is refused (`BUSY`), by either name, and a load that fails is an error (`PLAYBACK_UNAVAILABLE`) where 1.69 left both to the playback resource. The library's entries hold `title`, `savedAt`, `outcome`, `recordingStatus` and `reason` in place of `study` and `recording`, `workspaceKey` is gone, and `total` and `nextUri` are new. The rest is additive: `codebook_explain` accepts `explainers` beside `learningSummary`, so the summary of a browser run is saved with figures too. A record cites a pause by its number (1 for the first one the run made). Figures without a learning summary are refused (`INVALID_REFERENCE`) and nothing is saved then; a summary without the field keeps the figures of the run's last one, and `[]` takes them away. The answer's `explainers` say what each figure shows. Both save tools draw five more kinds: `state-machine-replay`, `place-your-bets`, `scenario-switch`, `operation-state-chain` and `flow-dots`; their records carry version 2, so 1.65 to 1.69 show “this figure needs a newer Codebook” in their place. The figures of a browser study stand beside its archive as `<studyId>.explainers.v1.json`; an older Codebook shows the study without them and leaves that file behind when it removes the study.
+ * 1.73 is additive: the `php-test` profile (`adapter: "phpunit"`, `codebook://help/php-test`, macOS and Linux) runs one PHPUnit test of the repository once with the project's own PHPUnit and the learner's PHP and Xdebug: the learner confirms in the editor (`confirming` state; `PHP_TEST_NOT_CONFIRMED`), Codebook's own debugger (`codebook-php`) pauses it at up to 8 declared lines, and the run is saved in `php-tests.v1/` as a PHP test replay (`codebook_explain_node_history`; the `phpTest` block of the run resource). `.php` files are citable sources, up to 1,048,576 bytes. The playback resource names `withdrawnOpen` when the learner ended an open of the chat, by closing its notice or by choosing something newer while it waited, and the replay before it stands again. An older Codebook lists no PHP test replay and names one that is read by its address as a history of a newer Codebook.
  * 1.72 is additive, for a node-server run alone. A stop may declare `hold: "record"`: its values are recorded and the server goes on by itself, listed in `nodeServer.recordedStops` once its request is answered or over; while something else is stopped or the learner asked for a pause it stays held, and `pause.heldBecause` says why. The events are `node-server.stop-recorded` and `node-server.recorded-stop-kept`. `response.heldMs` and `requestFailure.heldMs` say how long stops held the server while that request waited, and after 3 s or more of it `response.heldNotice` (an answer of 500 or more) or the failure's `message` says so. A request of `additionalRequests` may declare `carries.values` (up to four, each `name`, `request` and `field`), whose values go where its path or its JSON body says `{{name}}`; the request the run reports has its real path and `carriedValues`, and a value that is missing or looks like a secret fails it with `REQUEST_VALUE_MISSING`, unsent. A history of a run that declares one of the two has header format 10 (11 with `signIn`), which 1.71 names as a history of a newer Codebook; any other run gets that format only when an answer of 500 or more followed 3 s or more of holding.
  * 1.70 is additive: a node-server configuration accepts `request.headers`, `env`, `additionalRequests` (up to seven, each its own `http-request`, the next one also while an earlier one is open; also beside `signIn`), `carries` on one of them (the cookies of earlier answers, with the number of a request when only its answer is waited for, or a token one of them holds), `signIn.token` for a sign-in that answers a token, and `afterRequest` on a stop; the run resource gains `nodeServer.requests` (each with the state of its attempt: `not-sent`, `prepared`, `written`, `headers`, `ended` or `broken`), `nodeServer.nextRequest` (with `waitsForRequest` while it needs an earlier answer), `nodeServer.stopsHitByOtherRequests`, `carried` on a request that took something along, `pause.requestNumber` or `pause.openRequests`, and the receipt of such a run's action `requestNumber`. A response reads `headers` (a fixed list, `SHOWN_RESPONSE_HEADERS`) and, while the server has not ended it, `stillOpen` with what has arrived: the run reads `responded` 2 s of running time after its headers, where 1.69 answered `REQUEST_TIMEOUT` after 30 s. A run with several requests of which one may change data asks the learner once, for the whole list, before the first goes out. `REQUEST_VALUE_MISSING` is a new request failure: the answer a request needs a token from holds none, so it was not sent. `citableEvents` of a history's own page name the request of each event. A history of a run with one of the new fields has header format 8 (9 with `signIn`), whose events name their request; `SERVER_HISTORY_REQUEST_NOT_SENT` is a new partial reason.
  * 1.69 is additive: a `text` operation of configuration version 3 may declare `typing: { everyMs }` (30 to 1,000), and its text is then typed key by key at that pace (key down, `keypress`, `beforeinput`, `input`, key up) instead of inserted at once: up to 40 characters and 10 s, never a secret, no line break. A pause holds the typing. At a stop of such an operation the observation holds `typedCharacters` (how many characters the page had received) and `typedSoFar` says it in words; `operations[i].typedCharacters` counts on. A field that reads something else once everything was typed reads `valueCheck` `failed` and the run goes on. Such a study is saved as study format 32.
@@ -79,7 +80,7 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.72'
+export const API_VERSION = '1.73'
 /** The API from which a history's own page lists what a saved explanation cites ({@link listCitableEvents}). */
 export const CITABLE_EVENTS_MINIMUM_API = '1.64'
 /** How many stops that list holds; a history with more names the events list for the rest. */
@@ -145,6 +146,12 @@ export const NODE_SCRIPT_BUN_MINIMUM_VERSION = '1.5.0'
 
 /** Maximum milliseconds `VscodeNodeServerDebugger.prepareBunScriptGate` waits after the first DAP `stopped` event for a corresponding CDP `Debugger.paused` event already in flight over the proxy WebSocket before failing closed. */
 export const BUN_SCRIPT_CDP_PAUSE_SETTLE_MS = 250
+
+/** The API that first serves the `php-test` profile (`adapter: "phpunit"`, Cycle 0224): live run, saving and replay. */
+export const PHP_TEST_API = '1.73'
+
+/** The first extension version that offers the `php-test` profile, for `codebook_status`. */
+export const PHP_TEST_MINIMUM_EXTENSION_VERSION = '0.2.202'
 
 /** The API that first serves the `bash-script` profile (`adapter: "bash"`, Cycle 0195): live run, saving and replay. */
 export const BASH_SCRIPT_API = '1.64'
@@ -573,7 +580,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.201'
+export const EXTENSION_VERSION = '0.2.202'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -1785,6 +1792,7 @@ export const REPOSITORY_SOURCE_EXTENSIONS = [
   '.jsonc',
   '.rs',
   '.swift',
+  '.php',
   '.toml',
 ] as const
 /** The extensions of the code a Wiki explains: the same list as `CODE_FILE_EXTENSIONS` of the bundled renderer (`skills/codebook/render-wiki.mjs`), which runs without this extension; a test compares both. */
@@ -2860,7 +2868,7 @@ export const RUST_TEST_FAILURE_REASONS = [
 ] as const
 /** The profile of one run of a Bash script of the opened repository. */
 export const BASH_SCRIPT_PROFILE = 'bash-script'
-/** The largest Bash file an article may cite; a command line tool can be one script of several hundred kilobytes. The same bound as {@link WIKI_SOURCE_LIMIT_BYTES}. */
+/** The largest Bash or PHP file an article may cite: a command line tool can be one script of several hundred kilobytes, and so can a PHP test class ({@link sourceLimitBytesOf}). The same bound as {@link WIKI_SOURCE_LIMIT_BYTES}. */
 export const BASH_SCRIPT_SOURCE_LIMIT_BYTES = 1_048_576
 /** The most tracked files without an extension the source catalog looks into for a Bash first line; a repository of data files without extensions would otherwise cost a file read each. */
 export const SHELL_SOURCE_CANDIDATE_LIMIT = 2_000
@@ -2880,29 +2888,29 @@ export const BASH_DEBUG_CONNECTION_LIMIT_BYTES = 8 * 1024 * 1024
 export const BASH_DEBUG_MIN_OPEN_FILES = 213
 /** A function with a longer name is not looked for in a file; the shell cuts the list of names in parts of 2,000. */
 export const BASH_FUNCTION_NAME_MAX_CHARS = 1_000
-/** How long a connection to the Bash debugger may take to name its run's secret. */
-export const BASH_DEBUG_GREETING_TIMEOUT_MS = 5_000
+/** How long a connection to a debugger of Codebook's own (Bash, PHP) may take to name its run's secret. */
+export const DEBUG_GREETING_TIMEOUT_MS = 5_000
 /** How long a stop waits for a paused shell to answer what it was just asked; a shell that its traps let go on does so after this time. */
 export const BASH_QUESTION_WAIT_MS = 500
-/** How long after the learner or Codebook asked a script to end it is killed; its `EXIT` trap has that time. */
-export const BASH_END_DEADLINE_MS = 5_000
-/** How long Codebook waits after the script's end for output that a process it left behind still holds open. */
-export const BASH_OUTPUT_DRAIN_MS = 1_000
-/** How long the programs a script left in its process group may take to end after `SIGTERM`, before `SIGKILL`. */
-export const BASH_LEFTOVER_TERM_WAIT_MS = 2_000
-/** How long Codebook waits after that `SIGKILL` until the group is gone; then the run says that a program is still running. */
-export const BASH_LEFTOVER_KILL_WAIT_MS = 1_000
+/** How long after the learner or Codebook asked a debugged program to end it is killed; an `EXIT` trap of a script has that time. */
+export const DEBUGGED_PROCESS_END_DEADLINE_MS = 5_000
+/** How long Codebook waits after the program's end for output that a process it left behind still holds open. */
+export const DEBUGGED_PROCESS_OUTPUT_DRAIN_MS = 1_000
+/** How long what a debugged program left in its process group may take to end after `SIGTERM`, before `SIGKILL`. */
+export const DEBUGGED_PROCESS_LEFTOVER_TERM_WAIT_MS = 2_000
+/** How long Codebook waits after that `SIGKILL` until the group is gone; then the run says that something is still running. */
+export const DEBUGGED_PROCESS_LEFTOVER_KILL_WAIT_MS = 1_000
 /** The exit code of a Bash that could not reach the debugger, set by `codebook-debug.bash` before the script's first line. */
 export const BASH_NO_CONTACT_EXIT_CODE = 97
 /** A file shorter than this is never taken for a copy of a cited one. */
 export const BASH_SOURCED_COPY_MIN_CHARS = 200
 /** The longest value of a variable Codebook shows; of a longer one it says the length alone, since a part could hold half a secret. */
 export const BASH_VALUE_MAX_CHARS = 4_096
-/** How the text begins that stands for a longer value; a value of the script stands in quotes. {@link isReplayValueStandIn} knows it by this start. */
+/** How the text begins that stands for a longer value of Bash or PHP; a value of the program stands in quotes. {@link isReplayValueStandIn} knows it by this start. */
 export const BASH_VALUE_NOT_SHOWN_START = '[not shown: '
 /** The scope a paused Bash script has in every frame, with `$?` and what else the shell keeps; {@link BashStopValues} writes it, and {@link createVariableCheck} knows a Bash stop by it. */
 export const BASH_SHELL_SCOPE_NAME = 'Shell'
-/** The name of the row that says in the Variables view that some variables are not listed; no variable of Bash has a space in its name. */
+/** The name of the row that says in the Variables view that some variables, elements or members are not listed; no variable of Bash has a space in its name, and no value of PHP the row's type `text`. */
 export const BASH_NOT_LISTED_NAME = 'not listed'
 /** How many variables of a paused script one scope lists; each is a question to the shell, and the view reads them all when it opens. */
 export const BASH_LISTED_VARIABLES_LIMIT = 256
@@ -2915,10 +2923,10 @@ export const BASH_SCRIPT_HISTORY_DIRECTORY = 'bash-scripts.v1'
 export const BASH_SCRIPT_HISTORY_FORMAT_VERSION = 1
 /** The `version` of a bash-script history's seal. */
 export const BASH_SCRIPT_HISTORY_SEAL_VERSION = 1
-/** How a bash-script run ended, as the `end` entry of its history records it. */
-export const BASH_SCRIPT_END_KINDS = ['exited', 'stopped', 'failed'] as const
-/** Who stopped a bash-script run: the learner in the debugger's toolbar, or Codebook (the chat, the window's close, a limit). */
-export const BASH_SCRIPT_STOPPERS = ['learner', 'codebook'] as const
+/** How a run under a debugger of Codebook's own ended (bash-script, php-test), as the `end` entry of its history records it. */
+export const DEBUGGED_RUN_END_KINDS = ['exited', 'stopped', 'failed'] as const
+/** Who stopped such a run: the learner in the debugger's toolbar, or Codebook (the chat, the window's close, a limit). */
+export const DEBUGGED_RUN_STOPPERS = ['learner', 'codebook'] as const
 /** Why a line that ran was not shown as a stop: Codebook could not prove that the text it has for the line is what Bash ran ({@link describeBashStopDoubt}). */
 export const BASH_STOP_DOUBTS = [
   'text-changed',
@@ -2955,15 +2963,194 @@ export const BASH_SCRIPT_FAILURE_REASONS = [
   'debugger-exited',
   'cleanup-unconfirmed',
 ] as const
-/** The most variables one recorded stop of a bash-script run holds, an array's elements counted. */
-export const BASH_REPLAY_MAX_VARIABLES = 256
-/** How many of an array's first elements a bash-script replay records. */
-export const BASH_REPLAY_MAX_ELEMENTS = 16
+/** The most variables one recorded stop of a bash-script or php-test run holds, an array's elements counted. */
+export const STOP_REPLAY_MAX_VARIABLES = 256
+/** How many of the first elements of an array, and of the first members of a PHP object, such a stop records. */
+export const STOP_REPLAY_MAX_ELEMENTS = 16
 /** The most characters all values of one recorded stop may have together, so eight stops fit the journal beside a large script. */
-export const BASH_REPLAY_MAX_VALUE_CHARS = 131_072
-/** What a variable of a recorded Bash stop reads when its value found no room within {@link BASH_REPLAY_MAX_VALUE_CHARS}. */
-export const BASH_REPLAY_VALUES_TOO_LONG =
+export const STOP_REPLAY_MAX_VALUE_CHARS = 131_072
+/** What a variable of such a stop reads when its value found no room within {@link STOP_REPLAY_MAX_VALUE_CHARS}. */
+export const STOP_REPLAY_VALUES_TOO_LONG =
   '[not recorded: the values of this stop are too long together]'
+/** The profile of a run of one PHPUnit test of the opened repository. */
+export const PHP_TEST_PROFILE = 'php-test'
+/** The debug type of a PHP run, whose debugger runs inside the extension host and speaks DBGp to Xdebug. */
+export const PHP_DEBUG_TYPE = 'codebook-php'
+/** The debug session name of a php-test run starts with this; the run's id follows. */
+export const PHP_TEST_SESSION_NAME_PREFIX = 'codebook php test '
+/** The oldest PHP a php-test run starts: the oldest one PHPUnit 10 runs on, and the first with enums, which the reader of values names. */
+export const PHP_MINIMUM_VERSION = '8.1'
+/** The oldest Xdebug a run uses: 3 is the first with `xdebug.mode` and `xdebug.start_with_request`. */
+export const XDEBUG_MINIMUM_VERSION = '3.0'
+/** Where a learner reads how to install Xdebug; Codebook installs nothing. */
+export const XDEBUG_INSTALL_PAGE = 'https://xdebug.org/docs/install'
+/** The longest `testName` a php-test declaration takes. */
+export const PHP_TEST_NAME_LIMIT_CHARS = 256
+/** How long a php-test run may take in all, outside its pauses. */
+export const PHP_TEST_RUN_TIMEOUT_MS = 120_000
+/** How long the started PHP may take until Xdebug connects; it took 15 to 187 ms when measured. */
+export const PHP_CONTACT_TIMEOUT_MS = 10_000
+/** How long one PHP process may take that only answers a question before the learner is asked: its version, what a test file declares, which lines hold code. */
+export const PHP_CHECK_TIMEOUT_MS = 10_000
+/** The most bytes one such process may answer: the names of every method of a very long test file, or a whole PHPUnit configuration. */
+export const PHP_CHECK_MAX_ANSWER_BYTES = 8 * 1024 * 1024
+/** The memory one such process may use, whatever the learner's settings allow: the tokens of a test file of 500 KB take more than PHP's usual 128 MB. */
+export const PHP_CHECK_MEMORY_LIMIT = '1G'
+/** The folder of Laravel Herd that holds an Xdebug for each PHP version it ships. */
+export const HERD_XDEBUG_FOLDER =
+  '/Applications/Herd.app/Contents/Resources/xdebug'
+/** The oldest major version of Xdebug that Codebook's debugger speaks to. */
+export const XDEBUG_MINIMUM_MAJOR = 3
+/** Where `artisan config:cache` keeps every setting of a Laravel application with its value, relative to the application's folder; while it is there no `.env` file is read. */
+export const LARAVEL_CACHED_CONFIG = 'bootstrap/cache/config.php'
+/** The PHPUnit configurations a folder can have, each read for what it sets. */
+export const PHPUNIT_CONFIGURATION_FILES = [
+  'phpunit.xml',
+  'phpunit.dist.xml',
+  'phpunit.xml.dist',
+] as const
+/** The largest PHPUnit configuration a run reads. */
+export const PHPUNIT_CONFIGURATION_LIMIT_BYTES = 1_048_576
+/** The shortest value of a project's settings that a run hides; a shorter one would blank ordinary words everywhere. */
+export const PHP_MASKED_VALUE_MIN_CHARS = 8
+/** The longest value that can only be a choice among known words, such as a driver's name. */
+export const PHP_CHOICE_VALUE_MAX_CHARS = 32
+/** How long the test of a killed editor has after `SIGTERM` before `SIGKILL`, when the next run ends it. */
+export const PHP_LEFT_RUN_TERM_WAIT_MS = 5_000
+/** The largest file by which a run says which processes are its own. */
+export const PHP_RUN_OWNER_LIMIT_BYTES = 4_096
+/** How many methods a refusal names. */
+export const PHP_REFUSAL_LISTED_NAMES = 20
+/** How long Xdebug waits for Codebook's port to answer; its own default of 200 ms is short for a busy machine. */
+export const XDEBUG_CONNECT_TIMEOUT_MS = 2_000
+/** How many of PHP's first lines a run that Xdebug never reached quotes, and how long they may be together. */
+export const PHP_FIRST_LINES = 5
+export const PHP_FIRST_LINES_MAX_CHARS = 2_000
+/** How long a process may live on after its connection closed without a word; a longer life means that the debugger lost it. */
+export const PHP_CONNECTION_LOSS_GRACE_MS = 1_000
+/** The name of a run's private folder in the system's temporary folder (PHP's settings for the run, PHPUnit's cache) starts with this; the extension host's process id and a random part follow, so a later run can take away what a killed editor left. */
+export const PHP_RUN_FOLDER_PREFIX = 'codebook-php-'
+/** The largest DBGp message Codebook reads; the reader's answers stay far below it. */
+export const DBGP_MESSAGE_LIMIT_BYTES = 16 * 1024 * 1024
+/** The variables PHP itself keeps for every program: requests, cookies, sessions, the environment. They are full of secrets, so no list shows them and no declared path begins with one. */
+export const PHP_SUPERGLOBALS = [
+  'GLOBALS',
+  '_SERVER',
+  '_GET',
+  '_POST',
+  '_FILES',
+  '_COOKIE',
+  '_SESSION',
+  '_REQUEST',
+  '_ENV',
+] as const
+/** The functions of PHP that the reader of values calls. PHP lets a program replace one that `disable_functions` turns off, and the reader would then run code of the program, so a PHP that turns one off is refused before a run. */
+export const PHP_READER_FUNCTIONS = [
+  'array_diff_key',
+  'array_flip',
+  'array_key_exists',
+  'base64_decode',
+  'base64_encode',
+  'count',
+  'debug_backtrace',
+  'gc_disable',
+  'gc_enable',
+  'gc_enabled',
+  'get_debug_type',
+  'get_defined_vars',
+  'get_mangled_object_vars',
+  'ini_get',
+  'ini_set',
+  'is_array',
+  'is_bool',
+  'is_float',
+  'is_int',
+  'is_object',
+  'is_string',
+  'json_decode',
+  'json_encode',
+  'memory_get_usage',
+  'restore_error_handler',
+  'set_error_handler',
+  'str_ends_with',
+  'strcspn',
+  'strlen',
+  'substr',
+  'var_export',
+] as const
+/** How far above and below a stop Codebook asks PHP which lines hold code, so a refusal can name the nearest ones. */
+export const PHP_LINE_WINDOW = 10
+/** The most elements or properties one opened value lists; the next ones are asked for from there. */
+export const PHP_READ_PAGE_MEMBERS = 100
+/** The most values one answer of the reader holds, whatever their depth. */
+export const PHP_READ_MAX_VALUES = 2_000
+/** The longest PHP text the reader sends; of a longer one only its size leaves the program, so no part of a secret can. The bound of {@link BASH_VALUE_MAX_CHARS}. */
+export const PHP_READ_TEXT_LIMIT_BYTES = 4_096
+/** What a program has to have free below its `memory_limit` before a look. PHP takes about 340 KB to read the reader, which happens under the program's own limit, and a program that runs into it is over. */
+export const PHP_READER_FREE_BYTES = 1_048_576
+/** The block of memory PHP takes from the system at once. */
+export const PHP_MEMORY_BLOCK_BYTES = 2_097_152
+/** What stands for a property of PHP that only a hook computes; reading it would run code of the program. */
+export const PHP_HOOK_NOT_RUN = '[computed by a property hook, not run]'
+/** What stands for a property that a class of PHP's own computes when it is read, such as `length` of a DOM list. */
+export const PHP_COMPUTED_NOT_READ = '[computed by PHP itself, not read]'
+/** The most bytes one answer of the reader holds, so a list of long texts stays far below {@link DBGP_MESSAGE_LIMIT_BYTES}. */
+export const PHP_READ_MAX_BYTES = 1_048_576
+/** The longest name of a variable, a property or an array key the reader sends; of a longer key only its size leaves the program. */
+export const PHP_READ_NAME_LIMIT_BYTES = 1_000
+/** The longest name of a class a history keeps. */
+export const PHP_NAME_MAX_CHARS = 1_000
+/** The longest name of a data set a pause or a replay shows. */
+export const PHP_DATA_SET_MAX_CHARS = 200
+/** How deep a recorded stop keeps the values of the paused function: a local, its members, and theirs. */
+export const PHP_REPLAY_MAX_DEPTH = 3
+/** How many frames from the top a recorded stop keeps; below them it keeps only the project's own ones, up to {@link REPLAY_DEBUG_MAX_FRAMES} in all. */
+export const PHP_REPLAY_TOP_FRAMES = 16
+/** The folder of php-test histories beside `bash-scripts.v1`, so older Codebooks never read it. */
+export const PHP_TEST_HISTORY_DIRECTORY = 'php-tests.v1'
+/** The `formatVersion` of a php-test history header; a header above it fails, so an older reader neither lists nor deletes it. */
+export const PHP_TEST_HISTORY_FORMAT_VERSION = 1
+/** The `version` of a php-test history's seal. */
+export const PHP_TEST_HISTORY_SEAL_VERSION = 1
+/** The longest version of PHP, Xdebug or PHPUnit a history keeps. */
+export const PHP_VERSION_MAX_CHARS = 64
+/** Which file of the project starts PHPUnit: `vendor/bin/phpunit`, or `./phpunit` where that file calls Symfony's `simple-phpunit`. */
+export const PHPUNIT_RUNNERS = ['phpunit', 'simple-phpunit'] as const
+/** The error codes of a php-test run's own failure an `end` entry may name; any other code is left out, so no free text reaches the history. */
+export const PHP_TEST_END_FAILURE_CODES = [
+  'PHP_TEST_SOURCE_REFUSED',
+  'PHP_TEST_NOT_CONFIRMED',
+  'PHP_TEST_FAILED',
+] as const
+/** Every `details.reason` word the php-test run modules throw, as the recovery texts of the `PHP_TEST_*` codes list them; an `end` entry keeps a failure's reason only when it is one of these. */
+export const PHP_TEST_FAILURE_REASONS = [
+  'cwd-invalid',
+  'dependencies-missing',
+  'phpunit-missing',
+  'phpunit-unknown',
+  'settings-unreadable',
+  'config-cached',
+  'pest',
+  'test-file',
+  'test-class',
+  'test-name',
+  'syntax-error',
+  'stop-file',
+  'stop-line',
+  'declined',
+  'debugger-not-reached',
+  'connection-lost',
+  'launch-timeout',
+  'launch-failed',
+  'binary-changed',
+  'cwd-changed',
+  'breakpoint-unbound',
+  'pause-failed',
+  'run-timeout',
+  'run-deadline',
+  'debugger-exited',
+  'cleanup-unconfirmed',
+] as const
 /** The profile of a run of one Swift test of the opened repository, built by the project's own command with bare `swiftc`. */
 export const SWIFT_TEST_PROFILE = 'swift-test'
 /** The `codebook-lldb` session name of a swift-test run starts with this; the run's id follows. */
@@ -3495,6 +3682,8 @@ export const NODE_SERVER_SEAL_PATH_LIMIT_BYTES = 520
 export const NODE_SERVER_MISSING_LIST_LIMIT = 20
 /** How long a node-server run waits for its history to start before it launches without one: slow storage never delays the server (D8). */
 export const NODE_SERVER_HISTORY_START_BOUND_MS = 2_000
+/** How long a test or a script waits for its history to start before it runs without one. It runs once, often after the learner confirmed it, so a busy disk may delay it and must not cost the replay; nothing waits for it as a client waits for a server. Shorter than {@link NODE_SERVER_STOP_DEADLINE_MS}: a Stop during this wait has to see it end. */
+export const ONE_TIME_RUN_HISTORY_START_BOUND_MS = 8_000
 /** Output chunks of one channel that arrive within this many milliseconds of each other become one `output` entry (up to {@link NODE_SERVER_OUTPUT_TEXT_LIMIT_CHARS}). */
 export const NODE_SERVER_OUTPUT_COALESCE_MS = 50
 /** How long a node-server output channel may stay silent while its last characters wait as a possible private root before they are released (hidden when they already show part of a private name), so the last line of a quiet server reaches the journal; chunks closer together than this are still joined. Also how long a text of a run that keeps the order of arrival may hold up what arrived after it ({@link ArrivalOrderedOutput}). */
@@ -5045,6 +5234,21 @@ export const BASH_SCRIPT_HISTORY_REASON_CODES = {
   sizeLimit: 'BASH_SCRIPT_HISTORY_SIZE_LIMIT',
   captureBudgetExhausted: 'BASH_SCRIPT_HISTORY_CAPTURE_BUDGET_EXHAUSTED',
   outputTruncated: 'BASH_SCRIPT_HISTORY_OUTPUT_TRUNCATED',
+} as const
+/** The stable codes of the reasons a php-test history is partial; every code in its `captureMissing` is one of these. */
+export const PHP_TEST_HISTORY_REASON_CODES = {
+  endMissing: 'PHP_TEST_HISTORY_END_MISSING',
+  runStopped: 'PHP_TEST_HISTORY_RUN_STOPPED',
+  runFailed: 'PHP_TEST_HISTORY_RUN_FAILED',
+  targetMissing: 'PHP_TEST_HISTORY_TARGET_MISSING',
+  stopNotReached: 'PHP_TEST_HISTORY_STOP_NOT_REACHED',
+  snapshotMissing: 'PHP_TEST_HISTORY_SNAPSHOT_MISSING',
+  sourceUnavailable: 'PHP_TEST_HISTORY_SOURCE_UNAVAILABLE',
+  valueUnavailable: 'PHP_TEST_HISTORY_VALUE_UNAVAILABLE',
+  appendFailed: 'PHP_TEST_HISTORY_APPEND_FAILED',
+  sizeLimit: 'PHP_TEST_HISTORY_SIZE_LIMIT',
+  captureBudgetExhausted: 'PHP_TEST_HISTORY_CAPTURE_BUDGET_EXHAUSTED',
+  outputTruncated: 'PHP_TEST_HISTORY_OUTPUT_TRUNCATED',
 } as const
 /** The profile of a run of the opened repository's unpacked Manifest V3 extension in a browser Codebook owns. */
 export const CHROME_EXTENSION_PROFILE = 'chrome-extension'

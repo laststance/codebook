@@ -1,7 +1,7 @@
 import type { ServerReplayModel } from './buildServerReplayModel'
 
 /**
- * Says whether the run of a server, script, Rust, Swift or Bash replay was recorded whole and ended as it should, so the Learning summary tells its status below the steps and not before the explanation; called by {@link projectServerSection} for each Study message of such a replay.
+ * Says whether the run of a server, script, Rust, Swift, Bash or PHP replay was recorded whole and ended as it should, so the Learning summary tells its status below the steps and not before the explanation; called by {@link projectServerSection} for each Study message of such a replay.
  * A response counts whatever its status: a server that answers 503 has answered, and that answer is often the one explained.
  * @param model - The replay model.
  * @returns `false` for a capture that is not complete, a request without a response or never sent, and a run that failed, was stopped or ended with another result than a pass or its expected exit code.
@@ -34,10 +34,10 @@ function isPlannedEnd(
   return 'exitCode' in end && end.exitCode === 0
 }
 
-/** The result a Swift test program or a Bash script recorded at its end. */
+/** The result a Swift test program, a Bash script or PHPUnit recorded at its end. */
 type RecordedResult = {
   exitCode: number | null
-  /** The exit code a Bash script declares. */
+  /** The exit code a Bash script or a PHP test declares. */
   expectedExitCode?: number
   /** Whether a Swift test program came to the test. */
   testReached?: boolean

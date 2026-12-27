@@ -343,6 +343,55 @@ test('a browser recording that asks keeps the values of the place it returns to 
   assert.equal(afterGuess?.snapshot?.variables[0]?.value, 'dark')
 })
 
+// protects=the learner of a browser recording who plays on from the place whose values wait: they see the pause as it was recorded, though its picture does not change; fails_when=Play leaves "Values wait for your guess" in Run and Debug until the next picture or stop; seam=the fake editor and runtime of recordedReaderHarness, whose stop is paused from 100 to 900 ms
+test('a browser recording that plays on inside the pause it returned to shows the values that waited for the guess', async (context) => {
+  // Arrange: the learner left the replay at its stop, whose value answers the question.
+  const { harness, openInNewWindow } = await explainedRecording(context, [
+    {
+      id: 'guess',
+      kind: 'place-your-bets',
+      title: 'Before the click',
+      point: 'Nobody switched it on.',
+      question: 'Is the control on when the click begins?',
+      stop: 1,
+      fact: 'enabled',
+      guesses: ['true'],
+    },
+  ])
+  const first = await openInNewWindow()
+  const firstController = harness.service.playbackController!
+  firstController.command({
+    action: 'seek',
+    studyId: harness.studyId,
+    expectedRevision: firstController.state().revision,
+    positionMs: 100,
+  })
+  await firstController.settle()
+  await first.dispose()
+  await openInNewWindow()
+  const controller = harness.service.playbackController!
+  const atOpening = harness.historicalDebugPresentations.at(-1)
+
+  // Act
+  controller.command({
+    action: 'play',
+    studyId: harness.studyId,
+    expectedRevision: controller.state().revision,
+  })
+  await waitUntil(
+    () => (controller.state().presentedMs ?? 0) > 300,
+    'Play moves inside the pause',
+    READER_RESULT_BOUND_MS,
+  )
+  const whilePlaying = harness.historicalDebugPresentations.at(-1)
+  await controller.dispose()
+
+  // Assert
+  assert.equal(atOpening?.label, 'Values wait for your guess')
+  assert.equal(whilePlaying?.label, 'Recorded pause · 0.10 s')
+  assert.equal(whilePlaying?.snapshot?.variables[0]?.value, 'dark')
+})
+
 // Value: protects=the learner who lets a browser recording play and reads its figure: inside one recorded pause the figure stands still, as the debugger does; fails_when=each tick of Play tells “Loading…” and puts out the lit step, which also turns a Scenario Switch back from what the learner chose; why_new=review of 0.2.198; seam=the fake editor and runtime of recordedReaderHarness, whose stop is paused from 100 to 900 ms; no_claim=drawing (Reader DOM)
 test('the lit step of a figure stays lit while a browser recording plays inside one pause', async (context) => {
   // Arrange

@@ -134,7 +134,7 @@ export async function recordRustBinHistories(
   options: { startBoundMs?: number; argCount?: number } = {},
 ) {
   const { repository, learningDirectory } = await openServerRepository(context)
-  harness.service.nodeServerHistoryStartBoundMs =
+  harness.service.oneTimeRunHistoryStartBoundMs =
     options.startBoundMs ?? HISTORY_TEST_START_BOUND_MS
   harness.service.nodeHistoryRepository = repository
   harness.service.nodeHistoryStore = repository.testHistories

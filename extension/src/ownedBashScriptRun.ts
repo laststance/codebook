@@ -1,32 +1,24 @@
-import {
-  BashDebugServer,
-  type BashDebugTarget,
-  type BashRunEnd,
-} from './bashDebugServer'
+import { BashDebugServer, type BashDebugTarget } from './bashDebugServer'
 import type { BashScriptConfiguration } from './bashScriptConfigSchemas'
 import type {
   BashDeclinedStop,
   BashScriptHistorySink,
-  BashScriptResult,
   BashScriptRunAsker,
   BashScriptRuntime,
   BashScriptState,
-  BashScriptStopper,
   BashScriptView,
 } from './bashScriptRuntimeTypes'
 import {
   BASH_DEBUG_TYPE,
   BASH_SCRIPT_RUN_TIMEOUT_MS,
-  NODE_SERVER_STOP_DEADLINE_MS,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
 } from './constants'
 import { StudyError } from './errors'
 import type { OwnDebugger } from './lldbDebugAdapter'
 import type { LldbRunEndStops } from './lldbRunTypes'
-import { OwnedLldbRunBase, type SharedLldbRunInput } from './ownedLldbRunBase'
-import { awaitRunConfirmation } from './utils/awaitRunConfirmation'
+import { OwnedDebuggedRunBase } from './ownedDebuggedRunBase'
+import type { SharedLldbRunInput } from './ownedLldbRunBase'
 import { buildNodeServerEnvironment } from './utils/buildNodeServerEnvironment'
-import { describeBashLeftProgram } from './utils/describeBashLeftProgram'
 import {
   createCliArgKnownValueMask,
   createCliArgSanitizer,
@@ -38,6 +30,7 @@ import {
 import type { CheckedRustStop } from './utils/planRustTestExecution'
 import { readBashStop } from './utils/readBashStop'
 import { redactSecretText } from './utils/redactSecretText'
+import { computeRustEndStops } from './utils/rustRunShared'
 import type { LldbStopReading } from './vscodeRustLldbDebugger'
 
 /** What {@link OwnedBashScriptRun} runs with; everything but the declaration has a stand-in in tests. */
@@ -50,6 +43,11 @@ export type OwnedBashScriptRunDependencies = Omit<
   /** Called once the learner confirmed; starts the run's history, so a declined run leaves none. */
   onConfirmed?: () => Promise<BashScriptHistorySink | undefined>
   confirmTimeoutMs?: number
+}
+
+/** The declared stops at the end of a script, with those that could not be shown for certain. */
+type BashScriptEndStops = LldbRunEndStops & {
+  stopsDeclined?: BashDeclinedStop[]
 }
 
 /** What the Debug Console and hovers are told; the pause stays Codebook's. */
@@ -70,20 +68,19 @@ const NO_EVALUATION =
  * ```
  */
 export class OwnedBashScriptRun
-  extends OwnedLldbRunBase<BashScriptState, BashScriptHistorySink>
+  extends OwnedDebuggedRunBase<
+    BashScriptState,
+    BashScriptHistorySink,
+    BashScriptEndStops
+  >
   implements BashScriptRuntime
 {
   private readonly environment: NodeJS.ProcessEnv
   private server?: BashDebugServer
-  private history?: BashScriptHistorySink
   private bashVersion?: string
-  private result?: BashScriptResult
   private exitTrap?: BashScriptView['exitTrap']
-  private stoppedBy?: BashScriptStopper
   /** The declared stops of the started script, as they were checked. */
   private checkedStops: readonly CheckedRustStop[] = []
-  /** From Codebook's stop until the script told its end. */
-  private isStopping = false
 
   constructor(private readonly deps: OwnedBashScriptRunDependencies) {
     super(
@@ -99,24 +96,12 @@ export class OwnedBashScriptRun
     this.environment = buildNodeServerEnvironment(deps.env ?? process.env)
   }
 
-  protected currentHistory(): BashScriptHistorySink | undefined {
-    return this.history
+  protected get expectedExitCode(): number {
+    return this.deps.configuration.expectedExitCode
   }
 
-  protected isPreparationAborted(): boolean {
-    return this.runAbort.signal.aborted
-  }
-
-  /** No process of a compiled language's debugger is started. */
-  protected adapterEnvironment(): Record<string, string> {
-    return {}
-  }
-
-  protected async checkExtraFailureCleanup(): Promise<{
-    allTreesGone: boolean
-    extraUnconfirmable: string[]
-  }> {
-    return { allTreesGone: true, extraUnconfirmable: [] }
+  protected hasDebugger(): boolean {
+    return this.server !== undefined
   }
 
   view(): BashScriptView {
@@ -127,8 +112,7 @@ export class OwnedBashScriptRun
       cwd,
       argCount: args.length,
       ...(this.bashVersion ? { bashVersion: this.bashVersion } : {}),
-      ...(this.result ? { result: this.result } : {}),
-      ...(this.stoppedBy ? { stoppedBy: this.stoppedBy } : {}),
+      ...this.endViewFields(),
       ...(this.exitTrap ? { exitTrap: this.exitTrap } : {}),
       stopsDeclined: this.declinedStops(),
     }
@@ -153,67 +137,47 @@ export class OwnedBashScriptRun
 
   /** Asks the learner once; nothing of the script has run before the answer. */
   private async confirm(plan: BashScriptPlan): Promise<void> {
-    const { signal } = this.runAbort
-    signal.throwIfAborted()
-    this.transition('confirming')
     const { script, cwd } = this.deps.configuration
-    const outcome = await awaitRunConfirmation(
+    await this.confirmOnce(
       (closed) =>
         this.deps.confirmRun(
           { runId: this.id, script, cwd, argsPreview: plan.argsPreview },
           closed,
         ),
-      signal,
-      this.deps.confirmTimeoutMs ?? REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
-      this.deps.runClock,
-    )
-    signal.throwIfAborted()
-    if (outcome === 'confirmed') return
-    const isLate = outcome === 'timeout'
-    throw new StudyError(
-      'BASH_SCRIPT_NOT_CONFIRMED',
-      isLate
-        ? 'The learner did not answer the Bash script confirmation dialog in time, so nothing was run.'
-        : 'The learner declined running the Bash script, so nothing was run.',
-      undefined,
-      undefined,
-      undefined,
-      { reason: isLate ? 'timeout' : 'declined', sideEffects: 'none' },
+      {
+        code: 'BASH_SCRIPT_NOT_CONFIRMED',
+        subject: 'Bash script',
+        timeoutMs:
+          this.deps.confirmTimeoutMs ?? REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
+      },
     )
   }
 
   private async launch(plan: BashScriptPlan): Promise<void> {
-    this.launchedAtMs = this.deps.runClock.now()
-    this.runningLimit.start()
     this.checkedStops = plan.stops
     const environment = Object.fromEntries(
       Object.entries(this.environment).flatMap(([name, value]) =>
         value === undefined ? [] : [[name, value]],
       ),
     )
-    await this.deps.debugger.launch(
-      this.buildLaunchInput({
-        workspace: plan.workspace,
-        cwd: plan.cwd.realPath,
-        cwdIdentity: plan.cwd.identity,
-        environment,
-        lldbDapExecutable: plan.bash,
-        // The dialog lies between the check and the start: the gate compares the file behind this name once more right before it.
-        executable: plan.script.path,
-        executableIdentity: plan.script.identity,
-        args: this.deps.configuration.args,
-        stops: plan.stops,
-        initCommands: [],
-        sanitizeEditorOutput: (text) => redactSecretText(this.hideRoots(text)),
-        language: {
-          ownDebugger: this.ownDebugger(plan),
-          readStop: (stop, stack) => this.readStop(plan, stop, stack),
-        },
-      }),
-      this.runAbort.signal,
-    )
-    // A stop may have been reached before the launch answered.
-    if (this.state === 'confirming') this.transition('running')
+    await this.launchDebugger({
+      workspace: plan.workspace,
+      cwd: plan.cwd.realPath,
+      cwdIdentity: plan.cwd.identity,
+      environment,
+      lldbDapExecutable: plan.bash,
+      // The dialog lies between the check and the start: the gate compares the file behind this name once more right before it.
+      executable: plan.script.path,
+      executableIdentity: plan.script.identity,
+      args: this.deps.configuration.args,
+      stops: plan.stops,
+      initCommands: [],
+      sanitizeEditorOutput: (text) => redactSecretText(this.hideRoots(text)),
+      language: {
+        ownDebugger: this.ownDebugger(plan),
+        readStop: (stop, stack) => this.readStop(plan, stop, stack),
+      },
+    })
   }
 
   private ownDebugger(plan: BashScriptPlan): OwnDebugger {
@@ -243,7 +207,11 @@ export class OwnedBashScriptRun
         )
       },
       onNoContact: () => this.handleFailure(noContactError()),
-      onEnd: (end) => this.settleScriptEnd(end),
+      onEnd: (end) => {
+        if (end.wasAskedToEnd && end.exitCode !== undefined)
+          this.exitTrap = end.wasKilled ? 'unconfirmed' : 'ran'
+        this.settleEnd(end)
+      },
     }
     return {
       debugType: BASH_DEBUG_TYPE,
@@ -251,46 +219,6 @@ export class OwnedBashScriptRun
       refusalOf: (command) =>
         command === 'evaluate' ? NO_EVALUATION : undefined,
     }
-  }
-
-  private citedTextOf(path: string): string | undefined {
-    return this.deps.citedSources.find((source) => source.path === path)?.text
-  }
-
-  /**
-   * Takes the script's end as its process tells it, before the editor's session ends: whether anything is left, and who asked for the end.
-   * Called by {@link BashDebugServer} once per run.
-   */
-  private settleScriptEnd(end: BashRunEnd): void {
-    this.cleanupConfirmed = end.leftGroup === undefined
-    if (end.leftGroup !== undefined)
-      this.cleanupUnconfirmable = [describeBashLeftProgram(end.leftGroup)]
-    const isCodebooksStop = this.isStopping
-    this.isStopping = false
-    if (!end.wasAskedToEnd) {
-      // The script ended by itself while Codebook began to stop it, and the debugger tells nothing more.
-      if (isCodebooksStop) this.handleEnded(end.exitCode ?? null)
-      return
-    }
-    if (end.exitCode !== undefined)
-      this.exitTrap = end.wasKilled ? 'unconfirmed' : 'ran'
-    // Nobody but the learner asks for the end when Codebook did not.
-    this.enterStopped(isCodebooksStop ? 'codebook' : 'learner')
-  }
-
-  /** Reads `stopped` from now on, and tells the history by whom. */
-  private enterStopped(stoppedBy: BashScriptStopper): void {
-    if (this.isTerminal()) return
-    this.stoppedBy = stoppedBy
-    this.enterStoppedState(() =>
-      this.tellHistory((history) =>
-        history.end(this.elapsedSinceLaunchMs(), {
-          kind: 'stopped',
-          stoppedBy,
-          ...this.endStops(),
-        }),
-      ),
-    )
   }
 
   /** The declared stops that could not be shown for certain so far. Read from the debugger as it stands, because a time limit ends the run before the debugger tells the script's end. */
@@ -308,12 +236,10 @@ export class OwnedBashScriptRun
   }
 
   /** The declared stops at the end, with those that could not be shown for certain. */
-  protected override endStops(): LldbRunEndStops & {
-    stopsDeclined?: BashDeclinedStop[]
-  } {
+  protected override endStops(): BashScriptEndStops {
     const stopsDeclined = this.declinedStops()
     return {
-      ...super.endStops(),
+      ...computeRustEndStops(this.stops, this.stopsReached),
       ...(stopsDeclined.length > 0 ? { stopsDeclined } : {}),
     }
   }
@@ -336,70 +262,6 @@ export class OwnedBashScriptRun
       hidePathRoots: this.privateRootHider,
       records: this.currentHistory() !== undefined,
     })
-  }
-
-  stop(): Promise<void> {
-    this.runAbort.abort(new Error('The Bash script run was stopped.'))
-    this.beginStop()
-    return this.runDeduplicatedStop(() => this.performStop())
-  }
-
-  /** Before the script was started the run is over at once. Else the script still runs its `EXIT` trap, whose output belongs to the run: {@link settleScriptEnd} ends it. */
-  private beginStop(): void {
-    if (this.isTerminal()) return
-    if (!this.server) {
-      this.enterStopped('codebook')
-      return
-    }
-    this.isStopping = true
-    this.runningLimit.stop()
-    this.pause = undefined
-    this.heldPause = undefined
-    this.transition('running')
-  }
-
-  /** While the run is being stopped, a late pause or failure counts as little as after its end; only the output and the script's end still do. */
-  protected override isTerminal(): boolean {
-    return this.isStopping || super.isTerminal()
-  }
-
-  private async performStop(): Promise<void> {
-    const { debuggerStop, unsettled } = await this.endPreparationAndDebugger(
-      this.deps.runClock.now() + NODE_SERVER_STOP_DEADLINE_MS,
-    )
-    // Nobody told the script's end: the debugger did not get to it in time.
-    this.isStopping = false
-    this.enterStopped('codebook')
-    this.settleStop({
-      debuggerStop,
-      remaining: [...unsettled, ...debuggerStop.remainingProcesses],
-      unconfirmable: debuggerStop.unconfirmableProcesses ?? [],
-    })
-  }
-
-  protected handleRawOutput(text: string, channel: 'stdout' | 'stderr'): void {
-    if (super.isTerminal() || !text) return
-    this.showOutput(this.redactors[channel].write(text), channel)
-  }
-
-  /** The terminal shows a declared secret argument as little as the chat does. */
-  protected override showOutput(
-    masked: string,
-    channel: 'stdout' | 'stderr',
-  ): void {
-    super.showOutput(this.hideRoots(masked), channel)
-  }
-
-  protected handleEnded(exitCode: number | null): void {
-    if (!this.beginNaturalEnd()) return
-    const result: BashScriptResult = {
-      exitCode: exitCode ?? 1,
-      expectedExitCode: this.deps.configuration.expectedExitCode,
-    }
-    this.result = result
-    this.endWithResult((history, elapsedMs, stops) =>
-      history.end(elapsedMs, { kind: 'exited', result, ...stops }),
-    )
   }
 }
 

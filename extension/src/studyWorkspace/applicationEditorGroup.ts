@@ -472,6 +472,7 @@ export class ApplicationEditorGroup {
         originals,
         assertCurrent,
         cancelEntryFocusReturn,
+        signal,
       )
       // The editor closed the empty group the insertion went beside (Cursor 3.30.14, Cycle 0133 D12): the main grid keeps its count.
       const insertedMainGroups = hasClosedFirstOriginal ? 0 : 1
@@ -487,6 +488,7 @@ export class ApplicationEditorGroup {
         identity,
         lockReport,
         assertCurrent,
+        signal,
       )
       // The editor reports the new group's activation after the commands answered; no guard of the preparation arms before that report, which would read it as a change the learner made (N55-F4 refusal 1, H2-b).
       await this.host.waitForLateGroupActivation(identity, signal)
@@ -971,8 +973,9 @@ export class ApplicationEditorGroup {
    * @param identity - The new Application group's identity ({@link newApplicationGroup}).
    * @param lockReport - What {@link changeActiveEditorGroupLock} answered for the reservation's lock.
    * @param assertCurrent - The preparation's lifetime and cancellation guard.
+   * @param signal - The preparation's cancellation, by which {@link ReplayOpening.assertKeyboardMayMove} knows a chat's replay.
    * @returns `true` when the new group had to be focused, which took the keyboard; `false` when the lock reached it.
-   * @throws When the new group is not the active one after its focus.
+   * @throws When the new group is not the active one after its focus, and before the focus when a chat's replay needs the learner's press for it.
    * @example const lockTookKeyboard = await this.keepLockOnApplicationGroup(identity, lockReport, assertCurrent) // => false in VS Code
    */
   private async keepLockOnApplicationGroup(
@@ -981,6 +984,7 @@ export class ApplicationEditorGroup {
       ReturnType<ApplicationEditorGroup['changeActiveEditorGroupLock']>
     >,
     assertCurrent: () => void,
+    signal: AbortSignal | undefined,
   ): Promise<boolean> {
     // The lock's own tab model names the new group: the lock reached it, whatever the editor names afterwards (row 650).
     if (lockReport.reported && lockReport.identity === identity) return false
@@ -990,6 +994,7 @@ export class ApplicationEditorGroup {
         lockReport.identity,
         assertCurrent,
       )
+    this.host.assertKeyboardMayMove(signal)
     await this.host.executeEditorCommand(
       'workbench.action.focusFirstEditorGroup',
     )

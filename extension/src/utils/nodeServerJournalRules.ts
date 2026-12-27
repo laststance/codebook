@@ -17,6 +17,10 @@ import type {
   NodeServerHistoryHeader,
 } from '../nodeServerHistorySchemas'
 import type {
+  PhpTestHistoryEntry,
+  PhpTestHistoryHeader,
+} from '../phpTestHistorySchemas'
+import type {
   RustBinHistoryEntry,
   RustBinHistoryHeader,
 } from '../rustBinHistorySchemas'
@@ -274,12 +278,37 @@ export function acceptBashScriptEntry(
   })
 }
 
+/**
+ * Applies the php-test journal's ordering rules to the next entry, the same as a rust-test journal's.
+ * Called by {@link PhpTestHistoryWriter}, the incremental scan and the full read.
+ * @param progress - What the entries before this one established; updated only when the entry is accepted.
+ * @param entry - The next parsed entry.
+ * @param header - The history's header, whose declared stops bound `declaredStopIndex`.
+ * @throws When the entry breaks an ordering rule.
+ * @example acceptPhpTestEntry(progress, targetEntry, header) // progress.hasRustTarget => true
+ */
+export function acceptPhpTestEntry(
+  progress: NodeServerJournalProgress,
+  entry: PhpTestHistoryEntry,
+  header: Pick<PhpTestHistoryHeader, 'declaredStops'>,
+): void {
+  acceptOrderedEntry(progress, entry, PHP_TEST_SUBJECT, () => {
+    const rule = PHP_TEST_ENTRY_RULES[entry.type] as (
+      progress: NodeServerJournalProgress,
+      entry: PhpTestHistoryEntry,
+      header: RuleHeader,
+    ) => void
+    rule(progress, entry, header)
+  })
+}
+
 const SERVER_SUBJECT = 'Node server history'
 const SCRIPT_SUBJECT = 'Node script history'
 const RUST_TEST_SUBJECT = 'Rust test history'
 const RUST_BIN_SUBJECT = 'Rust binary history'
 const SWIFT_TEST_SUBJECT = 'Swift test history'
 const BASH_SCRIPT_SUBJECT = 'Bash script history'
+const PHP_TEST_SUBJECT = 'PHP test history'
 
 /** The checks every profile shares before an entry's own rule: nothing after `end`, consecutive sequences, time that never goes back; then the entry's rule, then the progress moves on. */
 function acceptOrderedEntry(
@@ -743,7 +772,7 @@ function assertConsistentRustEndStops(
   }
 }
 
-/** Shared target + end rules for the journals of runs under a debugger of Codebook's (`rust-test`, `rust-bin`, `swift-test` and `bash-script`). */
+/** Shared target + end rules for the journals of runs under a debugger of Codebook's (`rust-test`, `rust-bin`, `swift-test`, `bash-script` and `php-test`). */
 function rustEndClosedEntryRules(
   subject: string,
   runNoun: 'test' | 'binary' | 'script',
@@ -815,6 +844,15 @@ const BASH_SCRIPT_ENTRY_RULES: {
     header: RuleHeader,
   ) => void
 } = rustEndClosedEntryRules(BASH_SCRIPT_SUBJECT, 'script')
+
+/** The rules for the php-test journal: those of a rust-test journal. */
+const PHP_TEST_ENTRY_RULES: {
+  [Type in PhpTestHistoryEntry['type']]: (
+    progress: NodeServerJournalProgress,
+    entry: Extract<PhpTestHistoryEntry, { type: Type }>,
+    header: RuleHeader,
+  ) => void
+} = rustEndClosedEntryRules(PHP_TEST_SUBJECT, 'test')
 
 /** Checks one `stop` entry against the declared stops, the stop limit, the hit count and its `source` entry, and counts it. */
 function acceptCountedStop(

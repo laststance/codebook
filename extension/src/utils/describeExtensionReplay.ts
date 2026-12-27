@@ -174,7 +174,7 @@ export function describeExtensionPosition(
  * Names where an Extension replay stands, for the strip of controls: inside a stop, whose values the debugger keeps over the frames in between, or at a frame or the result outside every stop. Called by {@link projectExtensionReplayViews}'s section.
  * @param moment - The moment at the selected event.
  * @param model - The replay model, for the number of declared stops.
- * @returns The stop by its context and number; else the event's name, and a missing moment for the end of a stop.
+ * @returns The stop by its context and number, as a missing moment where its source or its values were not recorded, as the summary says too; else the event's name, and a missing moment for the end of a stop.
  * @example placeOfExtensionMoment(moment, model) // => { kind: 'state', name: 'page stop 1 of 2' }
  */
 export function placeOfExtensionMoment(
@@ -183,7 +183,7 @@ export function placeOfExtensionMoment(
 ): ReplayMomentPlace {
   if (stop)
     return {
-      kind: stop.hasSnapshot ? 'state' : 'missing',
+      kind: describeExtensionStopGap(stop) ? 'missing' : 'state',
       name: `${describeExtensionContext(stop.context)} stop ${stop.stopIndex} of ${model.header.declaredStops.length}`,
     }
   if (event.type === 'frame') return { kind: 'event', name: 'recorded frame' }

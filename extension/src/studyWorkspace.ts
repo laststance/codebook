@@ -43,6 +43,7 @@ import {
   RUST_TEST_PROFILE,
   SWIFT_TEST_PROFILE,
   BASH_SCRIPT_PROFILE,
+  PHP_TEST_PROFILE,
   MILLISECONDS_PER_SECOND,
   PANE_HEIGHT_READ_TIMEOUT_MS,
   PANEL_HEIGHT_RETURN_TIMEOUT_MS,
@@ -115,6 +116,11 @@ import type {
   NodeTestHistoryStore,
 } from './nodeTestHistoryStore'
 import type { NodeTestHistoryTypes } from './nodeTestHistoryTypes'
+import type {
+  PhpTestHistorySummary,
+  PhpTestHistoryTypes,
+} from './phpTestHistoryTypes'
+import { PhpTestLearningSave } from './phpTestLearningSave'
 import {
   PlaybackController,
   type PlaybackBundle,
@@ -345,6 +351,7 @@ import { NODE_RECORDED_SOURCE_TEXT } from './utils/describeNodeRecordedSource'
 import { describeNodeScriptViewStatus } from './utils/describeNodeScriptViewStatus'
 import { describeServerEventRow } from './utils/describeNodeServerReplay'
 import { describeOperationStatus } from './utils/describeOperationStatus'
+import { describePhpTestViewStatus } from './utils/describePhpTestViewStatus'
 import { describeRustBinViewStatus } from './utils/describeRustBinViewStatus'
 import { describeRustTestViewStatus } from './utils/describeRustTestViewStatus'
 import { describeStudy } from './utils/describeStudy'
@@ -683,6 +690,13 @@ export class StudyWorkspace {
     ...this.saveHostEditorParts(),
   })
 
+  /** Saves a PHP test run's learning replay from the status item; wired alongside `rustTestLearningSave`. */
+  private readonly phpTestLearningSave = new PhpTestLearningSave({
+    service: () => this.service,
+    store: () => this.nodeHistoryRepository?.phpTestHistories,
+    ...this.saveHostEditorParts(),
+  })
+
   /**
    * The runs whose profile owns its Save, by profile: the class that saves the run and the status item it draws. The one table {@link nodeRunSave}, {@link drawProfileSaveItem} and {@link refreshPresentation} read, so a profile's Save is added in one place.
    * A browser run is absent: the workspace saves it and draws its item itself.
@@ -739,6 +753,13 @@ export class StudyWorkspace {
         },
       ],
       [
+        PHP_TEST_PROFILE,
+        {
+          owner: this.phpTestLearningSave,
+          item: (record) => this.phpTestSaveItem(record),
+        },
+      ],
+      [
         CHROME_EXTENSION_PROFILE,
         {
           owner: this.chromeExtensionLearningSave,
@@ -766,6 +787,8 @@ export class StudyWorkspace {
   private nodeSwiftTestHistoryCatalog: SwiftTestHistorySummary[] = []
   /** The saved Bash script replays Saved studies lists, texts free of controls, listed with {@link nodeHistoryCatalog} ({@link listNodeHistoryCatalog}). */
   private nodeBashScriptHistoryCatalog: BashScriptHistorySummary[] = []
+  /** The saved PHP test replays Saved studies lists, texts free of controls, listed with {@link nodeHistoryCatalog} ({@link listNodeHistoryCatalog}). */
+  private nodePhpTestHistoryCatalog: PhpTestHistorySummary[] = []
   private selectedNodeHistory?: NodeTestHistoryIndex
   private selectedNodeHistoryLearningDecision?: NodeTestHistoryLearningDecision
   private selectedNodeHistoryLearningMaterial?: NodeLearningMaterialOfHistory
@@ -6599,6 +6622,7 @@ export class StudyWorkspace {
         readerOpen: () => this.replayReaderOpen,
         // A Play tick over a source the learner closed is presented, so the source's refusal reaches the replay (Cycle 0161 review).
         sourceShown: () => !this.recordedSourceInputHidden(),
+        valuesShown: () => !this.heldExplanation.isHoldingValues(),
         // A debugger that was never created is started by the next presentation; only one that ended, or that a new one is to replace, needs the reload.
         presentable: () =>
           this.replayReaderOpen && !this.replayDebuggers.needsReplacement,
@@ -7685,6 +7709,15 @@ export class StudyWorkspace {
     return this.bashScriptLearningSave.item(
       record,
       describeBashScriptViewStatus(view),
+    )
+  }
+
+  /** Gives the status item of a PHP test run beside its learning replay state. */
+  private phpTestSaveItem(record: StudyRecord) {
+    const view = record.phpTest?.run?.view()
+    return (
+      view &&
+      this.phpTestLearningSave.item(record, describePhpTestViewStatus(view))
     )
   }
 
@@ -8932,6 +8965,7 @@ export class StudyWorkspace {
     | NodeHistoryStore<RustBinHistoryTypes>
     | NodeHistoryStore<SwiftTestHistoryTypes>
     | NodeHistoryStore<BashScriptHistoryTypes>
+    | NodeHistoryStore<PhpTestHistoryTypes>
     | undefined {
     // An unresolved id answers that no history has it; it is not read from the test store.
     if (!this.nodeHistoryRepository) return this.nodeHistoryStore
@@ -9244,6 +9278,7 @@ export class StudyWorkspace {
         rustBins,
         swiftTests,
         bashScripts,
+        phpTests,
         unavailable,
       }) => {
         const failed = new Set(unavailable.map(({ profile }) => profile))
@@ -9301,6 +9336,12 @@ export class StudyWorkspace {
           this.nodeBashScriptHistoryCatalog,
           () =>
             bashScripts.map((summary) => stripNodeHistorySummaryTexts(summary)),
+        )
+        this.nodePhpTestHistoryCatalog = catalogOf(
+          'php-test',
+          this.nodePhpTestHistoryCatalog,
+          () =>
+            phpTests.map((summary) => stripNodeHistorySummaryTexts(summary)),
         )
         for (const key of this.savedStudyRemoval.listedNodeHistoryKeys())
           this.seenNodeHistoryKeys.add(key)
@@ -11096,6 +11137,7 @@ export class StudyWorkspace {
     }[],
     assertCurrent: () => void,
     cancelEntryFocusReturn?: () => void,
+    signal?: AbortSignal,
   ): Promise<{
     group: vscode.TabGroup
     identity: symbol
@@ -11106,6 +11148,7 @@ export class StudyWorkspace {
         mainGroupCount,
         assertCurrent,
         cancelEntryFocusReturn,
+        signal,
       ),
       sourceFocusTookKeyboard = sourceFocus.tookKeyboard
     this.applicationGroupChange = { kind: 'insert' }
@@ -12136,14 +12179,16 @@ export class StudyWorkspace {
    * @param mainCount - The measured main-group count before allocation; a non-text primary is admissible only when this stable grid accounts for every native group.
    * @param assertCurrent - The queue's lifetime/cancellation guard, also checked after accepted native focus drains.
    * @param cancelEntryFocusReturn - Revokes the caller's older foreign focus return after newer input.
+   * @param signal - The cancellation of the entry the group is for, by which {@link ReplayOpening.assertKeyboardMayMove} knows a chat's replay.
    * @returns A native-source guard the caller checks immediately before allocation and disposes after that accepted command settles; its `tookKeyboard` says whether an editor group was focused for it.
-   * @throws When first-group identity, original document or newer native input cannot be preserved safely.
+   * @throws When first-group identity, original document or newer native input cannot be preserved safely, and before the focus command when a chat's replay needs the learner's press for it.
    * @example await this.focusApplicationSourceGroup(grid.groups.length, assertCurrent) // tookKeyboard: false in VS Code with the first group active
    */
   private async focusApplicationSourceGroup(
     mainCount: number,
     assertCurrent: () => void,
     cancelEntryFocusReturn?: () => void,
+    signal?: AbortSignal,
   ): Promise<{
     assertRetained(): void
     dispose(): void
@@ -12169,6 +12214,7 @@ export class StudyWorkspace {
     )
     try {
       if (takesKeyboard) {
+        this.replayOpening.assertKeyboardMayMove(signal)
         this.applicationFocusBorrows++
         this.firstGroupFrontAtBorrow = undefined
         await this.executeEditorCommand(
@@ -13424,11 +13470,11 @@ export class StudyWorkspace {
 
   /**
    * Gives a replay's Learning summary to the place that shows it from now on; {@link SummarySurfaces} calls it when an Application pane came or closed in Cursor, and when the learner chose another place.
-   * The place answers with `ready` once its page runs, and gets the replay then.
+   * The place answers with `ready` once its page runs, and gets the replay then. A reader that closes gives no page: it takes no message any more, so the page would stay as it was drawn first.
    * @example this.summaryPlaceChanged()
    */
   private summaryPlaceChanged(): void {
-    if (!this.summaryComposition) return
+    if (!this.summaryComposition || this.closing) return
     this.summaryHeldFocus = false
     clearTimeout(this.summaryFocusRelease)
     this.lastRendered = undefined
@@ -16233,8 +16279,10 @@ export class StudyWorkspace {
     if (!extension) return
     this.extensionShownFrame = frame
     const launchFailed = this.extensionDebuggerFailedRequest === request
-    this.extensionNativeShown =
-      slotFailed || launchFailed ? undefined : extension.nativeKey
+    // A debugger whose values wait for a guess shows no moment: the next one presents them, also inside the same stop.
+    const showsMoment =
+      !slotFailed && !launchFailed && !this.heldExplanation.isHoldingValues()
+    this.extensionNativeShown = showsMoment ? extension.nativeKey : undefined
   }
 
   /**

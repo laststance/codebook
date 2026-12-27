@@ -1550,6 +1550,14 @@ export async function workspaceHarness(
     keyboardInView = false
     keyboardOnBody = true
   }
+  /** Gives a view that is no editor the keyboard; the commit message, a pane's inner document and the page's body have it no longer. The editor reports nothing of it to an extension, so its active tab stays. @param isInSecondarySideBar - Whether the view is VS Code's chat there. @example giveViewKeyboard(true) // the learner clicked into the chat */
+  const giveViewKeyboard = (isInSecondarySideBar = false): void => {
+    keyboardInView = true
+    viewInSecondarySideBar = isInSecondarySideBar
+    if (commitMessage) commitMessage.hasKeyboard = false
+    keyboardOnBody = false
+    innerFocusedPanel = undefined
+  }
   /** Says that the learner's terminal stands in front of the bottom panel, where the Observed moments' container also stands; see `focusTerminalInBottomPanel`. */
   let terminalInFrontOfPanel = false
   /** How high the open bottom panel is, whatever view stands in front of it; `0` while it is closed. */
@@ -6179,10 +6187,10 @@ export async function workspaceHarness(
           return answerWarningDialog(items)
         },
         showInformationMessage: (message: string, ...items: string[]) => {
+          informationMessages.push({ message, items })
           // A test about what follows a chat's open has a learner who is ready for it.
           if (isReadyForChatsReplay && items.includes(OPEN_REPLAY_ACTION))
             return Promise.resolve(OPEN_REPLAY_ACTION)
-          informationMessages.push({ message, items })
           return answerInformationMessage(items)
         },
         // An error notification stays until the learner dismisses it or answers one of its buttons ({@link answerErrorDialogs}).
@@ -8836,15 +8844,11 @@ export async function workspaceHarness(
      * @example harness.focusView()
      */
     focusView(): void {
-      keyboardInView = true
-      viewInSecondarySideBar = false
-      keyboardOnBody = false
-      // The native active tab stays, but its inner document loses the actual keyboard.
-      innerFocusedPanel = undefined
+      giveViewKeyboard()
       leaveChatForView()
     },
     /**
-     * Types into the commit message of Source Control, in front of the primary side bar, as the learner does while the chat works: the first letters click into it, later ones reach it only while it still has the keyboard.
+     * Types into the commit message of Source Control, in front of the primary side bar, as the learner does while the chat works: the first letters click into it, later ones reach it only while it still has the keyboard, which any other view and any editor takes.
      * @param letters - What the learner types next.
      * @returns The whole commit message as Source Control shows it.
      * @example
@@ -8865,11 +8869,7 @@ export async function workspaceHarness(
      * @example harness.focusChatInSecondarySideBar()
      */
     focusChatInSecondarySideBar(): void {
-      keyboardInView = true
-      viewInSecondarySideBar = true
-      keyboardOnBody = false
-      // The native active tab stays, but its inner document loses the actual keyboard.
-      innerFocusedPanel = undefined
+      giveViewKeyboard(true)
       leaveChatForView()
     },
     /**
@@ -8877,12 +8877,9 @@ export async function workspaceHarness(
      * @example harness.focusTerminalInBottomPanel()
      */
     focusTerminalInBottomPanel(): void {
-      keyboardInView = true
-      viewInSecondarySideBar = false
+      giveViewKeyboard()
       terminalInFrontOfPanel = true
       bottomPanelHeightPx ||= panelHeightAtOpenPx
-      keyboardOnBody = false
-      innerFocusedPanel = undefined
       leaveChatForView()
       reportHeights()
     },
@@ -9210,10 +9207,7 @@ export async function workspaceHarness(
           const previousGroup = activeTabGroup,
             mainGroup = mainGroups[0]!
           floatingEditorWindow!.active = false
-          keyboardInView = true
-          viewInSecondarySideBar = false
-          keyboardOnBody = false
-          innerFocusedPanel = undefined
+          giveViewKeyboard()
           activeTabGroup = mainGroup
           if (previousGroup !== mainGroup)
             changedGroups({

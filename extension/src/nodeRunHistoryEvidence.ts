@@ -31,6 +31,8 @@ export type NodeRunWriterStop = {
   frameName: string
   facts: z.infer<typeof nodeRunStopEntrySchema>['facts']
   unavailable: Array<{ path: string; reason: string }>
+  /** The data set of the test the hit was reached in; only for a test with a data provider, in a history whose `stop` entry takes one. */
+  dataSet?: string
   /** Which declared request the hit belongs to; only for a server history that names requests. */
   cause?: NodeServerStopCause
   /** The redacted snapshot, its top frame still carrying the executed source text. */
@@ -172,7 +174,7 @@ function sourceEntryFor(capture: NodeRunWriterStop): NodeRunEvidenceEntryInput {
   }
   if (text === undefined || sha256(text) !== capture.source.hash)
     return { ...base, sourceUnavailable: 'not captured' }
-  // A Bash file may be longer than every other source; its citation has the same bound.
+  // A Bash or PHP file may be longer than every other source; its citation has the same bound.
   const limitBytes = Math.max(
     NODE_SERVER_SOURCE_TEXT_LIMIT_BYTES,
     sourceLimitBytesOf(capture.source.path),
@@ -183,7 +185,7 @@ function sourceEntryFor(capture: NodeRunWriterStop): NodeRunEvidenceEntryInput {
 }
 
 /**
- * Queues one hit of a declared stop: the executed source text is written once per `(path, hash)` in a `source` entry just before the first stop that needs it (hash only with `sourceUnavailable` for a text above 512 KiB (a Bash file's above 1 MiB) or one that does not hash to its name), and the stop keeps its top frame's source by hash.
+ * Queues one hit of a declared stop: the executed source text is written once per `(path, hash)` in a `source` entry just before the first stop that needs it (hash only with `sourceUnavailable` for a text above 512 KiB (a Bash or PHP file above 1 MiB) or one that does not hash to its name), and the stop keeps its top frame's source by hash.
  * @param capture - The run's capture of the hit.
  * @param queuedSources - The `(path, hash)` keys already queued by this writer; updated in the caller's turn so two stops of one turn queue one source entry.
  * @param queue - The writer's entry door.
@@ -212,6 +214,7 @@ export async function appendStopEvidence(
       ...capture.cause,
       source,
       frame: { name: capture.frameName },
+      ...(capture.dataSet === undefined ? {} : { dataSet: capture.dataSet }),
       facts: capture.facts,
       unavailable: capture.unavailable,
       debuggerSnapshot: dehydrateServerStopSnapshot(capture.snapshot),

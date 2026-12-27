@@ -27,6 +27,7 @@ import { NODE_EXTENSION_REPLAY_TEXT } from '../utils/describeExtensionReplay'
 import { NODE_SCRIPT_REPLAY_TEXT } from '../utils/describeNodeScriptReplay'
 import { NODE_SERVER_REPLAY_TEXT } from '../utils/describeNodeServerReplay'
 import { NODE_TEST_REPLAY_TEXT } from '../utils/describeNodeTestReplay'
+import { PHP_TEST_REPLAY_TEXT } from '../utils/describePhpTestReplay'
 import { RUST_BIN_REPLAY_TEXT } from '../utils/describeRustBinReplay'
 import { RUST_TEST_REPLAY_TEXT } from '../utils/describeRustTestReplay'
 import { SWIFT_TEST_REPLAY_TEXT } from '../utils/describeSwiftTestReplay'
@@ -85,6 +86,7 @@ const EVENT_REPLAYS = [
   ['rust-bin', 'Rust binary'],
   ['swift-test', 'Swift test'],
   ['bash-script', 'Bash script'],
+  ['php-test', 'PHP test'],
   ['chrome-extension', 'Extension'],
 ] as const satisfies readonly (readonly [NodeHistoryProfile, string])[]
 /** The keys of those timelines (C2 and DS-C): arrows step by event, Page keys by stop (Page Up forward, as for a recording), Home and End select the first and last event. */
@@ -286,6 +288,8 @@ export const STUDY_UI_OPTIONS = {
   swiftTestReplay: SWIFT_TEST_REPLAY_TEXT,
   /** A Bash script replay's fixed words, with the same keys; the pane switches to them while a Bash script replay is shown. */
   bashScriptReplay: BASH_SCRIPT_REPLAY_TEXT,
+  /** A PHP test replay's fixed words, with the same keys; the pane switches to them while a PHP test replay is shown. */
+  phpTestReplay: PHP_TEST_REPLAY_TEXT,
   /** An Extension replay's fixed words, with the same keys; the pane switches to them while an Extension replay is shown. */
   extensionReplay: NODE_EXTENSION_REPLAY_TEXT,
   /** The words of both transports' coverage strips. */
@@ -410,6 +414,10 @@ export const STUDY_UI_OPTIONS = {
     'bash-script': {
       withTrash: nodeReplayRecordingRefusal('bash-script', false),
       withoutTrash: nodeReplayRecordingRefusal('bash-script', true),
+    },
+    'php-test': {
+      withTrash: nodeReplayRecordingRefusal('php-test', false),
+      withoutTrash: nodeReplayRecordingRefusal('php-test', true),
     },
   },
   // The note under the Saved studies list for a chosen entry that cannot be opened, and for one whose catalog checkpoint can be repaired: each says what is wrong and what the learner can still do in a window with a Trash and in one without.

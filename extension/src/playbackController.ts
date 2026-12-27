@@ -67,6 +67,8 @@ export interface PlaybackDependencies {
   readerOpen?(): boolean
   /** Whether the recorded source's native input is still shown for the committed moment; `false` once the learner closed its tab. A Play tick whose frame and stop are unchanged is presented anyway then, so the source's refusal reaches the replay instead of the playhead advancing past a closed source, and so is the moment that an open of the recording on screen shows again, so the open is refused for the closed tab (an agent's or the Wiki's) or places it again (the learner's) instead of answering ready beside a hidden source (Cycle 0161). Defaults to true. */
   sourceShown?(): boolean
+  /** Whether the debugger shows the values of the committed moment; `false` while they wait for the learner's guess ({@link HeldExplanation.isHoldingValues}). A Play tick whose frame and stop are unchanged is presented anyway then: only the moment the replay opened at is held, and the learner has moved on. Defaults to true. */
+  valuesShown?(): boolean
   now?(): number
   manualTicks?: boolean
   /** How long a read of the next frame may keep the shown pixels before the pane blanks; defaults to {@link PLAYBACK_FRAME_READ_BOUND_MS}. */
@@ -116,6 +118,17 @@ interface PresentationTurn {
   /** Ends the turn after a wait during which a newer control took over. @throws An error nobody reads: the turn's failure is dropped with it. */
   assertCurrent(): void
 }
+/** A recording the player holds with the moment it stands at, kept while an open that takes its place has read nothing yet ({@link PlaybackController.withdrawOpen}). */
+interface StandingRecording {
+  studyId: string
+  data: PlaybackData
+  presented: PlaybackBundle
+  boundaries: number[]
+  standsAtOwnOpening: boolean
+  readiness: 'idle' | 'ready' | 'failed'
+  reason: string | undefined
+}
+
 /** The recorded moment a request asks for, as far as it was read. */
 interface PlaybackMoment {
   positionMs: number
@@ -185,6 +198,10 @@ export class PlaybackController {
   private readonly rememberedPositionMsByStudy = new Map<string, number>()
   /** Whether the shown moment is where Codebook opened the recording itself ({@link noteWhoChose}). */
   private standsAtOwnOpening = false
+  /** The recording from before an open whose own has not been read yet; {@link withdrawOpen} gives it back. */
+  private replaced?: StandingRecording
+  /** The open that {@link withdrawOpen} ended last, for whoever sent it; `reason` when it was refused, none when something newer took over. */
+  private withdrawnOpen?: { studyId: string; reason?: string }
 
   constructor(private readonly dependencies: PlaybackDependencies) {
     this.clock = dependencies.now ?? (() => performance.now())
@@ -214,6 +231,7 @@ export class PlaybackController {
    * @example this.open(studyId) // loads the recording, paused at the position the learner left it
    */
   private open(studyId: string): void {
+    this.withdrawnOpen = undefined
     if (this.keepsOpen(studyId)) {
       // A hidden or timed-out frame left the confirmed moment unpainted, and a closed source tab left it without its source; opening the same recording shows it again. The presentation then reaches the source's own check: a learner's open (sent through ReplayOpening.sendForLearner) places the tab again, an agent's or the Wiki's open is refused for the closed tab as a seek is (Cycle 0161).
       if (this.readiness === 'ready' && (this.cleared || !this.sourceShown()))
@@ -224,6 +242,8 @@ export class PlaybackController {
     // A reload of the recording that is on screen keeps its frame until the reloaded moment is presented.
     const reloadsDisplayedRecording =
       this.studyId === studyId && Boolean(this.presented)
+    // A second open while the first still waits keeps what stood before both.
+    this.replaced = this.standingRecording() ?? this.replaced
     this.controlRevision++
     this.mode = 'paused'
     this.stopTimer()
@@ -233,6 +253,49 @@ export class PlaybackController {
     this.requestedMs = undefined
     this.boundaries = []
     this.queue({ studyId, save: true }, true, reloadsDisplayedRecording)
+  }
+
+  /** Gives the recording the player holds, for {@link open} to keep. @returns `undefined` before a moment of one was shown. @example this.replaced = this.standingRecording() */
+  private standingRecording(): StandingRecording | undefined {
+    const { studyId, data, presented } = this
+    if (!studyId || !data || !presented) return undefined
+    return {
+      studyId,
+      data,
+      presented,
+      boundaries: this.boundaries,
+      standsAtOwnOpening: this.standsAtOwnOpening,
+      readiness: this.hiddenReadiness(),
+      reason: this.reason,
+    }
+  }
+
+  /**
+   * Takes back an open that has read nothing yet: the recording from before it is the player's again, paused at the moment it stood at.
+   * Why: an open leaves the earlier recording at once, and a chat's open can then wait for minutes until the learner lets it take a place in their window. When they say no, or do something newer, the reader still shows what it showed, and the player has to hold the same ({@link ReplayOpening}).
+   * Its picture and values, which the open cleared, come back with the next reveal, as after any hidden pane.
+   * @param reason - Why the open was refused, which {@link state} tells its sender; left out when something newer took over.
+   * @returns `false` when no recording stood before the open; nothing changes then.
+   * @example controller.withdrawOpen('The learner closed the notice.') // => true; state().studyId is the earlier study
+   */
+  withdrawOpen(reason?: string): boolean {
+    const { replaced, studyId } = this
+    if (!replaced || studyId === undefined) return false
+    this.controlRevision++
+    this.invalidate()
+    this.request = undefined
+    this.replaced = undefined
+    this.withdrawnOpen = { studyId, reason }
+    this.studyId = replaced.studyId
+    this.data = replaced.data
+    this.presented = replaced.presented
+    this.boundaries = replaced.boundaries
+    this.standsAtOwnOpening = replaced.standsAtOwnOpening
+    this.requestedMs = replaced.presented.projection.positionMs
+    this.readiness = replaced.readiness
+    this.reason = replaced.reason
+    this.dependencies.changed()
+    return true
   }
 
   /**
@@ -251,6 +314,11 @@ export class PlaybackController {
   /** Whether the native input of the committed moment's source is still shown ({@link PlaybackDependencies.sourceShown}). @example this.sourceShown() // => false once the learner closed its tab */
   private sourceShown(): boolean {
     return this.dependencies.sourceShown?.() ?? true
+  }
+
+  /** Whether the editor shows both the source and the values of the committed moment, so that a tick inside its stop has nothing to present; asked by {@link leaveFor}. @example this.areStopViewsShown() // => false while the values wait for the learner's guess */
+  private areStopViewsShown(): boolean {
+    return this.sourceShown() && (this.dependencies.valuesShown?.() ?? true)
   }
 
   /** Whether the reader's panes exist ({@link PlaybackDependencies.readerOpen}). @example this.readerOpen() // => false after the reader closed */
@@ -397,6 +465,7 @@ export class PlaybackController {
       },
       observationId: this.presented?.projection.observation?.id,
       missing: this.presented?.projection.missing,
+      withdrawnOpen: this.withdrawnOpen,
     }
   }
 
@@ -513,6 +582,7 @@ export class PlaybackController {
     this.studyId = undefined
     this.data = undefined
     this.presented = undefined
+    this.replaced = undefined
     this.requestedMs = undefined
     this.readiness = 'idle'
     this.reason = undefined
@@ -693,6 +763,7 @@ export class PlaybackController {
   private adopt(loaded: PlaybackData | undefined): PlaybackData {
     if (!loaded) throw new Error('The recording was not read.')
     this.data = loaded
+    this.replaced = undefined
     this.boundaries = boundariesOf(loaded)
     return loaded
   }
@@ -774,7 +845,7 @@ export class PlaybackController {
     const isShown =
       !this.cleared &&
       !request.restore &&
-      this.sourceShown() &&
+      this.areStopViewsShown() &&
       shown !== undefined &&
       this.presentationKey(bundle) === this.presentationKey(shown)
     // Explanations shown for the stop on screen reach the Study pane through the publication below; only another stop (or none) retires the image and the native values.
@@ -839,6 +910,7 @@ export class PlaybackController {
   private failPresentation(error: unknown): void {
     this.mode = 'paused'
     this.stopTimer()
+    this.replaced = undefined
     this.readiness = 'failed'
     this.reason = String(error)
     this.leaveOwed = false

@@ -14,7 +14,7 @@ export type TextRange = { start: number; end: number }
 /**
  * How values are written in a file, which decides what can be shown of one.
  * - `names`: code whose bare words are names, so a value of names alone holds no secret
- * - `opaque`: code whose bare words can be the value itself (templates, Ruby, PHP)
+ * - `opaque`: code whose bare words can be the value itself (templates, Ruby)
  * - `data`: a bare word is `true`, `false` or `null` (JSON, TOML)
  * - `writing`: settings, scripts, documents and every file that is not known to be code
  */
@@ -28,6 +28,7 @@ export type MaskedSource = {
   /** Files that can hold markup, where `name="value"` and `name={value}` end with their value. */
   hasMarkup: boolean
   isPython: boolean
+  isPhp: boolean
   /** The comments, texts and, in markup, the words between tags: what is written there is no code. */
   written: readonly TextRegion[]
   tokens: SourceTokens
@@ -48,10 +49,10 @@ const LANGUAGE_BY_EXTENSION: Readonly<Record<string, ValueLanguage>> = {
   '.svelte': 'opaque',
   '.astro': 'opaque',
   '.rb': 'opaque',
-  '.php': 'opaque',
   '.sh': 'writing',
 }
-const MARKUP_EXTENSION = /^\.(?:[jt]sx|js|mjs|vue|svelte|astro|php)$/
+/** Files that hold markup between their code. That of a PHP file stands outside of its code and is a text already ({@link phpRegionsOf}); between `<` and the `>` of a `->` stand no words of a tag. */
+const MARKUP_EXTENSION = /^\.(?:[jt]sx|js|mjs|vue|svelte|astro)$/
 /** Interpreters a script without an extension can name in its first line, whose values are written as code. */
 const NAMES_INTERPRETER = /\b(?:node|bun|deno|tsx|ts-node|python)/
 const OPAQUE_INTERPRETER = /\b(?:ruby|perl|php)/
@@ -62,7 +63,7 @@ const TYPE_FOLLOWER = /^[()[\],;=|&.?:]/
 
 /** Words an expression can hold beside a name: operators, and the words of types. Two other words beside each other are no expression. */
 const EXPRESSION_WORDS: ReadonlySet<string> = new Set(
-  'and any as assert async await by case catch const delete dyn else extends for from func function if impl in infer instanceof is keyof lambda let match mut mutating new not of or readonly ref return satisfies some static then throw try typeof unless unsafe unsigned var void when where while yield'.split(
+  'and any as assert async await by case catch clone const delete dyn else extends for from func function if impl in infer instanceof is keyof lambda let match mut mutating new not of or readonly ref return satisfies some static then throw try typeof unless unsafe unsigned var void when where while yield'.split(
     ' ',
   ),
 )
@@ -191,6 +192,7 @@ export function maskedSourceOf(
     lineStarts: lineStartsOf(text),
     hasMarkup,
     isPython: extension === '.py',
+    isPhp: extension === '.php',
     written,
     tokens,
     unclear: unclearCountsOf(text, tokens, language),

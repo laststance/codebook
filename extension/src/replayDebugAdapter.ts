@@ -15,7 +15,9 @@ import {
   type ReplayDebugSnapshot,
 } from './replayDebugSchemas'
 import { sha256 } from './runtimeSupport/utils/sha256'
+import { isPhpStop } from './utils/isPhpStop'
 import { maskSavedDebugSnapshot } from './utils/maskSavedDebugSnapshot'
+import { phpCallerPlaceOf } from './utils/phpCallerPlaceOf'
 import { stripTerminalControls } from './utils/stripTerminalControls'
 
 const requestSchema = z.object({
@@ -291,22 +293,37 @@ export class ReplayDebugAdapter {
     for (const [frameId, frame] of this.frames) {
       // A source frame native Call Stack has not loaded yet cannot be focused once its first page is complete.
       if (this.isBeyondLoadedFirstPage(index)) return topFrameId
-      if (this.isFocusableFrame(frame)) return frameId
+      if (this.isShownNormally(frame)) return frameId
       index++
     }
     return topFrameId
   }
 
   /**
-   * The one rule for which frame native Call Stack focuses: VS Code takes the first frame whose source is available and not deemphasized. A frame with recorded text qualifies; a caller frame that only has a placeholder source is answered deemphasized and never qualifies. The `stackTrace` answer asks this same rule for its normal (not deemphasized) source, so the focus and the hint cannot drift apart.
+   * The one rule for which frame native Call Stack focuses: VS Code takes the first frame whose source is available and not deemphasized. A frame with recorded text qualifies, and so does a caller in the project's own code of a PHP test, which its placeholder source leaves plain among the framework's; every other caller frame is answered deemphasized and never qualifies. The `stackTrace` answer asks this same rule for its normal (not deemphasized) source, so the focus and the hint cannot drift apart.
    * @param frame - A recorded frame of the current selection.
    * @returns Whether the frame answers a normal (not deemphasized) source.
-   * @example this.isFocusableFrame({ ...frame, source: undefined, recordedLocation: { name: 'a.ts' } }) // => false
+   * @example this.isShownNormally({ ...frame, source: undefined, recordedLocation: { name: 'a.ts' } }) // => false
    */
-  private isFocusableFrame(
+  private isShownNormally(frame: RecordedFrame): boolean {
+    return (
+      frame.source !== undefined || this.phpCallerPlace(frame) === 'project'
+    )
+  }
+
+  /**
+   * Tells where a caller of a PHP test's stop ran, so its row stands plain or folds with the framework's; called by {@link isShownNormally} and {@link frameSourceField}.
+   * @param frame - A recorded frame of the current selection.
+   * @returns The place ({@link phpCallerPlaceOf}); `undefined` for a frame with recorded text or without a place, and for the stop of another language.
+   * @example this.phpCallerPlace(callerBelowVendor) // => 'below vendor/'
+   */
+  private phpCallerPlace(
     frame: RecordedFrame,
-  ): frame is RecordedFrame & { source: NonNullable<RecordedFrame['source']> } {
-    return Boolean(frame.source)
+  ): ReturnType<typeof phpCallerPlaceOf> | undefined {
+    const isPhpStack = this.snapshot && isPhpStop(this.snapshot)
+    return isPhpStack && !frame.source && frame.recordedLocation
+      ? phpCallerPlaceOf(frame.recordedLocation.path)
+      : undefined
   }
 
   /**
@@ -411,7 +428,7 @@ export class ReplayDebugAdapter {
         this.sourceDocument = sourceDocument
         // The recorded inspections go on the frame native Call Stack focuses, as {@link inspectionFrameId} picks it: the first focusable frame within the first Call Stack page, else the top frame.
         const firstFocusable = snapshot.frames.findIndex((frame) =>
-          this.isFocusableFrame(frame),
+          this.isShownNormally(frame),
         )
         const focusedIndex =
           firstFocusable >= 0 &&
@@ -535,7 +552,7 @@ export class ReplayDebugAdapter {
    * @param frame - The recorded frame.
    * @returns
    * - The recorded source, as the captured document when the editor shows that one
-   * - A deemphasized placeholder for a caller frame whose text was not recorded
+   * - A deemphasized placeholder for a caller frame whose text was not recorded; a plain one for a caller in the project's own code of a PHP test
    * - No field for a frame without a recorded place
    * @example this.frameSourceField(7, { ...frame, source: undefined, recordedLocation: undefined }) // => {}
    */
@@ -543,7 +560,7 @@ export class ReplayDebugAdapter {
     frameId: number,
     frame: RecordedFrame,
   ): Pick<DebugProtocol.StackFrame, 'source'> {
-    if (this.isFocusableFrame(frame))
+    if (frame.source)
       return {
         source: {
           name: frame.source.name,
@@ -553,12 +570,18 @@ export class ReplayDebugAdapter {
         },
       }
     if (!frame.recordedLocation) return {}
+    const placeholder = {
+      name: frame.recordedLocation.name,
+      sourceReference: this.frameSources.get(frameId),
+      origin: REPLAY_FRAME_TEXT_NOT_RECORDED_ORIGIN,
+    }
+    if (this.isShownNormally(frame)) return { source: placeholder }
     return {
       source: {
-        name: frame.recordedLocation.name,
-        sourceReference: this.frameSources.get(frameId),
+        ...placeholder,
         presentationHint: 'deemphasize',
-        origin: REPLAY_FRAME_TEXT_NOT_RECORDED_ORIGIN,
+        // The editor folds a row of frames of one origin and names it.
+        origin: this.phpCallerPlace(frame) ?? placeholder.origin,
       },
     }
   }

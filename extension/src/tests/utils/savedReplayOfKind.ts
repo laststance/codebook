@@ -13,6 +13,7 @@ import {
   runRustTestHistory,
 } from './rustTestHistoryFixture'
 import { saveBashScriptReplay } from './saveBashScriptReplay'
+import { savePhpTestReplay } from './savePhpTestReplay'
 import { saveSwiftTestReplay } from './saveSwiftTestReplay'
 import { writeServerHistory } from './sealedServerHistory'
 import { repositoryOf, workspaceKeyOf } from './serverWorkspaceHarness'
@@ -20,7 +21,7 @@ import { saveTwoStopNodeHistory } from './twoStopNodeHistory'
 
 type Harness = Awaited<ReturnType<typeof workspaceHarness>>
 
-/** The nine kinds of replay a learner can save, by the name each has in the README, with the prefix of its row's key in the Learning Library. */
+/** The ten kinds of replay a learner can save, by the name each has in the README, with the prefix of its row's key in the Learning Library. */
 export const REPLAY_KINDS = {
   'page run': 'browser',
   'test run': 'node-test',
@@ -30,6 +31,7 @@ export const REPLAY_KINDS = {
   'Rust binary run': 'rust-bin',
   'Swift test run': 'swift-test',
   'Bash script run': 'bash-script',
+  'PHP test run': 'php-test',
   'Chrome extension run': 'chrome-extension',
 } as const
 
@@ -95,6 +97,8 @@ const RECORDERS: Record<
   'Bash script run': async (harness) =>
     (await saveBashScriptReplay(repositoryOf(harness), harness.directory))
       .studyId,
+  'PHP test run': async (harness) =>
+    (await savePhpTestReplay(repositoryOf(harness), harness.directory)).studyId,
   'Chrome extension run': async (harness) =>
     (
       await writeExtensionHistoryFor(harness, [

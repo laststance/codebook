@@ -1,6 +1,7 @@
 import type { StudyWorkspace } from '../studyWorkspace'
 
 import type { LearningSummaryPlace } from './learningSummaryPlace'
+import type { PreparationKeyboard } from './preparationKeyboard'
 import type { SavedStudyRemoval } from './savedStudyRemoval'
 
 /**
@@ -17,6 +18,8 @@ export interface ReplayOpenIntentsHost {
   readonly summaryHeldFocus: StudyWorkspace['summaryHeldFocus']
   readonly moments: StudyWorkspace['moments']
   readonly momentsReportsKeyboard: StudyWorkspace['momentsReportsKeyboard']
+  readonly learnerWorkedInEditorAtMs: StudyWorkspace['learnerWorkedInEditorAtMs']
+  readonly watchFrontTabSwitchOfActiveGroup: PreparationKeyboard['watchFrontTabSwitchOfActiveGroup']
   readonly executeEditorCommand: StudyWorkspace['executeEditorCommand']
   readonly returnKeyboardToSummary: StudyWorkspace['returnKeyboardToSummary']
   isShowingNativeVariables: StudyWorkspace['isShowingNativeVariables']
@@ -60,6 +63,11 @@ export function createReplayOpenIntentsHost(
     get momentsReportsKeyboard() {
       return workspace['momentsReportsKeyboard']
     },
+    get learnerWorkedInEditorAtMs() {
+      return workspace['learnerWorkedInEditorAtMs']
+    },
+    watchFrontTabSwitchOfActiveGroup: () =>
+      workspace['preparationKeyboard'].watchFrontTabSwitchOfActiveGroup(),
     executeEditorCommand: (...args) =>
       workspace['executeEditorCommand'](...args),
     returnKeyboardToSummary: (): Promise<void> =>

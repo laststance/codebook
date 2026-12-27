@@ -23,6 +23,9 @@ const HYPHENATED_HEADER_NAME = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+$/
 /** One cookie pair: a name of RFC 6265 token characters, `=`, and a value without blanks or semicolons. */
 const COOKIE_PAIR = /^([^\s=;,"'()<>@:\\/[\]?{}]+)=([^\s;]*)$/
 
+/** One pair whose value an earlier pass hid (`--token=[masked]`): nothing is left to hide, and its name tells what stood there. */
+const MASKED_PAIR = /^[^\s=;,"'()<>@:\\/[\]?{}]+=\[masked\]$/
+
 /** The attribute words of a `Set-Cookie` value that carry no `=`. */
 const COOKIE_FLAG = /^(?:httponly|secure|partitioned)$/i
 
@@ -518,7 +521,7 @@ function lineEndFrom(text: string, index: number): number {
  * Why: one decision for a quoted element of a preview ({@link shapedReplacement}) and for a string a fact or a saved study keeps without quotes ({@link maskFactString}); the predicates stay in this module. A `Bearer` credential is left to {@link redactSecretText}, which masks its token and keeps the word.
  * @param text - A whole string, without quotes.
  * @param mask - What replaces a whole credential; the capture's {@link REDACTION_MASK} unless a caller keeps another marker.
- * @returns `mask` for a Cookie-shaped or Authorization-shaped string; the text with each secret query and fragment value masked for a URL; the same text when it holds none.
+ * @returns `mask` for a Cookie-shaped or Authorization-shaped string; one pair that is masked already ({@link MASKED_PAIR}) as it is; the text with each secret query and fragment value masked for a URL; the same text when it holds none.
  * @example
  * maskBareShape('sid=abc; theme=dark') // => '[masked]'
  * maskBareShape('/cb?code=abc&page=2') // => '/cb?code=[masked]&page=2'
@@ -528,6 +531,7 @@ export function maskBareShape(
   text: string,
   mask: string = REDACTION_MASK,
 ): string {
+  if (MASKED_PAIR.test(text)) return text
   if (
     isCookieHeaderShape(text) ||
     (isAuthorizationShape(text) && !BEARER_CREDENTIAL.test(text.trim()))

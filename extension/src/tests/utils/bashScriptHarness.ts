@@ -279,7 +279,7 @@ export async function createBashScriptHarness(
     },
   })
   const { repository, learningDirectory } = await openServerRepository(context)
-  service.nodeServerHistoryStartBoundMs = 60_000
+  service.oneTimeRunHistoryStartBoundMs = 60_000
   service.nodeHistoryRepository = repository
   service.nodeHistoryStore = repository.testHistories
 

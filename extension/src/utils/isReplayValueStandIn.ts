@@ -1,7 +1,9 @@
 import {
   BASH_NOT_LISTED_NAME,
-  BASH_REPLAY_VALUES_TOO_LONG,
+  STOP_REPLAY_VALUES_TOO_LONG,
   BASH_VALUE_NOT_SHOWN_START,
+  PHP_COMPUTED_NOT_READ,
+  PHP_HOOK_NOT_RUN,
   REPLAY_DEBUG_VALUE_NOT_SHOWN,
 } from '../constants'
 
@@ -17,7 +19,7 @@ const JAVASCRIPT_TEXT_TYPE = 'string'
  * Called by {@link recordedFactAt} and {@link namesHeldBy}, so that a figure shows such a value as a gap and no refusal offers it. A stand-in a new writer of a snapshot brings belongs here.
  * @param recorded - The recorded value; with its name and type for a variable.
  * @returns
- * - `true` for a Bash value or a stop's values that were too long, a Rust or Swift value that was too long or that LLDB could not read, a JavaScript text that was too long, and the row that counts the Bash variables that are not listed
+ * - `true` for a value of Bash or PHP or a stop's values that were too long, a property of PHP that a hook or PHP itself computes, a Rust or Swift value that was too long or that LLDB could not read, a JavaScript text that was too long, and the row that stands for what is not listed of Bash or PHP
  * - `false` for a value, also for `[masked]` and for `[not set]`, which says what the shell held
  * @example isReplayValueStandIn({ value: '[not shown: 9,000 characters]' }) // => true
  * @example isReplayValueStandIn({ value: '"[not shown: 9,000 characters]"' }) // => false
@@ -32,12 +34,14 @@ export function isReplayValueStandIn({
   type?: string | undefined
 }): boolean {
   return (
-    value === BASH_REPLAY_VALUES_TOO_LONG ||
+    value === STOP_REPLAY_VALUES_TOO_LONG ||
     value.startsWith(BASH_VALUE_NOT_SHOWN_START) ||
+    value === PHP_HOOK_NOT_RUN ||
+    value === PHP_COMPUTED_NOT_READ ||
     value === REPLAY_DEBUG_VALUE_NOT_SHOWN ||
     isLldbErrorValue(value) ||
     (value === JAVASCRIPT_TEXT_TYPE && type === JAVASCRIPT_TEXT_TYPE) ||
-    // `text` is a Bash type; no Bash variable has a space in its name.
+    // `text` is a type of Bash, whose variables have no space in their names; PHP has no such type.
     (name === BASH_NOT_LISTED_NAME && type === 'text')
   )
 }

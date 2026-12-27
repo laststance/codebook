@@ -49,7 +49,8 @@ export async function pinCitedBookNode(
     | 'Rust test'
     | 'Rust binary'
     | 'Swift test'
-    | 'Bash script',
+    | 'Bash script'
+    | 'PHP test',
   assertActive: () => void,
   refusalProfile: CitedStopRefusalProfile = NODE_TEST_PROFILE,
 ) {

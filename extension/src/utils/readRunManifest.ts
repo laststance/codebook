@@ -1,5 +1,6 @@
 import {
   BASH_SCRIPT_PROFILE,
+  PHP_TEST_PROFILE,
   CHROME_EXTENSION_PROFILE,
   NODE_SCRIPT_PROFILE,
   NODE_SERVER_PROFILE,
@@ -72,6 +73,7 @@ const FROZEN: Readonly<
   [SWIFT_TEST_PROFILE]: ({ swiftTest }) => frozen(swiftTest?.prepared),
   [BASH_SCRIPT_PROFILE]: ({ bashScript }) =>
     frozenWithoutArguments(bashScript?.prepared),
+  [PHP_TEST_PROFILE]: ({ phpTest }) => frozen(phpTest?.prepared),
   // One call: the configuration and its hash come from the same input states.
   [CHROME_EXTENSION_PROFILE]: (record, service) =>
     record.chromeExtension?.prepared && service.extensionManifestFields(record),

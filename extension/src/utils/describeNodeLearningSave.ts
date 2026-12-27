@@ -234,6 +234,7 @@ const OPEN_FAILED_REPLAY_WORDS = {
   'rust-bin': 'Rust binary',
   'swift-test': 'Swift test',
   'bash-script': 'Bash script',
+  'php-test': 'PHP test',
   'chrome-extension': 'Extension',
 } as const
 

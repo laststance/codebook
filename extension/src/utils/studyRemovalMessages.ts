@@ -49,6 +49,11 @@ export const NON_BROWSER_REPLAY_LABELS: Record<
     inline: 'Bash script replay',
     hasFrames: false,
   },
+  'php-test': {
+    title: 'PHP test replay',
+    inline: 'PHP test replay',
+    hasFrames: false,
+  },
   'chrome-extension': {
     title: 'Extension replay',
     inline: 'Extension replay',

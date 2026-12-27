@@ -1314,6 +1314,7 @@ export class OutputTerminalColumn {
       this.host.editorGroupIdentities.get(previousActive)
     const hadActiveTextEditor = vscode.window.activeTextEditor !== undefined
     const hadChatBehindMainGroup = this.host.chatPartHasKeyboard()
+    this.host.assertKeyboardMayMove(signal)
     await this.host.executeEditorCommand(focusCommand)
     assertCurrent()
     if (!this.isTabGroupIdentityActive(identity)) {

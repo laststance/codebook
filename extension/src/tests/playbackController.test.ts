@@ -169,6 +169,97 @@ function playbackHarness(overrides: Partial<PlaybackDependencies> = {}) {
   }
 }
 
+// protects=the replay a learner had, when their chat opens another one that waits for them and is then refused or overtaken: it stands where it stood, paused, and its sender hears why; fails_when=the player keeps the refused recording, loses the moment, or a second open that came meanwhile makes it forget the replay; no_claim=what the panes show (studyWorkspaceChatOpenPlace.test.ts)
+test('an open that is taken back before its recording was read gives the replay before it back at its moment', async () => {
+  // Arrange: the replay stands at 100 ms, and two later opens wait for the learner one after the other.
+  let isWaiting = false
+  const player = playbackHarness({
+    load: async (_studyId, signal) =>
+      isWaiting
+        ? new Promise((_resolve, reject) =>
+            signal.addEventListener('abort', () => reject(signal.reason)),
+          )
+        : player.data,
+  })
+  const { controller, studyId } = player
+  player.open()
+  await controller.settle()
+  player.seek(100)
+  await controller.settle()
+  isWaiting = true
+  for (const other of ['first-other', 'second-other'])
+    controller.command({
+      studyId: other,
+      action: 'open',
+      expectedRevision: controller.state().revision,
+    })
+
+  // Act
+  const isTakenBack = controller.withdrawOpen('The learner said no.')
+  await controller.settle()
+  const given = controller.state()
+  const isTakenBackTwice = controller.withdrawOpen()
+  // The replay that stands is opened again, which loads nothing.
+  player.open()
+  await controller.settle()
+  const openedAgain = controller.state()
+  player.seek(200)
+  await controller.settle()
+
+  // Assert
+  assert.equal(isTakenBack, true)
+  assert.deepEqual(
+    {
+      studyId: given.studyId,
+      presentedMs: given.presentedMs,
+      readiness: given.readiness,
+      mode: given.mode,
+      withdrawnOpen: given.withdrawnOpen,
+    },
+    {
+      studyId,
+      presentedMs: 100,
+      readiness: 'ready',
+      mode: 'paused',
+      withdrawnOpen: {
+        studyId: 'second-other',
+        reason: 'The learner said no.',
+      },
+    },
+  )
+  assert.equal(isTakenBackTwice, false)
+  assert.equal(openedAgain.readiness, 'ready')
+  assert.equal(openedAgain.withdrawnOpen, undefined)
+  assert.equal(controller.state().presentedMs, 200)
+  await controller.dispose()
+})
+
+// protects=a learner whose replay was read already: a refusal that comes late changes nothing they look at; fails_when=the earlier replay comes back over the one that is loaded
+test('an open whose recording was read is not taken back any more', async () => {
+  // Arrange
+  const player = playbackHarness(),
+    other = playbackFixture()
+  const { controller } = player
+  player.open()
+  await controller.settle()
+  player.dependencies.load = async () => other
+  controller.command({
+    studyId: other.index.header.studyId,
+    action: 'open',
+    expectedRevision: controller.state().revision,
+  })
+  await controller.settle()
+
+  // Act
+  const isTakenBack = controller.withdrawOpen('Too late.')
+
+  // Assert
+  assert.equal(isTakenBack, false)
+  assert.equal(controller.state().studyId, other.index.header.studyId)
+  assert.equal(controller.state().withdrawnOpen, undefined)
+  await controller.dispose()
+})
+
 test('opening recorded data is paused and seeking does not expose values before their observed time', async () => {
   // Arrange
   const player = playbackHarness()

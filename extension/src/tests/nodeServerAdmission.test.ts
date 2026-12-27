@@ -85,7 +85,7 @@ test('an unknown profile is refused as UNSUPPORTED_PROFILE naming every profile'
   assert.equal(refusal.code, 'UNSUPPORTED_PROFILE')
   assert.equal(
     refusal.message,
-    'Available profiles: repository-browser, node-test, node-server, node-script, chrome-extension, rust-test, rust-bin, swift-test, bash-script',
+    'Available profiles: repository-browser, node-test, node-server, node-script, chrome-extension, rust-test, rust-bin, swift-test, bash-script, php-test',
   )
 })
 

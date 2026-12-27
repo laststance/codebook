@@ -2,6 +2,7 @@ import { REDACTION_MASK, SECRET_SHAPE_SCAN_LIMIT_CHARS } from '../constants'
 
 import { boundedClassNameOf } from './boundedClassNameOf'
 import { isSecretName } from './isSecretName'
+import { plainPhpMemberName } from './plainPhpMemberName'
 import { isCollapsedClassName } from './secretShapes'
 
 /** The name of the Node environment object's holder and of the property that is the environment object: `process.env`. */
@@ -94,7 +95,8 @@ export function withheldVariableValue(
   isMaskedSibling: boolean,
   childNames?: readonly string[],
 ): string | undefined {
-  if (isSecretName(variable.name) || isMaskedSibling) return REDACTION_MASK
+  if (isSecretName(plainPhpMemberName(variable.name)) || isMaskedSibling)
+    return REDACTION_MASK
   const isEnvironment =
     variable.name === ENVIRONMENT_NAME && parentName === ENVIRONMENT_HOLDER_NAME
   const isEnvironmentAlias =

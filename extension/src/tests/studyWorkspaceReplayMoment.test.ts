@@ -6,7 +6,12 @@ import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { workspaceHarness } from './studyWorkspaceHarness'
 import { READER_RESULT_BOUND_MS } from './utils/readerResultBound'
 import { realProcessStart } from './utils/realProcessStart'
-import { openServerReplay, selectEvent } from './utils/serverWorkspaceHarness'
+import { savePhpTestReplay } from './utils/savePhpTestReplay'
+import {
+  openServerReplay,
+  repositoryOf,
+  selectEvent,
+} from './utils/serverWorkspaceHarness'
 import {
   explainFirstStop,
   lastView,
@@ -16,6 +21,37 @@ import {
 before(async () => {
   await realProcessStart(process.pid)
 })
+
+/**
+ * Waits until the strip of controls shows an event, and gives the name it has there: the strip is a page of its own, which gets messages of its own.
+ * @param harness - The window.
+ * @param sequence - The event the learner went to.
+ * @param isShown - Whether a message shows what the learner pressed, where the event alone does not tell it.
+ * @returns The moment's name in the strip.
+ * @example await stripNameAt(harness, 3) // => 'Recorded output'
+ */
+async function stripNameAt(
+  harness: Awaited<ReturnType<typeof workspaceHarness>>,
+  sequence: number,
+  isShown: (
+    message: (typeof harness)['playbackPanelMessages'][number],
+  ) => boolean = () => true,
+): Promise<string | undefined> {
+  const shown = () => harness.playbackPanelMessages.at(-1)
+  await waitUntil(
+    () => {
+      const message = shown()
+      return (
+        message?.nodeHistoryPosition?.sequence === sequence &&
+        !message.nodeHistoryPosition.pending &&
+        isShown(message)
+      )
+    },
+    `event ${sequence} to reach the strip`,
+    READER_RESULT_BOUND_MS,
+  )
+  return shown()?.replayMoment
+}
 
 // protects=the strip of controls and the Learning summary name different steps, or a line of output reads as a recorded stop; fails_when=the strip names the first step of a stop whatever the learner pressed, or counts every event as a stop; no_claim=what the page draws of the name.
 test('a test replay names the step the learner pressed, a stop without a step by its number, and output as output', async () => {
@@ -28,7 +64,8 @@ test('a test replay names the step the learner pressed, a stop without a step by
     const { studyId } = history
     await explainFirstStop(harness, history)
     await openServerReplay(harness, studyId)
-    const names: Record<string, string | undefined> = {}
+    const names: Record<string, string | undefined> = {},
+      stripNames: Record<string, string | undefined> = {}
 
     // Act
     for (const [moment, sequence, stepId] of [
@@ -46,21 +83,53 @@ test('a test replay names the step the learner pressed, a stop without a step by
         READER_RESULT_BOUND_MS,
       )
       names[moment] = lastView(harness)!.replayMoment
+      stripNames[moment] = await stripNameAt(
+        harness,
+        sequence,
+        ({ nodeHistorySection }) =>
+          nodeHistorySection?.selectedStepId === stepId,
+      )
     }
 
     // Assert
-    assert.deepEqual(names, {
+    const expected = {
       'the first step': 'Recorded state · Read the next theme',
       'the second step': 'Recorded state · Keep the theme',
       'the output between the stops': 'Recorded output',
       'the stop nobody explained': 'Recorded state · stop 2 of 2',
       'the result': 'Recorded result',
-    })
-    // The strip is a page of its own and gets the same message.
-    assert.equal(
-      harness.playbackPanelMessages.at(-1)!.replayMoment,
-      'Recorded result',
+    }
+    assert.deepEqual(names, expected)
+    assert.deepEqual(stripNames, expected)
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=the strip of a PHP test's replay names its moments as every other one does: the step of a stop, PHPUnit's output, and the step of the end; fails_when=the strip has no words for one of them, or the output reads as a recorded stop; no_claim=the words of a test that Node runs (test above)
+test('a PHP test’s replay names the step of a stop, PHPUnit’s output and the end of the run', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const { studyId, stops, output, end } = await savePhpTestReplay(
+      repositoryOf(harness),
+      harness.directory,
     )
+    await openServerReplay(harness, studyId)
+    const names: (string | undefined)[] = []
+
+    // Act
+    for (const { sequence } of [stops[1]!, output, end]) {
+      await selectEvent(harness, studyId, sequence)
+      names.push(await stripNameAt(harness, sequence))
+    }
+
+    // Assert
+    assert.deepEqual(names, [
+      'Recorded state · stop 2',
+      'Recorded output',
+      'Recorded end of the run · end 3',
+    ])
   } finally {
     await harness.close()
   }

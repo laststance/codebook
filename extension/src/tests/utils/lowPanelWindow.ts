@@ -49,6 +49,8 @@ export function windowWithStrip(
       isPaneSlow: false,
       /** Runs once, while the pane above is asked for its height. */
       oncePaneRead: undefined as (() => void) | undefined,
+      /** Runs once, while the editor is asked for its layout. */
+      onceLayoutRead: undefined as (() => void) | undefined,
       /** Whether the panel stands at the side, where the pane above keeps its height. */
       isAtSide: false,
       /** Whether the page learns its new sizes one by one, a moment after the editor answered the command; until then it answers with the old one. */
@@ -82,7 +84,12 @@ export function windowWithStrip(
     },
     isReplayShown: () => window.replay === 'shown',
     isReplayOver: () => window.replay === 'over',
-    hasOneRow: async () => window.hasOneRow,
+    hasOneRow: async () => {
+      const { onceLayoutRead } = window
+      window.onceLayoutRead = undefined
+      onceLayoutRead?.()
+      return window.hasOneRow
+    },
     readPaneHeight: async () => {
       const panePx = window.isPaneCovered
         ? undefined

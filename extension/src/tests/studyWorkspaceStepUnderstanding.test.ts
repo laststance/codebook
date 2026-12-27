@@ -33,6 +33,7 @@ import {
 import { HANDLER_SOURCE_TEXT } from './utils/nodeServerHistoryFixture'
 import { READER_RESULT_BOUND_MS } from './utils/readerResultBound'
 import { realProcessStart } from './utils/realProcessStart'
+import { recordSecondStudy } from './utils/recordSecondStudy'
 import type { ExtensionScriptStep } from './utils/sealedExtensionHistory'
 import { writeServerHistory } from './utils/sealedServerHistory'
 import {
@@ -1283,6 +1284,14 @@ test('the step a learner presses in a page’s replay is the one the summary and
       'the pressed step to be shown',
       READER_RESULT_BOUND_MS,
     )
+    // The strip is a page of its own, which gets a message of its own.
+    await waitUntil(
+      () =>
+        harness.playbackPanelMessages.at(-1)?.recording?.shownStepId ===
+        'apply',
+      'the pressed step to reach the strip',
+      READER_RESULT_BOUND_MS,
+    )
 
     // Assert
     assert.equal(opened.recording!.studyId, studyId)
@@ -1292,6 +1301,56 @@ test('the step a learner presses in a page’s replay is the one the summary and
       lastView(harness)!.replayMoment,
       'Recorded state · Applied theme',
     )
+    assert.equal(
+      harness.playbackPanelMessages.at(-1)!.replayMoment,
+      'Recorded state · Applied theme',
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=the learner who comes back to a replay from another one: it opens at its moment with the first step there, and not with the step they pressed before they left; fails_when=the press outlives the replay's next open, because only a press in the other replay takes its place
+test('a page’s replay opened again after another one starts with the first step of its moment', async () => {
+  // Arrange: both steps cite the recording's one stop; the learner pressed the second.
+  const { harness, studyId } = await openBrowserFamily(true)
+  try {
+    assert.ok('controller' in harness)
+    const recorded = harness as Awaited<
+      ReturnType<typeof recordedReaderHarness>
+    >
+    const opened = lastView(harness)!,
+      position = opened.recording!.learningSummary!.positions.find(
+        ({ stepId }) => stepId === 'apply',
+      )!
+    harness.receiveContext({
+      type: 'playback',
+      revision: opened.revision,
+      expectedRevision: opened.recording!.revision,
+      action: 'seek',
+      positionMs: position.elapsedMs,
+      stepId: 'apply',
+    })
+    await waitUntil(
+      () => lastView(harness)?.recording?.shownStepId === 'apply',
+      'the pressed step to be shown',
+      READER_RESULT_BOUND_MS,
+    )
+    const otherStudyId = await recordSecondStudy(recorded)
+
+    // Act
+    await harness.reader.openRecording(otherStudyId)
+    await recorded.controller.settle()
+    const shownBetween = lastView(harness)!.recording?.studyId
+    await harness.reader.openRecording(studyId)
+    await recorded.controller.settle()
+
+    // Assert
+    const again = lastView(harness)!.recording!
+    assert.equal(shownBetween, otherStudyId)
+    assert.equal(again.studyId, studyId)
+    assert.equal(again.presentedMs, position.elapsedMs)
+    assert.equal(again.shownStepId, 'select')
   } finally {
     await harness.close()
   }

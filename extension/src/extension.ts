@@ -1128,6 +1128,7 @@ export function activate(
           savedSessions: savedSessionStore,
           showSignInRequired: (reason, reverseProxy) =>
             savedSessionInstall?.showSignInRequired(reason, reverseProxy),
+          logLine: diagnostics.info,
         },
         workspace().presentation,
       )

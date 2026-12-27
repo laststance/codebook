@@ -496,6 +496,45 @@ test('text shaped like a credential reads [masked] and keeps its harmless words'
   )
 })
 
+// Value: protects=a database password and a token in JSON that wrote each / as \/, as PHP's json_encode does by default; fails_when=mysql:\/\/ is no URL to the rule, a \/ ends a token so that its rest shows, or a line of output that arrives in two parts, or is longer than the redactor holds, shows the password; no_claim=a password that itself holds a slash, which a URL cannot
+test('a password in a URL and a Bearer token are hidden in JSON that escapes its slashes, also when JSON holds JSON', () => {
+  // Arrange
+  const database = String.raw`{"dsn":"mysql:\/\/root:pa9word77@db\/shop"}`
+  const nested = JSON.stringify({ body: database })
+  const bearer = String.raw`{"sent":"Bearer q8F\/v2kR+Zs1\/9xTnQ7w0"}`
+  const redactor = createOutputRedactor()
+  // Act
+  const printed = [
+    redactor.write(String.raw`{"dsn":"mysql:\/\/root:pa9`),
+    redactor.write(String.raw`word77@db\/shop"}` + '\ndone\n'),
+    redactor.end(),
+  ].join('')
+  const longRedactor = createOutputRedactor()
+  const printedLong =
+    longRedactor.write(String.raw`dsn mysql:\/\/root:${'p'.repeat(9_000)}`) +
+    longRedactor.write('@db\ndone\n') +
+    longRedactor.end()
+  // Assert
+  assert.equal(printedLong, 'dsn [masked]\ndone\n')
+  assert.equal(
+    redactSecretText(database),
+    String.raw`{"dsn":"mysql:\/\/root:[masked]@db\/shop"}`,
+  )
+  assert.equal(
+    redactSecretText(nested),
+    String.raw`{"body":"{\"dsn\":\"mysql:\\/\\/root:[masked]@db\\/shop\"}"}`,
+  )
+  assert.equal(redactSecretText(bearer), '{"sent":"Bearer [masked]"}')
+  assert.equal(
+    printed,
+    String.raw`{"dsn":"mysql:\/\/root:[masked]@db\/shop"}` + '\ndone\n',
+  )
+  assert.equal(
+    redactSecretText(String.raw`{"page":"http:\/\/localhost:3000\/a"}`),
+    String.raw`{"page":"http:\/\/localhost:3000\/a"}`,
+  )
+})
+
 // protects=a JWT and a PEM block split over write calls; fails_when=any fragment of the token or the key body is released; no_claim=output without a secret shape
 test('a JWT and a private key split over several output chunks never reach the released text', () => {
   // Arrange

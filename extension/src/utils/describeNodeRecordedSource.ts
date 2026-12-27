@@ -30,6 +30,9 @@ export const NODE_RECORDED_SOURCE_TEXT = {
   /** The placeholder of a Bash script replay's slot: the same, naming the Bash script journal; line comments are comments in a `.swift` file too. */
   bashScriptPlaceholder:
     '// Recorded source · Not recorded at this moment\n// The Bash script journal holds no source state for this moment.\n',
+  /** The placeholder of a PHP test replay's slot: the same, naming the PHP test journal. */
+  phpTestPlaceholder:
+    '// Recorded source · Not recorded at this moment\n// The PHP test journal holds no source state for this moment.\n',
   /** The placeholder of an Extension replay's slot: the same, naming the extension journal. */
   extensionPlaceholder:
     '// Recorded source · Not recorded at this moment\n// The extension journal holds no source state for this moment.\n',
@@ -64,6 +67,8 @@ export type NodeRecordedSourceMessage =
       swiftTest?: { hit: number; repeated: boolean }
       /** For a Bash script replay: the same, and the thread then names a Bash script stop and its hit. */
       bashScript?: { hit: number; repeated: boolean }
+      /** For a PHP test replay: the same, and the thread then names a PHP test stop and its hit. */
+      phpTest?: { hit: number; repeated: boolean }
     }
   | {
       /** The Study row of a slot that cannot open. */
@@ -94,6 +99,7 @@ function describeRecordedThread(
 ): string {
   // At most one kind of replay is named; a test replay names none.
   const kinds: readonly [string, typeof message.server][] = [
+    ['PHP test', message.phpTest],
     ['Bash script', message.bashScript],
     ['Swift test', message.swiftTest],
     ['Rust binary', message.rustBin],

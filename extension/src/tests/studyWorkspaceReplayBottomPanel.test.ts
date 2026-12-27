@@ -18,6 +18,7 @@ import {
 } from './studyWorkspaceHarness'
 import { writeExtensionHistoryFor } from './utils/extensionWorkspaceHarness'
 import { runScriptHistory } from './utils/nodeScriptHistoryFixture'
+import { savePhpTestReplay } from './utils/savePhpTestReplay'
 import { writeServerHistory } from './utils/sealedServerHistory'
 import { repositoryOf } from './utils/serverWorkspaceHarness'
 import { saveTwoStopNodeHistory } from './utils/twoStopNodeHistory'
@@ -312,6 +313,7 @@ for (const kind of [
   'test replay',
   'server replay',
   'script replay',
+  'PHP test replay',
   'Extension replay',
   'browser replay',
 ] as const)
@@ -334,6 +336,8 @@ for (const kind of [
           `node-server:${(await writeServerHistory(repository, { workspaceKey })).header.studyId}`,
         'script replay': async (): Promise<string> =>
           `node-script:${(await runScriptHistory(context, { declaredStops: 1, hits: [0] }, repository)).studyId}`,
+        'PHP test replay': async (): Promise<string> =>
+          `php-test:${(await savePhpTestReplay(repository, harness.directory)).studyId}`,
         'Extension replay': async (): Promise<string> =>
           `chrome-extension:${(await writeExtensionHistoryFor(harness, EXTENSION_RUN)).studyId}`,
         'browser replay': async (): Promise<string> =>

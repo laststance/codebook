@@ -2,6 +2,7 @@ import { join } from 'node:path'
 
 import {
   BASH_SCRIPT_PROFILE,
+  PHP_TEST_PROFILE,
   CHROME_EXTENSION_PROFILE,
   EVENT_DETAIL_LIMIT_BYTES,
   EVENT_PAGE_SIZE,
@@ -66,6 +67,7 @@ const PROFILES_WITH_RECORD_EVENTS: ReadonlySet<string> = new Set([
   RUST_BIN_PROFILE,
   SWIFT_TEST_PROFILE,
   BASH_SCRIPT_PROFILE,
+  PHP_TEST_PROFILE,
   CHROME_EXTENSION_PROFILE,
 ])
 
@@ -91,6 +93,8 @@ const IMAGELESS_PROFILE_REFUSALS: Record<
     'Swift test runs have no application images: read the run resource for the stops, the result and the output.',
   [BASH_SCRIPT_PROFILE]:
     'Bash script runs have no application images: read the run resource for the stops, the result and the output.',
+  [PHP_TEST_PROFILE]:
+    'PHP test runs have no application images: read the run resource for the stops, the result and the output.',
   [NODE_TEST_PROFILE]:
     'Node test images are unavailable until video capture is implemented for this profile.',
 }

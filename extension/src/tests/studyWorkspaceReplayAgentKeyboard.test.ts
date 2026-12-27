@@ -9,6 +9,10 @@ import {
   recordedReaderHarness,
 } from './studyWorkspaceHarness'
 
+/** What a chat's open asks before it takes the keyboard; the harness's learner presses Open Replay at once. */
+const OPEN_REPLAY_QUESTION =
+  'Your chat opened a replay. Placing it in this window takes the keyboard for a moment, so Codebook waits until you are ready.'
+
 // Value: protects=the chat input's keyboard when an agent opens a recording through codebook_playback while the Study workspace is closed and VS Code's chat view, in front of the secondary side bar, has the keyboard: the replay's Application group is placed without a focus, no file gets the keyboard, the Learning summary's container is not brought in front of the chat (VS Code would remove the chat's element with the keyboard inside, even with the focus kept), and the learner is told once where the summary waits; fails_when=the replay's preparation shows the learner's active file with the keyboard, or the summary's reveal replaces the chat in the secondary side bar, so the chat input loses the keyboard and the agent's answer is hidden without a word; why_new=Cycle 0046 row 613 (an agent's replay open: loadPlayback -> open) and the finding on the summary's reveal beside VS Code's chat (1.140.0 workbench.desktop.main.js 1639:157175, 1106:186495, 1106:190002); seam=recordedReaderHarness, the reader's close, useNativeLayout, focusMutableDraft, focusChatInSecondarySideBar (VS Code's chat view), the service's playback (the codebook_playback tool's handler), textDocumentShows, viewFocusCommands, keyboardInView and the information messages
 test('an agent’s replay open while the chat view has the keyboard leaves the keyboard in the chat and keeps the Learning summary behind the chat with a word', async () => {
   // Arrange: a saved recording, the reader closed; the learner's actions.ts is the active editor of the first group, and the learner typed the request into VS Code's chat in the secondary side bar.
@@ -1428,7 +1432,7 @@ test('in Cursor, an agent’s replay open refused right after its borrow of the 
     })
     await harness.controller.settle()
 
-    // Assert: the replay's open failed after the borrow; Focus Agent gave the chat its keyboard back, and the one sentence says that nothing was arranged.
+    // Assert: the learner was asked and pressed Open Replay; the open failed after the borrow, Focus Agent gave the chat its keyboard back, and the one sentence after that says that nothing was arranged.
     assert.deepEqual(
       {
         reason: harness.controller.state().reason,
@@ -1452,6 +1456,7 @@ test('in Cursor, an agent’s replay open refused right after its borrow of the 
         ],
         chatHasKeyboard: true,
         messages: [
+          OPEN_REPLAY_QUESTION,
           'Codebook could not finish arranging its panes and gave the keyboard back to the chat. Beside the chat the editor reads and changes the layout of its groups only while one of them has the focus, so a file or pane of the main editor had the keyboard for a moment. The editor does not tell Codebook whether you were typing in that chat or in the terminal or another view: if you were typing elsewhere, click there to type again.',
         ],
       },
@@ -1513,7 +1518,7 @@ test('in Cursor, an agent’s replay open refused right after its borrow still g
     })
     await harness.controller.settle()
 
-    // Assert: the focus request was refused; the replay's open failed after the borrow, Focus Agent gave the chat its keyboard back, and the one sentence says that nothing was arranged.
+    // Assert: the focus request was refused; the replay's open failed after the borrow, Focus Agent gave the chat its keyboard back, and the one sentence after the question says that nothing was arranged.
     assert.deepEqual(
       {
         refusedFocus,
@@ -1540,6 +1545,7 @@ test('in Cursor, an agent’s replay open refused right after its borrow still g
         ],
         chatHasKeyboard: true,
         messages: [
+          OPEN_REPLAY_QUESTION,
           'Codebook could not finish arranging its panes and gave the keyboard back to the chat. Beside the chat the editor reads and changes the layout of its groups only while one of them has the focus, so a file or pane of the main editor had the keyboard for a moment. The editor does not tell Codebook whether you were typing in that chat or in the terminal or another view: if you were typing elsewhere, click there to type again.',
         ],
       },
@@ -1550,7 +1556,7 @@ test('in Cursor, an agent’s replay open refused right after its borrow still g
 })
 
 // Value: protects=the learner's newer input when an agent's replay open beside Cursor's Agent chat part is refused for it: during the layout read right after the measurement borrowed the first group, the learner changed login-form.tsx there, and the open is refused with "The primary editor content or selection changed during scope measurement; the newer learner focus was preserved."; the chat gets no keyboard back over the learner's edit and nothing is told; fails_when=open's refusal path gives the chat its keyboard back after any refusal, so Focus Agent takes the keyboard from the file the learner works in; why_new=Cycle 0046 row 736 (its learner-change half, row 732's rule); seam=as above, with focusMutableDraft's replaceContent and holdNextCommand on the layout read after the borrow
-test('in Cursor, an agent’s replay open refused for the learner’s change of the first group’s file during its layout read gives the chat no keyboard and tells nothing', async () => {
+test('in Cursor, an agent’s replay open refused for the learner’s change of the first group’s file during its layout read gives the chat no keyboard and tells nothing after its question', async () => {
   // Arrange: row 678's setup; the learner will change login-form.tsx during the layout read right after the measurement's borrow.
   const { harness, chat, loginForm } = await cursorReplayOpenFromChat()
   try {
@@ -1577,7 +1583,7 @@ test('in Cursor, an agent’s replay open refused for the learner’s change of 
     })
     await harness.controller.settle()
 
-    // Assert: refused for the learner's change; only the borrow's focus command ran, the chat has no keyboard, and nothing was told.
+    // Assert: refused for the learner's change; only the borrow's focus command ran, the chat has no keyboard, and nothing was told after the question.
     assert.deepEqual(
       {
         reason: harness.controller.state().reason,
@@ -1598,7 +1604,7 @@ test('in Cursor, an agent’s replay open refused for the learner’s change of 
           'Error: The primary editor content or selection changed during scope measurement; the newer learner focus was preserved.',
         keyboardCommands: ['workbench.action.focusFirstEditorGroup'],
         chatHasKeyboard: false,
-        messages: [],
+        messages: [OPEN_REPLAY_QUESTION],
       },
     )
   } finally {
@@ -1634,7 +1640,7 @@ test('in Cursor, an agent’s replay open after the learner’s click into the f
     })
     await harness.controller.settle()
 
-    // Assert: the replay opened; only the measurements' focus commands ran, the chat has no keyboard, and no sentence is told.
+    // Assert: the replay opened; only the measurements' focus commands ran, the chat has no keyboard, and no sentence is told after the question.
     assert.deepEqual(
       {
         reason: harness.controller.state().reason,
@@ -1657,7 +1663,7 @@ test('in Cursor, an agent’s replay open after the learner’s click into the f
           'workbench.action.focusFirstEditorGroup',
         ],
         chatHasKeyboard: false,
-        messages: [],
+        messages: [OPEN_REPLAY_QUESTION],
       },
     )
   } finally {
@@ -1868,7 +1874,7 @@ test('an agent’s replay open in Cursor while the learner types in the bottom p
     })
     await harness.controller.settle()
 
-    // Assert: the summary, with its transport, shows below the application and took no keyboard, and no view was brought to the front; the terminal stays in front of the panel, and the learner is told that the editor group has the keyboard.
+    // Assert: the summary, with its transport, shows below the application and took no keyboard, and no view was brought to the front; the terminal stays in front of the panel, and the learner, who was asked first, is told that the editor group has the keyboard.
     assert.deepEqual(harness.viewFocusCommands.slice(viewFocusBefore), [])
     assert.deepEqual(
       {
@@ -1879,8 +1885,9 @@ test('an agent’s replay open in Cursor while the learner types in the bottom p
     )
     assert.equal(harness.terminalInFrontOfPanel(), true)
     assert.deepEqual(
-      harness.informationMessages.slice(0, 1).map((message) => message.message),
+      harness.informationMessages.slice(0, 2).map((message) => message.message),
       [
+        OPEN_REPLAY_QUESTION,
         'Codebook placed its panes in the editor, and an editor group has the keyboard now: placing them needed the focus of an editor group, and this editor does not tell Codebook whether you were typing in a file, the terminal, a view or the chat. Click where you want to type.',
       ],
     )

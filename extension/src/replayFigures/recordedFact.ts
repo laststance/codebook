@@ -203,12 +203,15 @@ export function valuesShownAt(stop: RecordedStop, path: string): ShownValues {
   }
 }
 
+/** The last step of a path: `.name`, `[0]`, or `->name` of PHP. */
+const LAST_STEP = /(?:(?:->|\.)(?:[^.[-]|-(?!>))*|\.?\[[^\]]*\]?)$/
+
 /** Finds the deepest variable a path does go through, for the names inside it. Called by {@link namesHeldBy}. @example holderOf(stop, 'card.orign.x')?.name // => 'card' */
 function holderOf(
   stop: RecordedStop,
   path: string,
 ): SnapshotVariable | undefined {
-  const outer = path.replace(/(?:\.[^.[]*|\.?\[[^\]]*\]?)$/, '')
+  const outer = path.replace(LAST_STEP, '')
   if (outer === path || outer === '') return undefined
   const reached = variablesAt(stop.snapshot, outer)
   return reached.length === 1 ? reached[0]?.variable : holderOf(stop, outer)

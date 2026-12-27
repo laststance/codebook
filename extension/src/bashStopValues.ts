@@ -8,6 +8,7 @@ import {
 } from './constants'
 import type { BashText, PausedBashShell } from './pausedBashShell'
 import { isSecretName } from './utils/isSecretName'
+import { writtenWithoutCredentials } from './utils/writtenWithoutCredentials'
 
 /** A variable of a paused script as Codebook shows it, in the editor, the chat and the replay alike. */
 export type ShownBashVariable = {
@@ -387,7 +388,9 @@ export class BashStopValues {
 
   private textOf({ text, length }: BashText): string {
     const isWhole = length <= BASH_VALUE_MAX_CHARS
-    const shown = isWhole ? JSON.stringify(this.sanitize(text)) : ''
+    const shown = isWhole
+      ? writtenWithoutCredentials(this.sanitize(text), JSON.stringify)
+      : ''
     return isWhole && shown.length <= BASH_VALUE_MAX_CHARS
       ? shown
       : `${BASH_VALUE_NOT_SHOWN_START}${length.toLocaleString('en-US')} characters]`

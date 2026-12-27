@@ -289,6 +289,32 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       { from: 'walkthrough', beginning: '4. At each' },
     ],
   },
+  'php-test': {
+    chooseWhen:
+      'What PHP code of this repository does, through one of its PHPUnit tests: the code under test, or a framework in its own repository.',
+    example: 'configurationExample',
+    completes: { profile: 'php-test' },
+    rules: [
+      { from: 'test', beginning: 'Name the test by' },
+      { from: 'test', beginning: '`packageRoot` is the folder' },
+      { from: 'test', beginning: 'Not supported in this version' },
+      ARTICLE_RULE,
+      { from: 'stops', beginning: 'Put a stop on a line' },
+      { from: 'values', beginning: 'Values are read before' },
+      { from: 'values', beginning: 'Inspect `$sum`' },
+      SOURCE_RANGE_RULE,
+      CITED_EVENTS_RULE,
+    ],
+    tellTheLearnerFirst: [
+      'Which test runs, with all its data sets, and what it changes: it may write logs, cache files, and rows of the database that phpunit.xml and .env.testing name. The editor will ask them to confirm, and the chat cannot answer that dialog. If the editor is closed by force, the test may run on, and can end in the middle.',
+    ],
+    callsToFirstStop: [
+      { from: 'walkthrough', beginning: '1. Read' },
+      { from: 'walkthrough', beginning: '2. Call' },
+      { from: 'walkthrough', beginning: '3. Read the run' },
+      { from: 'walkthrough', beginning: '4. At each' },
+    ],
+  },
   'chrome-extension': {
     chooseWhen:
       "A question about this repository's own Manifest V3 Chrome extension: its popup, one of its pages, its service worker or a content script.",
@@ -414,6 +440,7 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   disclosures: 'what to tell the learner about the run',
   end: 'how a run ends and what it reports',
   entry: 'what the profile runs',
+  environment: 'which variables the program gets',
   events: 'the events a run writes',
   failureExamples: 'failed runs, explained',
   indexBases: 'which numbers count from 0 and which from 1',
@@ -423,6 +450,7 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   learning: 'which explanations a saved run still lacks',
   library: 'an Example run on the checked-out library',
   limits: 'times, sizes and what does not run',
+  masking: 'which texts read [masked], and which secrets are not recognized',
   movedStops: 'a stop the debugger moved to another line',
   nextPackageRoot: 'a Next app below the repository root',
   nextRefusals: 'errors of a Next start, each with its fix',
@@ -468,7 +496,7 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   signIn: 'a server path behind sign-in',
   since: 'what changed with the API versions',
   sourceBinding: 'how a stop binds to the running code',
-  sources: 'which Bash files can be cited, long ones in ranges',
+  sources: 'which files can be cited, long ones in ranges',
   states: 'the states of a run',
   stopRules: 'where a stop can stand',
   stopping: 'how a run is stopped, and what it can leave running',

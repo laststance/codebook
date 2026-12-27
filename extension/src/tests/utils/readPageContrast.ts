@@ -31,34 +31,48 @@ export function readPageContrast(): PageContrast {
     const scale = computed.startsWith('color(') ? 255 : 1
     return [red * scale, green * scale, blue * scale, alpha]
   }
-  /** Lays a color over an opaque one. */
-  const over = (top: Color, ground: Color, opacity = 1): Color => {
-    const share = top[3] * opacity
+  /** Lays a color over another one; what neither covers stays open for what is under both. */
+  const over = (top: Color, ground: Color): Color => {
+    const groundShare = ground[3] * (1 - top[3]),
+      alpha = top[3] + groundShare
     const channel = (index: 0 | 1 | 2): number =>
-      top[index] * share + ground[index] * (1 - share)
-    return [channel(0), channel(1), channel(2), 1]
+      alpha === 0
+        ? 0
+        : (top[index] * top[3] + ground[index] * groundShare) / alpha
+    return [channel(0), channel(1), channel(2), alpha]
   }
-  /** Gives the color painted where an element stands: its own ground over those of the elements around it. */
-  const groundOf = (element: Element | null): Color => {
-    if (!element) return [255, 255, 255, 1]
-    const { backgroundColor, opacity } = getComputedStyle(element)
-    return over(
-      colorOf(backgroundColor),
-      groundOf(element.parentElement),
-      Number(opacity),
+  /** Fades a color as an element's `opacity` does. */
+  const faded = (
+    [red, green, blue, alpha]: Color,
+    { opacity }: CSSStyleDeclaration,
+  ): Color => [red, green, blue, alpha * Number(opacity)]
+  /**
+   * Gives the color seen where something is painted on an element. As the browser does, each element lays what stands on it over its own ground and fades both together by its opacity, before they lie on the element around it: a ground inside a faded parent is faded too.
+   */
+  const seenOn = (element: Element | null, painted: Color): Color => {
+    if (!element) return over(painted, [255, 255, 255, 1])
+    const style = getComputedStyle(element)
+    return seenOn(
+      element.parentElement,
+      faded(over(painted, colorOf(style.backgroundColor)), style),
     )
   }
-  /** Gives the color a text or a line of an element is seen in, faded by the opacity of every element around it. */
-  const seenIn = (color: string, element: Element): Color => {
-    let seen = over(colorOf(color), groundOf(element))
-    for (let at: Element | null = element; at; at = at.parentElement)
-      seen = over(
-        seen,
-        groundOf(at.parentElement),
-        Number(getComputedStyle(at).opacity),
-      )
-    return seen
-  }
+  /** Gives the color painted where an element stands, with nothing on it. */
+  const groundOf = (element: Element | null): Color =>
+    seenOn(element, [0, 0, 0, 0])
+  /** Gives the color a text or a line of an element is seen in. */
+  const seenIn = (color: string, element: Element): Color =>
+    seenOn(element, colorOf(color))
+  /** Gives how wide a lower border is painted: 0 without a style that draws one, and in a color nobody sees. */
+  const paintedEdgePx = ({
+    borderBottomColor,
+    borderBottomStyle,
+    borderBottomWidth,
+  }: CSSStyleDeclaration): number =>
+    ['none', 'hidden'].includes(borderBottomStyle) ||
+    colorOf(borderBottomColor)[3] === 0
+      ? 0
+      : parseFloat(borderBottomWidth)
   const luminanceOf = (color: Color): number => {
     const linear = (channel: number): number =>
       channel / 255 <= 0.04045
@@ -153,24 +167,30 @@ export function readPageContrast(): PageContrast {
     control.blur()
     return ratio < 3 ? [`${nameOf(control)} ${ratio}`] : []
   })
+  /** The shapes to be seen, each with what it stands on. */
   const shapes = [
     ...[...page.querySelectorAll('.operation-mark')].map((mark) => ({
       element: mark,
       style: getComputedStyle(mark),
-      around: groundOf(mark.parentElement),
+      host: mark.parentElement,
     })),
     ...[...page.querySelectorAll('.replay-figure ol > li.figure-lit')].map(
       (step) => ({
         element: step,
         style: getComputedStyle(step, '::before'),
-        around: groundOf(step),
+        host: step,
       }),
     ),
   ].filter(({ element }) => isShown(element))
-  const faintShapes = shapes.flatMap(({ element, style, around }) => {
+  const faintShapes = shapes.flatMap(({ element, style, host }) => {
+    const ground = colorOf(style.backgroundColor)
+    const painted =
+      paintedEdgePx(style) > 0
+        ? [ground, over(colorOf(style.borderBottomColor), ground)]
+        : [ground]
     const ratio = Math.max(
-      ...[style.borderBottomColor, style.backgroundColor].map((color) =>
-        ratioOf(over(colorOf(color), around), around),
+      ...painted.map((color) =>
+        ratioOf(seenOn(host, faded(color, style)), groundOf(host)),
       ),
     )
     return ratio < 3 ? [`${nameOf(element)} ${ratio}`] : []
@@ -183,7 +203,7 @@ export function readPageContrast(): PageContrast {
           style.textDecorationLine.includes('underline') ||
           Number(style.fontWeight) >= 700 ||
           style.boxShadow !== 'none' ||
-          parseFloat(style.borderBottomWidth) >= 2 ||
+          paintedEdgePx(style) >= 2 ||
           (style.outlineStyle !== 'none' &&
             parseFloat(style.outlineWidth) >= 2),
       ),

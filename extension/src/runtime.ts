@@ -42,6 +42,7 @@ import type {
   RUST_TEST_PROFILE,
   SWIFT_TEST_PROFILE,
   BASH_SCRIPT_PROFILE,
+  PHP_TEST_PROFILE,
 } from './constants'
 import type { DevelopmentServerAdapterName } from './developmentServerAdapter'
 import type { ErrorCode, StudyError } from './errors'
@@ -69,6 +70,7 @@ import type {
 import type { OwnedRustBinRunDependencies } from './ownedRustBinRun'
 import type { OwnedRustTestRunDependencies } from './ownedRustTestRun'
 import type { OwnedSwiftTestRunDependencies } from './ownedSwiftTestRun'
+import type { PhpTestRunInput, PhpTestRuntime } from './phpTestRuntimeTypes'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { ReverseProxyDeclaration } from './reverseProxyDeclarationSchema'
 import type { Evidence, RecordedEvent } from './runtimeSupport/evidence'
@@ -949,6 +951,7 @@ export interface StudyEnvironment {
         | typeof RUST_BIN_PROFILE
         | typeof SWIFT_TEST_PROFILE
         | typeof BASH_SCRIPT_PROFILE
+        | typeof PHP_TEST_PROFILE
         | typeof CHROME_EXTENSION_PROFILE,
         {
           ready: boolean
@@ -973,6 +976,13 @@ export interface StudyEnvironment {
             SwiftToolchainStatus,
             'ready' | 'missing' | 'tools'
           >
+          /** php-test only: the versions the passive check of PHP read, never a path. */
+          phpToolchain?: {
+            phpVersion?: string
+            xdebugVersion?: string
+            /** Whether the repository's root has a `composer.json`; without one PHP is not looked for. */
+            hasComposerFile: boolean
+          }
         }
       >
     >
@@ -1014,6 +1024,11 @@ export interface StudyEnvironment {
   }>
   /** The prerequisites a `bash-script` start waits on: the window's workspace and a supported system. */
   bashScriptStartPrerequisites?(): Promise<{
+    ready: boolean
+    missing: string[]
+  }>
+  /** The prerequisites a `php-test` start waits on: the window's workspace. The run itself asks PHP, in the folder the test starts in, before the learner is asked. */
+  phpTestStartPrerequisites?(): Promise<{
     ready: boolean
     missing: string[]
   }>
@@ -1145,6 +1160,8 @@ export interface StudyEnvironment {
       | 'onConfirmed'
     >,
   ): Promise<BashScriptRuntime>
+  /** Creates one live `php-test` run; the environment adds the debugger, the dialog and the output terminal's place. */
+  createPhpTestRun?(input: PhpTestRunInput): Promise<PhpTestRuntime>
   /**
    * Creates the chrome-extension run of a parsed declaration ({@link ChromeExtensionRuntime}); its {@link ChromeExtensionRuntime.prepare} resolves the extension, launches the owned Chrome and attaches. Environments without it read chrome-extension as not ready.
    */

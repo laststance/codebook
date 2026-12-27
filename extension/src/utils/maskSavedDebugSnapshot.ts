@@ -4,6 +4,9 @@ import type { ReplayDebugSnapshot } from '../replayDebugSchemas'
 import { boundedClassNameOf } from './boundedClassNameOf'
 import { CheckedVariables, variableUnder } from './checkedVariables'
 import { createSnapshotTextCut, type TextRule } from './formatMaskedBoundedText'
+import { isPhpStop } from './isPhpStop'
+import { isSecretPhpName } from './isSecretPhpName'
+import { plainPhpMemberName } from './plainPhpMemberName'
 import {
   previewShowsCredentialShape,
   redactValuePreview,
@@ -42,7 +45,12 @@ function readSiblingContext(snapshot: ReplayDebugSnapshot): {
     const siblings = list.flatMap((index) => variables[index] ?? [])
     // A list with a dangling index is not a list this rule can read.
     if (siblings.length !== list.length) continue
-    for (const position of findSecretSiblingIndexes(siblings))
+    // A member's name says to the rule what the program calls it: `name` for `['name']` and `name:private` of PHP.
+    const named = siblings.map((sibling) => ({
+      ...sibling,
+      name: plainPhpMemberName(sibling.name),
+    }))
+    for (const position of findSecretSiblingIndexes(named))
       maskedSiblings.add(list[position]!)
   }
   return { maskedSiblings, parentNames }
@@ -113,6 +121,43 @@ function workingFoldersOf(snapshot: ReplayDebugSnapshot): ReadonlySet<number> {
 }
 
 /**
+ * Says what one variable is saved as when it is withheld: in a PHP stop only what is called secret, by the names PHP has of its own too, since a `previewData` or a class `Headers` is an ordinary one there; in every other the objects of a JavaScript runtime too.
+ * Called by {@link decideVariables} for each variable.
+ * @param snapshot - The snapshot that holds it.
+ * @param isPhp - Whether the snapshot is of a PHP stop ({@link isPhpStop}).
+ * @param variable - The variable, its parent's name and whether a neighbour calls it secret.
+ * @returns The value to save, or `undefined` for a variable that is kept.
+ * @example withheldIn(phpSnapshot, true, { variable: previewData, isMaskedSibling: false }) // => undefined
+ */
+function withheldIn(
+  snapshot: ReplayDebugSnapshot,
+  isPhp: boolean,
+  {
+    variable,
+    parentName,
+    isMaskedSibling,
+  }: {
+    variable: SavedVariable
+    parentName: string | undefined
+    isMaskedSibling: boolean
+  },
+): string | undefined {
+  if (isPhp)
+    return isMaskedSibling || isSecretPhpName(plainPhpMemberName(variable.name))
+      ? REDACTION_MASK
+      : undefined
+  return withheldVariableValue(
+    variable,
+    parentName,
+    isMaskedSibling,
+    // The members an older snapshot saved under `env` say whether it is an alias of process.env.
+    isEnvironmentAliasName(variable.name)
+      ? variable.children.map((child) => snapshot.variables[child]?.name ?? '')
+      : undefined,
+  )
+}
+
+/**
  * Decides the saved form of every variable: a withheld variable keeps no children and a value that is the mask or its class name ({@link withheldFormOf}); every other variable keeps a masked preview ({@link maskedPreviewOf}).
  * @param snapshot - A validated snapshot.
  * @param workingFolders - The variables that no name hides ({@link workingFoldersOf}).
@@ -126,20 +171,15 @@ function decideVariables(
   withheld: Set<number>
 } {
   const { maskedSiblings, parentNames } = readSiblingContext(snapshot)
+  const isPhp = isPhpStop(snapshot)
   const withheld = new Set<number>()
   const decided = snapshot.variables.map((variable, index): SavedVariable => {
     if (workingFolders.has(index)) return maskedPreviewOf(variable)
-    const withheldValue = withheldVariableValue(
+    const withheldValue = withheldIn(snapshot, isPhp, {
       variable,
-      parentNames.get(index),
-      maskedSiblings.has(index),
-      // The members an older snapshot saved under `env` say whether it is an alias of process.env.
-      isEnvironmentAliasName(variable.name)
-        ? variable.children.map(
-            (child) => snapshot.variables[child]?.name ?? '',
-          )
-        : undefined,
-    )
+      parentName: parentNames.get(index),
+      isMaskedSibling: maskedSiblings.has(index),
+    })
     if (withheldValue === undefined) return maskedPreviewOf(variable)
     withheld.add(index)
     return withheldFormOf(variable, withheldValue)
@@ -266,7 +306,7 @@ const NO_MORE_TO_HIDE: TextRule = (text) => text
  * Applies the redaction contract again to a debugger snapshot a history saved, so a study saved before the shape rules (0.2.73.1 and earlier) no longer serves a cookie, session or credential value.
  * Why: the capture masks what it saves, but a history on disk keeps what its version saved; the replay debug session, the chat's detail resources and the rehydration all call this after the history's integrity check and before they serialise, page or show it. The recorded source text (`frame.source.text`, checked by its SHA-256) is never touched.
  *
- * Per variable: a secret-named variable, the `value` beside a secret `name` or `key`, and the element after a secret header name in a flat header array read {@link REDACTION_MASK} with no children; an instance of a cookie or header store, a socket or a response, `process.env` and `previewData` keep only their class name; every other preview is masked by {@link redactValuePreview}, and a parent keeps a preview that shows a credential shape only as its class name, and none that a hidden member stands below: that one reads by its masked members. The variables an older snapshot saved below a withheld variable are removed and the indices renumbered.
+ * Per variable: a secret-named variable, the `value` beside a secret `name` or `key`, and the element after a secret header name in a flat header array read {@link REDACTION_MASK} with no children; an instance of a cookie or header store, a socket or a response, `process.env` and `previewData` keep only their class name, but not in a PHP stop, where these names mean nothing; every other preview is masked by {@link redactValuePreview}, and a parent keeps a preview that shows a credential shape only as its class name, and none that a hidden member stands below: that one reads by its masked members. The variables an older snapshot saved below a withheld variable are removed and the indices renumbered.
  * @param snapshot - A validated debugger snapshot.
  * @param rule - The rule of a run that is still known: its typed secrets, environment values or private folders ({@link maskedStateOf}).
  * @returns The same object when nothing needs masking; otherwise a copy that passes the snapshot schema.

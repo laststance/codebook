@@ -11,6 +11,7 @@ import type {
   NodeTestHistoryLearningDecision,
 } from '../nodeTestHistorySchemas'
 import type { NodeTestHistorySummary } from '../nodeTestHistoryStore'
+import type { PhpTestHistorySummary } from '../phpTestHistoryTypes'
 import type { PlaybackState, PlaybackBundle } from '../playbackController'
 import type {
   PresentationState,
@@ -181,10 +182,12 @@ export interface StudyViewMessage {
   nodeSwiftTestHistoryCatalog?: SwiftTestHistorySummary[]
   /** The saved Bash script replays, beside {@link nodeHistoryCatalog}. */
   nodeBashScriptHistoryCatalog?: BashScriptHistorySummary[]
+  /** The saved PHP test replays, beside {@link nodeHistoryCatalog}. */
+  nodePhpTestHistoryCatalog?: PhpTestHistorySummary[]
   /** The saved Extension replays, beside {@link nodeHistoryCatalog}. */
   nodeExtensionHistoryCatalog?: ExtensionHistorySummary[]
   nodeHistory?: NodeTestHistoryIndex
-  /** `node-server`, `node-script`, `rust-test`, `rust-bin`, `swift-test`, `bash-script` or `chrome-extension` while a server, script, Rust test, Rust binary, Swift test, Bash script or Extension replay is shown; absent for a test replay. */
+  /** `node-server`, `node-script`, `rust-test`, `rust-bin`, `swift-test`, `bash-script`, `php-test` or `chrome-extension` while a server, script, Rust test, Rust binary, Swift test, Bash script, PHP test or Extension replay is shown; absent for a test replay. */
   nodeReplayProfile?:
     | 'node-server'
     | 'node-script'
@@ -192,6 +195,7 @@ export interface StudyViewMessage {
     | 'rust-bin'
     | 'swift-test'
     | 'bash-script'
+    | 'php-test'
     | 'chrome-extension'
   /** The words of each event of the page `nodeHistory` holds, for a server or a script replay: its heading and body, by journal sequence. */
   nodeServerEvents?: { sequence: number; heading: string; body: string }[]
@@ -732,6 +736,14 @@ function studyClient(
   // It belongs to the replay it was set in: opening another saved replay in the same page forgets it.
   let soughtOperation:
     { index: number; atMs: number; studyId: string | undefined } | undefined
+  // The operation a press named last although it was never sent: the replay stayed at the moment it showed, and the press counts as long as it stays there.
+  let namedUnsentOperation:
+    | {
+        index: number
+        studyId: string | undefined
+        presentedMs: number | undefined
+      }
+    | undefined
   /** The sought operation when it still belongs to the selected replay, `undefined` after a switch to another one. */
   const soughtInSelectedReplay = ():
     { index: number; atMs: number } | undefined =>
@@ -768,6 +780,22 @@ function studyClient(
       ? sought
       : undefined
   }
+  /**
+   * The operation the learner's last press went to: one that was only named because it was never sent, or the sought one; read by {@link operationOfPress}, so that a mark that stands for several goes through all of them.
+   * @returns Its number, or `undefined` once the replay shows another moment.
+   * @example operationReached() // => 3 after a press named operation 3, which was not sent
+   */
+  const operationReached = (): number | undefined => {
+    const recording = current?.recording
+    if (!recording) return undefined
+    if (
+      namedUnsentOperation &&
+      namedUnsentOperation.studyId === recording.studyId &&
+      namedUnsentOperation.presentedMs === recording.presentedMs
+    )
+      return namedUnsentOperation.index
+    return soughtMomentShown(recording)?.index
+  }
   /** What a seek of the learner's goes to beside its time: an operation of the row, or a step of the summary, which the host then names in every pane. */
   type PlaybackAim = {
     operation?: { index: number; atMs: number }
@@ -778,6 +806,7 @@ function studyClient(
     positionMs?: number,
     { operation, stepId }: PlaybackAim = {},
   ): void => {
+    namedUnsentOperation = undefined
     soughtOperation = operation && {
       ...operation,
       studyId: current?.recording?.studyId,
@@ -806,6 +835,11 @@ function studyClient(
         'operation-status',
         options.operations.notMoved.replace('{n}', String(index)),
       )
+      namedUnsentOperation = {
+        index,
+        studyId: recording.studyId,
+        presentedMs: recording.presentedMs,
+      }
       return
     }
     text(
@@ -847,12 +881,12 @@ function studyClient(
     operationMark = '',
   }: DOMStringMap): number[] =>
     (operationGroup ?? operationMark).split(' ').map(Number)
-  /** Gives the operation a press of a mark goes to: its own; of several gathered ones the one after the operation shown now, and the first again after the last. @example operationOfPress({ operationMark: '2', operationGroup: '2 3 4' }) // => 3 while operation 2 is shown */
+  /** Gives the operation a press of a mark goes to: its own; of several gathered ones the one after the operation the last press went to, and the first again after the last. @example operationOfPress({ operationMark: '2', operationGroup: '2 3 4' }) // => 3 while operation 2 is shown */
   const operationOfPress = (mark: DOMStringMap): number => {
-    const operations = operationsOfMark(mark),
-      shown = current?.recording && soughtMomentShown(current.recording)
+    const operations = operationsOfMark(mark)
     return (
-      operations[operations.indexOf(shown?.index ?? NaN) + 1] ?? operations[0]!
+      operations[operations.indexOf(operationReached() ?? NaN) + 1] ??
+      operations[0]!
     )
   }
   /**
@@ -1097,22 +1131,31 @@ function studyClient(
         rowWidthPx: number
       }
     | undefined
-  /** Names the operation mark that has the keyboard, by its index in the row; nothing while the keyboard is elsewhere. @example focusedOperationMark() // => '2' */
-  const focusedOperationMark = (): string | null | undefined =>
-    document.activeElement?.getAttribute('data-operation-mark')
+  // The operation the keyboard stood at when the row was drawn last, so that it is found again once a mark no longer gathers it.
+  let keyboardOperation: number | undefined
+  /** Names the operation the keyboard stands at: of those its mark stands for, the one the last press went to, else the one it stood at before they were gathered, else the first. @returns `undefined` while the keyboard is elsewhere. @example operationAtKeyboard() // => 2 */
+  const operationAtKeyboard = (): number | undefined => {
+    const focused = document.activeElement
+    if (!(focused instanceof HTMLElement) || !focused.dataset.operationMark)
+      return undefined
+    const operations = operationsOfMark(focused.dataset)
+    return [operationReached(), keyboardOperation, operations[0]].find(
+      (index) => index !== undefined && operations.includes(index),
+    )
+  }
   /**
-   * Gives the keyboard back to the operation mark that had it, so a rebuilt row does not drop the learner's place; called by {@link renderOperationRow} after it drew the row.
+   * Gives the keyboard back to the mark of the operation it stood at, also where another mark gathers it now, so a rebuilt row does not drop the learner's place; called by {@link renderOperationRow} after it drew the row.
    * @param row - The operation row.
-   * @param focusedIndex - {@link focusedOperationMark} as read before the row was drawn.
-   * @example keepOperationMarkFocus(element('operation-row'), '2')
+   * @param index - {@link operationAtKeyboard} as read before the row was drawn.
+   * @example keepOperationMarkFocus(element('operation-row'), 2)
    */
   const keepOperationMarkFocus = (
     row: HTMLElement,
-    focusedIndex: string | null | undefined,
+    index: number | undefined,
   ): void => {
-    if (!focusedIndex || focusedOperationMark() === focusedIndex) return
-    row
-      .querySelector<HTMLElement>(`[data-operation-mark="${focusedIndex}"]`)
+    if (index === undefined || operationAtKeyboard() !== undefined) return
+    Array.from(row.querySelectorAll<HTMLElement>('[data-operation-mark]'))
+      .find(({ dataset }) => operationsOfMark(dataset).includes(index))
       ?.focus({ preventScroll: true })
   }
   /**
@@ -1161,11 +1204,11 @@ function studyClient(
           : 0,
     })
     row.style.height = `${lineCount * options.operations.lineHeightPx}px`
-    const focusedIndex = focusedOperationMark()
+    keyboardOperation = operationAtKeyboard()
     replace('operation-row', [marks, Math.round(rowWidth), places], () =>
       places.map(createOperationMark),
     )
-    keepOperationMarkFocus(row, focusedIndex)
+    keepOperationMarkFocus(row, keyboardOperation)
     renderOperationCaption(recording, selectedHistoryGap)
     setDisabled('previous-operation', !operationStep('previous'))
     setDisabled('next-operation', !operationStep('next'))
@@ -2441,6 +2484,7 @@ function studyClient(
     'rust-bin',
     'swift-test',
     'bash-script',
+    'php-test',
   ]
   /** Narrows a string to a non-browser history profile, or `undefined` for browser profiles. */
   const toNodeProfile = (
@@ -2714,6 +2758,7 @@ function studyClient(
       'rust-bin': message.nodeRustBinHistoryCatalog,
       'swift-test': message.nodeSwiftTestHistoryCatalog,
       'bash-script': message.nodeBashScriptHistoryCatalog,
+      'php-test': message.nodePhpTestHistoryCatalog,
     }
     return (
       Boolean(
@@ -4547,6 +4592,7 @@ function studyClient(
       [message.nodeRustBinHistoryCatalog, 'rust-bin'],
       [message.nodeSwiftTestHistoryCatalog, 'swift-test'],
       [message.nodeBashScriptHistoryCatalog, 'bash-script'],
+      [message.nodePhpTestHistoryCatalog, 'php-test'],
       [message.nodeExtensionHistoryCatalog, 'chrome-extension'],
     ] as const
   /**
@@ -4568,6 +4614,7 @@ function studyClient(
       'rust-bin': options.rustBinReplay,
       'swift-test': options.swiftTestReplay,
       'bash-script': options.bashScriptReplay,
+      'php-test': options.phpTestReplay,
       'node-server': options.serverReplay,
     }
     return profile ? byProfile[profile] : options.testReplay
@@ -4647,6 +4694,7 @@ function studyClient(
       titleFromCatalog(m.nodeSwiftTestHistoryCatalog, id),
     'bash-script': (m, id) =>
       titleFromCatalog(m.nodeBashScriptHistoryCatalog, id),
+    'php-test': (m, id) => titleFromCatalog(m.nodePhpTestHistoryCatalog, id),
     'chrome-extension': (m, id) => {
       const e = m.nodeExtensionHistoryCatalog?.find((c) => c.studyId === id)
       return e

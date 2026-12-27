@@ -10,7 +10,6 @@ import {
   OPEN_SAVED_REPLAY_HELP,
   BOOK_INPUT_LIMIT_BYTES,
   HTTP_BODY_LIMIT_BYTES,
-  REPOSITORY_SOURCE_LIMIT_BYTES,
   REPOSITORY_SOURCE_EXTENSIONS,
   REPOSITORY_EXCLUDED_DIRECTORIES,
   REPOSITORY_RUN_TIMEOUT_MS,
@@ -32,7 +31,6 @@ import {
   REPOSITORY_ADAPTER_PAUSE_JOURNAL_LIMIT,
   REPOSITORY_ADAPTER_PAUSE_LIMIT_MS,
   REPOSITORY_ANNOUNCED_PAUSE_RESUME_LIMIT_MS,
-  BASH_SCRIPT_SOURCE_LIMIT_BYTES,
   VITE_PLUS_MINIMUM_API,
   VITE_SERVER_STOP_MINIMUM_API,
   VITE_SERVER_STUDY_VERSION,
@@ -59,6 +57,7 @@ import {
   PAGE_REQUESTS_FORMAT_CLAUSE,
   pageRequestsHelp,
 } from './pageRequestsHelp'
+import { phpTestHelp } from './phpTestHelp'
 import { reactScriptsHelp } from './reactScriptsHelp'
 import { liveRepositoryConfigSchema } from './repositoryConfigSchemas'
 import type { RepositorySource } from './repositorySchemas'
@@ -72,7 +71,10 @@ import { staticPageHelp } from './staticPageHelp'
 import { swiftTestHelp } from './swiftTestHelp'
 import { citableEventsHelp } from './utils/citableEventsHelp'
 import { COMPONENT_SOURCE_EXTENSIONS } from './utils/componentScriptLines'
-import { SHELL_SOURCE_EXTENSIONS } from './utils/isShellSource'
+import {
+  NAMED_SOURCE_LIMITS,
+  SHELL_SOURCE_EXTENSIONS,
+} from './utils/isShellSource'
 import { readHelpPage } from './utils/readHelpPage'
 import { readNodeHistoryResource } from './utils/readNodeHistoryResource'
 import { readRecordingResource } from './utils/readRecordingResource'
@@ -241,13 +243,12 @@ function nodeTestHelp() {
   }
 }
 
-/** The whole help of reading and citing the repository's source without a run; {@link WHOLE_HELPS} answers it. @example repositoryHelp().boundaries.sourceBytes // => {@link REPOSITORY_SOURCE_LIMIT_BYTES} */
+/** The whole help of reading and citing the repository's source without a run; {@link WHOLE_HELPS} answers it. @example repositoryHelp().boundaries.sourceBytes // => 262_144 */
 function repositoryHelp() {
   return {
     entry: `Read codebook_status.repository, then codebook_sources and exact codebook_source paths. ${NUMBERED_SOURCE_LINES_HELP} ${SOURCE_ANSWER_SINCE_API_1_7_HELP} Author structured plain-text sections, verified path/hash/inclusive line citations and source-derived relations. Publish a complete document with expectedRevision and a stable key; open only the returned retained revision.`,
     boundaries: {
-      sourceBytes: REPOSITORY_SOURCE_LIMIT_BYTES,
-      bashSourceBytes: BASH_SCRIPT_SOURCE_LIMIT_BYTES,
+      ...NAMED_SOURCE_LIMITS,
       documentBytes: BOOK_INPUT_LIMIT_BYTES,
       httpEnvelopeBytes: HTTP_BODY_LIMIT_BYTES,
       extensions: [
@@ -319,6 +320,7 @@ const WHOLE_HELPS: ReadonlyMap<string, () => unknown> = new Map<
   ['codebook://help/rust-bin/all', rustBinHelp],
   ['codebook://help/swift-test/all', swiftTestHelp],
   ['codebook://help/bash-script/all', bashScriptHelp],
+  ['codebook://help/php-test/all', phpTestHelp],
   ['codebook://help/chrome-extension/all', chromeExtensionHelp],
   ['codebook://help/repository/all', repositoryHelp],
   ['codebook://help/studies/all', studiesHelp],
@@ -348,6 +350,7 @@ async function refreshVerdicts(
   await service.refreshRustBinVerdicts(record)
   await service.refreshSwiftTestVerdicts(record)
   await service.refreshBashScriptVerdicts(record)
+  await service.refreshPhpTestVerdicts(record)
   await service.refreshExtensionVerdicts(record)
 }
 

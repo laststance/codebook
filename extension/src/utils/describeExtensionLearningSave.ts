@@ -19,6 +19,7 @@ export type StructuredSaveWords = {
     | 'Rust binary'
     | 'Swift test'
     | 'Bash script'
+    | 'PHP test'
   label: ReplayLabel
   /** What the replay keeps, for the recording tooltip. */
   recorded: string
@@ -68,6 +69,8 @@ type ExtensionSaveText = { text: string; actions?: readonly string[] }
 
 /** Where an extension run's learning replay stands, beside the run's own state. */
 export type ExtensionLearningStatus =
+  /** The run waits for the learner's confirmation or is being prepared: its recording starts with it. */
+  | { kind: 'not-started' }
   | { kind: 'recording'; reached: number; declared: number }
   | { kind: 'finished' }
   /** A write failed while the run lives: nothing more is recorded, so the replay will be partial; `cause` is the raw reason. */
@@ -141,6 +144,11 @@ export function describeExtensionStatus(
   words: StructuredSaveWords = EXTENSION_SAVE_WORDS,
 ): { text: string; tooltip: string } {
   switch (learning.kind) {
+    case 'not-started':
+      return {
+        text: runText,
+        tooltip: `Codebook records this ${words.noun} run for a learning replay from its start.`,
+      }
     case 'recording':
       return {
         text: `$(record) Recording explanation · ${runText} · Save learning replay`,

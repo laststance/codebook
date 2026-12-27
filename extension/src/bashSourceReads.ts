@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 
 import {
@@ -8,6 +8,7 @@ import {
 } from './constants'
 import type { BashFileReport, BashStopReport } from './pausedBashShell'
 import { sha256 } from './runtimeSupport/utils/sha256'
+import { realPathOf } from './utils/realPathOf'
 
 /** Why Codebook cannot say which text ran at a line; each word has one sentence in {@link describeBashStopDoubt}. */
 export type BashStopDoubt = (typeof BASH_STOP_DOUBTS)[number]
@@ -38,15 +39,6 @@ export type BashFrameFile =
 
 /** Devices and descriptors (`/dev/fd/63` of a `source <( … )`) name another thing in Codebook's process. */
 const NO_REPOSITORY_FILE = /^\/(?:dev|proc)\//
-
-/** The real path of an existing file, as the disk spells it: macOS opens `lib.sh` for the name `Lib.sh` too, and the plain `realpathSync` keeps that name. */
-export function realPathOf(path: string): string | undefined {
-  try {
-    return realpathSync.native(path)
-  } catch {
-    return undefined
-  }
-}
 
 /** The text of a plain file; `undefined` for anything else and for a file above the size of a script. */
 export function readBashFile(path: string): string | undefined {

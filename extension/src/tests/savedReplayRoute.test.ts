@@ -28,6 +28,7 @@ for (const profile of [
   'rust-bin',
   'swift-test',
   'bash-script',
+  'php-test',
   'chrome-extension',
 ])
   // protects=a chat asked to "open the replay you just saved" sends the learner to Open Study Workspace and its Saved studies list, past the Learning Library (seen natively in Devin Desktop).

@@ -3,7 +3,7 @@
   "displayName": "codebook",
   "description": "Connect an external agent to source-grounded codebase studies.",
   "publisher": "laststance",
-  "version": "0.2.201",
+  "version": "0.2.202",
   "private": true,
   "engines": {
     "vscode": "^1.107.0",
@@ -82,11 +82,31 @@
             }
           }
         }
+      },
+      {
+        "type": "codebook-php",
+        "label": "Codebook PHP Debugger",
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "codebookRustOwner"
+            ],
+            "properties": {
+              "codebookRustOwner": {
+                "type": "string",
+                "description": "Owned by Codebook's php-test runs. Start PHP debugging through Codebook rather than launch.json."
+              }
+            }
+          }
+        }
       }
     ],
     "breakpoints": [
       {
         "language": "shellscript"
+      },
+      {
+        "language": "php"
       }
     ],
     "chatSkills": [

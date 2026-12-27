@@ -16,6 +16,12 @@ import type {
 } from '../nodeServerHistorySchemas'
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
 import type {
+  PhpTestEndEntry,
+  PhpTestHistoryEntry,
+  PhpTestHistoryHeader,
+  PhpTestStopEntry,
+} from '../phpTestHistorySchemas'
+import type {
   RustBinEndEntry,
   RustBinHistoryEntry,
   RustBinHistoryHeader,
@@ -66,6 +72,8 @@ export type ServerReplayEvent =
   | RustBinEndEntry
   | SwiftTestEndEntry
   | BashScriptEndEntry
+  | PhpTestEndEntry
+  | PhpTestStopEntry
 
 /** A script journal as the store reads it, which {@link buildServerReplayModel} dresses in the same replay model as a server journal. */
 type ScriptHistoryShape = {
@@ -103,6 +111,12 @@ type BashScriptHistoryShape = {
   entries: readonly BashScriptHistoryEntry[]
 }
 
+/** A PHP test journal as the store reads it, dressed in the same replay model as a script/Rust test journal. */
+type PhpTestHistoryShape = {
+  header: PhpTestHistoryHeader
+  entries: readonly PhpTestHistoryEntry[]
+}
+
 /** The journal a replay model is built from: a server's, a script's, a Rust test's or a Rust binary's, told apart by its header's profile. */
 type RunHistoryShape =
   | ServerHistoryShape
@@ -111,6 +125,7 @@ type RunHistoryShape =
   | RustBinHistoryShape
   | SwiftTestHistoryShape
   | BashScriptHistoryShape
+  | PhpTestHistoryShape
 
 /** One entry of any journal a replay model is built from. */
 type RunHistoryEntry =
@@ -120,6 +135,7 @@ type RunHistoryEntry =
   | RustBinHistoryEntry
   | SwiftTestHistoryEntry
   | BashScriptHistoryEntry
+  | PhpTestHistoryEntry
 
 /** What the store's read adds to either journal: its status and its seal. */
 type ReadHistoryExtras = {
@@ -169,6 +185,13 @@ function isBashScriptHistory(
   return history.header.profile === 'bash-script'
 }
 
+/** Says whether a run history is a PHP test's. */
+function isPhpTestHistory(
+  history: RunHistoryShape,
+): history is PhpTestHistoryShape {
+  return history.header.profile === 'php-test'
+}
+
 /**
  * Reads a journal's entries as the replay shows them: a server journal's output masked, its request paths masked and its stops rehydrated; a script, Rust test or Rust binary journal's output masked and its stops rehydrated by the same two steps, as only the server's request paths need the third.
  * @param history - The verified history.
@@ -185,6 +208,8 @@ function replayEntriesOf(history: RunHistoryShape): readonly RunHistoryEntry[] {
   if (isSwiftTestHistory(history))
     return rehydrateMaskedEntries(maskSavedOutputEntries(history.entries))
   if (isBashScriptHistory(history))
+    return rehydrateMaskedEntries(maskSavedOutputEntries(history.entries))
+  if (isPhpTestHistory(history))
     return rehydrateMaskedEntries(maskSavedOutputEntries(history.entries))
   return rehydrateMaskedEntries(maskSavedOutputEntries(history.entries))
 }
@@ -209,6 +234,7 @@ export type ServerReplayModel = {
     | RustBinHistoryHeader
     | SwiftTestHistoryHeader
     | BashScriptHistoryHeader
+    | PhpTestHistoryHeader
   status: 'recording' | 'complete' | 'partial' | 'interrupted'
   events: readonly ServerReplayEvent[]
   /** The position of each event in {@link events}, by journal sequence. */
@@ -267,6 +293,10 @@ export function buildServerReplayModel(
   history: BashScriptHistoryShape & ReadHistoryExtras,
   verdicts: ServerReplayVerdicts,
 ): ServerReplayModel & { header: BashScriptHistoryHeader }
+export function buildServerReplayModel(
+  history: PhpTestHistoryShape & ReadHistoryExtras,
+  verdicts: ServerReplayVerdicts,
+): ServerReplayModel & { header: PhpTestHistoryHeader }
 export function buildServerReplayModel(
   history: RunHistoryShape & ReadHistoryExtras,
   verdicts: ServerReplayVerdicts,

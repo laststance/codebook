@@ -177,7 +177,7 @@ export type RustDebuggerStop = {
 /** What a language's own reader gives for a declared stop ({@link RustLldbLaunchInput.readStop}). */
 export type LldbStopReading = Pick<
   RustTestCapture,
-  'facts' | 'factsNotSet' | 'replaySnapshot' | 'unavailableReason'
+  'facts' | 'factsNotSet' | 'replaySnapshot' | 'unavailableReason' | 'dataSet'
 > & {
   /** The required inspections that could not be read, as `<mode>:<path>`. */
   unavailable: string[]
@@ -318,7 +318,7 @@ function stalePauseError(profile: LldbRunProfile | undefined): StudyError {
 
 /** What a declared stop's reads gave: the facts, the required inspections not read, when the debugger did not answer a read in time why none of the stop's values were recorded, and, while a history records the run, the answers kept for its replay snapshot. */
 type RustFrameFacts = Awaited<ReturnType<typeof inspectRustVariables>> &
-  Pick<RustTestCapture, 'factsNotSet' | 'unavailableReason'> & {
+  Pick<RustTestCapture, 'factsNotSet' | 'unavailableReason' | 'dataSet'> & {
     kept?: Pick<RustStopReads, 'locals' | 'opened' | 'cut'>
     /** The snapshot a language's own reader built, in place of {@link RustFrameFacts.kept}. */
     replaySnapshot?: ReplayDebugSnapshot
@@ -610,6 +610,7 @@ function declaredStopCapture(
     ...(inspected.unavailableReason === undefined
       ? {}
       : { unavailableReason: inspected.unavailableReason }),
+    ...(inspected.dataSet === undefined ? {} : { dataSet: inspected.dataSet }),
     capturedAtMs: Date.now(),
     ...(replaySnapshot ? { replaySnapshot } : {}),
   }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { before, test } from 'node:test'
 
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
@@ -9,6 +9,12 @@ import {
 } from './studyWorkspaceHarness'
 import { pastSummaryFocusRelease } from './utils/pastSummaryFocusRelease'
 import { READER_RESULT_BOUND_MS } from './utils/readerResultBound'
+import { realProcessStart } from './utils/realProcessStart'
+import {
+  REPLAY_KINDS,
+  type ReplayKind,
+  windowWithSavedReplay,
+} from './utils/savedReplayOfKind'
 import {
   type Harness,
   compositionOf,
@@ -16,6 +22,10 @@ import {
   openByOpenReplay,
 } from './utils/testReplayCompositionHarness'
 import { lastView, saveTwoStopNodeHistory } from './utils/twoStopNodeHistory'
+
+before(async () => {
+  await realProcessStart(process.pid)
+})
 
 const SUMMARY_FOCUS = 'codebook.learningSummary.focus'
 
@@ -78,6 +88,34 @@ test('the first open of a replay in Cursor shows the Learning summary below the 
     await harness.close()
   }
 })
+
+for (const kind of Object.keys(REPLAY_KINDS) as ReplayKind[])
+  // Value: protects=the same place for the replay of every kind of run, whose recorded output or picture stands above the summary; fails_when=the page of one kind has no room for the summary, so it opens in the side bar where Run and Debug stands; no_claim=that Cursor draws the page so
+  test(`a ${kind}'s replay opened in Cursor shows the Learning summary below the application, and not in the side bar`, async (context) => {
+    // Arrange
+    const { harness, key } = await windowWithSavedReplay(kind, context)
+    harness.useHostAppName('Cursor')
+    try {
+      // Act
+      await harness.reader.savedReplays.open(key)
+
+      // Assert
+      const { belowApplication, isShown, viewCommands, notices, lists } =
+        summaryPlaceOf(harness)
+      assert.deepEqual(
+        { belowApplication, isShown, viewCommands, notices, lists },
+        {
+          belowApplication: true,
+          isShown: true,
+          viewCommands: [],
+          notices: [],
+          lists: 0,
+        },
+      )
+    } finally {
+      await harness.close()
+    }
+  })
 
 // Value: protects=the chat's keyboard when an agent opens a page's replay in Cursor: the summary shows at once and takes no key; fails_when=the summary asks for the keyboard, waits behind a notice as in VS Code, or opens the side bar's view; no_claim=Cursor's own keyboard (measured in Cursor 3.36.4, 36 of 36 letters stayed in the chat)
 test('a replay opened by the chat in Cursor shows the Learning summary below the application and leaves the keyboard in the chat', async () => {
@@ -533,6 +571,32 @@ test('with the Application pane closed the summary stands in its own view, and l
     assert.match(
       harness.summary.webview.html,
       /During a replay, the Learning summary stands below the application\./,
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner in Cursor who once opened the summary's own view and then closes the replay: that view says how to open a replay; fails_when=the pane that closes gives the view the summary's page, which takes no message any more, or the view goes on naming the pane that is gone; no_claim=the native side bar
+test('closing the replay leaves the sentence without a replay in the Learning summary’s own view', async () => {
+  // Arrange
+  const harness = await cursorHarness()
+  try {
+    await openTestReplay(harness)
+    await harness.showSummaryViewByEditor()
+    const during = harness.summary.webview.html
+
+    // Act
+    await harness.reader.close()
+
+    // Assert
+    assert.match(
+      during,
+      /During a replay, the Learning summary stands below the application\./,
+    )
+    assert.match(
+      harness.summary.webview.html,
+      /Open a replay from the Learning Library to view its summary\./,
     )
   } finally {
     await harness.close()

@@ -36,8 +36,8 @@ export function tokenTextOf(
 }
 
 const TOKEN = /[A-Za-z_$\u0080-\uffff][\w$\u0080-\uffff]*|\d[\w.]*|=>|\S/g
-/** Signs that names, members, calls, types and conditions are written with. A division sign is none: it can begin a regular expression or close a tag. */
-const PLAIN_SIGNS: ReadonlySet<string> = new Set(['=>', ...'.?!&|+-*<>=@:'])
+/** Signs that names, members, calls, types and conditions are written with, the backslash of a PHP namespace among them. A division sign is none: it can begin a regular expression or close a tag. */
+const PLAIN_SIGNS: ReadonlySet<string> = new Set(['=>', ...'.?!&|+-*<>=@:\\'])
 const BRACKET_KINDS: ReadonlyMap<string, SourceTokenKind> = new Map([
   ['(', 'open'],
   ['[', 'open'],
@@ -56,6 +56,20 @@ function kindOf(token: string): SourceTokenKind {
   if (/^\d/.test(token)) return 'number'
   if (/^[A-Za-z_$\u0080-\uffff]/.test(token)) return 'word'
   return PLAIN_SIGNS.has(token) ? 'sign' : 'opaque'
+}
+
+/** What stands around the code of a PHP file: it begins behind a closing tag, or ends with an opening one ({@link phpRegionsOf}). */
+const INLINE_HTML = /^\?>|<\?(?:php|=)?$/i
+
+/** Tells what a text or a comment is among the tokens. The page around PHP code ends the statement before it, as a semicolon does. Called by {@link sourceTokensOf}. */
+function kindOfRegion(
+  text: string,
+  { start, end, kind }: TextRegion,
+): SourceTokenKind {
+  if (kind === 'comment') return 'comment'
+  if (end - start <= 2) return 'empty-text'
+  const edges = text.slice(start, start + 2) + text.slice(end - 5, end)
+  return INLINE_HTML.test(edges) ? 'semicolon' : 'opaque'
 }
 
 /** The opening bracket of each closing one. */
@@ -131,11 +145,10 @@ export function sourceTokensOf(
       push(kindOf(found[0]), found.index, found.index + found[0].length)
   }
   let readUpTo = 0
-  for (const { start, end, kind } of regions) {
-    pushCode(readUpTo, start)
-    if (kind === 'comment') push('comment', start, end)
-    else push(end - start <= 2 ? 'empty-text' : 'opaque', start, end)
-    readUpTo = end
+  for (const region of regions) {
+    pushCode(readUpTo, region.start)
+    push(kindOfRegion(text, region), region.start, region.end)
+    readUpTo = region.end
   }
   pushCode(readUpTo, text.length)
   pairBrackets(text, tokens)

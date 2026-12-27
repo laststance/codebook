@@ -6,6 +6,7 @@ import type { LeftoverGroups } from './leftoverGroups'
 import type { ManualApplicationLayout } from './manualApplicationLayout'
 import type { MeasurementBorrow } from './measurementBorrow'
 import type { PreparationKeyboard } from './preparationKeyboard'
+import type { ReplayOpening } from './replayOpening'
 import type { RunStopFiles } from './runStopFiles'
 
 /**
@@ -24,6 +25,7 @@ export interface OutputTerminalColumnHost {
   readonly stopFileDestinationApplies: RunStopFiles['stopFileDestinationApplies']
   readonly prepareStopFileDestination: RunStopFiles['prepareStopFileDestination']
   readonly executeEditorCommand: StudyWorkspace['executeEditorCommand']
+  readonly assertKeyboardMayMove: ReplayOpening['assertKeyboardMayMove']
   readonly mainEditorFocusBorrows: StudyWorkspace['mainEditorFocusBorrows']
   readonly mainEditorFocusReturns: StudyWorkspace['mainEditorFocusReturns']
   readonly noteLayoutBeforeOpen: StudyWorkspace['noteLayoutBeforeOpen']
@@ -127,6 +129,8 @@ export function createOutputTerminalColumnHost(
       workspace['runStopFiles'].prepareStopFileDestination(...args),
     executeEditorCommand: (...args) =>
       workspace['executeEditorCommand'](...args),
+    assertKeyboardMayMove: (...args): void =>
+      workspace['replayOpening'].assertKeyboardMayMove(...args),
     get mainEditorFocusBorrows() {
       return workspace['mainEditorFocusBorrows']
     },

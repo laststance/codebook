@@ -148,7 +148,7 @@ export class ReplayPanelHeight {
   private followStrip(): void {
     if (this.isFitDue()) this.fitInBackground()
     else if (this.host.isReplayOver()) this.followIdleStrip()
-    if (this.standsAtSetHeight() && !this.unseen.knowsPane())
+    if (this.standsAtSetHeight() && !this.unseen.watchesPane())
       this.notePaneHeight()
   }
 
@@ -203,6 +203,19 @@ export class ReplayPanelHeight {
       this.host.yieldPanel()
   }
 
+  /**
+   * Waits for an answer of the window, and judges the height once more: a learner who dragged the panel's border meanwhile chose the height themselves. Whatever moves the panel after a wait waits here, and reads the record and the strip only then.
+   * @param answer - What the window was asked.
+   * @returns The answer.
+   * @throws What the window's refusal throws.
+   * @example await this.judgedAfter(this.host.hasOneRow()) // => true, and no record any more for a panel that was dragged
+   */
+  private async judgedAfter<Answer>(answer: Promise<Answer>): Promise<Answer> {
+    const given = await answer
+    this.judgeHeight()
+    return given
+  }
+
   /** Whether a height that ends a record is one the learner gave a replay's panel; a panel that a replay just opened has the height it was closed at. */
   private isLearnersHeight(
     heightPx: number,
@@ -231,7 +244,7 @@ export class ReplayPanelHeight {
   /**
    * Gives the panel its earlier height back while the strip is in front of it.
    * @param closing - What closes the panel in the same batch of commands, so that it does not grow before the learner's eyes first; none for a panel that stays open.
-   * @returns Once the editor answered; `closing` is carried out also when no height is given back.
+   * @returns Once the editor answered; `closing` is carried out also when no height is given back, but not in a panel that is the learner's by then.
    * @throws What the editor's refusal throws.
    * @example await height.giveBack(['workbench.action.closePanel'])
    */
@@ -315,9 +328,8 @@ export class ReplayPanelHeight {
   /** Takes the next step for the replay that is shown, if it needs one. @returns Whether the panel followed, and another one may be due. */
   private async stepFor(open: string, isRefit: boolean): Promise<boolean> {
     if (!this.dueStep(open, isRefit)) return false
-    const paneFromPx = await this.host.readPaneHeight()
-    // The learner may have dragged the panel while the pane above answered: then the height is theirs, and the step is asked for again.
-    this.judgeHeight()
+    const paneFromPx = await this.judgedAfter(this.host.readPaneHeight())
+    // Asked again: the answer took a moment.
     const direction = this.dueStep(open, isRefit)
     return direction !== undefined && this.stepOnce(direction, paneFromPx)
   }
@@ -340,14 +352,15 @@ export class ReplayPanelHeight {
    * Takes a step and proves it on the strip's own height.
    * @param direction - The way of the step.
    * @param paneFromPx - The height of the pane above before it.
-   * @returns `false` when the strip did not move by a step. When the pane above did, another part of the editor was resized, and the step is taken back once.
+   * @returns `false` when the strip did not move by a step. When it stayed where it was and the pane above moved, another part of the editor was resized, and the step is taken back once.
    */
   private async stepOnce(
     direction: StepDirection,
     paneFromPx: number | undefined,
   ): Promise<boolean> {
     if (!this.strip) return false
-    const before = this.standingRecord(),
+    const fromPx = this.strip.heightPx,
+      before = this.standingRecord(),
       next = this.recordAfter(direction, before)
     if (next.steps) this.expect(next, paneFromPx, direction)
     if (await this.moveStrip([STEP_COMMANDS[direction]], next.setPx)) {
@@ -358,6 +371,11 @@ export class ReplayPanelHeight {
     }
     // The strip was hidden meanwhile: what became of the step shows on the pane above.
     if (!this.host.isStripShown()) return false
+    // The panel moved, but not by the step: the learner dragged its border right after it.
+    if (!this.isStripAt(fromPx)) {
+      this.judgeHeight()
+      return false
+    }
     this.host.keepRecord(before)
     this.unseen.forgetPane()
     await this.takeBack(direction, paneFromPx)
@@ -445,26 +463,27 @@ export class ReplayPanelHeight {
 
   /** Waits, for a moment, until the strip reports a height; not for one that was hidden meanwhile. */
   private async hasStripReached(heightPx: number): Promise<boolean> {
-    const hasReached = (): boolean =>
-      this.strip !== undefined && isSameHeight(this.strip.heightPx, heightPx)
     await waitUntil(
-      () => hasReached() || !this.host.isStripShown(),
+      () => this.isStripAt(heightPx) || !this.host.isStripShown(),
       'the strip’s new height',
       PANEL_HEIGHT_STEP_TIMEOUT_MS,
       undefined,
       PANE_HEIGHT_RETRY_DELAY_MS,
     ).catch(() => undefined)
-    return hasReached()
+    return this.isStripAt(heightPx)
+  }
+
+  /** Whether the strip reported this height last. @example this.isStripAt(138) // => false once it was hidden */
+  private isStripAt(heightPx: number): boolean {
+    return (
+      this.strip !== undefined && isSameHeight(this.strip.heightPx, heightPx)
+    )
   }
 
   /** Gives the record while the strip stands at the height Codebook set last. */
   private standingRecord(): PanelHeightRecord | undefined {
     const record = this.host.readRecord()
-    return record &&
-      this.strip &&
-      isSameHeight(this.strip.heightPx, record.setPx)
-      ? record
-      : undefined
+    return record && this.isStripAt(record.setPx) ? record : undefined
   }
 
   /** Whether the strip stands at the height Codebook set last. */
@@ -475,26 +494,36 @@ export class ReplayPanelHeight {
   /** Notes how high the pane above is drawn over the low panel. An answer that comes after the strip was hidden or moved says nothing of that height. */
   private async notePaneBesideStrip(): Promise<void> {
     const panePx = await this.host.readPaneHeight()
-    if (
-      panePx !== undefined &&
-      this.host.isStripShown() &&
-      this.standsAtSetHeight()
-    )
+    if (panePx === undefined) this.unseen.loseSight()
+    else if (this.host.isStripShown() && this.standsAtSetHeight())
       this.unseen.notePane(panePx)
+  }
+
+  /** Gives the record of a height that can go back now: the strip still stands at the height Codebook set once the layout is known. */
+  private async recordToGiveBack(): Promise<PanelHeightRecord | undefined> {
+    this.judgeHeight()
+    if (!this.standsAtSetHeight()) return undefined
+    const hasOneRow = await this.judgedAfter(this.host.hasOneRow())
+    return hasOneRow ? this.standingRecord() : undefined
+  }
+
+  /** Whether the panel is still one a replay may close: with the strip in front, and not the learner's meanwhile. */
+  private mayClose(): boolean {
+    return this.host.isStripShown() && this.host.isReplaysPanel()
   }
 
   /**
    * Gives the height back in a panel whose view in front is the strip, and carries out what closes that panel.
    * The record goes once the strip proves the height. A panel that closes in the same batch proves none, and a command can do nothing, as while a floating window is the active one: the record then waits for the next look at the strip or at the pane above.
+   * A panel that became the learner's while the layout was read, because they dragged its border or put another view in front, stays open as they made it.
    */
   private async giveBackShown(
     closing: readonly EditorCommand[],
   ): Promise<void> {
     this.fitted = undefined
-    this.judgeHeight()
-    const record = this.standingRecord()
-    if (!record || !(await this.host.hasOneRow())) {
-      if (closing.length) await this.host.run(closing)
+    const record = await this.recordToGiveBack()
+    if (!record) {
+      if (closing.length && this.mayClose()) await this.host.run(closing)
       return
     }
     this.host.keepRecord({ ...record, isSentBack: true })

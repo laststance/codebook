@@ -2175,6 +2175,55 @@ test('both Test workflow jobs install the pinned Bun before they run tests', asy
   assert.equal(bunVersion, '1.5.0\n')
 })
 
+/** The step that installs PHP 8.4 with Xdebug, pinned to a commit; it fails its job when an extension cannot be set up. */
+const PHP_SETUP_STEP =
+  /uses: shivammathur\/setup-php@[0-9a-f]{40} # \d+\.\d+\.\d+\n\s+with:\n\s+php-version: '8\.4'\n\s+extensions: opcache, pcntl, posix\n\s+coverage: xdebug\n\s+tools: none\n\s+env:\n\s+fail-fast: true\n/
+
+// Value: protects=the tests of the PHP debugger with a real PHP and Xdebug in every Test shard and in the split-files job, which are skipped by name without one; fails_when=a job runs the suite without installing PHP 8.4 with Xdebug, installs it by a tag or a branch or only after the tests started, or goes on when the PHP it got has no Xdebug 3 (the shards would then read green with those tests skipped); no_claim=that the action installs a working Xdebug (the check step and the tests show that on the runner)
+test('both Test workflow jobs install PHP with Xdebug and check it before they run tests', async () => {
+  // Arrange
+  const workflow = await repositoryText('.github/workflows/test.yml')
+  const jobs = workflow
+    .split(/\n  (?=[\w-]+:\n)/)
+    .filter((part) => /\n    steps:\n/.test(part))
+
+  // Act
+  const places = jobs.map((job) => [
+    job.search(PHP_SETUP_STEP),
+    job.search(
+      /run: \|\n\s+php -r 'exit\(PHP_VERSION_ID >= 80400 && version_compare\(\(string\) phpversion\("xdebug"\), "3\.0", ">="\) \? 0 : 1\);'\n/,
+    ),
+    job.search(/run: .*test-shard\.mjs/),
+  ])
+
+  // Assert
+  assert.equal(jobs.length, 2)
+  for (const [install, check, tests] of places) {
+    assert.notEqual(install, -1)
+    assert.ok(install < check)
+    assert.ok(check < tests)
+  }
+})
+
+// Value: protects=the measured health of the code of the PHP debugger, which only the tests with a real PHP reach; fails_when=a health shard measures without installing PHP 8.4 with Xdebug, so those tests are skipped by name and their code is scored as untested; no_claim=the shards' coverage
+test('the Fallow health shards install PHP with Xdebug before they measure the suite', async () => {
+  // Arrange
+  const workflow = await repositoryText('.github/workflows/fallow.yml')
+  const shardJob = workflow.slice(
+    workflow.indexOf('\n  health-shard:\n'),
+    workflow.indexOf('\n  health-merge:\n'),
+  )
+
+  // Act
+  const install = shardJob.search(PHP_SETUP_STEP)
+  const measure = shardJob.indexOf('run: pnpm --dir extension health --shard')
+
+  // Assert
+  assert.notEqual(install, -1)
+  assert.notEqual(measure, -1)
+  assert.ok(install < measure)
+})
+
 // Value: protects=the measured health shards, which run every compiled test file under coverage, install the pinned Bun before they measure, so the Bun server-launch test runs there too; fails_when=the health-shard job measures without installing Bun or installs it unpinned; why_new=Cycle 0152 Task 5; seam=the text of .github/workflows/fallow.yml; no_claim=the shards' coverage
 test('the Fallow health shards install the pinned Bun before they measure the suite', async () => {
   // Arrange

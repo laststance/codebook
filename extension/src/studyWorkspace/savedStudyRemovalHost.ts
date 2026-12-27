@@ -25,6 +25,7 @@ export interface SavedStudyRemovalHost {
   readonly nodeRustBinHistoryCatalog: StudyWorkspace['nodeRustBinHistoryCatalog']
   readonly nodeSwiftTestHistoryCatalog: StudyWorkspace['nodeSwiftTestHistoryCatalog']
   readonly nodeBashScriptHistoryCatalog: StudyWorkspace['nodeBashScriptHistoryCatalog']
+  readonly nodePhpTestHistoryCatalog: StudyWorkspace['nodePhpTestHistoryCatalog']
   readonly selectedNodeHistory: StudyWorkspace['selectedNodeHistory']
   readonly selectedNodeHistoryProfile: StudyWorkspace['selectedNodeHistoryProfile']
   readonly catalog: StudyWorkspace['catalog']
@@ -140,6 +141,9 @@ export function createSavedStudyRemovalHost(
     },
     get nodeBashScriptHistoryCatalog() {
       return workspace['nodeBashScriptHistoryCatalog']
+    },
+    get nodePhpTestHistoryCatalog() {
+      return workspace['nodePhpTestHistoryCatalog']
     },
     get selectedNodeHistory() {
       return workspace['selectedNodeHistory']

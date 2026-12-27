@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  symlinkSync,
 } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { createConnection } from 'node:net'
@@ -463,6 +464,41 @@ for (const bash of BASHES) {
       assert.equal(debugged.stderr, '')
     },
   )
+
+  // Value: protects=a stop pauses although the learner has a breakpoint in the same script under the name of a link to it, whichever the editor sends first; fails_when=one list of breakpoints replaces the other; no_claim=whose pause it is (editorBreakpoints.test.ts).
+  for (const names of [
+    ['link.sh', 'run.sh'],
+    ['run.sh', 'link.sh'],
+  ] as const)
+    test(
+      `${bash.label} pauses at the breakpoints of a script and of a link to it, set in the order ${names.join(', ')}`,
+      {
+        skip: bash.skip,
+      },
+      async (context) => {
+        // Arrange
+        const script = await folderWith({
+          'run.sh': '#!/bin/bash\na=1\nb=2\necho "$a$b"\n',
+        })
+        context.after(() => script.dispose())
+        symlinkSync('run.sh', script.at('link.sh'))
+        const lines = { 'link.sh': [3], 'run.sh': [4] }
+
+        // Act
+        const debugged = await runUnderDebugger({
+          bash: bash.path,
+          folder: script.folder,
+          script: 'run.sh',
+          breakpoints: Object.fromEntries(
+            names.map((name) => [name, lines[name]]),
+          ),
+        })
+
+        // Assert
+        assert.deepEqual(debugged.stops, ['main run.sh:3', 'main run.sh:4'])
+        assert.equal(debugged.stdout, '12\n')
+      },
+    )
 
   // A learner who stops a run expects the script to clean up after itself, and no bash to stay behind.
   test(

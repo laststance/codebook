@@ -40,7 +40,7 @@ export type ServerReplayPresentation = {
 }
 
 /**
- * Removes terminal and bidirectional controls from every recorded text of a server replay that a surface prints, as the test replay does for its own: output is read as one stream per channel, and a request path, a response body, a failure code and a stop's path and frame name each lose them. Hashes, lines, columns, snapshots and counts are untouched.
+ * Removes terminal and bidirectional controls from every recorded text of a server replay that a surface prints, as the test replay does for its own: output is read as one stream per channel, and a request path, a response body, a failure code and a stop's path, frame name and data set each lose them. Hashes, lines, columns, snapshots and counts are untouched.
  * @param model - The replay model as the store read it.
  * @returns A model whose events print safely; the input is not changed.
  * @example sanitizeServerReplayModel(model).events[1] // => { type: 'output', text: 'ok\n', … } for a recorded 'o\u202Ek\n'
@@ -102,14 +102,7 @@ function sanitizeServerReplayEvent(
     case 'request-withdrawn':
       return { ...event, code: stripTerminalControls(event.code) }
     case 'stop':
-      return {
-        ...event,
-        source: {
-          ...event.source,
-          path: stripTerminalControls(event.source.path),
-        },
-        frame: { name: stripTerminalControls(event.frame.name) },
-      }
+      return sanitizeStopEvent(event)
     case 'response':
       return sanitizeResponseEvent(event)
     case 'request-failed':
@@ -120,6 +113,26 @@ function sanitizeServerReplayEvent(
       }
     case 'end':
       return sanitizeEndEvent(event)
+  }
+}
+
+/**
+ * Strips a recorded stop's printed texts: its file, its function and, for a PHP test, its data set; called by {@link sanitizeServerReplayEvent}.
+ * @param event - The recorded stop.
+ * @returns The stop with them stripped; its snapshot is stripped where the debugger shows it.
+ * @example sanitizeStopEvent({ type: 'stop', dataSet: '"a\u202Eb"', … }) // => { type: 'stop', dataSet: '"ab"', … }
+ */
+function sanitizeStopEvent(
+  event: Extract<ServerReplayEvent, { type: 'stop' }>,
+): ServerReplayEvent {
+  const { source, frame } = event
+  return {
+    ...event,
+    source: { ...source, path: stripTerminalControls(source.path) },
+    frame: { name: stripTerminalControls(frame.name) },
+    ...('dataSet' in event && event.dataSet !== undefined
+      ? { dataSet: stripTerminalControls(event.dataSet) }
+      : {}),
   }
 }
 

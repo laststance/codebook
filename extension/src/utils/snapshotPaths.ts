@@ -2,6 +2,7 @@ import { REDACTION_MASK } from '../constants'
 import type { ReplayDebugSnapshot } from '../replayDebugSchemas'
 
 import { maskFactString } from './maskFactString'
+import { plainPhpMemberName } from './plainPhpMemberName'
 import { stripTerminalControls } from './stripTerminalControls'
 
 /** A variable as a snapshot holds it. */
@@ -31,11 +32,19 @@ export type Way = {
 /** The name LLDB gives a variable whose name stands twice in a function: with its line, `reading (line 361)`, or with its file, `next @ ActingRules.swift:154`. */
 const SHADOWED_NAME = /^(.+?)(?: \(line \d+\)| @ .+:\d+)$/
 
-/** Lists the ways a path may write a member: `[0]` also as `0`, `name` also as `["name"]`. Called by {@link membersOf}. @example memberNamesOf('[0]') // => ['[0]', '0'] */
-const memberNamesOf = (name: string): string[] =>
-  name.startsWith('[') && name.endsWith(']')
-    ? [name, name.slice(1, -1)]
-    : [name, `[${name}]`, `["${name}"]`, `['${name}']`]
+/** Lists the ways a path may write a member: `[0]` also as `0`, `name` also as `["name"]`, and a PHP property that is not public also without its visibility. Called by {@link membersOf}. @example memberNamesOf('[0]') // => ['[0]', '0'] */
+function memberNamesOf(name: string): string[] {
+  if (name.startsWith('[') && name.endsWith(']'))
+    return [name, name.slice(1, -1)]
+  const plain = plainPhpMemberName(name)
+  return [
+    name,
+    `[${name}]`,
+    `["${name}"]`,
+    `['${name}']`,
+    ...(plain === name ? [] : [plain]),
+  ]
+}
 /** Names the members recorded inside a variable. @example membersOf(card, snapshot).map(({ names }) => names[0]) // => ['origin', 'size'] */
 export const membersOf = (
   variable: SnapshotVariable,
@@ -80,14 +89,18 @@ export function frameVariablesOf(
   })
 }
 
+/** What stands between two names of a path: `.`, `[`, or `->` of PHP. */
+const STEP_SIGN = /^(?:[.[]|->)/
 /** Gives what of a path is left behind a name, or undefined when the path does not go through it. Names can hold a dot, so a path is never cut at one. @example pathBehind('card.origin.x', 'card') // => 'origin.x' */
 function pathBehind(path: string, name: string): string | undefined {
   if (path === name) return ''
   const isThroughName =
     name.length > 0 &&
     path.startsWith(name) &&
-    /^[.[]/.test(path.slice(name.length))
-  return isThroughName ? path.slice(name.length).replace(/^\./, '') : undefined
+    STEP_SIGN.test(path.slice(name.length))
+  return isThroughName
+    ? path.slice(name.length).replace(/^(?:\.|->)/, '')
+    : undefined
 }
 /** The first step of a path: `entry` of `entry.value`, `[0]` of `[0].id`. */
 const FIRST_STEP = /^(?:\[[^\]]*\]|[^.[]+)/
@@ -228,7 +241,12 @@ export function variablesAt(
   path: string,
 ): Way[] {
   const ways = waysTo(snapshot, path)
-  const found = ways.filter(isFound)
+  const reached = ways.filter(isFound)
+  // What the article asks for can stand under its whole path beside the variable it is a member of (Bash, PHP): one value, recorded twice.
+  const asked = reached.filter(
+    ({ from, variable }) => from.variable === variable && from.ownName === path,
+  )
+  const found = asked.length === 1 ? asked : reached
   return [
     ...ways.filter((early) => found.some((way) => hides(early, way))),
     ...found,

@@ -18,6 +18,7 @@ test('the help of every kind of run sends the chat to citableEvents, and to /eve
   try {
     const helps = [
       ['bash-script', 'bashScript', 'every stop and the end'],
+      ['php-test', 'phpTest', 'every stop and the end'],
       ['swift-test', 'swiftTest', 'every stop and the end'],
       ['rust-test', 'rustTest', 'every stop and the end'],
       ['rust-bin', 'rustBin', 'every stop and the end'],

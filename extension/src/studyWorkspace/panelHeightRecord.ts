@@ -26,6 +26,11 @@ export function isSameHeight(left: number, right: number): boolean {
   return Math.abs(left - right) <= PANEL_HEIGHT_TOLERANCE_PX
 }
 
+/** Says whether a reading is above another one by more than the editor's rounding. @example isHigher(139, 138) // => false */
+export function isHigher(left: number, right: number): boolean {
+  return left - right > PANEL_HEIGHT_TOLERANCE_PX
+}
+
 /** Names the commands that give a number of steps back. @example stepsBack(2).length // => 2 */
 export function stepsBack(steps: number): string[] {
   return Array.from({ length: steps }, () => RAISE_BOTTOM_PANEL_COMMAND)

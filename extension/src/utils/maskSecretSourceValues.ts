@@ -9,6 +9,7 @@ import {
   type MaskedSource,
   type TextRange,
 } from './maskedSource'
+import { phpValueStartOf } from './phpValueStartOf'
 import { secretLineRangesOf } from './secretLineRangesOf'
 import { secretNamesIn } from './secretNamesIn'
 import { secretValueStartOf, type ValueStart } from './secretValueStartOf'
@@ -79,7 +80,9 @@ function valuesOnOtherLinesOf(
   const isWritten = createWrittenTest(source)
   const codeRangesOf = codeSecretRangesOf(source)
   return names.flatMap((name) => {
-    const value = secretValueStartOf(text, name.end)
+    const value =
+      (source.isPhp ? phpValueStartOf(source, name) : undefined) ??
+      secretValueStartOf(text, name.end)
     if (isWritten(name, value)) return []
     const line = lineAt(lineStarts, name.start)
     const lineEnd = (lineStarts[line + 1] ?? text.length + 1) - 1
@@ -102,7 +105,7 @@ export function secretRangesOf(
   path: string,
 ): TextRange[] {
   const text = lines.join('\n')
-  const names = secretNamesIn(text)
+  const names = secretNamesIn(text, path)
   const known = knownSecretRangesOf(text)
   // Only a source that names a secret is read further.
   if (!names.length) return joinedRanges(known)

@@ -12,10 +12,14 @@ before(async () => {
   await realProcessStart(process.pid)
 })
 
-/** A sealed fixture history presented as the workspace presents it, with the entries the test-shaped view holds. */
-async function presented(context: Parameters<typeof openServerRepository>[0]) {
+/** A sealed fixture history of one stop that was reached, presented as the workspace presents it, with the entries the test-shaped view holds. */
+async function presented(
+  context: Parameters<typeof openServerRepository>[0],
+  declaredStops = 1,
+) {
   const { repository } = await openServerRepository(context)
   const { header, sequences } = await writeServerHistory(repository, {
+    declaredStops,
     output: ['created\n'],
   })
   const store = repository.serverHistories
@@ -109,8 +113,8 @@ test('a selection going to the response reads the response position with the loa
 
 // protects=the strip of a server's replay counts requests, output and answers as stops, or gives a stop another number than the summary does; fails_when=an event that is no stop is named by a stop's number; no_claim=the words around the names (describeReplayMoment.test.ts)
 test('a server’s replay names its request, its stop, its output and its answer for the strip', async (context) => {
-  // Arrange
-  const { replay, sequences } = await presented(context)
+  // Arrange: three stops were declared, and the first was reached.
+  const { replay, sequences } = await presented(context, 3)
   const eventsOf = (type: string): number[] =>
     replay.shownModel.events
       .filter((event) => event.type === type)
@@ -131,12 +135,34 @@ test('a server’s replay names its request, its stop, its output and its answer
     ],
     [
       { kind: 'event', name: 'recorded request' },
-      {
-        kind: 'state',
-        name: `stop 1 of ${replay.model.header.declaredStops.length}`,
-      },
+      { kind: 'state', name: 'stop 1 of 3' },
       { kind: 'event', name: 'recorded output' },
       { kind: 'event', name: 'recorded response' },
     ],
+  )
+})
+
+// protects=the strip of a server's, a script's, a Rust, Swift, Bash or PHP replay says that a state is recorded while the summary says that its source is unavailable; fails_when=a stop whose source does not match its frame is named as a recorded one; no_claim=how a source comes to differ, and the words around the names (describeReplayMoment.test.ts)
+test('a stop whose source cannot be shown is no recorded state for the strip either', async (context) => {
+  // Arrange
+  const { replay, sequences } = await presented(context)
+  const { input } = inputAt(replay, sequences.stops[0]!)
+  const stop = input.selected
+  assert.ok(stop?.type === 'stop')
+
+  // Act: the source of the frame is not the one the stop was recorded with.
+  const { views } = projectServerReplayViews({
+    ...input,
+    selected: { ...stop, source: { ...stop.source, line: 40 } },
+  })
+
+  // Assert
+  assert.deepEqual(views.nodeHistorySection?.moment, {
+    kind: 'missing',
+    name: 'stop 1 of 1',
+  })
+  assert.equal(
+    views.nodeHistorySection.unverified,
+    'Recorded source unavailable for this stop.',
   )
 })

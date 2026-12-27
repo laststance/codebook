@@ -131,6 +131,19 @@ const DUTIES: readonly {
     ],
   },
   {
+    reference:
+      'Before `codebook_start`, tell the learner which test runs, with all its data sets',
+    pages: ['php-test'],
+    says: [
+      'Which test runs, with all its data sets',
+      'what it changes',
+      'rows of the database that phpunit.xml and .env.testing name',
+      'The editor will ask them to confirm',
+      'the chat cannot answer that dialog',
+      'If the editor is closed by force, the test may run on, and can end in the middle',
+    ],
+  },
+  {
     reference: 'When the repository holds several Manifest V3 extensions',
     pages: ['chrome-extension'],
     says: ['holds several extensions', 'ask which one, once'],

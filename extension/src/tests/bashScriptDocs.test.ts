@@ -118,6 +118,7 @@ test('the README describes a Bash script run, its replay and its limits', async 
     '## Run a Bash script',
     'API 1.64 is additive: the `bash-script` profile',
     'The `bash-script` profile (Codebook 0.2.195.0, MCP API 1.64)',
+    'and a password inside the JSON of an answer are hidden live as well as in the replay',
     '`beforeContinuing` stands at the stops of these runs as well.',
     'The bundled skill (since 1.1.12) sends a question about a Bash script to this profile and opens no Study pane for it.',
     'The script starts under the name your project uses for it (its `$0`), as you would type it: `./check.sh` when it lies in the folder of the run, else its path from there. The name may be a link; if it leads to another file, or the file was written, after you were asked, nothing starts.',
@@ -198,15 +199,18 @@ test('the bundled skill sends a Bash script to its profile and tells the chat to
   assert.deepEqual(missing, [])
 })
 
-// Protects: a learner can click a breakpoint in a Bash file; the editor offers the gutter only for the languages an installed extension names.
-test('the extension contributes breakpoints in shell files and its own Bash debug type', async () => {
+// Protects: a learner can click a breakpoint in a Bash or a PHP file; the editor offers the gutter only for the languages an installed extension names.
+test('the extension contributes breakpoints in shell and PHP files and its own debug types', async () => {
   // Act
   const { contributes } = JSON.parse(await readPackaged('package.json'))
 
   // Assert
-  assert.deepEqual(contributes.breakpoints, [{ language: 'shellscript' }])
+  assert.deepEqual(contributes.breakpoints, [
+    { language: 'shellscript' },
+    { language: 'php' },
+  ])
   assert.deepEqual(
     contributes.debuggers.map(({ type }: { type: string }) => type),
-    ['codebook-replay', 'codebook-lldb', 'codebook-bash'],
+    ['codebook-replay', 'codebook-lldb', 'codebook-bash', 'codebook-php'],
   )
 })

@@ -19,6 +19,7 @@ import {
   enableFakeClock,
   resetFakeClock,
 } from './utils/fakeClock'
+import { recordSecondStudy } from './utils/recordSecondStudy'
 
 // Value: protects=a newer recording open while the reader's first entry, already abandoned, is still inside a native layout call; fails_when=the newer open meets the abandoned entry's reservation and reports busy; why_new=Cycle 0034 O2 (a load that leaves on abort lets its successor reach the cold entry); seam=none
 test('a recording opened again after its first reader entry was abandoned waits for that entry instead of reporting busy', async () => {
@@ -2587,36 +2588,6 @@ test(
     }
   },
 )
-
-/**
- * Saves a second recording in the harness's workspace, as a second run that the learner stops, so a test can have an agent open another study.
- * @param harness - The recorded-reader harness whose service records the second run.
- * @returns The second recording's study id, which differs from the harness's own.
- * @example const otherStudyId = await recordSecondStudy(harness)
- */
-async function recordSecondStudy(
-  harness: Awaited<ReturnType<typeof recordedReaderHarness>>,
-): Promise<string> {
-  harness.service.start({
-    instanceId: harness.service.instanceId,
-    profile: 'repository-browser',
-    configuration: harness.configuration,
-    key: randomUUID(),
-  })
-  const otherRecord = [...harness.service.records.values()].at(-1)!
-  await otherRecord.preparation
-  assert.ok(otherRecord.recording)
-  otherRecord.recording.frame({
-    bytes: harness.png,
-    elapsedMs: 20,
-    kind: 'stream',
-  })
-  harness.clock(1_100)
-  await harness.reader.action('click')
-  harness.clock(1_200)
-  await harness.reader.action('stop')
-  return otherRecord.recording.header.studyId
-}
 
 // Value: protects=the learner's Open replay while a Learning Outline click that found the source tab shown is still loading, before its presentation read the source, after the learner closed that tab: the click's presentation is refused for the closed tab, and the open, which the controller answered with nothing queued, presents the committed moment (20 ms) again with its source placed and no failure told; fails_when=the open registers no retry because the loading request is the learner's own, so the click is refused, the tab is never placed again and "Codebook could not open the learning replay" is shown for the learner's open; no_claim=the click's own routing (select is called, which the command codebook.selectLearningItem calls), the held presentation (the harness holds the retirement of the shown stop's native state; a real read is slower), the moment the click aimed at (100 ms; the retry presents the committed one) and VS Code's own tab close button (closeTabByHand stands in for it)
 test("the learner's Open replay while a Learning Outline click that found the source shown is loading places the source again after the learner closed its tab", async () => {

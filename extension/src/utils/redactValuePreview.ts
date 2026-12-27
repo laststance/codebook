@@ -205,12 +205,35 @@ function assignContainers(preview: string, members: PreviewMember[]): void {
 }
 
 /**
+ * Finds where a member's value that begins with a bracket ends inside a quoted string: a mask that an earlier pass put there ends with itself, so the members behind it stay readable, and every other bracketed value runs to the end of the string.
+ * Why: a run masks a text before it is shown, and a history masks it again when it saves and when it serves it. Called by {@link endOfValueInString}.
+ * @param text - The preview.
+ * @param start - Where the value starts.
+ * @param limit - The index of the closing quote of the string that holds it.
+ * @returns The end of the mask, or `limit` also for a mask with more text behind it, which can be the rest of a secret.
+ * @example endOfBracketedInString(`'{"a":[masked],"b":2}'`, 6, 20) // => 14
+ */
+function endOfBracketedInString(
+  text: string,
+  start: number,
+  limit: number,
+): number {
+  if (!text.startsWith(REDACTION_MASK, start)) return limit
+  const maskEnd = start + REDACTION_MASK.length
+  let next = maskEnd
+  while (next < limit && /\s/.test(text.charAt(next))) next++
+  return next === limit || BARE_VALUE_TERMINATORS.has(text.charAt(next))
+    ? maskEnd
+    : limit
+}
+
+/**
  * Finds where the value of a quoted key inside a quoted string ends, never past the string's closing quote.
  * Called by {@link readPreviewMembers} for the members of a serialised object (`'{"token":"abc","n":1}'`).
  * @param text - The preview.
  * @param start - Where the value starts, after its key's `:`.
  * @param limit - The index of the string's closing quote.
- * @returns The end of a quoted value or of a bare one (a number, `true`, `null`) at its `,`, `}`, `]` or `)`, without the blanks before it; a bracketed value, or a bare one with no end within {@link PREVIEW_VALUE_PREFIX_LIMIT_CHARS} characters, runs to `limit`, so it is masked whole.
+ * @returns The end of a quoted value, of a mask ({@link endOfBracketedInString}) or of a bare value (a number, `true`, `null`) at its `,`, `}`, `]` or `)`, without the blanks before it; a bracketed value, or a bare one with no end within {@link PREVIEW_VALUE_PREFIX_LIMIT_CHARS} characters, runs to `limit`, so it is masked whole.
  * @example endOfValueInString(`'{"a":1,"b":2}'`, 6, 13) // => 7
  */
 function endOfValueInString(
@@ -220,7 +243,7 @@ function endOfValueInString(
 ): number {
   const first = text.charAt(start)
   if (isQuote(first)) return Math.min(endOfQuoted(text, start), limit)
-  if (CLOSING[first]) return limit
+  if (CLOSING[first]) return endOfBracketedInString(text, start, limit)
   const scanEnd = Math.min(limit, start + PREVIEW_VALUE_PREFIX_LIMIT_CHARS)
   let index = start
   while (index < scanEnd && !BARE_VALUE_TERMINATORS.has(text.charAt(index)))

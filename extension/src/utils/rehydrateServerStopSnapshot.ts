@@ -5,6 +5,7 @@ import type {
   NodeServerSourceEntry,
   NodeServerStopEntry,
 } from '../nodeServerHistorySchemas'
+import type { PhpTestHistoryEntry } from '../phpTestHistorySchemas'
 import {
   replayDebugSnapshotSchema,
   type ReplayDebugSnapshot,
@@ -68,7 +69,8 @@ export function rehydrateMaskedEntries<
     | RustTestHistoryEntry
     | RustBinHistoryEntry
     | SwiftTestHistoryEntry
-    | BashScriptHistoryEntry,
+    | BashScriptHistoryEntry
+    | PhpTestHistoryEntry,
 >(masked: readonly Entry[]): Entry[] {
   const sources = new Map<string, NodeServerSourceEntry>()
   return masked.map((entry) => {

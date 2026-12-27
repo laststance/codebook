@@ -847,6 +847,9 @@ test('a text, a name or an alternative that looks like a return ends no function
     raising.exitIn({ line: 2, has: 'raise(field)' }),
   ].map((exit) => exit?.line)
   const functions = functionsOf(php, 'src/script.php')
+  const inPhpTexts = [4, 11].map((line) =>
+    sourceFlowOf(php, 'src/script.php').exitIn({ line, has: 'return' }),
+  )
   const inCsharp = functionsOf(
     ['void Open() {', '  Log(@"Stop;', 'return home");', '  Log(1);', '}'],
     'src/Door.cs',
@@ -856,8 +859,9 @@ test('a text, a name or an alternative that looks like a return ends no function
   assert.deepEqual(ends, [undefined, undefined, 2, undefined])
   assert.deepEqual(
     [4, 6, 11, 12, 16].map((line) => functions[line - 1]),
-    ['-', '-', '-', '-', '14 plain'],
+    ['-', '1 script', '8 query', '8 query', '14 plain'],
   )
+  assert.deepEqual(inPhpTexts, [undefined, undefined])
   assert.equal(inCsharp, '-')
 })
 

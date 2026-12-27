@@ -16,7 +16,7 @@ import {
   maskSecretShapesInOutput,
   startsWithCredential,
 } from './maskSecretShapesInOutput'
-import { redactSecretText } from './redactSecretText'
+import { JSON_OR_PLAIN_SLASH, redactSecretText } from './redactSecretText'
 import { maskShapedLiterals, type ShapedLiteralsCarry } from './secretShapes'
 import { secretStartBoundary } from './secretStartBoundary'
 
@@ -46,7 +46,7 @@ const BEGIN_HEADER = /^-----BEGIN ([A-Z0-9 ]{0,100})-----/
  * A held run containing one is a possible secret: it fails closed when it outgrows the hold, and the stream's end masks it from that start on.
  */
 const SECRET_START = new RegExp(
-  `eyJ[A-Za-z0-9_-]|[Bb][Ee][Aa][Rr][Ee][Rr][ \\t]|[A-Za-z][A-Za-z0-9+.-]{0,31}:\\/\\/[^\\s/@]*(?::|$)|${secretStartBoundary('[A-Za-z0-9]')}(?:sk-|[sr]k_|gh[pousr]_|github_pat_|xox[abprs]-|npm_|AIza)|${secretStartBoundary('[A-Z0-9]')}A(?:KI|SI)A|-----BEGIN`,
+  `eyJ[A-Za-z0-9_-]|[Bb][Ee][Aa][Rr][Ee][Rr][ \\t]|[A-Za-z][A-Za-z0-9+.-]{0,31}:(?:${JSON_OR_PLAIN_SLASH}){2}[^\\s/@]*(?::|$)|${secretStartBoundary('[A-Za-z0-9]')}(?:sk-|[sr]k_|gh[pousr]_|github_pat_|xox[abprs]-|npm_|AIza)|${secretStartBoundary('[A-Z0-9]')}A(?:KI|SI)A|-----BEGIN`,
 )
 
 /** A complete terminal escape sequence anchored at both ends, matching {@link secretStartBoundary}: a control sequence ending in `[@-~]` or a two-part escape ending in `[0-~]`. */

@@ -458,13 +458,14 @@ class MainEditorFocusBorrow {
 
   /**
    * Focuses the main editor and waits until a report proves it.
-   * @throws When the learner chose another tab meanwhile, or no report came within {@link PRESENTATION_READY_TIMEOUT_MS}.
+   * @throws When the learner chose another tab meanwhile, no report came within {@link PRESENTATION_READY_TIMEOUT_MS}, or a chat's replay needs the learner's press for the keyboard ({@link ReplayOpening.assertKeyboardMayMove}).
    * @example await borrow.take()
    */
   async take(): Promise<void> {
     const { acquireSourceFocus, beforeScopeFocus, signal } = this.request,
       paneInFirstGroup = this.paneInFirstGroup(),
       source = this.borrowedSource?.editor
+    this.host.assertKeyboardMayMove(signal)
     const announced = source
       ? this.focusOfSource(source)
       : this.focusOfFirstTab()
