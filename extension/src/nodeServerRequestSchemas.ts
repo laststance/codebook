@@ -5,6 +5,7 @@ import {
   SERVER_REQUESTS_API,
 } from './constants'
 import { carriesSchema } from './nodeServerCarrySchemas'
+import { describeCarriedValueIssues } from './utils/describeCarriedValueIssues'
 import { describeNodeServerRequestBodyIssues } from './utils/describeNodeServerRequestBodyIssues'
 import { effectiveContentTypeOf } from './utils/effectiveContentTypeOf'
 import { nodeServerRequestPathProblem } from './utils/nodeServerRequestPathProblem'
@@ -101,7 +102,7 @@ function addCarriedHeaderIssue(
 
 /**
  * One request a node-server run sends: its method, its path, its plain headers and, for POST, PUT or PATCH, its body.
- * Parsed as `request` and as each of `additionalRequests` of {@link nodeServerConfigSchema}.
+ * Parsed as `request` and as each of `additionalRequests` of {@link nodeServerConfigSchema}, and by {@link fillCarriedValues} for a request whose values of earlier answers stand in it.
  * @example nodeServerRequestSchema.parse({ method: 'GET', path: '/', headers: { 'accept-language': 'xx' } }) // => same object
  */
 export const nodeServerRequestSchema = z
@@ -133,6 +134,8 @@ export const nodeServerRequestSchema = z
       CONTENT_TYPES,
     ))
       context.addIssue({ code: 'custom', path: [field], message })
+    for (const { path, message } of describeCarriedValueIssues(request))
+      context.addIssue({ code: 'custom', path, message })
   })
 
 /** One declared request of a node-server run. */

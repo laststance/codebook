@@ -5,6 +5,7 @@ import {
   NODE_SERVER_HISTORY_LOCATION_LIMIT_CHARS,
   NODE_SERVER_HISTORY_MESSAGE_LIMIT_CHARS,
   NODE_SERVER_REQUEST_HEADER_VALUE_LIMIT_CHARS,
+  NODE_SERVER_SHOWN_VALUE_LIMIT_CHARS,
 } from './constants'
 import {
   NodeRunHistorySinkBase,
@@ -14,10 +15,13 @@ import type {
   NodeServerDebuggerPause,
   NodeServerStopCapture as NodeServerDebuggerCapture,
 } from './nodeServerDebugger'
+import type { NodeServerStopHold } from './nodeServerHistorySchemas'
 import type { NodeServerHistoryWriter } from './nodeServerHistoryWriter'
 import type { NodeServerResponse, NodeServerStopCause } from './runtime'
 import type { CarriedKind } from './utils/carriedValues'
 import { cutTextToLength } from './utils/cutTextToLength'
+import type { CarriedValue } from './utils/fillCarriedValues'
+import { hasFailedAfterLongHold } from './utils/longHold'
 import {
   canBecome,
   type RequestAttemptState,
@@ -60,6 +64,12 @@ export interface NodeServerHistorySink {
     read: NodeServerDebuggerCapture,
     cause?: NodeServerStopCause,
   ): void
+  /** A captured stop holds the server no longer. A history that tells no holds ignores it. */
+  stopHeld(elapsedMs: number, hold: NodeServerStopHold): void
+  /** Settles once every entry reported so far is on the disk, or was refused. A history that waited writes its output in parts by it ({@link HeldServerHistory}). */
+  whenWritten(): Promise<void>
+  /** Whether a stop reported now would be kept nowhere: the history was closed, or an earlier entry of it could not be written. */
+  takesNothing(): boolean
   /** The status and headers of a request's response arrived; `after` holds the entry back like {@link NodeServerHistorySink.response}'s. A history that names no requests keeps only the whole response. */
   startResponse(
     elapsedMs: number,
@@ -77,7 +87,7 @@ export interface NodeServerHistorySink {
     requestNumber?: number,
   ): void
   /**
-   * The request failed; the run, the server and the debugger go on. `after` holds the entry back like {@link NodeServerHistorySink.response}'s.
+   * The request failed; the run, the server and the debugger go on. `after` holds the entry back like {@link NodeServerHistorySink.response}'s; `heldMs` says how long stops held the server meanwhile.
    */
   failRequest(
     elapsedMs: number,
@@ -85,6 +95,7 @@ export interface NodeServerHistorySink {
     message: string,
     after?: Promise<void>,
     requestNumber?: number,
+    heldMs?: number,
   ): void
   /** The run refused a hit beyond its capture budget. */
   markCaptureBudgetExhausted(): void
@@ -98,6 +109,8 @@ type OpenedRequest = {
   requestNumber?: number
   /** What it takes from earlier answers, in words. */
   carried?: readonly CarriedKind[]
+  /** The plain values it takes, which stand in its path or body. */
+  carriedValues?: readonly CarriedValue[]
 }
 
 /** Where one declared request stands in the journal. */
@@ -133,6 +146,8 @@ export class NodeServerHistorySinkImpl
   >((write) => this.guard(write))
   /** The characters of output held in {@link behindStops}. */
   private charsBehindStops = 0
+  /** The generations of the stops this sink wrote and whose hold it has not told yet. */
+  private readonly standingStops = new Set<number>()
 
   /** The server writer, typed concretely so its request methods are traced to this sink. */
   private get serverWriter(): NodeServerHistoryWriter {
@@ -208,6 +223,7 @@ export class NodeServerHistorySinkImpl
         ...(request.carried && this.serverWriter.namesRequests
           ? { carried: [...request.carried] }
           : {}),
+        ...this.valuesField(request.carriedValues),
         method: request.method as 'GET',
         path: cutTextToLength(
           this.hide(request.path),
@@ -216,6 +232,22 @@ export class NodeServerHistorySinkImpl
         bodyBytes: request.bodyBytes,
       })
     })
+  }
+
+  /** The plain values of a request as an entry keeps them: hidden and masked, each within its bound. Only a run that declares some has any, and its format has the field. */
+  private valuesField(values: OpenedRequest['carriedValues']): {
+    carriedValues?: CarriedValue[]
+  } {
+    if (!values) return {}
+    return {
+      carriedValues: values.map((carried) => ({
+        ...carried,
+        value: cutTextToLength(
+          this.hide(carried.value),
+          NODE_SERVER_SHOWN_VALUE_LIMIT_CHARS,
+        ),
+      })),
+    }
   }
 
   withdrawRequest(
@@ -297,11 +329,37 @@ export class NodeServerHistorySinkImpl
       const at = this.structural(elapsedMs)
       if (this.attempts === 0)
         throw new Error('A stop was captured outside an open request.')
+      this.standingStops.add(generation)
       return this.captureStop(at, pause, generation, read, {
         ...(cause.openRequests === undefined ? { requestNumber: 1 } : {}),
         ...cause,
       })
     })
+  }
+
+  stopHeld(elapsedMs: number, hold: NodeServerStopHold): void {
+    // A stop that was never written has no hold to tell.
+    if (
+      !this.serverWriter.keepsHolds ||
+      !this.standingStops.delete(hold.generation)
+    )
+      return
+    // An answer that still waits for another stop came before this, and keeps its own time.
+    this.behindStops.add(() =>
+      this.serverWriter.appendStopHeld({
+        elapsedMs: this.structural(elapsedMs),
+        ...hold,
+      }),
+    )
+  }
+
+  whenWritten(): Promise<void> {
+    super.flush()
+    return this.serverWriter.whenWritten()
+  }
+
+  takesNothing(): boolean {
+    return this.faulted || this.serverWriter.takesNothing
   }
 
   startResponse(
@@ -387,9 +445,18 @@ export class NodeServerHistorySinkImpl
                 NODE_SERVER_HISTORY_LOCATION_LIMIT_CHARS,
               ),
         requestDurationMs: response.elapsedMs,
+        // A failure after a long hold says so in every format; its header is raised for it.
+        ...(this.serverWriter.keepsHolds || hasFailedAfterLongHold(response)
+          ? this.heldField(response.heldMs)
+          : {}),
       })
       return mark ? Promise.all([mark, answer]).then(() => undefined) : answer
     }
+  }
+
+  /** How long stops held the server during a request, as its outcome's entry keeps it: only when any did. */
+  private heldField(heldMs: number | undefined): { heldMs?: number } {
+    return heldMs ? { heldMs } : {}
   }
 
   /** The beginning of an answer as an entry keeps it: its headers (only in a journal that names requests), its status and its type. */
@@ -435,9 +502,14 @@ export class NodeServerHistorySinkImpl
     message: string,
     after?: Promise<void>,
     requestNumber?: number,
+    heldMs?: number,
   ): void {
     this.behindStops.add(
-      () => this.appendRequestFailure(elapsedMs, code, message, requestNumber),
+      () =>
+        this.appendRequestFailure(elapsedMs, code, message, {
+          requestNumber,
+          heldMs,
+        }),
       after,
     )
   }
@@ -446,15 +518,15 @@ export class NodeServerHistorySinkImpl
    * Writes the failure entry that closes the open attempt.
    * @param elapsedMs - Milliseconds since the launch when the request failed.
    * @param code - The failure's code.
-   * @param message - The failure's sentence.
-   * @param requestNumber - The request that failed.
+   * @param message - The failure's sentence; it names a long hold itself, so a format that tells no holds needs nothing more.
+   * @param request - The request that failed, and how long stops held the server meanwhile.
    * @returns Settles when the entry is durable; `undefined` for a late report that is dropped.
    */
   private appendRequestFailure(
     elapsedMs: number,
     code: string,
     message: string,
-    requestNumber?: number,
+    { requestNumber, heldMs }: { requestNumber?: number; heldMs?: number },
   ): Promise<void> | undefined {
     {
       const progress = this.progressOf(requestNumber)
@@ -469,6 +541,7 @@ export class NodeServerHistorySinkImpl
       return this.serverWriter.appendRequestFailed({
         elapsedMs: at,
         ...this.numberField(requestNumber),
+        ...(this.serverWriter.keepsHolds ? this.heldField(heldMs) : {}),
         code:
           cutTextToLength(
             this.hide(code),

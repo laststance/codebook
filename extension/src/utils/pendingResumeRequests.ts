@@ -11,10 +11,16 @@ interface PendingResume {
   singleThread: boolean
   /** The token of the newest stop that existed when the request was sent. */
   newestStopToken?: number
+  /** Whether the stop this step leads to arrived before the adapter answered the step. */
+  hasLanded?: boolean
 }
 
+/** Whether a request moves its thread to its next stop by itself, as every resume but a plain continue does. */
+const isStep = ({ command }: Pick<PendingResume, 'command'>): boolean =>
+  command !== 'continue'
+
 /**
- * Tracks a run's resume and step requests until the adapter answers them, so a thread counts as running on only once the adapter accepted the request.
+ * Tracks a run's resume and step requests until the adapter answers them, so a thread counts as running on only once the adapter accepted the request; and which threads the learner stepped last, until their next stop.
  * Exists because a rejected resume leaves its thread paused; used by the node-server and chrome-extension debuggers, which feed it every request and response their `'*'` trackers see.
  * @example
  * const resumes = new PendingResumeRequests()
@@ -25,6 +31,8 @@ interface PendingResume {
 export class PendingResumeRequests {
   /** The waiting requests by `<session id>:<request sequence>`. */
   private readonly pending = new Map<string, PendingResume>()
+  /** The threads whose last accepted resume was a step that no stop has followed yet, by session; `undefined` stands for a step that named no thread. */
+  private readonly steppedThreads = new Map<string, Set<number | undefined>>()
 
   /**
    * Remembers a resume or step request of a session; any other request is ignored.
@@ -87,6 +95,41 @@ export class PendingResumeRequests {
   }
 
   /**
+   * Tells whether a stop that just arrived is the first one behind a step of its thread, and takes that step.
+   * Why it exists: js-debug reports a step that lands on a line with a breakpoint as a plain hit of the breakpoint, so nothing in the stop says that the learner walks through the program there. A step that still waits for its answer counts, and so does one that a breakpoint on its way ended. Called by the node-server debugger for every stop.
+   * @param sessionId - The debug session of the stop.
+   * @param threadId - The thread that stopped.
+   * @returns `true` for the first stop behind a step; a continue accepted since, or a stop before this one, ends that.
+   * @example resumes.takeStepTo('session-1', 2) // => true after an accepted `next` of thread 2, and false for its stop after that
+   */
+  takeStepTo(sessionId: string, threadId: number): boolean {
+    const stepped = this.steppedThreads.get(sessionId)
+    const wasStepped = [threadId, undefined].filter((thread) =>
+      stepped?.delete(thread),
+    )
+    const waiting = [...this.pending]
+      .filter(([key]) => key.startsWith(`${sessionId}:`))
+      .map(([, request]) => request)
+      .filter(
+        (request) =>
+          isStep(request) &&
+          !request.hasLanded &&
+          [threadId, undefined].includes(request.threadId),
+      )
+    // Its answer comes behind the stop it led to, and must not mark the stop after that.
+    for (const step of waiting) step.hasLanded = true
+    return wasStepped.length > 0 || waiting.length > 0
+  }
+
+  /** Remembers the thread of an accepted step until its next stop; an accepted continue ends what was remembered of its thread. */
+  private noteAccepted(sessionId: string, request: PendingResume): void {
+    const stepped = this.steppedThreads.get(sessionId) ?? new Set()
+    this.steppedThreads.set(sessionId, stepped)
+    if (isStep(request) && !request.hasLanded) stepped.add(request.threadId)
+    else stepped.delete(request.threadId)
+  }
+
+  /**
    * Drops every waiting request of a session that ended, since its adapter will never answer them.
    * @param sessionId - The debug session that terminated.
    * @example
@@ -96,6 +139,7 @@ export class PendingResumeRequests {
     const prefix = `${sessionId}:`
     for (const key of this.pending.keys())
       if (key.startsWith(prefix)) this.pending.delete(key)
+    this.steppedThreads.delete(sessionId)
   }
 
   /**
@@ -119,6 +163,7 @@ export class PendingResumeRequests {
     if (!pending) return undefined
     this.pending.delete(key)
     if (!response.success) return undefined
+    this.noteAccepted(sessionId, pending)
     // A continue says whether every thread ran on; a step resumes every thread unless it asked for its own only.
     const everyThread =
       pending.command === 'continue'

@@ -10,6 +10,7 @@ import type { NodeServerRequestDeclaration } from '../nodeServerRequestSchemas'
 import type { NodeServerResponse } from '../runtime'
 
 import type { LoopbackHost } from './acceptsLoopbackConnection'
+import type { AnswerEnd } from './carriedValues'
 import {
   codebookRequestHeaderValue,
   type CodebookRequestRole,
@@ -50,8 +51,8 @@ export type DeclaredRequestInput = {
   cookie?: string
   /** The headers of the tokens the request carries, by name: values of earlier answers, held in memory only. */
   tokenHeaders?: Readonly<Record<string, string>>
-  /** Called once with the whole body before any of it is shaped for display, so the run masks a token it holds; may return a Promise to await its registration. */
-  onBody?: (body: Buffer) => unknown
+  /** Called once with the body before any of it is shaped for display, so the run masks a token it holds and takes the values a later request needs; `end` says its status and whether it was longer than the read limit, so that `body` is only its beginning. May return a Promise to await a registration. */
+  onBody?: (body: Buffer, end: AnswerEnd) => unknown
   /** Called once when the response headers arrive, before the body is read, with the raw `Set-Cookie` values (empty when none); may return a Promise to await exclusive secret registration before reading the body. */
   onSetCookie?: (values: readonly string[]) => unknown
   /** Called once when the response's status and headers are known and its body is about to be read, so the run can report a stream before it ends; from then on `responseSoFar` answers. */
@@ -342,13 +343,14 @@ export function sendDeclaredRequest(
             return
           }
           // A token in the body is masked before the body is shaped, so its reader settles first.
-          void (async () => onBody(bytes))().then(
+          const status = incoming.statusCode ?? 0
+          void (async () => onBody(bytes, { isCut: readCut, status }))().then(
             () => finish(bytes, readCut),
             () =>
               fail(
                 new StudyError(
                   'REQUEST_FAILED',
-                  `The server answered with HTTP ${incoming.statusCode}, but Codebook could not read the token of its body.`,
+                  `The server answered with HTTP ${incoming.statusCode}, but Codebook could not read what a later request takes out of its body.`,
                 ),
               ),
           )

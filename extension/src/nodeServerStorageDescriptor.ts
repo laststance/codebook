@@ -1,7 +1,7 @@
 import {
   NODE_SERVER_HISTORY_DIRECTORY,
   NODE_SERVER_HISTORY_LIMIT_BYTES,
-  NODE_SERVER_HISTORY_REQUESTS_SIGN_IN_HEADER_FORMAT_VERSION,
+  NODE_SERVER_HISTORY_API_1_72_SIGN_IN_HEADER_FORMAT_VERSION,
   NODE_SERVER_HISTORY_SEAL_LIMIT_BYTES,
 } from './constants'
 import type { HistoryStorageDescriptor } from './historyStorageDescriptor'
@@ -44,6 +44,7 @@ import {
   readRequestAttempts,
   type RecordedAttempt,
 } from './utils/readRequestAttempts'
+import { recordedRequestLine } from './utils/recordedRequestLine'
 import type { CitableEvent } from './utils/recordingJournalScan'
 
 /**
@@ -100,7 +101,9 @@ function summarizeRequests(
   const attempts = readRequestAttempts(entries)
   return {
     requests: [request, ...additionalRequests].map((declared, index) => ({
-      requestLine: `${declared.method} ${maskSecretQueryValues(declared.path)}`,
+      requestLine: maskSecretQueryValues(
+        recordedRequestLine(entries, index + 1, declared),
+      ),
       answer: describeRecordedAnswer(
         entries,
         latestAttemptOf(attempts, index + 1),
@@ -179,13 +182,13 @@ export const nodeServerStorageDescriptor: HistoryStorageDescriptor<NodeServerHis
     ),
     stampHeader: (input) => ({
       ...input,
-      // The format follows the configuration: 3 for signIn, 4 for Bun, 5 for both, 8 for the request fields of API 1.70 (9 with signIn), else 2; an older Codebook does not list a newer one and keeps its files.
+      // The format follows the configuration: 3 for signIn, 4 for Bun, 5 for both, 8 for the request fields of API 1.70 (9 with signIn), 10 for a stop with hold or carries.values (11 with signIn), else 2; an older Codebook does not list a newer one and keeps its files.
       formatVersion: nodeServerHistoryHeaderFormatOf(input.configuration),
     }),
     parseHeader: (value) => {
       assertKnownHistoryFormat(
         value,
-        NODE_SERVER_HISTORY_REQUESTS_SIGN_IN_HEADER_FORMAT_VERSION,
+        NODE_SERVER_HISTORY_API_1_72_SIGN_IN_HEADER_FORMAT_VERSION,
       )
       return nodeServerHistoryHeaderSchema.parse(value)
     },

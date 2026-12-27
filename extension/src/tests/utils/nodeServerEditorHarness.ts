@@ -576,6 +576,26 @@ export async function editorHarness(
               }),
         })
     },
+    /** The learner presses Step Over (for thread 1 unless named) and the adapter has not answered yet; the returned function delivers the adapter's answer: accepted in js-debug's order (the thread's `continued` event, then the response), or rejected (the thread stays paused). */
+    learnerSendsStep(threadId = 1): (answer?: { rejected?: boolean }) => void {
+      const sequence = ++requestSequence
+      tracker?.onWillReceiveMessage?.({
+        type: 'request',
+        seq: sequence,
+        command: 'next',
+        arguments: { threadId },
+      })
+      return (answer = {}): void => {
+        if (!answer.rejected) adapter.continued(threadId, false)
+        tracker?.onDidSendMessage?.({
+          type: 'response',
+          seq: sequence + 1_000,
+          request_seq: sequence,
+          command: 'next',
+          success: !answer.rejected,
+        })
+      }
+    },
     /** The learner presses Continue: the editor's request reaches the adapter, which accepts it (every thread runs on) or rejects it (the thread stays paused). */
     learnerContinues(answer: { rejected?: boolean } = {}): void {
       adapter.learnerSendsContinue()(answer)

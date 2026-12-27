@@ -132,7 +132,7 @@ test('a response that stays open is reported after 2 s of running time, and a pa
   assert.equal(justBefore.state, 'request-in-flight')
   assert.equal(justBefore.response, undefined)
   assert.equal(view.state, 'responded')
-  assert.deepEqual(view.response, OPEN_STREAM)
+  assert.deepEqual(view.response, { ...OPEN_STREAM, heldMs: 100_000 })
 })
 
 // protects=the end of the wait for stops of a stream: after 30 s of running time the run retires its stops and the connection stays; fails_when=the stream fails with REQUEST_TIMEOUT, its connection is cut, or a tick keeps pausing the learner for the whole run; no_claim=the learner's own breakpoints
@@ -796,7 +796,10 @@ test('an answer that arrived while a stop was read is saved between that stop an
       ['stop', 60],
       ['startResponse', 60],
       ['response', 60],
+      // The answer came while the stop still stood, so the end of the hold is behind it.
+      ['stopHeld', 60],
       ['stop', 5_000],
+      ['stopHeld', 5_000],
     ],
   )
 })

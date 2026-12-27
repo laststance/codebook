@@ -12,6 +12,7 @@ import type {
   NodeServerHistoryEntry,
   NodeServerHistoryHeader,
   NodeServerStopEntry,
+  NodeServerStopHold,
 } from '../nodeServerHistorySchemas'
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
 import type {
@@ -56,6 +57,7 @@ export type ServerReplayEvent =
           | 'end'
           | 'request-sent'
           | 'response-started'
+          | 'stop-held'
           | 'output-truncated'
       }
     >
@@ -226,6 +228,8 @@ export type ServerReplayModel = {
   earlyEnd?: string
   /** The declared stops hit more than once, by declared index. */
   repeatedStops: ReadonlySet<number>
+  /** How long the server stood at each stop, by the stop's generation; empty for a history that tells none. */
+  holds: ReadonlyMap<number, NodeServerStopHold>
   verdicts: ServerReplayVerdicts
   /** The line a Script replay shows under its title for a run that declared a library; absent for every other history. */
   libraryLine?: string
@@ -299,6 +303,11 @@ export function buildServerReplayModel(
       : terminal === undefined,
     ...(isServerHistory(history) ? earlyEndOf(history) : {}),
     repeatedStops: repeatedStopIndexes(events),
+    holds: new Map(
+      entries.flatMap((entry) =>
+        entry.type === 'stop-held' ? [[entry.generation, entry] as const] : [],
+      ),
+    ),
     verdicts,
     ...(isScriptHistory(history) ? libraryLineOf(history) : {}),
   }
@@ -360,11 +369,12 @@ function repeatedStopIndexes(
   )
 }
 
-/** The journal entries no learner steps to: a stored source text, a send mark, the arrival of an answer's headers (the Application pane shows it from there on), the output-budget mark, what a script's library build made and loaded, and what Cargo resolved for a Rust test. */
+/** The journal entries no learner steps to: a stored source text, how long a stop held (the stop itself says it), a send mark, the arrival of an answer's headers (the Application pane shows it from there on), the output-budget mark, what a script's library build made and loaded, and what Cargo resolved for a Rust test. */
 const STORAGE_ONLY_ENTRY_TYPES: ReadonlySet<RunHistoryEntry['type']> = new Set([
   'source',
   'request-sent',
   'response-started',
+  'stop-held',
   'output-truncated',
   'library.prepared',
   'library.observed',

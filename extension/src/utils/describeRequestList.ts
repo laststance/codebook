@@ -6,11 +6,13 @@ import {
 import type { NodeServerRequestDeclaration } from '../nodeServerRequestSchemas'
 
 import { cutTextToFit } from './cutTextToFit'
+import { describeCarriedPlaces } from './describeCarriedPlaces'
 import {
   describeHeaders,
   summarizeDeclaredRequest,
 } from './describeDeclaredRequest'
 import { mayChangeData } from './mayChangeData'
+import { placeholdersOf } from './requestPlaces'
 
 /** Bounds a path or a header's value, so eight requests stay readable in one dialog; a cut says so. */
 function listed(text: string, limitChars: number): string {
@@ -29,15 +31,33 @@ function listHeaders(headers: Readonly<Record<string, string>>): string {
   )
 }
 
-/** Words what a request takes from the answers before it, one part for each kind. @example describeCarries({ token: { request: 1 } }) // => ['with the token request 1 answers'] */
-function describeCarries(
-  carries: NodeServerRequestDeclaration['carries'],
-): string[] {
+/** Words a declared body by its size and type; one that takes a value of an earlier answer has no size yet. */
+function describeBody(request: NodeServerRequestDeclaration): string[] {
+  const { contentType, bodyBytes, carries } = summarizeDeclaredRequest(request)
+  if (bodyBytes === 0) return []
+  const type = (contentType ?? 'unspecified content type').slice(
+    0,
+    NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS,
+  )
+  const isFilledLater =
+    carries?.values !== undefined &&
+    placeholdersOf(request).some(({ part }) => part === 'body')
+  return [
+    isFilledLater
+      ? `body (${type})`
+      : `body of ${bodyBytes} ${bodyBytes === 1 ? 'byte' : 'bytes'} (${type})`,
+  ]
+}
+
+/** Words what a request takes from the answers before it, one part for each kind and each value. @example describeCarries({ method: 'GET', path: '/', carries: { token: { request: 1, field: 'token' } } }) // => ['with the token request 1 answers'] */
+function describeCarries(request: NodeServerRequestDeclaration): string[] {
+  const { carries } = request
   return [
     ...(carries?.cookies ? ['with the cookies of earlier answers'] : []),
     ...(carries?.token
       ? [`with the token request ${carries.token.request} answers`]
       : []),
+    ...describeCarriedPlaces(request),
   ]
 }
 
@@ -53,17 +73,12 @@ function describeListedRequest(
   request: NodeServerRequestDeclaration,
   number: number,
 ): string {
-  const { method, path, headers, contentType, bodyBytes, carries } =
-    summarizeDeclaredRequest(request)
+  const { method, path, headers } = summarizeDeclaredRequest(request)
   return [
     `${number}. ${method} ${listed(path, NODE_SERVER_LISTED_PATH_LIMIT_CHARS)}`,
     ...(mayChangeData(request) ? ['may change data'] : []),
-    ...(bodyBytes > 0
-      ? [
-          `body of ${bodyBytes} ${bodyBytes === 1 ? 'byte' : 'bytes'} (${(contentType ?? 'unspecified content type').slice(0, NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS)})`,
-        ]
-      : []),
-    ...describeCarries(carries),
+    ...describeBody(request),
+    ...describeCarries(request),
     ...(headers ? [listHeaders(headers)] : []),
   ].join(' · ')
 }

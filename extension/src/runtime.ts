@@ -100,6 +100,7 @@ import type { BunTestReadiness } from './utils/createBunTestReadinessCheck'
 import type { DeclaredRequestSummary } from './utils/describeDeclaredRequest'
 import type { RepositoryPackageManagerStatus } from './utils/describeRepositoryPackageManager'
 import type { WxtProjectReport } from './utils/discoverWxtProjects'
+import type { CarriedValue } from './utils/fillCarriedValues'
 import type {
   RetryVitestListingRelease,
   VitestListingReleaseFailure,
@@ -162,8 +163,10 @@ export type NodeServerStop = {
   declaredStopIndex: number
   path: string
   declaredLine: number
-  /** The line the debugger bound the stop to, once it verified the breakpoint. */
+  /** The line the debugger bound the stop to, once it verified the breakpoint; another one than declared is a later line of the same statement, unless `heldBecause` says otherwise. */
   boundLine?: number
+  /** Why a hit there holds and is not recorded: the debugger put the stop in another statement than the declared one. */
+  heldBecause?: string
 }
 
 /** What one hit of a declared stop inside the request window captured, already redacted; kept in memory for the run's lifetime in a shape the next cycle's durable server journal can serialize. */
@@ -173,7 +176,10 @@ export type NodeServerCapture = {
   stopNumber: number
   pauseGeneration: number
   path: string
+  /** The line the stop stood on. */
   line: number
+  /** The line it was declared on, present only when the debugger moved it to a later line of the same statement. */
+  declaredLine?: number
   /** SHA-256 of the executed source file's text at the hit. */
   sourceHash: string
   /** The declared inspections' values by `<mode>:<path>` (`value:user.id`, `type:user.id`), redacted ({@link redactInspectedValue}). */
@@ -194,7 +200,19 @@ export type NodeServerCapture = {
   requestNumber?: number
   /** The requests that were out when a hit arrived whose context could not decide between them; present only then. */
   openRequests?: number[]
+  /** How long the stop held the process, from the native stop to its end; present once that is over. */
+  heldMs?: number
+  /** Present while Codebook lets the stop go on by itself (`hold: "record"`), and after it did; a stop that was kept for somebody to continue has none. */
+  goesOn?: true
+  /** Why a stop that goes on by itself was kept for somebody to continue all the same, or why a stop the debugger put elsewhere holds without values. */
+  heldBecause?: string
 }
+
+/** A stop with `hold: "record"` that is over, as the run resource lists it: what was captured, without the debugger's snapshot, and with `heldBecause` when somebody had to continue it. */
+export type NodeServerRecordedStop = Omit<
+  NodeServerCapture,
+  'snapshot' | 'goesOn'
+>
 
 /** Which request a captured hit belongs to, and how that is known: the part of a {@link NodeServerCapture} the run decides before the values are read. */
 export type NodeServerStopCause = Pick<
@@ -208,6 +226,8 @@ export type NodeServerPause = PauseIdentity & {
   stopNumber: number
   /** Index into {@link NodeServerView.captures} of this pause's capture. */
   captureIndex: number
+  /** Why a stop that goes on by itself (`hold: "record"`) stands here all the same, or why nothing is recorded of a stop the debugger put elsewhere. */
+  heldBecause?: string
 }
 
 /** A pause Codebook neither owns nor resumes: the learner's own (a learner breakpoint, `debugger;`, an exception, the pause button) or a declared stop hit outside the request window. */
@@ -225,12 +245,15 @@ export type NodeServerHeldPause = {
 export type NodeServerSentRequest = {
   key: string
   method: string
+  /** The path it went to, the values of earlier answers in it; as declared for a request that could not go out for want of one. */
   path: string
   bodyBytes: number
   /** The declared headers; absent when the request declares none. */
   headers?: Record<string, string>
-  /** What it took from earlier answers, in words and never with a value; absent when it took nothing. */
+  /** The cookies or the token it took from earlier answers, in words and never with a value; absent when it took none. */
   carried?: CarriedKind[]
+  /** The plain values it took from earlier answers (`carries.values`), each with the request and the property it came from; absent when it took none. */
+  carriedValues?: CarriedValue[]
   /** The loopback address the bytes went to, as `127.0.0.1:<port>` or `[::1]:<port>`. */
   address: string
   /** Milliseconds since the run's launch. */
@@ -254,6 +277,10 @@ export type NodeServerResponse = {
   location?: string
   /** Milliseconds from the request to the end of its response; for one that is still open, to its headers. */
   elapsedMs: number
+  /** How long of that stops held the server, overlapping ones once; absent when none did. */
+  heldMs?: number
+  /** What a long hold means for an answer of 500 or more ({@link describeLongHold}); absent for every other one. */
+  heldNotice?: string
 }
 
 /** A failure that ended the declared request, not the server (D1): the run reads `request-failed`. */
@@ -268,6 +295,8 @@ export type NodeServerRequestFailure = {
     | 'PORT_OWNER_UNKNOWN'
   >
   message: string
+  /** How long stops held the server while the request was out; absent when none did. */
+  heldMs?: number
   /** Structured fields of the failure, present only for a run with `signIn`: `{ phase }` for a failure after the sign-in was written, `{ status, reason }` for a refused sign-in. */
   details?: Readonly<Record<string, unknown>>
 }
@@ -290,6 +319,8 @@ export type NodeServerRequestView = {
   sentAtMs?: number
   /** What it took from earlier answers ({@link NodeServerSentRequest.carried}). */
   carried?: CarriedKind[]
+  /** The plain values it took ({@link NodeServerSentRequest.carriedValues}). */
+  carriedValues?: CarriedValue[]
   /** Its answer; absent for the request sent last, whose answer is {@link NodeServerView.response}. */
   response?: NodeServerResponse
   failure?: NodeServerRequestFailure
@@ -331,6 +362,8 @@ export type NodeServerView = {
     waitsForRequest?: number
   }
   captures: NodeServerCapture[]
+  /** The stops with `hold: "record"` that Codebook let go on by itself, and those that somebody continued, in the order the server reached them, each once its request is answered or over; present only for a run that declares `hold: "record"`. */
+  recordedStops?: NodeServerRecordedStop[]
   /** True once a request hit more than 16 captures: the owned breakpoints were retired and the request went on uncaptured. */
   captureBudgetExhausted: boolean
   /** A failure that ends the run (SERVER_EXITED, PAUSE_HOLD_EXPIRED, RUNTIME_FAILED, or a preparation refusal): the service sets it as the run's error and stops the run. */

@@ -6,6 +6,7 @@ import type { TestContext } from 'node:test'
 import type * as EnvironmentModule from '../../environment'
 import * as resolveBunRuntimeModule from '../../utils/resolveBunRuntime'
 import type { RunBunProgram } from '../../utils/resolveBunRuntime'
+import type { FocusTellingWindow } from '../../utils/untilWindowFocus'
 
 import { loadModule } from './loadModule'
 import { removeTestFolder } from './removeTestFolder'
@@ -23,6 +24,8 @@ export async function createEnvironmentWith(
   options: {
     gaps: string[]
     modalChoice?: string | undefined
+    /** Tells whether the fake editor's window has the focus; without it the editor tells nothing about its focus. */
+    focus?: FocusTellingWindow
     /** What the Chrome executable prints for `--version`; an old, unsupported Chrome by default. */
     chromeVersionText?: string
     /** Runs Chrome in place of the fixture that prints {@link chromeVersionText}, for a Chrome that is slow or broken. */
@@ -119,6 +122,11 @@ export async function createEnvironmentWith(
           }),
         },
         window: {
+          // Read live: its state changes while a question waits.
+          get state() {
+            return options.focus?.state
+          },
+          onDidChangeWindowState: options.focus?.onDidChangeWindowState,
           showWarningMessage: async (...question: unknown[]) => {
             questions.push(question)
             return options.modalChoice

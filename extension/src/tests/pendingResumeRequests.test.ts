@@ -274,3 +274,85 @@ test('a response is pending as a resume answer until it was taken', () => {
   assert.equal(notAResume, false)
   assert.equal(resumes.isPending('session-1', 7), false)
 })
+
+// Value: protects=the first stop behind a step, which stands for the learner, and every stop after it, which does not; fails_when=a stop is told to follow a step twice, a continue since the step is not seen, a step of another thread counts, or a step answered behind its own stop marks the next one; why_new=the tracker did not know steps from continues; seam=the tracker alone, with requests and answers as js-debug orders them
+test('only the first stop behind a step of its own thread follows a step', () => {
+  // Arrange
+  const resumes = new PendingResumeRequests()
+  const send = (seq: number, command: string, threadId: number): void =>
+    resumes.noteRequest('session-1', {
+      type: 'request',
+      seq,
+      command,
+      arguments: { threadId },
+    })
+  const accept = (seq: number, command: string): unknown =>
+    resumes.takeAnswered('session-1', {
+      type: 'response',
+      seq: seq + 100,
+      request_seq: seq,
+      command,
+      success: true,
+    })
+  const isLanding = (threadId = 1): boolean =>
+    resumes.takeStepTo('session-1', threadId)
+
+  // Act
+  const withoutStep = isLanding()
+  send(1, 'next', 1)
+  accept(1, 'next')
+  const onAnotherThread = isLanding(2)
+  const landing = isLanding()
+  const stopAfterThat = isLanding()
+  send(2, 'stepIn', 1)
+  const landingBeforeTheAnswer = isLanding()
+  accept(2, 'stepIn')
+  const stopBehindTheLateAnswer = isLanding()
+  send(3, 'stepOut', 1)
+  accept(3, 'stepOut')
+  send(4, 'continue', 1)
+  accept(4, 'continue')
+  const afterAContinue = isLanding()
+
+  // Assert
+  assert.deepEqual(
+    {
+      withoutStep,
+      onAnotherThread,
+      landing,
+      stopAfterThat,
+      landingBeforeTheAnswer,
+      stopBehindTheLateAnswer,
+      afterAContinue,
+    },
+    {
+      withoutStep: false,
+      onAnotherThread: false,
+      landing: true,
+      stopAfterThat: false,
+      landingBeforeTheAnswer: true,
+      stopBehindTheLateAnswer: false,
+      afterAContinue: false,
+    },
+  )
+})
+
+// Value: protects=a recorded stop in a loop that is reached twice before the adapter answered one step: only the first of the two stands for the learner; fails_when=the second hit is taken for another landing of the same step, so the server stands without a reason; why_new=one stop behind an unanswered step was tested; seam=the tracker alone
+test('a step that waits for its answer leads to one stop only', () => {
+  // Arrange
+  const resumes = new PendingResumeRequests()
+  resumes.noteRequest('session-1', {
+    type: 'request',
+    seq: 1,
+    command: 'next',
+    arguments: { threadId: 1 },
+  })
+
+  // Act
+  const first = resumes.takeStepTo('session-1', 1)
+  const second = resumes.takeStepTo('session-1', 1)
+
+  // Assert
+  assert.equal(first, true)
+  assert.equal(second, false)
+})

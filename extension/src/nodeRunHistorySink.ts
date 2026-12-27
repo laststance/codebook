@@ -151,7 +151,8 @@ export abstract class NodeRunHistorySinkBase<
   private pendingOutput?: PendingOutput
   private cancelFlush?: () => void
   private readonly hits = new Map<number, number>()
-  private faulted = false
+  /** Whether a report made the sink itself fail; known in that turn, before the writer's queue comes to it. */
+  protected faulted = false
   /** Whether {@link NodeRunHistorySinkInput.onAppendFailed} was told. */
   private appendFailureReported = false
 

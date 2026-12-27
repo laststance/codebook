@@ -15,6 +15,7 @@ import {
   type NodeServerHistoryEntryInput,
   type NodeRunEvidenceEntryInput,
   type NodeServerHistoryHeader,
+  type NodeServerStopHold,
 } from './nodeServerHistorySchemas'
 import type { NodeServerHistoryTypes } from './nodeServerHistoryTypes'
 import { cutTextToLength } from './utils/cutTextToLength'
@@ -23,7 +24,11 @@ import {
   evaluateNodeServerCapture,
 } from './utils/evaluateNodeServerCapture'
 import { maskSecretQueryValues } from './utils/maskSecretQueryValues'
-import { headerFormatNamesRequests } from './utils/nodeServerHistoryHeaderFormat'
+import { nodeServerHeaderNeededBy } from './utils/nodeServerHeaderNeededBy'
+import {
+  headerFormatIsOfApi172,
+  headerNamesRequests,
+} from './utils/nodeServerHistoryHeaderFormat'
 import { acceptNodeServerEntry } from './utils/nodeServerJournalRules'
 
 /** What differs between the node-server writer's rules and the node-script writer's. */
@@ -37,6 +42,7 @@ const NODE_SERVER_RULE_PROFILE: NodeRunRuleProfile<NodeServerHistoryTypes> = {
   // A server history with no request and no sign-in holds nothing to replay.
   holdsNothingToReplay: (progress) =>
     progress.lastAttempt === 0 && !progress.hasSignIn,
+  headerFor: nodeServerHeaderNeededBy,
 }
 
 type EntryInputOf<Type extends NodeServerHistoryEntry['type']> = Omit<
@@ -59,6 +65,8 @@ export type NodeServerWriterStop = NodeRunWriterStop
 export class NodeServerHistoryWriter extends NodeRunHistoryWriter<NodeServerHistoryTypes> {
   /** Whether the journal names the request of every request, answer and stop entry; read by {@link NodeServerHistorySinkImpl}. */
   readonly namesRequests: boolean
+  /** Whether the journal tells how long each stop held the server, from its first entry on; read by {@link NodeServerHistorySinkImpl}. */
+  readonly keepsHolds: boolean
 
   constructor(
     directory: string,
@@ -72,7 +80,8 @@ export class NodeServerHistoryWriter extends NodeRunHistoryWriter<NodeServerHist
       onClosed,
       new NodeRunWriterRules(header, describeCause, NODE_SERVER_RULE_PROFILE),
     )
-    this.namesRequests = headerFormatNamesRequests(header.formatVersion)
+    this.namesRequests = headerNamesRequests(header)
+    this.keepsHolds = headerFormatIsOfApi172(header.formatVersion)
   }
 
   /**
@@ -93,7 +102,7 @@ export class NodeServerHistoryWriter extends NodeRunHistoryWriter<NodeServerHist
 
   /**
    * Records that Codebook opens a send attempt; the path is stored with the values of secret-named query parameters and of `code` masked ({@link maskSecretQueryValues}).
-   * @param input - The time, the attempt's number counted from 1, the declared request it sends and what it takes from earlier answers (`requestNumber` and `carried`, only in a journal that names requests) and the request line.
+   * @param input - The time, the attempt's number counted from 1, the declared request it sends and what it takes from earlier answers (`requestNumber` and `carried`, only in a journal that names requests; `carriedValues`, only in one whose declaration names some) and the request line.
    * @example await writer.appendRequest({ elapsedMs: 40, attempt: 1, method: 'POST', path: '/api/x?token=abc', bodyBytes: 12 })
    */
   appendRequest(input: {
@@ -101,6 +110,7 @@ export class NodeServerHistoryWriter extends NodeRunHistoryWriter<NodeServerHist
     attempt: number
     requestNumber?: number
     carried?: ('cookies' | 'token')[]
+    carriedValues?: { request: number; field: string; value: string }[]
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
     path: string
     bodyBytes: number
@@ -157,6 +167,13 @@ export class NodeServerHistoryWriter extends NodeRunHistoryWriter<NodeServerHist
     return this.appendEntry({ type: 'request-sent', ...input })
   }
 
+  /** Records how long a stop held the server and what ended it, behind the stop's own entry. @example await writer.appendStopHeld({ elapsedMs: 190, generation: 1, heldMs: 130, until: 'went-on' }) */
+  appendStopHeld(
+    input: NodeServerStopHold & { elapsedMs: number },
+  ): Promise<void> {
+    return this.appendEntry({ type: 'stop-held', ...input })
+  }
+
   /** Records that a request's status and headers arrived, in a journal that names requests; its body may follow for as long as the server likes. @example await writer.appendResponseStarted({ elapsedMs: 60, requestNumber: 1, status: 200, contentType: 'text/event-stream' }) */
   appendResponseStarted(
     input: Omit<EntryInputOf<'response-started'>, 'type'>,
@@ -188,6 +205,7 @@ export class NodeServerHistoryWriter extends NodeRunHistoryWriter<NodeServerHist
   appendRequestFailed(input: {
     elapsedMs: number
     requestNumber?: number
+    heldMs?: number
     code: string
     message: string
   }): Promise<void> {

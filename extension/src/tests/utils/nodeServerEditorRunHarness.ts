@@ -28,7 +28,7 @@ type EditorOptions = NonNullable<Parameters<typeof editorHarness>[0]>
 function fixedCapture(pause: NodeServerDebuggerPause): NodeServerStopCapture {
   return {
     path: 'src/routes/users.ts',
-    line: 14 + (pause.declaredStopIndex ?? 0),
+    line: pause.location?.line ?? 14 + (pause.declaredStopIndex ?? 0),
     sourceHash: 'cited-hash',
     facts: [],
     unavailable: [],

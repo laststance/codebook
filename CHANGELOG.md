@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.2.200.0] - 2026-12-27 (development candidate)
+
+Cycle 0203 ([Issue #531](https://github.com/laststance/codebook/issues/531)), a feature cycle. **A run of your project's own server can record what the server does without holding it, follow a thing from its creation to its change, and show its output in the order it arrived. MCP API `1.72`. Every earlier saved study, history and Wiki stays readable.**
+
+### Added
+
+- **A server stop that records and goes on.** A stop of a server run may declare `hold: "record"`, as a stop of a page's run can: its values, stack and line are recorded, and the server goes on by itself, so the application's own time limits no longer end the request while the chat explains. You come first: when you pause, step or continue there, the stop holds, and the run says why.
+- **How long stops held a request.** The run says it for each answer and each failure. The replay says it beside an answer when a stop declares `hold` or a request takes a carried value. In every run, an answer of 500 or more, or a request that broke, after 3 s or more of it says so in the run and in the replay, and that the application's own limits went on meanwhile, without claiming a cause.
+- **A later request uses the id an earlier one created.** `carries.values` takes a plain value from an earlier JSON answer into a path, a query or a JSON body. When the run asks before its first request, the dialog names each place. A value that is named or shaped like a secret, repeats a password, a token or a cookie of the run (from eight characters on), or comes from an answer of 400 or more is not sent, and the run says so. Codebook cannot tell a random secret from a random id.
+
+### Changed
+
+- **The output of a server run that hides a value** (it signs in, carries a cookie or a token, or sends a password) **stands where it arrived:** at its time and in its order, across stdout, stderr, stops and answers. What cannot be settled within a second is masked, never shown raw.
+- **A dialog with which a run asks waits until you are back in the editor.** One that came up while you were in another program left VS Code unsure of its own focus, and then no replay opened in that window.
+- **A server that dies while a request waits** shows its last words in the terminal, the replay and the failure, in a run without sign-in.
+- **A replay with a recorded stop or a carried value,** or with an answer of 500 or more after a long hold, is saved in a newer format, which an earlier Codebook does not list.
+- **MCP API `1.72`** and **bundled skill `1.1.17`.**
+
+### Fixed
+
+- **A stop that the debugger moves** to a later line of the same statement (`await` before a chain of calls, for example) is the declared stop: a server or script run records and explains it there and names both lines. Before, the run took it for a pause of yours and the chat waited. When it lands in another statement, nothing of it is recorded and the run says what to declare instead: the start is refused when the debugger says so while the stops are set (on Bun, for example), else the stop holds.
+- A `{{name}}` that nobody fills in is refused at the start in a path or a query, as a whole text of a JSON body and as a whole header, instead of being sent as it stands. Inside a longer text the braces are the application's own and still go out.
+- Pressing Pause while the server already stands at a stop no longer blocks the run's later requests.
+
 ## [0.2.199.0] - 2026-12-27 (development candidate)
 
 Cycles 0201 and 0202 ([Issue #506](https://github.com/laststance/codebook/issues/506), [Issue #507](https://github.com/laststance/codebook/issues/507)). **A Wiki page can answer with twenty-two more figures that Codebook draws from your source, and the Learning summary of a replay begins with the answer. MCP API stays `1.71`. Every earlier saved study, history and Wiki stays readable.**

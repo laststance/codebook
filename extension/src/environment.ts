@@ -52,7 +52,11 @@ import type { RustTestHistorySink } from './rustTestHistorySink'
 import type { RustToolchainStatus } from './rustTestRuntimeTypes'
 import { startSavedSessionServer } from './savedSessionServer'
 import type { SwiftToolchainStatus } from './swiftTestRuntimeTypes'
-import { createStateChangingRequestAsker } from './utils/askToSendStateChangingRequest'
+import {
+  createStateChangingRequestAsker,
+  type ShowModalQuestion,
+} from './utils/askToSendStateChangingRequest'
+import { askWhenBack, type RunQuestionAsker } from './utils/askWhenBack'
 import { assertBunTestPreparationActive } from './utils/assertBunTestPreparationActive'
 import { assertConfiguredSourceDocuments } from './utils/assertConfiguredSourceDocuments'
 import {
@@ -579,98 +583,87 @@ export async function createEnvironment(
       chrome,
     }
   }
-  // One asker for the window's life, so a retry joins a modal still on screen.
-  const askToSendStateChangingRequest = createStateChangingRequestAsker(
-    (message, detail, ...items) =>
-      vscode.window.showWarningMessage(
-        message,
-        { modal: true, detail },
-        ...items,
+  /** Makes one of a run's questions: the editor's native modal, raised once the learner is back in this window. Every question of a run is made here, so none can come up behind another program. */
+  const askInModal = <Question, Rest extends unknown[]>(
+    createAsker: (show: ShowModalQuestion) => RunQuestionAsker<Question, Rest>,
+  ): RunQuestionAsker<Question, Rest> =>
+    askWhenBack(
+      createAsker((message, detail, ...items) =>
+        vscode.window.showWarningMessage(
+          message,
+          { modal: true, detail },
+          ...items,
+        ),
       ),
+      vscode.window,
+    )
+  // One asker for the window's life, so a retry joins a modal still on screen.
+  const askToSendStateChangingRequest = askInModal(
+    createStateChangingRequestAsker,
   )
   // One asker for the window's life: an answer to a dialog whose run already ended only shows a notice.
-  const confirmNodeScriptRun = createNodeScriptRunAsker(
-    (message, detail, ...items) =>
-      vscode.window.showWarningMessage(
-        message,
-        { modal: true, detail },
-        ...items,
-      ),
-    (shortRunId) =>
-      void showPlainNotice(
-        vscode.window,
-        'information',
-        `Codebook did not run the script: run ${shortRunId} already ended before the question was answered. Ask the chat to start a new run if you still want it.`,
-      ),
+  const confirmNodeScriptRun = askInModal((show) =>
+    createNodeScriptRunAsker(
+      show,
+      (shortRunId) =>
+        void showPlainNotice(
+          vscode.window,
+          'information',
+          `Codebook did not run the script: run ${shortRunId} already ended before the question was answered. Ask the chat to start a new run if you still want it.`,
+        ),
+    ),
   )
   // One asker for the window's life: a rust-bin run asks before Cargo compiles or executes the binary.
-  const confirmRustBinRun = createRustBinRunAsker(
-    (message, detail, ...items) =>
-      vscode.window.showWarningMessage(
-        message,
-        { modal: true, detail },
-        ...items,
-      ),
-    (shortRunId) =>
-      void showPlainNotice(
-        vscode.window,
-        'information',
-        `Codebook did not build or run the Rust binary: run ${shortRunId} already ended before the question was answered. Ask the chat to start a new run if you still want it.`,
-      ),
+  const confirmRustBinRun = askInModal((show) =>
+    createRustBinRunAsker(
+      show,
+      (shortRunId) =>
+        void showPlainNotice(
+          vscode.window,
+          'information',
+          `Codebook did not build or run the Rust binary: run ${shortRunId} already ended before the question was answered. Ask the chat to start a new run if you still want it.`,
+        ),
+    ),
   )
   // One asker for the window's life: a swift-test run asks before the project's command starts.
-  const confirmSwiftTestRun = createSwiftTestRunAsker(
-    (message, detail, ...items) =>
-      vscode.window.showWarningMessage(
-        message,
-        { modal: true, detail },
-        ...items,
-      ),
-    (shortRunId) =>
-      void showPlainNotice(
-        vscode.window,
-        'information',
-        `Codebook did not build or run the Swift test: run ${shortRunId} already ended before the question was answered. Ask the chat to start a new run if you still want it.`,
-      ),
+  const confirmSwiftTestRun = askInModal((show) =>
+    createSwiftTestRunAsker(
+      show,
+      (shortRunId) =>
+        void showPlainNotice(
+          vscode.window,
+          'information',
+          `Codebook did not build or run the Swift test: run ${shortRunId} already ended before the question was answered. Ask the chat to start a new run if you still want it.`,
+        ),
+    ),
   )
   // One asker for the window's life: a bash-script run asks before the script starts.
-  const confirmBashScriptRun = createBashScriptRunAsker(
-    (message, detail, ...items) =>
-      vscode.window.showWarningMessage(
-        message,
-        { modal: true, detail },
-        ...items,
-      ),
-    (shortRunId) =>
-      void showPlainNotice(
-        vscode.window,
-        'information',
-        `Codebook did not run the Bash script: run ${shortRunId} already ended before the question was answered. Ask the chat to start a new run if you still want it.`,
-      ),
+  const confirmBashScriptRun = askInModal((show) =>
+    createBashScriptRunAsker(
+      show,
+      (shortRunId) =>
+        void showPlainNotice(
+          vscode.window,
+          'information',
+          `Codebook did not run the Bash script: run ${shortRunId} already ended before the question was answered. Ask the chat to start a new run if you still want it.`,
+        ),
+    ),
   )
   // One asker for the window's life: a Vite library run asks before it builds anything.
-  const confirmViteLibraryRun = createViteLibraryRunAsker(
-    (message, detail, ...items) =>
-      vscode.window.showWarningMessage(
-        message,
-        { modal: true, detail },
-        ...items,
-      ),
-    (shortRunId) =>
-      void showPlainNotice(
-        vscode.window,
-        'information',
-        `Codebook did not build or run the Example: run ${shortRunId} already ended before the question was answered. Ask the chat to start a new run if you still want it.`,
-      ),
+  const confirmViteLibraryRun = askInModal((show) =>
+    createViteLibraryRunAsker(
+      show,
+      (shortRunId) =>
+        void showPlainNotice(
+          vscode.window,
+          'information',
+          `Codebook did not build or run the Example: run ${shortRunId} already ended before the question was answered. Ask the chat to start a new run if you still want it.`,
+        ),
+    ),
   )
   // Each ask of the saved-session operations question is its own native modal (ENG-6).
-  const confirmSavedSessionOperations = createSavedSessionOperationsAsker(
-    (message, detail, ...items) =>
-      vscode.window.showWarningMessage(
-        message,
-        { modal: true, detail },
-        ...items,
-      ),
+  const confirmSavedSessionOperations = askInModal(
+    createSavedSessionOperationsAsker,
   )
   // The learner types an ask-learner secret into the editor's own masked input box, never into the chat.
   const askLearnerSecret = createLearnerSecretAsker(

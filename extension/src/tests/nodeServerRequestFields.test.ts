@@ -328,7 +328,7 @@ test('a carried value no earlier answer can give, or that is written out, is ref
     answers.itself,
     /carries\.token\.request: expected an earlier request, from 1 to 1/,
   )
-  assert.match(answers.empty, /expected cookies, token or both/)
+  assert.match(answers.empty, /expected cookies, token or values/)
   assert.match(answers.value, /expected the name of the JSON property/)
   assert.equal(answers.value.includes('aaaa'), false)
   assert.match(

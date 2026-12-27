@@ -16,6 +16,11 @@ import { describeRunEndRegion } from './describeRunEnd'
 import { formatEventSeconds } from './formatEventSeconds'
 import { type NodeTestOutputIndex } from './indexNodeTestOutput'
 import { isResponseStillOpen } from './isResponseStillOpen'
+import {
+  describeHold,
+  describeLongHold,
+  hasFailedAfterLongHold,
+} from './longHold'
 import { nodeRunProfileOf, nodeRunReplayTraits } from './nodeRunReplayWords'
 import {
   leftOutLines,
@@ -350,6 +355,17 @@ function responseRegion(
       }
 }
 
+/** Words how long stops held the server while the answered request was out, and what that means for one that failed after a long hold. The chat has the advice; the learner reads what happened. */
+function recordedHoldOf(
+  outcome: Extract<ServerReplayEvent, { type: 'response' }>,
+): string | undefined {
+  const { heldMs } = outcome
+  if (heldMs === undefined) return undefined
+  return hasFailedAfterLongHold(outcome)
+    ? describeLongHold(heldMs, { hasHoldingStop: false })
+    : `${describeHold(heldMs)}.`
+}
+
 /**
  * Words the response region at or after a recorded response: its status and type, its body, its recorded headers and whether the body is whole.
  * Called by {@link responseRegion}.
@@ -375,6 +391,7 @@ function recordedResponseRegion(
         : cut
           ? [`Body shown cut at ${shownBytes} bytes.`]
           : []),
+    recordedHoldOf(terminal),
   ].filter((note) => note !== undefined)
   return {
     state: describeServerResponseState({

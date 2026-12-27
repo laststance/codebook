@@ -7,6 +7,7 @@ import {
 } from '../constants'
 import { NodeServerHistorySinkImpl } from '../nodeServerHistorySink'
 import type { NodeServerHistoryWriter } from '../nodeServerHistoryWriter'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { HeldServerHistory } from '../utils/heldServerHistory'
 
 import {
@@ -16,6 +17,7 @@ import {
   serverStopCapture,
 } from './utils/nodeServerHistoryFixture'
 import { realProcessStart } from './utils/realProcessStart'
+import { runMasks } from './utils/runMasks'
 
 before(async () => {
   await realProcessStart(process.pid)
@@ -103,7 +105,7 @@ test('a history that waited and has more output than it can write is saved as pa
   const { writer, store, header } = await startOpenRequest(context)
   const history = new HeldServerHistory(
     new NodeServerHistorySinkImpl({ writer, sanitize: (text) => text }),
-    { text: (text) => text, data: (value) => value },
+    runMasks(),
   )
   for (let line = 0; line < 600; line += 1)
     history.output(
@@ -137,6 +139,52 @@ test('a history that waited and has more output than it can write is saved as pa
       ({ code }) => code === 'SERVER_HISTORY_OUTPUT_TRUNCATED',
     ),
     true,
+  )
+})
+
+// Value: protects=the same history while its run goes on: nothing presses, so every line is saved and the replay reads whole; fails_when=the lines behind the first 200 are cut, or the seal comes ahead of them; why_new=lines of two channels keep their places now, so far more runs reach the cut; seam=none; no_claim=how many lines one step writes (heldServerHistory.test.ts)
+test('a history that waited saves every line that two channels wrote in turn when the run goes on after the last answer', async (context) => {
+  // Arrange
+  const { writer, store, header } = await startOpenRequest(context)
+  const sink = new NodeServerHistorySinkImpl({
+    writer,
+    sanitize: (text) => text,
+  })
+  let lines = 0
+  const saveOutput = sink.output.bind(sink)
+  sink.output = (...input): void => {
+    lines += 1
+    saveOutput(...input)
+  }
+  const history = new HeldServerHistory(sink, runMasks())
+  for (let line = 0; line < 240; line += 1)
+    history.output(
+      100 + line * 100,
+      line % 2 === 0 ? 'stdout' : 'stderr',
+      `line ${line}\n`,
+    )
+
+  // Act
+  history.startWriting()
+  await waitUntil(
+    () => lines === 240 || undefined,
+    'the last line of the server',
+    30_000,
+  )
+  sink.flush()
+  await writer.seal({ elapsedMs: 60_001, reason: 'stopped' })
+  const opened = await store.read(header.studyId)
+
+  // Assert
+  assert.deepEqual(
+    opened.entries.flatMap((entry) =>
+      entry.type === 'output' ? [entry.text] : [],
+    ),
+    Array.from({ length: 240 }, (_, line) => `line ${line}\n`),
+  )
+  assert.equal(
+    opened.entries.some(({ type }) => type === 'output-truncated'),
+    false,
   )
 })
 

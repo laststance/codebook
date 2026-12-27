@@ -11,7 +11,9 @@ import {
 import { StudyError } from './errors'
 import {
   NodeProcessRun,
+  type HeldStop,
   type NodeProcessRunDependencies,
+  type NodeProcessRunHooks,
   type NodeProcessSnapshot,
   type OwnedNodeProcess,
 } from './nodeProcessRun'
@@ -23,6 +25,8 @@ import type {
   PrepareOutputTerminalPlace,
 } from './nodeTestOutputTerminal'
 import type {
+  NodeServerCapture,
+  NodeServerRecordedStop,
   NodeServerRequestView,
   NodeServerResponse,
   NodeServerRuntime,
@@ -40,15 +44,16 @@ import type {
 } from './utils/captureProcessOutput'
 import {
   CarriedValues,
+  type AnswerEnd,
   type AnswerSource,
-  type CarriedHeaders,
-  type CarriedKind,
   type LearnedValues,
+  type OutgoingRequest,
 } from './utils/carriedValues'
 import {
   declaredRequestRole,
   type CodebookRequestRole,
 } from './utils/codebookRequestHeaderValue'
+import { createKnownValueMaskStage } from './utils/createKnownValueMaskStage'
 import { declaredBodySecretsOf } from './utils/declaredBodySecretsOf'
 import {
   describeDeclaredRequest,
@@ -63,9 +68,11 @@ import {
 import { expandLearnerSecretForms } from './utils/expandLearnerSecretForms'
 import type { PortOccupant } from './utils/findPortOccupant'
 import { HeldServerHistory } from './utils/heldServerHistory'
+import { describeLongHold, hasFailedAfterLongHold } from './utils/longHold'
 import { maskLearnerSecretData } from './utils/maskLearnerSecretData'
 import { maskRunSecrets } from './utils/maskRunSecrets'
 import { maskSecretQueryValues } from './utils/maskSecretQueryValues'
+import { masksKnownSoFar } from './utils/masksKnownSoFar'
 import { createNodeRunHistoryHooks } from './utils/nodeRunHistoryHooks'
 import { declaresRequestFields } from './utils/nodeServerHistoryHeaderFormat'
 import { RequestExchange } from './utils/nodeServerRequestExchange'
@@ -76,6 +83,7 @@ import {
   releaseOwnedDevelopmentPort,
   type OwnedDevelopmentPortClaim,
 } from './utils/ownedDevelopmentPorts'
+import { recordingStopsOf } from './utils/recordingStopsOf'
 import { isAttemptOut, isAttemptOver } from './utils/requestAttemptState'
 import type { resolveNodeServerLaunch } from './utils/resolveNodeServerLaunch'
 import type { resolveNodeServerStops } from './utils/resolveNodeServerStops'
@@ -242,6 +250,15 @@ function brokenResponseSentence(exchange: RequestExchange): string {
   return `The server answered with HTTP ${exchange.status} and then closed the connection before the response was complete.`
 }
 
+/** Names a stop for the learner by its number and place. @example stopPlace(capture) // => 'stop 2 (src/routes/items.ts:24)' */
+function stopPlace({
+  stopNumber,
+  path,
+  line,
+}: Pick<NodeServerCapture, 'stopNumber' | 'path' | 'line'>): string {
+  return `stop ${stopNumber} (${path}:${line})`
+}
+
 /** The loopback endpoint readiness selected. */
 type ServerAddress = { host: '127.0.0.1' | '::1'; port: number }
 
@@ -327,6 +344,8 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   private readonly declaredRequests: readonly NodeServerRequestDeclaration[]
   /** The requests sent so far, in that order; one refused before its first byte is taken out again. */
   private readonly exchanges: RequestExchange[] = []
+  /** The declared stops that go on by themselves once they are recorded. */
+  private readonly recordingStops: ReturnType<typeof recordingStopsOf>
   /** Whether the run waits for no further stop of any request: its last request ended, or ran past its time while its response stays open. */
   private isWindowOver = false
   /** How many pauses hold the running time now, for a request that is sent meanwhile. */
@@ -342,7 +361,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   private signInView: NodeServerSignInView = { state: 'none' }
   private signInStartedMs = 0
   // What a request takes from an earlier answer (a run that declares nothing of the kind never touches it).
-  /** The cookies and tokens the answers gave so far. */
+  /** The cookies, tokens and plain values the answers gave so far. */
   private readonly carried: CarriedValues
   /** The secrets the declared bodies hold themselves, such as the password a chat made up for an account that the run registers. */
   private readonly declaredSecrets: LearnedValues
@@ -375,6 +394,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       configuration.request,
       ...(configuration.additionalRequests ?? []),
     ]
+    this.recordingStops = recordingStopsOf(configuration)
     this.carried = new CarriedValues(configuration)
     this.declaredSecrets = declaredBodySecretsOf(configuration)
     const { secrets, words } = this.declaredSecrets
@@ -397,6 +417,8 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       ...(this.holdsValues
         ? {
             knownValues: this.knownValues(),
+            // Its history holds the answers beside the output, each at its own time.
+            keepsArrivalOrder: true,
             maskKnownText: (text: string) => this.maskText(text),
           }
         : {}),
@@ -426,6 +448,8 @@ class OwnedNodeServerRun implements NodeServerRuntime {
         ...createNodeRunHistoryHooks(this.history),
         onStopCaptured: (elapsedMs, pause, generation, read, cause) =>
           this.history?.stop(elapsedMs, pause, generation, read, cause),
+        onStopHeld: (elapsedMs, stop) => this.onStopHeld(elapsedMs, stop),
+        ...this.recordingStopHooks(),
         onReleaseBegin: () => {
           if (this.portClaim) beginReleaseOfOwnedDevelopmentPort(this.portClaim)
         },
@@ -454,13 +478,79 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     history: NodeServerHistorySink | undefined,
   ): HeldServerHistory | undefined {
     if (!history || !this.holdsValues) return undefined
-    const held = new HeldServerHistory(history, {
-      text: (text) => this.maskText(text),
-      data: (value) => maskLearnerSecretData(value, this.localSecrets),
-    })
+    const held = new HeldServerHistory(
+      history,
+      {
+        text: (text) => this.maskText(text),
+        data: (value) => maskLearnerSecretData(value, this.localSecrets),
+        outputStage: () =>
+          createKnownValueMaskStage(masksKnownSoFar(this.knownValues())),
+      },
+      (report) => this.reportInOrder(report),
+    )
     // No answer can teach the run another value, so nothing has to wait.
     if (!this.carried.isUsed) held.release()
     return held
+  }
+
+  /** Runs a report behind the server's output that arrived before it: that output may still wait to be masked. At once before the launch, and with a launcher that keeps no order. */
+  private reportInOrder(report: () => void): void {
+    const server = this.core.launched
+    if (server?.reportInOrder) server.reportInOrder(report)
+    else report()
+  }
+
+  /** What the core asks and tells about stops that go on by themselves; nothing for a run that declares none. */
+  private recordingStopHooks(): Pick<NodeProcessRunHooks, 'recordingStops'> {
+    const { recordingStops } = this
+    if (recordingStops.size === 0) return {}
+    return {
+      recordingStops: {
+        isDeclaredAt: (index) => recordingStops.has(index),
+        refusal: () => this.recordingRefusal(),
+        onKept: (stop, reason): void =>
+          this.tellLearner(
+            `The server stands at ${stopPlace(stop)} until somebody continues it, because ${reason}`,
+          ),
+      },
+    }
+  }
+
+  /** Why a stop recorded now would be in no replay, so the learner has to see it live. Taken over in memory is enough: a run that hides values writes its history only once an answer named them, and a server that stands gives none. */
+  private recordingRefusal(): string | undefined {
+    if (!this.history) return 'this run has no history to record it in'
+    return this.history.takesNothing()
+      ? "this run's history takes no more entries"
+      : undefined
+  }
+
+  /**
+   * A captured stop holds the server no longer: the history tells for how long it did, and for one that went on by itself the learner reads that it was there.
+   * Called by the core once for each captured stop.
+   * @param elapsedMs - When the hold ended, since the launch.
+   * @param stop - The stop, how long it held the server and what ended that.
+   */
+  private onStopHeld(
+    elapsedMs: number,
+    { capture, heldMs, until }: HeldStop,
+  ): void {
+    this.history?.stopHeld(elapsedMs, {
+      generation: capture.pauseGeneration,
+      heldMs,
+      until,
+    })
+    if (until !== 'went-on') return
+    this.record('node-server.stop-recorded', {
+      declaredStopIndex: capture.declaredStopIndex,
+      stopNumber: capture.stopNumber,
+      heldMs,
+    })
+    // Behind the lines the server printed before it, which may still wait to be masked.
+    this.reportInOrder(() =>
+      this.tellLearner(
+        `Codebook recorded ${stopPlace(capture)} and let the server run on after ${heldMs} ms`,
+      ),
+    )
   }
 
   /** Journals one event of the run, with the run's known secret values masked in every string of its detail. */
@@ -596,7 +686,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
         : this.nextDeclaredRequest() !== undefined
       return isAhead && this.carried.mayTeach(index + 1)
     })
-    if (!mayLearnMore) this.heldHistory?.release()
+    if (!mayLearnMore) this.heldHistory?.startWriting()
   }
 
   /** What becomes of the output held for an answer that never came: a run that signs in drops it, because a session value may be in it; another run shows it, as every run does whose requests carry nothing. */
@@ -664,11 +754,14 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       pause: snapshot.pause,
       heldPause: snapshot.heldPause,
       // The declared request is described only once its own window opened, after the sign-in of a run that has one.
-      request: latest?.isDeclaredOpen ? { ...latest.sent } : undefined,
+      request: latest?.isDeclaredOpen ? this.shownRequest(latest) : undefined,
       response: latest?.answer(),
       requestFailure: latest?.failure && { ...latest.failure },
       ...this.declaredRequestsView(),
       captures: snapshot.captures,
+      ...(this.recordingStops.size === 0
+        ? {}
+        : { recordedStops: this.recordedStopsView(snapshot) }),
       captureBudgetExhausted: snapshot.captureBudgetExhausted,
       runFailure: snapshot.runFailure,
       failedStops: snapshot.failedStops,
@@ -709,6 +802,46 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     }
   }
 
+  /**
+   * Lists the stops with `hold: "record"` that are over, each once its request is answered or over: until then the chat has nothing to explain, and the server is still at work. One that stood for somebody to continue is the run's pause meanwhile, and is listed too once it ended: the learner may have continued it before the chat read it.
+   * Called by {@link view}. The values an answer named meanwhile are masked here, as they are at a pause.
+   * @param snapshot - The core's state.
+   * @returns The stops in the order the server reached them, without the debugger's snapshots.
+   */
+  private recordedStopsView({
+    captures,
+    lifecycle,
+  }: NodeProcessSnapshot): NodeServerRecordedStop[] {
+    return captures
+      .filter((stop) => this.isRecordedStopOver(stop, lifecycle === 'live'))
+      .map(({ snapshot: _snapshot, goesOn: _goesOn, ...stop }) =>
+        maskLearnerSecretData(stop, this.localSecrets),
+      )
+  }
+
+  /** Whether a capture is a stop with `hold: "record"` that went on, by itself or continued by somebody, and whose request is answered; once the run is over each of them is. */
+  private isRecordedStopOver(
+    { goesOn, heldBecause, heldMs, ...cause }: NodeServerCapture,
+    isRunLive: boolean,
+  ): boolean {
+    if (!this.recordingStops.has(cause.declaredStopIndex)) return false
+    const wasKept = heldBecause !== undefined
+    if (!isRunLive) return goesOn === true || wasKept
+    const wentOn = goesOn === true || (wasKept && heldMs !== undefined)
+    return wentOn && this.isAnswered(cause)
+  }
+
+  /** Whether each request a stop may belong to is answered (a response that is still open is an answer) or over. */
+  private isAnswered({
+    requestNumber = 1,
+    openRequests = [requestNumber],
+  }: Pick<NodeServerCapture, 'requestNumber' | 'openRequests'>): boolean {
+    return openRequests.every((number) => {
+      const exchange = this.exchanges[number - 1]
+      return !exchange || hasOutcome(exchange) || exchange.isShownOpen
+    })
+  }
+
   /** The declared request that goes out next; none once every one was sent, and none after a sign-in that failed: the learner agreed to send them with its session. */
   private nextDeclaredRequest(): NodeServerRequestDeclaration | undefined {
     return this.signInView.state === 'failed'
@@ -744,17 +877,39 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     }
   }
 
-  /** What a request that went out adds to its view: when, what it carried, and its answer. */
+  /** The request sent, its path and the values it took masked anew at each read: an answer after it may have named one of them a secret. */
+  private shownRequest({ sent }: RequestExchange): NodeServerSentRequest {
+    return {
+      ...sent,
+      path: this.maskText(sent.path),
+      ...(sent.carriedValues
+        ? {
+            carriedValues: maskLearnerSecretData(
+              sent.carriedValues,
+              this.localSecrets,
+            ),
+          }
+        : {}),
+    }
+  }
+
+  /** What a request that went out adds to its view: its real path, when, what it carried, and its answer. */
   private sentRequestView(
     exchange: RequestExchange,
-  ): Pick<NodeServerRequestView, 'sentAtMs' | 'carried' | 'response'> {
-    const { sentAtMs, carried } = exchange.sent
+  ): Pick<
+    NodeServerRequestView,
+    'path' | 'sentAtMs' | 'carried' | 'carriedValues' | 'response'
+  > {
+    const { path, sentAtMs, carried, carriedValues } =
+      this.shownRequest(exchange)
     // The answer of the request sent last stands in the view itself, so a body is never there twice.
     const response =
       exchange === this.exchanges.at(-1) ? undefined : exchange.answer()
     return {
+      path,
       sentAtMs,
       ...(carried ? { carried } : {}),
+      ...(carriedValues ? { carriedValues } : {}),
       ...(response ? { response } : {}),
     }
   }
@@ -773,6 +928,35 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   private tellLearner(sentence: string): void {
     if (this.showsWhatGoesOut())
       this.outputTerminal.writeText(`${this.maskText(sentence)}.\n`)
+  }
+
+  /**
+   * Says what a long hold means for a request that failed, once its outcome is known, and tells the learner in the output terminal of every run.
+   * Called for each answer and each failure of a declared request.
+   * @param exchange - The request.
+   * @param status - The answer's status, if one came.
+   * @returns The sentences for the chat; `undefined` for any other outcome.
+   * @example this.longHoldNotice(exchange, 500) // => 'Stops held the server for 14.9 s of this request, …'
+   */
+  private longHoldNotice(
+    exchange: RequestExchange,
+    status?: number,
+  ): string | undefined {
+    const { heldMs, sent } = exchange
+    if (!hasFailedAfterLongHold({ status, heldMs })) return undefined
+    const notice = describeLongHold(heldMs, {
+      hasHoldingStop: this.core
+        .snapshot()
+        .captures.some(
+          (stop) =>
+            stop.capturedAtMs >= sent.sentAtMs &&
+            stop.heldBecause === undefined &&
+            !this.recordingStops.has(stop.declaredStopIndex),
+        ),
+    })
+    // Behind the error it speaks of.
+    this.reportInOrder(() => this.outputTerminal.writeText(`${notice}\n`))
+    return notice
   }
 
   // ---------------------------------------------------------------- preparation
@@ -803,9 +987,11 @@ class OwnedNodeServerRun implements NodeServerRuntime {
           })
           signal.throwIfAborted()
         },
-        // The server's port is claimed from the launch on.
-        afterLaunch: () => {
+        afterLaunch: (server) => {
+          // The server's port is claimed from the launch on.
           this.portClaim = claimOwnedDevelopmentPort(configuration.port)
+          // A server that ended answers no more. Its last words may say why, so they are let go before the run words its failure from them.
+          void server.whenExited().then(() => this.endEveryOutputHold())
         },
         beforeRelease: () => this.readiness.start(),
         afterRelease: () => this.becomeReady(),
@@ -860,7 +1046,26 @@ class OwnedNodeServerRun implements NodeServerRuntime {
    * @param event - The stamped chunk.
    */
   private async onServerOutput(event: ProcessOutputEvent): Promise<void> {
-    if (
+    // The output keeps its place: it is recorded in this turn, not once the debugger has let go.
+    const released = this.isDisconnectNotice(event)
+      ? this.core.releaseFinishedServer()
+      : undefined
+    // The launcher's mask already hid the run's secrets; masking again here keeps a launcher without one from leaking into the history or live terminal.
+    const text = this.maskText(event.text)
+    this.outputTerminal.writeText(text)
+    this.history?.output(event.elapsedMs, event.channel, text)
+    this.record('node-server.output', {
+      sequence: event.sequence,
+      elapsedMs: event.elapsedMs,
+      channel: event.channel,
+      text,
+    })
+    await released
+  }
+
+  /** Whether a chunk is Node's own notice that only the debugger keeps the finished server alive. */
+  private isDisconnectNotice(event: ProcessOutputEvent): boolean {
+    return (
       event.channel === 'stderr' &&
       this.core.lifecycle === 'live' &&
       !this.inRequestWindow() &&
@@ -872,17 +1077,6 @@ class OwnedNodeServerRun implements NodeServerRuntime {
             NODE_SERVER_DEBUGGER_DISCONNECT_NOTICE,
         )
     )
-      await this.core.releaseFinishedServer()
-    // The launcher's mask already hid the run's secrets; masking again here keeps a launcher without one from leaking into the history or live terminal.
-    const text = this.maskText(event.text)
-    this.outputTerminal.writeText(text)
-    this.history?.output(event.elapsedMs, event.channel, text)
-    this.record('node-server.output', {
-      sequence: event.sequence,
-      elapsedMs: event.elapsedMs,
-      channel: event.channel,
-      text,
-    })
   }
 
   /** Waits for the server to accept on its declared port, verifies the listener and publishes `ready`. */
@@ -1025,26 +1219,31 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     const { signIn } = this.input.configuration
     if (signIn && this.signInView.state !== 'signed-in')
       return this.sendSignInRequest(key, ready, options?.secret)
-    const values = this.carried.headersFor(this.exchanges.length + 1)
-    const { declared, exchange } = this.openRequestWindow(
-      key,
-      ready,
-      values.carried,
-    )
-    if (values.problem) {
-      // The answer it needs a token from is over and gave none: the request takes its turn and nothing is sent.
-      this.failRequest(exchange, 'REQUEST_VALUE_MISSING', values.problem)
+    const outgoing = this.outgoingRequest(this.exchanges.length + 1)
+    const exchange = this.openRequestWindow(key, ready, outgoing)
+    if (outgoing.problem) {
+      // An answer it needs a token or a value from is over and gave none that may go along: the request takes its turn and nothing is sent.
+      this.failRequest(exchange, 'REQUEST_VALUE_MISSING', outgoing.problem)
       return
     }
     const handle = this.startSender(
       exchange,
-      this.declaredSenderInput(ready, declared, exchange, values),
+      this.declaredSenderInput(ready, outgoing, exchange),
     )
     handle.response.then(
       (response) => this.onResponse(response, exchange),
       (error: unknown) => void this.onRequestError(error, exchange),
     )
     await this.awaitWritten(exchange, handle)
+  }
+
+  /** Works out a declared request once: as it goes out, with the values of the answers before it, and as it is shown. */
+  private outgoingRequest(requestNumber: number): OutgoingRequest {
+    const roots = this.core.privateRoots()
+    return this.carried.requestFor(requestNumber, {
+      forms: this.maskForms().forms,
+      hideRoots: (text) => hidePrivateRoots(text, roots),
+    })
   }
 
   /**
@@ -1081,10 +1280,9 @@ class OwnedNodeServerRun implements NodeServerRuntime {
         if (requestRole === 'sign-in') return
         // The learner reads what goes out before its first byte.
         this.tellLearner(
-          describeDeclaredRequest(request, {
+          describeDeclaredRequest(exchange.sent, {
             number: exchange.number,
             count: this.declaredRequests.length,
-            carried: exchange.sent.carried,
           }),
         )
         this.recordSentRequest(exchange)
@@ -1128,36 +1326,37 @@ class OwnedNodeServerRun implements NodeServerRuntime {
    * Builds the sender's input of a declared request: what it carries, and in a run that learns values to mask the observers of its answer.
    * Called for every declared request, the one after a sign-in included.
    * @param ready - The server and endpoint.
-   * @param declared - The request.
+   * @param outgoing - The request with what it takes from earlier answers ({@link CarriedValues.requestFor}).
    * @param exchange - Its exchange.
-   * @param values - What it takes from earlier answers ({@link CarriedValues.headersFor}).
    * @returns The sender's input.
    */
   private declaredSenderInput(
     ready: ReadyForRequest,
-    declared: NodeServerRequestDeclaration,
+    outgoing: OutgoingRequest,
     exchange: RequestExchange,
-    values: CarriedHeaders,
   ): SenderInput {
-    const { cookie, tokenHeaders } = values
+    const { request, cookie, tokenHeaders, carried } = outgoing
     const { number } = exchange
     return this.senderInput(
       ready,
-      declared,
+      request,
       declaredRequestRole(number),
       exchange,
       {
         ...(cookie === undefined ? {} : { cookie }),
-        ...(values.carried.includes('token') ? { tokenHeaders } : {}),
-        // A rotated or sliding session's cookies join the mask set; the cookies sent stay as they were.
-        ...(this.carried.isUsed
+        ...(carried.includes('token') ? { tokenHeaders } : {}),
+        // A rotated or sliding session's cookies join the mask set; the cookies sent stay as they were. A run that takes plain values has to know them too.
+        ...(this.carried.isUsed || this.carried.takesPlainValues
           ? {
               onSetCookie: (cookies) =>
-                this.onAnswerCookies(number, cookies, declared.path, exchange),
+                this.onAnswerCookies(number, cookies, request.path, exchange),
             }
           : {}),
-        ...(this.carried.isTokenSource(number)
-          ? { onBody: (body) => this.onAnswerBody(number, body, exchange) }
+        ...(this.carried.isValueSource(number)
+          ? {
+              onBody: (body, end) =>
+                this.onAnswerBody(number, body, end, exchange),
+            }
           : {}),
       },
     )
@@ -1274,7 +1473,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
 
   /**
    * Sends the sign-in request that precedes the declared request; resolves once its bytes are written (the receipt of D10). The declared request follows by itself after a sign-in response that keeps a session cookie.
-   * The secret joins the run's mask set before the first byte, and the server's output is held from now until the DECLARED request's response headers say which cookie values to mask (a rotated session is printed before them); output of an exchange that ends without those headers is dropped and journaled as `node-server.output-withheld`.
+   * The secret joins the run's mask set before the first byte, and the server's output is held from now until the DECLARED request's response headers say which cookie values to mask (a rotated session is printed before them); output of an exchange that ends without those headers is dropped, a mask in its place, and journaled as `node-server.output-withheld`.
    * @param key - The action key.
    * @param ready - The server and endpoint ({@link OwnedNodeServerRun.assertReadyForRequest}).
    * @param secret - The password the learner typed in the editor's box.
@@ -1319,7 +1518,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     this.signInStartedMs = this.clock.now()
     this.signInView = { state: 'signing-in' }
     // Output is held before anything is learned, and the typed secret is masked before it is written.
-    const { exchange } = this.openRequestWindow(key, activeReady, 'sign-in')
+    const exchange = this.openRequestWindow(key, activeReady, 'sign-in')
     const handle = this.startSender(
       exchange,
       this.senderInput(
@@ -1336,7 +1535,10 @@ class OwnedNodeServerRun implements NodeServerRuntime {
           onSetCookie: (cookies) =>
             this.onAnswerCookies('sign-in', cookies, signIn.path, exchange),
           ...(signIn.token
-            ? { onBody: (body) => this.onAnswerBody('sign-in', body, exchange) }
+            ? {
+                onBody: (body, end) =>
+                  this.onAnswerBody('sign-in', body, end, exchange),
+              }
             : {}),
         },
       ),
@@ -1404,20 +1606,22 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   }
 
   /**
-   * The body of an answer that holds a token arrived whole: the token joins the mask set before anything of the body is shown.
+   * The body of an answer that a later request takes something out of arrived: a token joins the mask set before anything of the body is shown, a plain value is kept.
    * @param source - The sign-in, or the number of the request.
-   * @param body - The whole body.
+   * @param body - The body, or its beginning.
+   * @param end - Its status, and whether it was longer than Codebook reads.
    * @param exchange - The exchange it answers.
    * @returns Settles once the token is registered; `undefined` when there is nothing to wait for.
    */
   private onAnswerBody(
     source: AnswerSource,
     body: Buffer,
+    end: AnswerEnd,
     exchange: RequestExchange,
   ): Promise<void> | undefined {
     if (!this.exchanges.includes(exchange)) return undefined
     return this.afterRegistering(
-      { secrets: this.carried.takeTokens(source, body), words: [] },
+      { secrets: this.carried.takeBody(source, body, end), words: [] },
       () => this.endAnsweredHold(exchange),
     )
   }
@@ -1507,9 +1711,8 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       return
     }
     const { host, port } = this.address
-    const declared = this.input.configuration.request
-    const values = this.carried.headersFor(exchange.number)
-    this.openDeclaredRequest(exchange, declared, values.carried)
+    const outgoing = this.outgoingRequest(exchange.number)
+    this.openDeclaredRequest(exchange, outgoing)
     this.notify()
     // The sign-in already ran: a stop withdrawn meanwhile ends the declared request before its bytes.
     const refusal = this.core.requestRefusalNow()
@@ -1524,12 +1727,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     let handle: ReturnType<NodeServerRunDependencies['sendRequest']>
     try {
       handle = this.dependencies.sendRequest(
-        this.declaredSenderInput(
-          { host, port, server },
-          declared,
-          exchange,
-          values,
-        ),
+        this.declaredSenderInput({ host, port, server }, outgoing, exchange),
       )
       exchange.follow(handle.responseSoFar)
     } catch (error) {
@@ -1552,20 +1750,20 @@ class OwnedNodeServerRun implements NodeServerRuntime {
    * Opens the window of the next declared request before any byte is written: the state reads `request-in-flight` and its limits run.
    * @param key - The action key.
    * @param ready - The server and endpoint ({@link OwnedNodeServerRun.assertReadyForRequest}).
-   * @param opens - What the request takes from earlier answers, or `sign-in` when its attempt begins with the sign-in: the history then opens the declared request after the sign-in entry.
-   * @returns The declared request and its exchange.
+   * @param opens - The request with what it takes from earlier answers, or `sign-in` when its attempt begins with the sign-in: the history then opens the declared request after the sign-in entry.
+   * @returns The request's exchange.
    */
   private openRequestWindow(
     key: string,
     ready: ReadyForRequest,
-    opens: readonly CarriedKind[] | 'sign-in',
-  ): { declared: NodeServerRequestDeclaration; exchange: RequestExchange } {
+    opens: OutgoingRequest | 'sign-in',
+  ): RequestExchange {
     const number = this.exchanges.length + 1
-    const declared = this.declaredRequests[number - 1]
-    if (!declared) throw new Error('No declared request is left.')
+    const { request, shownPath } =
+      opens === 'sign-in' ? this.carried.declaredRequest(number) : opens
     const exchange: RequestExchange = new RequestExchange(
       number,
-      this.sentRequestOf(key, ready, declared),
+      this.sentRequestOf(key, ready, request, shownPath),
       this.clock,
       {
         onTimeOut: (limit) => this.timeOutRequest(exchange, limit),
@@ -1579,23 +1777,24 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     exchange.start()
     // The debugger's attribution window opens later, in {@link beforeRequestWrite}, when the first byte is about to be written.
     if (opens === 'sign-in') this.awaitAnswer(exchange)
-    else this.openDeclaredRequest(exchange, declared, opens)
+    else this.openDeclaredRequest(exchange, opens)
     this.notify()
-    return { declared, exchange }
+    return exchange
   }
 
-  /** Describes a declared request as the run resource and the journal show it once it goes out, so a token in its query is masked here once. */
+  /** Describes a request as the run resource and the journal show it once it goes out, so a token in its query is masked here once. */
   private sentRequestOf(
     key: string,
     { host, port }: ReadyForRequest,
-    declared: NodeServerRequestDeclaration,
+    request: NodeServerRequestDeclaration,
+    shownPath: string,
   ): NodeServerSentRequest {
     return {
       key,
-      method: declared.method,
-      path: maskSecretQueryValues(declared.path),
-      bodyBytes: Buffer.byteLength(declared.body ?? ''),
-      ...(declared.headers ? { headers: declared.headers } : {}),
+      method: request.method,
+      path: maskSecretQueryValues(shownPath),
+      bodyBytes: Buffer.byteLength(request.body ?? ''),
+      ...(request.headers ? { headers: request.headers } : {}),
       address: host === '::1' ? `[::1]:${port}` : `${host}:${port}`,
       sentAtMs: this.core.launched?.elapsedMs() ?? 0,
     }
@@ -1604,23 +1803,24 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   /**
    * Opens the declared request itself in the run resource and in the history, with what it carries.
    * @param exchange - Its exchange.
-   * @param declared - The request.
-   * @param carried - What it takes from earlier answers; named only in a run whose saved format has the words.
+   * @param outgoing - The request with what it takes from earlier answers; named only in a run whose saved format has the words.
    */
   private openDeclaredRequest(
     exchange: RequestExchange,
-    declared: NodeServerRequestDeclaration,
-    carried: readonly CarriedKind[],
+    { request, shownPath, carried, carriedValues }: OutgoingRequest,
   ): void {
+    const { sent } = exchange
     exchange.isDeclaredOpen = true
     if (carried.length > 0 && this.showsWhatGoesOut())
-      exchange.sent.carried = [...carried]
+      sent.carried = [...carried]
+    if (carriedValues.length > 0) sent.carriedValues = carriedValues
     this.history?.openRequest(this.elapsedSinceLaunchMs(), {
-      method: declared.method,
-      path: declared.path,
-      bodyBytes: exchange.sent.bodyBytes,
+      method: request.method,
+      path: shownPath,
+      bodyBytes: sent.bodyBytes,
       requestNumber: exchange.number,
-      ...(exchange.sent.carried ? { carried: exchange.sent.carried } : {}),
+      ...(sent.carried ? { carried: sent.carried } : {}),
+      ...(sent.carriedValues ? { carriedValues: sent.carriedValues } : {}),
     })
   }
 
@@ -1639,6 +1839,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       method: sent.method,
       path: sent.path,
       ...(sent.carried ? { carried: sent.carried } : {}),
+      ...(sent.carriedValues ? { carriedValues: sent.carriedValues } : {}),
       bodyBytes: sent.bodyBytes,
       address: sent.address,
     })
@@ -1748,8 +1949,15 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   /** Keeps a response as the request's outcome and tells the history and the journal. */
   private recordResponse(
     exchange: RequestExchange,
-    response: NodeServerResponse,
+    answered: NodeServerResponse,
   ): void {
+    const { heldMs } = exchange
+    const heldNotice = this.longHoldNotice(exchange, answered.status)
+    const response = {
+      ...answered,
+      ...(heldMs > 0 ? { heldMs } : {}),
+      ...(heldNotice ? { heldNotice } : {}),
+    }
     exchange.response = response
     // A stop that arrived inside the request is recorded before the response, however late its stack read ends.
     this.history?.response(
@@ -1768,6 +1976,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       ...(response.stillOpen ? { stillOpen: true } : {}),
       location: response.location,
       elapsedMs: response.elapsedMs,
+      ...(heldMs > 0 ? { heldMs } : {}),
     })
   }
 
@@ -1820,15 +2029,38 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     const isBrokenAfterItsStatus =
       exchange.state === 'broken' && exchange.status !== undefined
     if (!isBrokenAfterItsStatus || !this.showsBrokenResponse(exchange)) return
-    const message = brokenResponseSentence(exchange)
-    exchange.failure = { code: 'REQUEST_FAILED', message }
+    const { message, hold } = this.failureAfterHolds(
+      exchange,
+      brokenResponseSentence(exchange),
+    )
+    exchange.failure = { code: 'REQUEST_FAILED', message, ...hold }
     this.history?.failRequest(
       this.elapsedSinceLaunchMs(),
       'REQUEST_FAILED',
       message,
       this.core.whenArrivedStopsAreRecorded(),
       exchange.number,
+      hold.heldMs,
     )
+  }
+
+  /**
+   * Adds to a request's failure how long stops held the server while the request was out, and after a long hold what that means.
+   * Called for each failure of a declared request. One that failed before its first byte was held by nothing.
+   * @param exchange - The request.
+   * @param sentence - What failed.
+   * @returns The whole message, and the hold as the view shows it.
+   */
+  private failureAfterHolds(
+    exchange: RequestExchange,
+    sentence: string,
+  ): { message: string; hold: { heldMs?: number } } {
+    const { heldMs } = exchange
+    const notice = this.longHoldNotice(exchange)
+    return {
+      message: notice ? `${sentence} ${notice}` : sentence,
+      hold: heldMs > 0 ? { heldMs } : {},
+    }
   }
 
   /** Whether a response that broke when the run ended is shown as a failure: one the learner saw open, or any in a run that shows each request. */
@@ -1924,7 +2156,8 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     message: string,
   ): void {
     if (!this.isUnderWay(exchange) || this.core.lifecycle !== 'live') return
-    const text = this.maskText(message)
+    const { message: told, hold } = this.failureAfterHolds(exchange, message)
+    const text = this.maskText(told)
     const { signIn } = this.input.configuration
     const { phase } = exchange
     // The exchange ended without the answer its output waited for (a no-op once released).
@@ -1948,9 +2181,16 @@ class OwnedNodeServerRun implements NodeServerRuntime {
         text,
         this.core.whenArrivedStopsAreRecorded(),
         exchange.number,
+        hold.heldMs,
       )
     }
-    this.finishFailure(exchange, code, text, signIn ? { phase } : undefined)
+    this.finishFailure(
+      exchange,
+      code,
+      text,
+      signIn ? { phase } : undefined,
+      hold,
+    )
   }
 
   /** Keeps the failure as the request's outcome, journals it and ends the request's window. */
@@ -1959,9 +2199,15 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     code: RequestFailureCode,
     message: string,
     details?: Readonly<Record<string, unknown>>,
+    hold: { heldMs?: number } = {},
   ): void {
     exchange.become('broken')
-    exchange.failure = { code, message, ...(details ? { details } : {}) }
+    exchange.failure = {
+      code,
+      message,
+      ...hold,
+      ...(details ? { details } : {}),
+    }
     this.record('node-server.failure', {
       ...this.eventNumberOf(exchange),
       code,

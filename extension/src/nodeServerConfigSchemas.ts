@@ -8,6 +8,7 @@ import {
   NODE_SERVER_SIGN_IN_FIELD_LIMIT_CHARS,
   NODE_SERVER_SIGN_IN_FIELDS_MAX,
   NODE_SERVER_SIGN_IN_SECRET_FIELD_LIMIT_CHARS,
+  RECORDING_STOPS_AND_VALUES_API,
   REPOSITORY_CONFIG_LIMIT_BYTES,
   SERVER_REQUESTS_API,
 } from './constants'
@@ -32,6 +33,7 @@ import {
   nodeTestStopInspectionsSchema,
   repositoryBookSelectionSchema,
   repositorySourceStopSchema,
+  stopHoldSchema,
 } from './repositoryConfigSchemas'
 import { addEnvironmentIssues } from './utils/addEnvironmentIssues'
 import { addStopInspectionIssues } from './utils/addStopInspectionIssues'
@@ -250,9 +252,21 @@ const afterRequestSchema = z
     `Optional (API ${SERVER_REQUESTS_API}), only beside additionalRequests: the number of the request this stop belongs to, from 1 (request) on. Work of another request passes it without a pause. Without it the stop pauses for every request.`,
   )
 
-/** The extra stops of a node-server run: a node run's ({@link nodeAdditionalStopsSchema}), each with its optional request. */
+/** Whether a stop holds the server until the chat has explained it, or Codebook lets it go on once the stop is recorded; the field of the same name on a stop of a page's run. */
+const holdSchema = stopHoldSchema
+  .optional()
+  .describe(
+    `Optional (API ${RECORDING_STOPS_AND_VALUES_API}): "record" records the stop's values, stack and line and lets the server go on at once, without a pause to explain. For a line inside work that the application itself limits in time (setTimeout, AbortSignal.timeout, statement_timeout, a transaction); read nodeServer.recordedStops once the request is answered. Without it, or with "explain", the stop holds until codebook_continue.`,
+  )
+
+/** The extra stops of a node-server run: a node run's ({@link nodeAdditionalStopsSchema}), each with its optional request and whether it goes on by itself. */
 const serverAdditionalStopsSchema = z
-  .array(nodeTestStopSchema.extend({ afterRequest: afterRequestSchema }))
+  .array(
+    nodeTestStopSchema.extend({
+      afterRequest: afterRequestSchema,
+      hold: holdSchema,
+    }),
+  )
   .max(
     CONFIGURED_OBSERVATION_LIMIT - 1,
     `expected at most ${CONFIGURED_OBSERVATION_LIMIT - 1} additional stops.`,
@@ -297,7 +311,7 @@ function signInTokenHeaderOf({
 }
 
 /**
- * Adds an issue for each carried value that no earlier answer can give: `carries` on the first request, or cookies or a token of the request itself or a later one; and for a token that goes in the same header as the sign-in's.
+ * Adds an issue for each carried value that no earlier answer can give: `carries` on the first request, or cookies, a token or a value of the request itself or a later one; and for a token that goes in the same header as the sign-in's.
  * Called by the refinement of {@link nodeServerConfigSchema}.
  * @param configuration - The parsed declaration.
  * @param context - The refinement context that receives the issues at `request.carries` and `additionalRequests[n].carries`.
@@ -316,19 +330,42 @@ function addCarriesIssues(
         'expected no carries on the first request: no answer comes before it. For a session declare signIn, whose cookie or token goes with every request.',
     })
   const signInHeader = signInTokenHeaderOf(configuration)
-  for (const [index, { carries }] of (additionalRequests ?? []).entries()) {
-    if (typeof carries?.cookies === 'number')
-      addEarlierRequestIssue(carries.cookies, index, ['cookies'], context)
-    if (carries?.token)
-      addTokenIssues(carries.token, index, signInHeader, context)
-  }
+  for (const [index, { carries }] of (additionalRequests ?? []).entries())
+    if (carries) addOneCarriesIssues(carries, index, signInHeader, context)
+}
+
+/**
+ * Adds the issues of what one request carries: cookies, a token or a value that no request before it answers.
+ * Called by {@link addCarriesIssues} for each additional request that carries something.
+ * @param carries - What it declares.
+ * @param index - The request's place in `additionalRequests`.
+ * @param signInHeader - The header of the sign-in's token, when it has one.
+ * @param context - The refinement context that receives the issues.
+ * @example addOneCarriesIssues({ cookies: 2 }, 0, undefined, context) // adds an issue at ['additionalRequests', 0, 'carries', 'cookies']
+ */
+function addOneCarriesIssues(
+  carries: NonNullable<NodeServerRequestDeclaration['carries']>,
+  index: number,
+  signInHeader: string | undefined,
+  context: z.RefinementCtx,
+): void {
+  if (typeof carries.cookies === 'number')
+    addEarlierRequestIssue(carries.cookies, index, ['cookies'], context)
+  if (carries.token) addTokenIssues(carries.token, index, signInHeader, context)
+  for (const [place, { request }] of (carries.values ?? []).entries())
+    addEarlierRequestIssue(
+      request,
+      index,
+      ['values', place, 'request'],
+      context,
+    )
 }
 
 /** Adds an issue for a carried value of a request that does not come before its own. @example addEarlierRequestIssue(2, 0, ['cookies'], context) // adds an issue at ['additionalRequests', 0, 'carries', 'cookies'] */
 function addEarlierRequestIssue(
   carriedFrom: number,
   index: number,
-  place: readonly string[],
+  place: readonly (string | number)[],
   context: z.RefinementCtx,
 ): void {
   // The first of them is request 2, so request 1 to its own index + 1 come before it.
@@ -452,6 +489,7 @@ export const nodeServerConfigSchema = z
       ),
     source: repositorySourceStopSchema.extend({
       afterRequest: afterRequestSchema,
+      hold: holdSchema,
     }),
     inspections: nodeTestStopInspectionsSchema,
     additionalStops: serverAdditionalStopsSchema,

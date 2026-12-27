@@ -126,12 +126,17 @@ export function leanEndClosedRunEvent(
   }
 }
 
-/** What differs between the server's and the script's history resource: how a saved entry is masked, reduced to its lean form and restored, how the header is masked and how the verdicts are stated. */
+/** What differs between the server's and the script's history resource: how a saved entry is masked, reduced to its lean form and restored, what other entries tell about it, how the header is masked and how the verdicts are stated. */
 export type NodeRunResourceProfile<Types extends HistoryTypes> = {
   /** Masks the output (and, for a server, the request path and redirect) a history saved before the shape rules kept. */
   mask(entries: readonly Types['Entry'][]): Types['Entry'][]
   /** Reduces a masked entry to its lean, citable form, or to nothing for a storage-only entry. */
   lean(entry: Types['Entry']): LeanRunEvent | undefined
+  /** Gives what another entry of the journal tells about this one, for its lean form and its detail; a profile whose entries stand alone has none. */
+  toldElsewhere?(
+    entry: Types['Entry'],
+    entries: readonly Types['Entry'][],
+  ): Readonly<Record<string, unknown>>
   /** Restores every stop's whole snapshot and masks the entries again. */
   rehydrate(entries: readonly Types['Entry'][]): Types['Entry'][]
   /** Masks the header again where it declares anything secret-shaped. */
@@ -162,7 +167,12 @@ function readEventsPage<Types extends HistoryTypes>(
   // The mask reads the pinned prefix as one stream, so every page of one read sees the same texts however far the journal has grown.
   const events = profile
     .mask(entries.filter((entry) => entry.sequence <= last))
-    .flatMap((entry) => profile.lean(entry) ?? [])
+    .flatMap((entry, _index, pinned) => {
+      const event = profile.lean(entry)
+      return event
+        ? [{ ...event, ...profile.toldElsewhere?.(entry, pinned) }]
+        : []
+    })
   return pageJson(`${baseUri}/events/through/${last}`, events, page)
 }
 
@@ -249,7 +259,7 @@ function readEntryDetail<Types extends HistoryTypes>(
     )
   return readStopDetail(
     pageJson,
-    entry,
+    { ...entry, ...profile.toldElsewhere?.(entry, entries) },
     `${baseUri}/events/${sequence}`,
     wantsSnapshot,
     page,

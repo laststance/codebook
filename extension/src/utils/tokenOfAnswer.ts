@@ -11,8 +11,8 @@ const SENDABLE_TOKEN = /^[\x21-\x7e]+$/
 const WRITTEN_TEXT_PROPERTY =
   /"((?:[^"\\]|\\.){1,128})"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)/g
 
-/** Reads one own property of a parsed JSON value. @example ownPropertyOf({ a: 1 }, 'a') // => 1 */
-function ownPropertyOf(value: unknown, name: string): unknown {
+/** Reads one own property of a parsed JSON value; shared with {@link answeredValuesOf}. @example ownPropertyOf({ a: 1 }, 'a') // => 1 */
+export function ownPropertyOf(value: unknown, name: string): unknown {
   return typeof value === 'object' && value !== null
     ? Object.getOwnPropertyDescriptor(value, name)?.value
     : undefined

@@ -14,6 +14,7 @@ import type {
 import { cutSealReasonPath } from './cutSealReasonPath'
 import { isPresentableServerStop } from './isPresentableServerStop'
 import { hadItsTurn, readRequestAttempts } from './readRequestAttempts'
+import { recordedRequestLine } from './recordedRequestLine'
 
 /** The codes of the reasons every node run profile shares for stops, snapshots, sources, values, appends, size, capture budget and output; a profile names its own so its history never shows another profile's codes. */
 type NodeRunSharedReasonCodes = Readonly<
@@ -91,7 +92,7 @@ function answerReasons(
   const attempts = readRequestAttempts(entries)
   return [request, ...additionalRequests].flatMap((declared, index) => {
     const number = index + 1
-    const name = `Request ${number} (${declared.method} ${declared.path})`
+    const name = `Request ${number} (${recordedRequestLine(entries, number, declared)})`
     // An entry that names another request says nothing about this one.
     const own = entries.filter(
       (entry) =>

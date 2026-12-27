@@ -373,8 +373,8 @@ const afterOperationSchema = z
   .int()
   .min(0)
   .max(REPOSITORY_OPERATION_LIMIT)
-/** How a version 3 stop treats the program once its observation is committed: `explain` (the default) holds it until `codebook_continue`; `record` resumes at once, for a request the app bounds with its own deadline (API 1.43). */
-const stopHoldSchema = z.enum(['explain', 'record'])
+/** How a version 3 stop treats the program once its observation is committed: `explain` (the default) holds it until `codebook_continue`; `record` resumes at once, for a request the app bounds with its own deadline (API 1.43; on a stop of the repository's own server API 1.72). */
+export const stopHoldSchema = z.enum(['explain', 'record'])
 
 /**
  * The version 3 configuration: version 2's fields without `initialInputs` and `action`, the run-level `before` and `after`, 1 to 8 ordered `operations`, and an `afterOperation` on every stop. Only version 3 may name the third adapter, `react-scripts-dev` (browser stops only).

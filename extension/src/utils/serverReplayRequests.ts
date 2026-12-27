@@ -147,14 +147,16 @@ export function declaredHeadersOf(
  * Words what a request took from earlier answers, for the replay: its declared headers name what the chat wrote, this names what Codebook added.
  * Called by {@link projectServerApplication} and {@link describeServerEventRow}.
  * @param event - The entry that opened the request.
- * @returns The words; `undefined` for a request that took nothing, as in every history saved before API 1.70.
+ * @returns The words, a plain value with it; `undefined` for a request that took nothing, as in every history saved before API 1.70.
  * @example carriedOf(request) // => 'with the cookies of earlier answers'
  */
 export function carriedOf(
   event: ServerReplayEvent | undefined,
 ): string | undefined {
   const carried =
-    event?.type === 'request' ? describeCarried(event.carried) : undefined
+    event?.type === 'request'
+      ? describeCarried(event.carried, event.carriedValues)
+      : undefined
   return carried === undefined ? undefined : `with ${carried}`
 }
 

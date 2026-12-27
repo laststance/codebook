@@ -501,7 +501,7 @@ test('a server replay of a newer Codebook is refused with one sentence, and its 
   )
   const newer = JSON.stringify({
     ...JSON.parse(await readFile(file, 'utf8')),
-    formatVersion: 10,
+    formatVersion: 1_000,
   })
   await writeFile(file, newer)
   const reopened = await openServerRepository(t, { learningDirectory })

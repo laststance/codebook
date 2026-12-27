@@ -1,4 +1,5 @@
 import { PassThrough } from 'node:stream'
+import { finished } from 'node:stream/promises'
 
 import type { ConfiguredDescriptor } from '../../configuredStudySchemas'
 import type { StudyError } from '../../errors'
@@ -119,10 +120,14 @@ export type HarnessOptions = {
   request?: NodeServerConfiguration['request']
   /** The requests declared after it. */
   additionalRequests?: NodeServerConfiguration['additionalRequests']
+  /** The cited sources the run gives its debugger; none by default. */
+  citedSources?: ConfiguredDescriptor['sources']
   /** The declared environment variables. */
   env?: NodeServerConfiguration['env']
   /** The request each declared stop belongs to, by its index; every request without one. */
   afterRequests?: ReadonlyArray<number | undefined>
+  /** Whether each declared stop goes on by itself, by its index; every one holds without it. */
+  recording?: readonly [boolean, boolean?]
   /** Reads a stop in place of the fake's empty snapshot, so a history test gets presentable captures. */
   capture?: (pause: NodeServerDebuggerPause) => NodeServerStopCapture
   /** Builds the run's debugger in place of the hand-moved fake, for a test that drives the editor's real debugger ({@link editorRun}). */
@@ -319,6 +324,8 @@ export function fakeServer(
     dropHeldOutput(): void {
       this.droppedHeld += 1
     },
+    /** Puts a report of the run in its place behind the output; only the real capture keeps such an order. */
+    reportInOrder: undefined as ((report: () => void) => void) | undefined,
     closeWithDetach: [] as boolean[],
     /** The options each close was given, so a test reads the stop's clock and identity check the run passed. */
     closeOptions: [] as NodeServerCloseOptions[],
@@ -383,8 +390,8 @@ export function fakeRequestSender(order: string[]) {
     inputKeys: string[]
     sanitize?: (text: string) => string
     onSetCookie?: (values: readonly string[]) => void
-    /** Hands the run the whole body before it is shaped, as the real sender does for an answer that holds a token. */
-    onBody?: (body: Buffer) => unknown
+    /** Hands the run the body before it is shaped, as the real sender does for an answer that a later request takes something out of. */
+    onBody?: (body: Buffer, isCut?: boolean) => unknown
     /** Tells the run that the response's headers arrived, as the real sender does before it reads the body. */
     onHead?: (head: ResponseHead) => void
     /** Gives the part of an unfinished body that the run lets the sender show. */
@@ -440,7 +447,10 @@ export function fakeRequestSender(order: string[]) {
         inputKeys: Object.keys(input),
         sanitize: input.sanitize,
         onSetCookie: input.onSetCookie,
-        onBody: input.onBody,
+        onBody:
+          input.onBody &&
+          ((body, isCut = false) =>
+            input.onBody?.(body, { isCut, status: 200 })),
         onHead: input.onHead,
         settledPart: input.settledPart,
         verified: verified.catch(() => undefined),
@@ -485,17 +495,27 @@ export const RESPONSE_200: NodeServerResponse = {
   elapsedMs: 21,
 }
 
+/** The word a stop declares: it goes on by itself, or it holds. @example holdOf(true) // => 'record' */
+const holdOf = (goesOn: boolean): 'explain' | 'record' =>
+  goesOn ? 'record' : 'explain'
+
 /** The declaration every host test runs: a GET to one handler, with the second stop (when asked) in the same file. */
 export function declaration(
   port: number,
   stops: 1 | 2,
   extras: Pick<
     HarnessOptions,
-    'signIn' | 'request' | 'additionalRequests' | 'env' | 'afterRequests'
+    | 'signIn'
+    | 'request'
+    | 'additionalRequests'
+    | 'env'
+    | 'afterRequests'
+    | 'recording'
   > = {},
 ): NodeServerConfiguration {
   const hash = 'a'.repeat(64)
   const [first, second] = extras.afterRequests ?? []
+  const [firstGoesOn, secondGoesOn] = extras.recording ?? []
   return {
     version: 1,
     adapter: 'node-server',
@@ -521,6 +541,7 @@ export function declaration(
       line: 14,
       column: 3,
       ...(first === undefined ? {} : { afterRequest: first }),
+      ...(firstGoesOn === undefined ? {} : { hold: holdOf(firstGoesOn) }),
     },
     inspections: [{ path: 'user.id', mode: 'value', required: true }],
     additionalStops:
@@ -533,6 +554,9 @@ export function declaration(
               column: 3,
               anchorIndex: 1,
               ...(second === undefined ? {} : { afterRequest: second }),
+              ...(secondGoesOn === undefined
+                ? {}
+                : { hold: holdOf(secondGoesOn) }),
               inspections: [{ path: 'user.id', mode: 'value', required: true }],
             },
           ]
@@ -633,15 +657,20 @@ export function createHarness(options: HarnessOptions = {}) {
       if (options.useRealOutputCapture) {
         const stdout = new PassThrough()
         const stderr = new PassThrough()
+        const startedAt = process.hrtime.bigint()
+        // The run's reports and the output are timed by one clock, as in the product.
+        server.elapsedMs = () =>
+          Number(process.hrtime.bigint() - startedAt) / 1_000_000
         const capture: ProcessOutputCapture = captureProcessOutput(
           { stdout, stderr },
           {
-            startedAt: process.hrtime.bigint(),
+            startedAt,
             onOutput,
             pendingLimitBytes: 1_048_576,
             overflowMessage: 'Node server output capture failed: overflow.',
             failurePrefix: 'Node server output capture failed',
             knownValues: launched.knownValues,
+            keepsArrivalOrder: launched.keepsArrivalOrder,
             // Drive holdback release on the fake clock so no unref'd wall-clock timer outlives a stopped harness.
             scheduleRootRelease: (callback, delayMs) => {
               const id = clock.setTimeout(callback, delayMs)
@@ -652,6 +681,17 @@ export function createHarness(options: HarnessOptions = {}) {
         const baseRelease = server.releaseHeldOutput.bind(server)
         const baseDrop = server.dropHeldOutput.bind(server)
         const baseClose = server.close.bind(server)
+        const baseExit = server.exitNow.bind(server)
+        server.output = (): string => capture.tail()
+        // As the launcher tells an exit: once the pipes are read to their end.
+        server.exitNow = (exit): void => {
+          stdout.end()
+          stderr.end()
+          void Promise.all([finished(stdout), finished(stderr)]).then(() =>
+            baseExit(exit),
+          )
+        }
+        server.reportInOrder = (report): void => capture.reportInOrder(report)
         server.releaseHeldOutput = (): void => {
           baseRelease()
           capture.releaseHeld()
@@ -663,6 +703,8 @@ export function createHarness(options: HarnessOptions = {}) {
         server.close = async (detach, closeOptions) => {
           stdout.end()
           stderr.end()
+          // A server is closed once its pipes are read to their end.
+          await Promise.all([finished(stdout), finished(stderr)])
           return baseClose(detach, closeOptions)
         }
         emitServerOutput = async (text, channel = 'stdout'): Promise<void> => {
@@ -737,7 +779,7 @@ export function createHarness(options: HarnessOptions = {}) {
   }
   /** One promise per event type, settled when the type was journaled. */
   const seen = new Map<string, ReturnType<typeof defer<void>>>()
-  const citedSources: ConfiguredDescriptor['sources'] = []
+  const citedSources = options.citedSources ?? []
   const runtime: NodeServerRuntime = createOwnedNodeServerRun({
     workspace: WORKSPACE,
     configuration: declaration(port, options.stops ?? 1, options),
