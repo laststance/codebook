@@ -11,6 +11,10 @@ import { showsPrivateName } from './showsPrivateName'
 type RootHidingStage = {
   /** Returns the text, private roots hidden, that is safe to release now. */
   write(text: string): string
+  /** What of the held text was not let out yet, worded as the stream's end would word it. */
+  waiting(): string
+  /** Releases the held text without more output, worded so that a root it grows into later stays hidden. What a silent channel's timer does, for a caller that keeps the time itself. */
+  releaseNow(): string
   /** Releases whatever is still held, roots hidden, and cancels the timed release. */
   end(): string
 }
@@ -36,7 +40,7 @@ const SEPARATOR_RUN = /[\\/]+/g
 
 /**
  * Makes the stateful root hider of one output channel, so a private root split over two chunks is hidden whole before the output is cut, joined or stored.
- * Only a trailing run that is still a beginning of some root's spelling (a complete root included, until the next character shows whether a boundary follows) waits for the next text (at most the longest root's length, counted after separator runs collapse); anything else is released at once, so output keeps its order and time around a debugger stop. With a `timer`, held text of a channel that stays silent for `holdMs` is released through `timer.release`: hidden as the root's placeholder when it already shows part of a private name (past the folder every user shares), otherwise as typed. Called by {@link captureProcessOutput} for each channel when the run names its private roots.
+ * Only a trailing run that is still a beginning of some root's spelling (a complete root included, until the next character shows whether a boundary follows) waits for the next text (at most the longest root's length, counted after separator runs collapse); anything else is released at once, so output keeps its order and time around a debugger stop. With a `timer`, held text of a channel that stays silent for `holdMs` is released through `timer.release`: hidden as the root's placeholder when it already shows part of a private name (past the folder every user shares), otherwise as typed. Called by {@link createStreamedOutput} and {@link ArrivalOrderedOutput} for each channel when the run names its private roots.
  * @param roots - The private roots of the run's window.
  * @param timer - Optional timed release; without it held text waits for more output or {@link RootHidingStage.end}.
  * @returns A fresh {@link RootHidingStage}; one per channel, never shared.
@@ -156,34 +160,39 @@ export function createRootHidingStage(
     return leading ? remainder.slice(leading.length) : remainder
   }
 
+  /** Lets the held run out without waiting for more text, worded by {@link timedReleaseWords}; a run that may still grow into a root stays held as well, so more text that finishes the root is hidden (fail closed). */
+  const releaseNow = (): string => {
+    stopTimer()
+    const rest = held
+    if (!rest) return ''
+    const shown = timedReleaseWords(rest)
+    // Still a start of some root: no root is complete, or the complete one (home) can still grow into a longer one (workspace, storage).
+    const stillMayGrow =
+      hidePrivateRoots(rest) === rest || mayGrowIntoLongerRoot(rest)
+    // What an earlier timed release let out is never delivered again, typed text or a placeholder, as write and end do.
+    const delivered = withoutEmitted(
+      rest,
+      shown,
+      emittedCount,
+      emittedPlaceholderText,
+    )
+    if (stillMayGrow) {
+      emittedCount = rest.length
+      emittedPlaceholderText =
+        emittedPlaceholderText || (shown !== rest ? shown : '')
+    } else {
+      held = ''
+      heldIsSeparatorsOnly = false
+      emittedCount = 0
+    }
+    return delivered
+  }
+
   /** Arms the timed release of the held run: a channel that then stays silent is released by time, so a quiet server's last line is not stuck. */
   const scheduleTimedRelease = (): void => {
     if (!timer) return
     cancelRelease = timer.schedule(() => {
-      cancelRelease = undefined
-      const rest = held
-      if (!rest) return
-      const shown = timedReleaseWords(rest)
-      // Still a start of some root: no root is complete, or the complete one (home) can still grow into a longer one (workspace, storage).
-      const stillMayGrow =
-        hidePrivateRoots(rest) === rest || mayGrowIntoLongerRoot(rest)
-      // What an earlier timed release let out is never delivered again, typed text or a placeholder, as write and end do.
-      const delivered = withoutEmitted(
-        rest,
-        shown,
-        emittedCount,
-        emittedPlaceholderText,
-      )
-      if (stillMayGrow) {
-        // The start stays held (already released), so more text that finishes a root is hidden (fail closed).
-        emittedCount = rest.length
-        emittedPlaceholderText =
-          emittedPlaceholderText || (shown !== rest ? shown : '')
-      } else {
-        held = ''
-        heldIsSeparatorsOnly = false
-        emittedCount = 0
-      }
+      const delivered = releaseNow()
       if (delivered) timer.release(delivered)
     }, timer.holdMs)
   }
@@ -303,18 +312,19 @@ export function createRootHidingStage(
     return capOutput + delivered
   }
 
+  // The end words a held start as a timed release would: a start that already shows part of a name ends as its root's placeholder.
+  const waiting = (): string =>
+    withoutEmitted(held, failClosed(held), emittedCount, emittedPlaceholderText)
+
   const end = (): string => {
     stopTimer()
-    const rest = held
-    const emitted = emittedCount
-    const wasPlaceholder = emittedPlaceholderText
+    const rest = waiting()
     held = ''
     heldIsSeparatorsOnly = false
     emittedCount = 0
     emittedPlaceholderText = ''
-    // The end words a held start as a timed release would: a start that already shows part of a name ends as its root's placeholder.
-    return withoutEmitted(rest, failClosed(rest), emitted, wasPlaceholder)
+    return rest
   }
 
-  return { write, end }
+  return { write, waiting, releaseNow, end }
 }

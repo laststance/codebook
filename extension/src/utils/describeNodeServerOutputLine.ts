@@ -1,3 +1,5 @@
+import { describeHold } from './longHold'
+
 /** One plain entry for the Output › Codebook channel: its text and whether it reports a failure. */
 export type NodeServerOutputLine = { level: 'info' | 'error'; text: string }
 
@@ -18,8 +20,27 @@ export function describeNodeServerFailureLine(
   return { level: 'error', text: `Run ${runId} failed: ${code}: ${cause}` }
 }
 
+/** Words what became of a stop that goes on by itself: it did, or it waits for somebody all the same. @example describeRecordedStop('r1', 'node-server.stop-recorded', { stopNumber: 1, heldMs: 130 }) */
+function describeRecordedStop(
+  runId: string,
+  type: string,
+  detail: Record<string, unknown>,
+): NodeServerOutputLine | undefined {
+  if (type === 'node-server.stop-recorded')
+    return {
+      level: 'info',
+      text: `Run ${runId}: recorded stop ${String(detail.stopNumber)} and let the server run on after ${String(detail.heldMs)} ms.`,
+    }
+  if (type === 'node-server.recorded-stop-kept')
+    return {
+      level: 'info',
+      text: `Run ${runId}: stop ${Number(detail.declaredStopIndex) + 1} waits for a Continue, because ${String(detail.cause)}.`,
+    }
+  return undefined
+}
+
 /**
- * Words the request and the response (ended, still open, or its failure) of a node-server run as plain Output › Codebook lines, each naming the run, from the events the run's journal whitelisted. Output text and other event types write nothing.
+ * Words the request, the response (ended, still open, or its failure) and the recorded stops of a node-server run as plain Output › Codebook lines, each naming the run, from the events the run's journal whitelisted. Output text and other event types write nothing.
  * Called by {@link StudyService} for each whitelisted `node-server.*` event.
  * @param runId - The run's id.
  * @param type - The event type.
@@ -48,7 +69,7 @@ export function describeNodeServerOutputLine(
   if (type === 'node-server.response')
     return {
       level: 'info',
-      text: `Run ${runId}:${which} response ${String(detail.status)}${media} after ${String(detail.elapsedMs)} ms (${String(detail.bodyBytes)} body bytes${detail.stillOpen === true ? ', still open when the run ended' : ''}).`,
+      text: `Run ${runId}:${which} response ${String(detail.status)}${media} after ${String(detail.elapsedMs)} ms (${String(detail.bodyBytes)} body bytes${detail.stillOpen === true ? ', still open when the run ended' : ''}).${typeof detail.heldMs === 'number' ? ` ${describeHold(detail.heldMs)}.` : ''}`,
     }
   if (type === 'node-server.response-open')
     return {
@@ -61,5 +82,5 @@ export function describeNodeServerOutputLine(
       String(detail.code),
       String(detail.cause),
     )
-  return undefined
+  return describeRecordedStop(runId, type, detail)
 }

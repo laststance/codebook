@@ -47,6 +47,11 @@ export type NodeRunRuleProfile<Types extends NodeRunTypes> = {
   describeEntry(entry: Types['Entry']): string
   /** Whether the journal holds nothing to replay, so the folder is removed at the seal. */
   holdsNothingToReplay(progress: NodeServerJournalProgress): boolean
+  /** Gives the header an entry needs that the present one is too old for ({@link HistoryWriterRules.headerFor}); a profile whose format is fixed by its declaration has none. */
+  headerFor?(
+    entry: Types['Entry'],
+    header: Types['Header'],
+  ): Types['Header'] | undefined
 }
 
 /**
@@ -65,7 +70,7 @@ export class NodeRunWriterRules<
   captureBudgetExhausted = false
 
   constructor(
-    private readonly header: Types['Header'],
+    private header: Types['Header'],
     private readonly describeCause: (error: unknown) => string,
     private readonly profile: NodeRunRuleProfile<Types>,
   ) {}
@@ -74,17 +79,27 @@ export class NodeRunWriterRules<
     return this.profile.parseEntry(value)
   }
 
+  /** The header the history needs before an entry is written, when its present one is too old for it. */
+  headerFor(
+    entry: Types['Entry'],
+    header: Types['Header'],
+  ): Types['Header'] | undefined {
+    return this.profile.headerFor?.(entry, header)
+  }
+
   check(entry: Types['Entry']): void {
     // The same function the incremental scan and the full read call, tried on a copy: an entry that is then refused or never becomes durable changes nothing.
     this.profile.accept(
       cloneNodeServerJournalProgress(this.progress),
       entry,
-      this.header,
+      // The entry is judged under the header it will stand behind.
+      this.headerFor(entry, this.header) ?? this.header,
     )
   }
 
   commit(entry: Types['Entry']): void {
-    // The line is durable: the rules now count the entry.
+    // The line is durable: the rules now count the entry, under the header that was written before it.
+    this.header = this.headerFor(entry, this.header) ?? this.header
     this.profile.accept(this.progress, entry, this.header)
     this.lastEntry = entry
   }

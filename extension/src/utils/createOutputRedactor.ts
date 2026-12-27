@@ -10,6 +10,7 @@ import {
   REDACTION_MASK,
 } from '../constants'
 
+import { controlSequencesOf } from './controlSequencesOf'
 import { isSecretName } from './isSecretName'
 import {
   maskSecretShapesInOutput,
@@ -23,6 +24,8 @@ import { secretStartBoundary } from './secretStartBoundary'
 type OutputRedactor = {
   /** Returns the redacted text that is safe to release now. */
   write(text: string): string
+  /** The text that waits to be judged, as written; none while the rest of a dropped token, line or key block is left out. */
+  waiting(): string
   /** Releases whatever is still held, a possible secret masked. */
   end(): string
 }
@@ -52,9 +55,6 @@ const COMPLETE_SEQUENCE =
 
 /** A terminal escape sequence that has not reached its final character: its introducer (`ESC [` or U+009B for a control sequence, `ESC` for a two-part escape), then only parameter and intermediate characters. A blank is an intermediate, so the word rule alone can cut such a sequence. */
 const UNFINISHED_SEQUENCE = /^(?:(?:\u001B\[|\u009B)[0-?]*[ -/]*|\u001B[ -/]*)$/
-
-/** A control sequence (a color code and the like): introducer, parameters, intermediates and final character. It carries no text of its own, so it can stay next to a mask. */
-const CONTROL_SEQUENCE = /(?:\u001B\[|\u009B)[0-?]*[ -/]*[@-~]/g
 
 /** What a trailing line without its break may still become once the rest of it arrives: a Cookie or Authorization value (an `=`, a `;`, a quote that opens a printed list element, the words themselves). Such a line waits for its break, so a pair or an element split over writes is judged whole. */
 const PARTIAL_LINE_MAY_BE_SHAPED =
@@ -921,7 +921,7 @@ function maskHeldStart(held: string): string {
   return (
     redactSecretText(cut.released) +
     REDACTION_MASK +
-    (cut.held.match(CONTROL_SEQUENCE) ?? []).join('')
+    controlSequencesOf(cut.held)
   )
 }
 
@@ -944,7 +944,7 @@ function opensPrivateKeyBlock(overflow: string): boolean {
 
 /**
  * Makes the stateful redactor of one output channel (stdout or stderr), so a secret split over chunks is still masked before the output is cut, split or saved.
- * Each write releases its text up to and including the last whitespace character; the word after it waits for more text ({@link holdStart}), so every token, URL and query value is judged whole, also when a chunk ends right after its first character. A word shows once a blank, a line break or the stream's end completes it. An unfinished line that may still become a Cookie or Authorization line waits for its break, a `Bearer` word for its token, an unfinished terminal escape sequence for its end (capped at {@link OUTPUT_REDACTION_SEQUENCE_KEEP_CHARS} code units total, introducer included, when a write or the hold limit cuts it; a complete one that holds a blank waits with the word right after it) and a private-key block for its END marker. What waits is bounded by {@link OUTPUT_REDACTION_HOLD_LIMIT_CHARS}; past that, held text with a secret start, or a line that still looks like a credential, fails closed (released as {@link REDACTION_MASK}, the rest of that token, line or private-key block dropped) and any other run is released with a short carry cut outside any escape sequence ({@link cutOutsideSequence}). Called by {@link captureProcessOutput}, the development server launcher, {@link maskSavedOutputEntries}, {@link createBuildOutputTail} and {@link OwnedRustTestRun} for each channel, before any truncation or event split.
+ * Each write releases its text up to and including the last whitespace character; the word after it waits for more text ({@link holdStart}), so every token, URL and query value is judged whole, also when a chunk ends right after its first character. A word shows once a blank, a line break or the stream's end completes it. An unfinished line that may still become a Cookie or Authorization line waits for its break, a `Bearer` word for its token, an unfinished terminal escape sequence for its end (capped at {@link OUTPUT_REDACTION_SEQUENCE_KEEP_CHARS} code units total, introducer included, when a write or the hold limit cuts it; a complete one that holds a blank waits with the word right after it) and a private-key block for its END marker. What waits is bounded by {@link OUTPUT_REDACTION_HOLD_LIMIT_CHARS}; past that, held text with a secret start, or a line that still looks like a credential, fails closed (released as {@link REDACTION_MASK}, the rest of that token, line or private-key block dropped) and any other run is released with a short carry cut outside any escape sequence ({@link cutOutsideSequence}). Called by {@link createStreamedOutput}, {@link ArrivalOrderedOutput}, the development server launcher, {@link maskSavedOutputEntries}, {@link createBuildOutputTail} and {@link OwnedRustTestRun} for each channel, before any truncation or event split.
  * @returns A fresh {@link OutputRedactor}; one per channel, never shared.
  * @example
  * const redactor = createOutputRedactor()
@@ -1202,5 +1202,5 @@ export function createOutputRedactor(): OutputRedactor {
     return maskHeldStart(shaped.text)
   }
 
-  return { write, end }
+  return { write, waiting: () => held, end }
 }

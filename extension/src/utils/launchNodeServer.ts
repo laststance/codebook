@@ -53,6 +53,8 @@ type NodeServerLaunchRequest = ResolvedNodeServerLaunch & {
   privateRoots?: CauseRoots
   /** The run's known secret values; masked statefully in the server's output, across chunk boundaries, before it is journaled or stored ({@link captureProcessOutput}). */
   knownValues?: KnownValueMask
+  /** Gives the output out in the order and with the times it arrived in, across both channels and the reports of {@link launchNodeServer}'s `reportInOrder`; only with `knownValues`. */
+  keepsArrivalOrder?: boolean
   /** Sees the server's raw decoded output per channel before hiding and masking, to read the runtime's own fixed notices ({@link ProcessOutputOptions.onRawText}). */
   onRawText?: ProcessOutputOptions['onRawText']
   /** `node-script` with `loader: "bun"` only: 32-lowercase-hex per-run pre-entry hold token passed privately in the spawn environment (never listed in `inheritedVariables` and always masked in output). */
@@ -304,6 +306,7 @@ export async function launchNodeServer(
       failurePrefix: 'Node server output capture failed',
       ...(launch.privateRoots ? { privateRoots: launch.privateRoots } : {}),
       ...(launch.knownValues ? { knownValues: launch.knownValues } : {}),
+      ...(launch.keepsArrivalOrder ? { keepsArrivalOrder: true } : {}),
       ...(launch.onRawText ? { onRawText: launch.onRawText } : {}),
       ...(launch.dropInspectorLines ? { dropInspectorLines: true } : {}),
       fixedValues,
@@ -335,6 +338,9 @@ export async function launchNodeServer(
           releaseHeldOutput: (): void => capture.releaseHeld(),
           /** Discards the output held for known values, reporting its bytes through the mask's `onWithheld`, as the run calls when its sign-in ends without a session. @example server.dropHeldOutput?.() */
           dropHeldOutput: (): void => capture.dropHeld(),
+          /** Runs a report in its place behind the output that arrived before it, as the run calls for its history's answers and stops; at once unless the launch keeps the order of arrival. @example server.reportInOrder?.(() => history.response(…)) */
+          reportInOrder: (report: () => void): void =>
+            capture.reportInOrder(report),
         }
       : {}),
     /** How the process ended, or `undefined` while it runs. @example server.exited() // => { exitCode: 3, signal: null } */

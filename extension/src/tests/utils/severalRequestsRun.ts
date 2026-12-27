@@ -13,12 +13,12 @@ import {
   nodeServerConfigSchema,
   type NodeServerConfiguration,
 } from '../../nodeServerConfigSchemas'
-import type { NodeServerHistorySink } from '../../nodeServerHistorySink'
 import { NodeServerHistorySinkImpl } from '../../nodeServerHistorySink'
 import { createOwnedNodeServerRun } from '../../ownedNodeServerRun'
 import { sha256 } from '../../runtimeSupport/utils/sha256'
 import { maskNodeServerConfiguration } from '../../utils/maskNodeServerConfiguration'
 
+import type { createWrittenTerminal } from './createWrittenTerminal'
 import { freeLoopbackPort } from './freeLoopbackPort'
 import {
   nodeServerHistoryHeader,
@@ -27,6 +27,7 @@ import {
 } from './nodeServerHistoryFixture'
 import { realNodeServerDependencies } from './realNodeServerDependencies'
 import { removeTestFolder } from './removeTestFolder'
+import { withPresentableStops } from './withPresentableStops'
 
 /** The value each marked line of the fixtures is read for. */
 const STOP_VALUES = {
@@ -35,15 +36,26 @@ const STOP_VALUES = {
   message: 'message',
   late: 'note',
   cart: 'cartId',
+  steps: 'cartId',
   register: 'made',
   enroll: 'repeated',
   renew: 'made',
   token: 'made',
   who: 'brought',
+  create: 'itemId',
+  archive: 'archivedId',
+  rename: 'renamedId',
+  pen: 'pen',
+  paper: 'paper',
+  total: 'total',
 } as const
 
-/** A stop of the fixture by its `// stop: <name>` mark, with the request it belongs to. */
-type FixtureStop = { at: keyof typeof STOP_VALUES; afterRequest?: number }
+/** A stop of the fixture by its `// stop: <name>` mark, with the request it belongs to and whether it goes on by itself. */
+type FixtureStop = {
+  at: keyof typeof STOP_VALUES
+  afterRequest?: number
+  hold?: 'explain' | 'record'
+}
 
 /**
  * Starts the several-requests fixture server in a new folder as a real node-server run that records its history, the way the service does; the server and its folder are ended after the test, also when it fails.
@@ -60,7 +72,11 @@ export async function severalRequestsRun(
   > & {
     stops: [FixtureStop, ...FixtureStop[]]
     /** The fixture server that is started; the one with streams when left out. */
-    server?: 'severalRequestsServer' | 'carriedValuesServer'
+    server?: 'severalRequestsServer' | 'carriedValuesServer' | 'limitedServer'
+    /** How long the limited server's request may last. */
+    limitMs?: number
+    /** Reads what the run writes into the server's output terminal; a run without it opens none. */
+    terminal?: ReturnType<typeof createWrittenTerminal>
     /** Registers the values the run learns, as the service does, before anything of an answer is shown. */
     registerLearnerSecrets?: (values: Iterable<string>) => Promise<number>
   },
@@ -79,16 +95,17 @@ export async function severalRequestsRun(
   )
   await writeFile(
     join(workspace, 'fixture-server.json'),
-    JSON.stringify({ port }),
+    JSON.stringify({ port, limitMs: options.limitMs }),
   )
   const text = await readFile(join(workspace, 'server.cjs'), 'utf8')
   const rows = text.split('\n')
-  const declaredStops = options.stops.map(({ at, afterRequest }) => ({
+  const declaredStops = options.stops.map(({ at, afterRequest, hold }) => ({
     path: 'server.cjs',
     hash: sha256(text),
     line: rows.findIndex((row) => row.includes(`// stop: ${at}`)) + 1,
     column: 1,
     ...(afterRequest === undefined ? {} : { afterRequest }),
+    ...(hold === undefined ? {} : { hold }),
     inspections: [
       { path: STOP_VALUES[at], mode: 'value' as const, required: true },
     ],
@@ -99,6 +116,8 @@ export async function severalRequestsRun(
   const {
     stops: _stops,
     server: _server,
+    limitMs: _limitMs,
+    terminal,
     registerLearnerSecrets,
     ...declared
   } = options
@@ -145,6 +164,12 @@ export async function severalRequestsRun(
     citedSources: [],
     runId: 'several-run',
     ...(registerLearnerSecrets ? { registerLearnerSecrets } : {}),
+    ...(terminal
+      ? {
+          outputTerminalEditor: terminal.editor,
+          prepareOutputTerminalPlace: terminal.preparePlace,
+        }
+      : {}),
     history: withPresentableStops(sink, text),
     dependencies: realNodeServerDependencies(
       { executable: process.execPath, version: process.versions.node },
@@ -184,64 +209,4 @@ export async function severalRequestsRun(
     events,
     sealAndRead,
   }
-}
-
-/**
- * Wraps a history sink so every stop has a snapshot a replay can show: the test debugger reads no frames, a native session does.
- * @param sink - The product's sink.
- * @param text - The fixture server's source.
- * @returns A sink that hands every other report on unchanged.
- */
-function withPresentableStops(
-  sink: NodeServerHistorySinkImpl,
-  text: string,
-): NodeServerHistorySink {
-  return new Proxy(sink, {
-    get(target, name) {
-      if (name === 'stop') {
-        const stop: NodeServerHistorySink['stop'] = (
-          at,
-          pause,
-          generation,
-          read,
-          cause,
-        ) =>
-          target.stop(
-            at,
-            pause,
-            generation,
-            {
-              ...read,
-              column: 1,
-              frameName: 'handler',
-              snapshot: {
-                version: 1,
-                frames: [
-                  {
-                    name: 'handler',
-                    line: read.line,
-                    column: 1,
-                    source: {
-                      name: 'server.cjs',
-                      text,
-                      hash: sha256(text),
-                      line: read.line,
-                    },
-                    scopes: [{ name: 'Local', variables: [0] }],
-                  },
-                ],
-                variables: [
-                  { name: 'value', value: '1', type: 'number', children: [] },
-                ],
-                limitations: [],
-              },
-            },
-            cause,
-          )
-        return stop
-      }
-      const member: unknown = Reflect.get(target, name, target)
-      return typeof member === 'function' ? member.bind(target) : member
-    },
-  })
 }

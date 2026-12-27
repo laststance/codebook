@@ -96,6 +96,15 @@ export abstract class NodeRunHistoryWriter<
   }
 
   /**
+   * Says whether nothing offered now is written any more: the writer is closed to appends or abandoned, or an earlier entry failed.
+   * Read by the node-server sink, whose run lets a recorded stop go on only while its history takes stops.
+   * @example if (writer.takesNothing) return 'its history was closed'
+   */
+  get takesNothing(): boolean {
+    return this.refusesEntries || this.accounting.closedToAppends
+  }
+
+  /**
    * Records one hit of a declared stop. The executed source text is written once per `(path, hash)` in a `source` entry just before the first stop that needs it (hash only with `sourceUnavailable` for a text above 512 KiB or one that does not hash to its name), and the stop keeps its top frame's source by hash.
    * @param capture - The run's capture of the hit.
    * @returns Settles when the stop (and its source entry, if new) is durable.

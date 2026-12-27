@@ -261,7 +261,7 @@ export class OwnedRepositoryBreakpoint {
    * @param path - Absolute path of the source file the stop belongs to.
    * @param line - One-based requested line.
    * @param column - One-based requested column.
-   * @param acceptsOtherLine - Tells whether a line other than the requested one may be this breakpoint's verified place. A configured run passes its binding rule ({@link createBindingLineRule}), which accepts the lines from the declared to the requested one and a later line no mapped line separates from the requested one. Without it, a verified reply on another line is refused. Every caller commits its stop at the position the debugger bound, so any column of the requested line is accepted.
+   * @param acceptsOtherLine - Tells whether a line other than the requested one may be this breakpoint's verified place. A configured run passes its binding rule ({@link createBindingLineRule}), which accepts the lines from the declared to the requested one and a later line no mapped line separates from the requested one; a server or script run its own ({@link createStatementLineRule}), which accepts a later line of the same statement and asks for the column, when one is known. Without it, a verified reply on another line is refused. Every caller commits its stop at the position the debugger bound, so any column of the requested line is accepted.
    * @example
    * new OwnedRepositoryBreakpoint('/repo/actions.ts', 20, 5)
    * new OwnedRepositoryBreakpoint('/repo/theme.ts', 1, 14)
@@ -271,7 +271,10 @@ export class OwnedRepositoryBreakpoint {
     readonly path: string,
     readonly line: number,
     readonly column: number,
-    private readonly acceptsOtherLine?: (line: number) => boolean,
+    private readonly acceptsOtherLine?: (
+      line: number,
+      column?: number,
+    ) => boolean,
   ) {
     this.breakpoint = new vscode.SourceBreakpoint(
       new vscode.Location(
@@ -372,11 +375,12 @@ export class OwnedRepositoryBreakpoint {
   private isOnAcceptedOtherLine(binding: {
     verified: boolean
     line?: number
+    column?: number
   }): boolean {
     return (
       binding.verified &&
       binding.line !== undefined &&
-      Boolean(this.acceptsOtherLine?.(binding.line))
+      Boolean(this.acceptsOtherLine?.(binding.line, binding.column))
     )
   }
 
@@ -927,7 +931,7 @@ export class OwnedRepositoryBreakpoint {
   /**
    * Tells {@link assertBoundAsDeclared} whether a verified binding names another place than the requested position.
    * @param bound - The binding's line and, when one is known, its column.
-   * @returns `true` for another line; `false` for any column of the requested line, including a binding without a column.
+   * @returns `true` for another line, unless the owner's rule accepts it; `false` for any column of the requested line, including a binding without a column.
    * @example
    * this.isAwayFromDeclared({ line: 20 }) // => false for an owner requested at 20:1
    */
@@ -936,7 +940,10 @@ export class OwnedRepositoryBreakpoint {
     column?: number
   }): boolean {
     // The owner takes any column of the declared line, so another column of it is no move.
-    return bound.line !== this.line
+    return (
+      bound.line !== this.line &&
+      !this.isOnAcceptedOtherLine({ verified: true, ...bound })
+    )
   }
 
   /**
@@ -970,7 +977,13 @@ export class OwnedRepositoryBreakpoint {
     // The adapter's latest line decides: news that put the breakpoint on a line the owner refuses leaves it no place.
     if (
       verifiedLine !== undefined &&
-      !this.acknowledgesPosition({ verified: true, line: verifiedLine })
+      !this.acknowledgesPosition({
+        verified: true,
+        line: verifiedLine,
+        ...(verifiedAt?.line === verifiedLine
+          ? { column: verifiedAt.column }
+          : {}),
+      })
     )
       return undefined
     // A whole position stands while the latest line agrees with it; news without a column on another line gives that line alone.

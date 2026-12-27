@@ -232,6 +232,8 @@ import {
   type SwiftTestRuntime,
   type SwiftTestView,
 } from './swiftTestRuntimeTypes'
+import { assertPlaceholdersDeclared } from './utils/assertPlaceholdersDeclared'
+import { assertSavedDeclarationReads } from './utils/assertSavedDeclarationReads'
 import { assertViteLibraryNeedsPackageRoot } from './utils/assertViteLibraryNeedsPackageRoot'
 import { assertWebpackLibraryNeedsPackageRoot } from './utils/assertWebpackLibraryNeedsPackageRoot'
 import { buildRecordingContext } from './utils/buildRecordingContext'
@@ -3246,6 +3248,10 @@ export class StudyService {
           input.profile,
         ),
       )
+    if ('request' in declaration.data) {
+      assertPlaceholdersDeclared(declaration.data)
+      assertSavedDeclarationReads(declaration.data)
+    }
   }
 
   /**
@@ -9594,7 +9600,7 @@ export class StudyService {
     if (!sent)
       throw new StudyError(
         'REQUEST_NOT_CONFIRMED',
-        `The learner did not confirm ${describeUnconfirmedRequests(configuration)}, so nothing was sent. The run stays ready.`,
+        `The learner did not confirm ${describeUnconfirmedRequests(configuration)}, so nothing was sent. The run stays ready. The editor asks only while its window is in front: have the learner come back to it before you send again.`,
         undefined,
         undefined,
         undefined,

@@ -1,7 +1,7 @@
 import type { NodeServerCarries } from '../nodeServerCarrySchemas'
 import type { NodeServerRequestDeclaration } from '../nodeServerRequestSchemas'
+import type { NodeServerSentRequest } from '../runtime'
 
-import type { CarriedKind } from './carriedValues'
 import { describeCarried } from './describeCarried'
 import { effectiveContentTypeOf } from './effectiveContentTypeOf'
 import { maskSecretQueryValues } from './maskSecretQueryValues'
@@ -12,6 +12,7 @@ export type DeclaredRequestSummary = {
   path: string
   headers?: Record<string, string>
   contentType?: string
+  /** The body's size; as declared, `{{name}}` included, while a value of an earlier answer is still to come. */
   bodyBytes: number
   /** What it takes from earlier answers, as declared. */
   carries?: NodeServerCarries
@@ -19,7 +20,7 @@ export type DeclaredRequestSummary = {
 
 /**
  * Sums up a declared request without its body: what the run resource shows of the request that is sent next.
- * Called by the node-server run for `nextRequest`, by the sentence of {@link describeDeclaredRequest} and by {@link StudyService} for the confirmation.
+ * Called by the node-server run for `nextRequest` and by {@link describeRequestList} for the confirmation.
  * @param request - The declared request.
  * @returns Its method, path (secret query values masked), declared headers, content type and body size.
  * @example summarizeDeclaredRequest({ method: 'GET', path: '/?token=x' }) // => { method: 'GET', path: '/?token=[masked]', bodyBytes: 0 }
@@ -57,26 +58,22 @@ export function describeHeaders(
  * Words the request that goes out next, for the learner.
  *
  * Why it exists: a request with headers, or one of several, does something its method and path do not say, and the learner reads it in the server's output terminal right before its first byte. Called by the node-server run.
- * @param request - The declared request.
- * @param place - Its number, how many the run declares, and what the request took from earlier answers.
+ * @param sent - The request as it goes out and as the run resource shows it: its real path, the size of its body and what it took from earlier answers.
+ * @param place - Its number and how many the run declares.
  * @returns One sentence without a line break; the body is named by its size only.
- * @example describeDeclaredRequest({ method: 'GET', path: '/', headers: { 'accept-language': 'xx' } }, { number: 2, count: 2 })
+ * @example describeDeclaredRequest({ method: 'GET', path: '/', headers: { 'accept-language': 'xx' }, bodyBytes: 0 }, { number: 2, count: 2 })
  * // => 'Codebook sends request 2 of 2: GET / with accept-language: xx'
  */
 export function describeDeclaredRequest(
-  request: NodeServerRequestDeclaration,
-  place: {
-    number: number
-    count: number
-    carried?: readonly CarriedKind[] | undefined
-  },
+  sent: Omit<NodeServerSentRequest, 'key' | 'address' | 'sentAtMs'>,
+  place: { number: number; count: number },
 ): string {
-  const { method, path, headers, bodyBytes } = summarizeDeclaredRequest(request)
+  const { method, path, headers, bodyBytes } = sent
   const which =
     place.count === 1
       ? 'Codebook sends'
       : `Codebook sends request ${place.number} of ${place.count}:`
-  const carried = describeCarried(place.carried)
+  const carried = describeCarried(sent.carried, sent.carriedValues)
   const details = [
     ...(carried ? [carried] : []),
     ...(headers ? [describeHeaders(headers)] : []),

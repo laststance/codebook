@@ -1,5 +1,6 @@
 import {
   DEV_SERVER_LOOK_UP,
+  RECORDING_STOPS_AND_VALUES_API,
   REPOSITORY_BROWSER_PROFILE,
   RUST_CARGO_OPTIONS_API,
   SERVER_REQUESTS_API,
@@ -61,7 +62,10 @@ function nodeOptionsLookUp(profile: 'node-server' | 'node-script'): string {
 }
 
 /** Makes a chat look for the fields that let one run show what a plain request cannot; the section holds their rules. */
-const SERVER_REQUESTS_LOOK_UP = `When the answer turns on a header (Accept-Language, If-None-Match, Origin), on a variable the server reads (a limit), on a second request while the first is open (a full server, a stream), or on one that needs an earlier one's cookie or token (create, then list), declare request.headers, env or additionalRequests (API ${SERVER_REQUESTS_API}): read codebook://help/node-server/requests first.`
+const SERVER_REQUESTS_LOOK_UP = `When the answer turns on a header (Accept-Language, If-None-Match, Origin), a variable the server reads (a limit), a second request while the first is open (a stream), or one that needs an earlier one's cookie, token or id (create, then archive), declare request.headers, env or additionalRequests (API ${SERVER_REQUESTS_API}): read codebook://help/node-server/requests first.`
+
+/** Makes a chat look for the stop that does not hold the server, before its first run fails only because a stop held it; when to use it stands in the section. */
+const RECORDING_STOP_LOOK_UP = `When the source limits the work around a stop in time (AbortSignal.timeout, statement_timeout, a transaction), declare hold: "record" on it (API ${RECORDING_STOPS_AND_VALUES_API}): see codebook://help/node-server/recordedStops.`
 
 /** The same for a test of Node's own runner, in few words: the first page of the node-test help has little room left. */
 const TEST_NODE_OPTIONS_LOOK_UP =
@@ -140,6 +144,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       { from: 'supportedShape', beginning: 'No watch mode' },
       nodeOptionsLookUp('node-server'),
       SERVER_REQUESTS_LOOK_UP,
+      RECORDING_STOP_LOOK_UP,
       NODE_INSPECTION_RULE,
       SOURCE_RANGE_RULE,
       CITED_EVENTS_RULE,
@@ -418,6 +423,7 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   learning: 'which explanations a saved run still lacks',
   library: 'an Example run on the checked-out library',
   limits: 'times, sizes and what does not run',
+  movedStops: 'a stop the debugger moved to another line',
   nextPackageRoot: 'a Next app below the repository root',
   nextRefusals: 'errors of a Next start, each with its fix',
   nextReverseProxy: "a Next app behind the learner's own proxy",
@@ -436,6 +442,7 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   prerequisites: 'what must be installed',
   profile: 'the profile as codebook_status describes it',
   quickStart: 'every call from the status to the result',
+  recordedStops: 'a stop inside work that has a time limit',
   recovery: 'what to do after a failure',
   refusals: 'what refuses a start, and the fix',
   replay: 'what the learner replays',

@@ -77,7 +77,7 @@ test('the bundled skill lets a server question declare headers, variables and se
   )
   assert.match(
     paragraph,
-    /`carries` takes an earlier answer's cookie or token, so never ask for one/,
+    /`carries` takes an earlier answer's cookie, token or id \(`values`, API 1\.72\), so never ask for one/,
   )
   assert.match(
     paragraph,
@@ -199,7 +199,7 @@ test('the bundled skill says a long pause can change the application’s answer 
   // Assert
   assert.match(
     paragraph,
-    /deadlines and timeouts keep running while the server is paused, so a long pause can change the application's answer \(a timeout or a 500 after a long pause, for example\); say so when it happens/,
+    /deadlines and timeouts keep running while the server is paused, so a long pause can turn its answer into a timeout or a 500; say so when it happens/,
   )
 })
 

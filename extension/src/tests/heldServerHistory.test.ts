@@ -4,6 +4,9 @@ import { test } from 'node:test'
 import type { NodeServerHistorySink } from '../nodeServerHistorySink'
 import { HeldServerHistory } from '../utils/heldServerHistory'
 
+import { defer } from './utils/defer'
+import { runMasks } from './utils/runMasks'
+
 // protects=a server that prints without end while the run waits for the answer that gives a token: the editor's memory stays bounded and the request, its failure and their order are still saved; fails_when=every line waits, or a report behind the bound is lost with the output; no_claim=how the saved history words its cut
 test('a chatty server fills no memory while an answer is awaited, and what else the run recorded is still saved', () => {
   // Arrange
@@ -17,10 +20,7 @@ test('a chatty server fills no memory while an answer is awaited, and what else 
         if (saved.at(-1) !== name) saved.push(String(name))
       },
   })
-  const history = new HeldServerHistory(sink, {
-    text: (text) => text,
-    data: (value) => value,
-  })
+  const history = new HeldServerHistory(sink, runMasks())
   const oneMebibyte = 'x'.repeat(1_048_576)
 
   // Act
@@ -44,24 +44,25 @@ test('a chatty server fills no memory while an answer is awaited, and what else 
   assert.equal(savedOutputChars, 5 * 1_048_576 + 'after the answer'.length)
 })
 
-/** A sink that keeps each report's name with its time and, for output, its text. */
-function timedReports() {
+/** A history in front of a sink that keeps each report's name with its time and, for output, its text. */
+function timedReports(
+  secrets: ReadonlySet<string> = new Set(),
+  whenWritten: () => Promise<void> = () => Promise.resolve(),
+) {
   const reports: { name: string; elapsedMs: number; text?: string }[] = []
   const sink = new Proxy({} as NodeServerHistorySink, {
-    get:
-      (_target, name) =>
-      (elapsedMs: number, _channel: unknown, text: unknown): void => {
+    get: (_target, name) => {
+      if (name === 'whenWritten') return whenWritten
+      return (elapsedMs: number, _channel: unknown, text: unknown): void => {
         reports.push({
           name: String(name),
           elapsedMs,
           ...(name === 'output' ? { text: String(text) } : {}),
         })
-      },
+      }
+    },
   })
-  const history = new HeldServerHistory(sink, {
-    text: (text) => text,
-    data: (value) => value,
-  })
+  const history = new HeldServerHistory(sink, runMasks(secrets))
   return { history, reports }
 }
 
@@ -143,21 +144,24 @@ test('a few log lines that waited keep their own times', () => {
 })
 
 // protects=an answer whose stop is still being read when the run ends: the sink waits for that stop and writes the answer in any case; fails_when=the answer is written ahead of the stop, or stays behind with the held history; no_claim=how the sink orders the two
-test('an answer whose stop is still being read when the run ends is handed on with its wait', () => {
+test('an answer whose stop is still being read when the run ends is handed on with its wait', async () => {
   // Arrange
-  const waits: unknown[] = []
+  const waits: (Promise<void> | undefined)[] = []
   const sink = new Proxy({} as NodeServerHistorySink, {
     get:
       (_target, name) =>
-      (...input: unknown[]): void => {
-        if (name === 'response') waits.push(input[2])
+      (_elapsedMs: number, _response: unknown, after?: Promise<void>): void => {
+        if (name === 'response') waits.push(after)
       },
   })
-  const history = new HeldServerHistory(sink, {
-    text: (text) => text,
-    data: (value) => value,
+  const history = new HeldServerHistory(sink, runMasks())
+  let isStopRead = false
+  let endRead = (): void => undefined
+  const stopIsRead = new Promise<void>((resolve) => {
+    endRead = resolve
+  }).then(() => {
+    isStopRead = true
   })
-  const stopIsRead = new Promise<void>(() => undefined)
   history.response(
     60,
     { status: 200, body: '', bodyBytes: 0, readCut: false, elapsedMs: 50 },
@@ -167,7 +171,75 @@ test('an answer whose stop is still being read when the run ends is handed on wi
 
   // Act
   history.release()
+  const handedOn = waits.length
+  const readOnceWritten = waits[0]?.then(() => isStopRead)
+  endRead()
 
   // Assert
-  assert.deepEqual(waits, [stopIsRead])
+  assert.equal(handedOn, 1)
+  assert.equal(await readOnceWritten, true)
+})
+
+// Value: protects=a session that a request printed before the answer that names it: no part of it stands in the saved replay; fails_when=one half of it is saved because a chunk, an event of 4,096 characters, a stop or the other channel's line stands between the two; why_new=each saved chunk was masked for itself, so neither half was recognized; seam=none; no_claim=a value that no answer names
+test('a value that a later answer names is hidden in the saved output, also when it lies across two chunks', () => {
+  // Arrange
+  const secrets = new Set<string>()
+  const { history, reports } = timedReports(secrets)
+  const longLine = 'x'.repeat(4_089)
+  history.output(10, 'stdout', 'made session k7Q2xW')
+  history.output(12, 'stderr', 'the clock is late\n')
+  history.markRequestSent(14, 1)
+  history.output(16, 'stdout', '9bL4 for ada\n')
+  history.output(200, 'stdout', `${longLine} k7Q2xW`)
+  history.output(201, 'stdout', '9bL4 again\n')
+
+  // Act
+  secrets.add('k7Q2xW9bL4')
+  history.release()
+
+  // Assert
+  assert.deepEqual(reports, [
+    { name: 'output', elapsedMs: 10, text: 'made session [masked]' },
+    { name: 'output', elapsedMs: 12, text: 'the clock is late\n' },
+    { name: 'markRequestSent', elapsedMs: 14 },
+    { name: 'output', elapsedMs: 16, text: ' for ada\n' },
+    { name: 'output', elapsedMs: 200, text: `${longLine} [masked]` },
+    { name: 'output', elapsedMs: 201, text: ' again\n' },
+  ])
+})
+
+// Value: protects=the replay of a server that writes to both channels in turn, and its seal: while the run goes on all of its lines are saved, a few at a time, and a stop in that moment leaves the seal no more than it has time for; fails_when=lines are cut although the run went on, a report overtakes them, or all of them are handed over at once; why_new=each line keeps its place now, so a hundred lines on each channel were already more than was ever written; seam=a disk the test lets go on; no_claim=the seal's own time on a given disk
+test('six hundred lines that two channels wrote in turn are all saved while the run goes on, and never more at once than a seal has time for', async () => {
+  // Arrange
+  let disk = defer<void>()
+  const { history, reports } = timedReports(new Set(), () => disk.promise)
+  for (let line = 0; line < 600; line += 1)
+    history.output(
+      line * 500,
+      line % 2 === 0 ? 'stdout' : 'stderr',
+      `line ${line}\n`,
+    )
+  const handedOver: number[] = []
+
+  // Act
+  history.startWriting()
+  history.markRequestSent(300_000, 2)
+  while (reports.at(-1)?.name !== 'markRequestSent') {
+    handedOver.push(reports.length)
+    assert.ok(handedOver.length < 50, 'the history never comes to its end')
+    const written = disk
+    disk = defer<void>()
+    written.resolve()
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+
+  // Assert
+  assert.deepEqual(
+    reports.map(({ name, text }) => text ?? name),
+    [
+      ...Array.from({ length: 600 }, (_, line) => `line ${line}\n`),
+      'markRequestSent',
+    ],
+  )
+  assert.deepEqual(handedOver, [50, 100, 150, 200, 250, 300, 350, 400])
 })

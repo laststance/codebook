@@ -25,6 +25,10 @@ type KnownValueMaskStage = {
   write(text: string): string
   /** Re-runs the held text through the current mask and holdback; returns what is settled now (nothing under an infinite holdback). */
   release(): string
+  /** The masked text that waits, because a known value may still continue in the next chunk. */
+  waiting(): string
+  /** Publishes what waits without more output, an ending that starts a known value masked with it; nothing under an infinite holdback. What a silent channel's timer does, for a caller that keeps the time itself. */
+  releaseNow(): string
   /** Discards the held text and reports its UTF-8 byte count through {@link KnownValueMask.onWithheld} when it is not empty. */
   drop(): void
   /** Ends the channel: the held text is returned masked under a finite holdback, dropped (and reported) under an infinite one. */
@@ -36,7 +40,7 @@ const HIGH_SURROGATE = /[\ud800-\udbff]/
 
 /**
  * Makes the stateful known-value masker of one output channel, so a secret split over two chunks is masked whole before the output is cut, joined or stored.
- * Masks the held text plus the new text and keeps the last `holdback() - 1` characters pending (as {@link launchDevelopmentServer} does for its log); an infinite holdback holds everything. With a `timer`, held text of a channel that stays silent for `holdMs` is released masked through `timer.release` when the holdback is finite. Called by {@link captureProcessOutput} for each channel when the run names its known values.
+ * Masks the held text plus the new text and keeps the last `holdback() - 1` characters pending (as {@link launchDevelopmentServer} does for its log); an infinite holdback holds everything. With a `timer`, held text of a channel that stays silent for `holdMs` is released masked through `timer.release` when the holdback is finite. Called by {@link createStreamedOutput} and {@link ArrivalOrderedOutput} for each channel when the run names its known values.
  * @param known - The run's mask, holdback and withheld report ({@link KnownValueMask}); every member is read at call time.
  * @param timer - Optional timed release; without it held text waits for more output, {@link KnownValueMaskStage.release} or {@link KnownValueMaskStage.end}.
  * @returns A fresh {@link KnownValueMaskStage}; one per channel, never shared.
@@ -63,13 +67,18 @@ export function createKnownValueMaskStage(
   const scheduleTimedRelease = (): void => {
     if (!timer || held === '') return
     cancelRelease = timer.schedule(() => {
-      cancelRelease = undefined
-      // An infinite holdback releases nothing by time: the exchange decides.
-      if (known.holdback() === Number.POSITIVE_INFINITY || held === '') return
-      const text = publishable(held)
-      held = ''
+      const text = releaseNow()
       if (text) timer.release(text)
     }, timer.holdMs)
+  }
+
+  const releaseNow = (): string => {
+    stopTimer()
+    // An infinite holdback releases nothing by time: the exchange decides.
+    if (known.holdback() === Number.POSITIVE_INFINITY || held === '') return ''
+    const text = publishable(held)
+    held = ''
+    return text
   }
 
   /** Masks held text for publication without waiting for more output: an ending that starts a secret form is masked too, so a value written in two parts far apart leaks no fragment. */
@@ -130,6 +139,8 @@ export function createKnownValueMaskStage(
       return settle(held + text)
     },
     release: () => (held === '' ? '' : settle(held)),
+    waiting: () => held,
+    releaseNow,
     drop: (): void => {
       stopTimer()
       started = []

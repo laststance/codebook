@@ -409,6 +409,52 @@ test('the Output channel gets one plain entry for the request and one for the re
   ])
 })
 
+// protects=a learner who has no output terminal: a stop that went on by itself was no pause, so Output › Codebook says that it was there, why one stands, and how long stops held an answer; fails_when=an entry is missing, or an event of a recorded stop reads omitted or carries more than its fields; no_claim=the run that records them
+test('the Output channel names a recorded stop, one that waits, and how long stops held a response', async (context) => {
+  // Arrange
+  const { lines, record, run, service } = await startWithOutput(context)
+  // Act
+  run.record('node-server.stop-recorded', {
+    declaredStopIndex: 0,
+    stopNumber: 1,
+    heldMs: 130,
+    facts: { id: 7 },
+  })
+  run.record('node-server.recorded-stop-kept', {
+    declaredStopIndex: 1,
+    cause: 'the learner holds or asked for a pause',
+    threadId: 9,
+  })
+  run.record('node-server.response', {
+    status: 500,
+    body: 'TIMEOUT',
+    bodyBytes: 7,
+    elapsedMs: 15_000,
+    heldMs: 14_900,
+  })
+  const events = await eventsOf(service, service.uri(record.id))
+  // Assert
+  assert.deepEqual(
+    lines.map(({ text }) => text),
+    [
+      `Run ${record.id}: recorded stop 1 and let the server run on after 130 ms.`,
+      `Run ${record.id}: stop 2 waits for a Continue, because the learner holds or asked for a pause.`,
+      `Run ${record.id}: response 500 after 15000 ms (7 body bytes). Stops held the server for 14.9 s of this request.`,
+    ],
+  )
+  assert.deepEqual(
+    events.slice(0, 2).map(({ detail }) => detail),
+    [
+      { declaredStopIndex: 0, stopNumber: 1, heldMs: 130 },
+      {
+        declaredStopIndex: 1,
+        cause: 'the learner holds or asked for a pause',
+      },
+    ],
+  )
+  assert.equal(events[2]?.detail.heldMs, 14_900)
+})
+
 // protects=D10: a start failure writes only its failure entry, once, naming the run and the code, even when the run also reported a failure event; fails_when=a request or response entry appears for a start that sent nothing, or the failure is written twice; no_claim=none
 test('a start failure writes only its failure entry, once', async (context) => {
   // Arrange

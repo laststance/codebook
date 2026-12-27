@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import type * as vscode from 'vscode'
 
 import { StudyError } from '../errors'
+import type { NodeServerHistorySink } from '../nodeServerHistorySink'
 import type { NodeTestConfiguration } from '../nodeTestConfigSchemas'
 import {
   NodeTestOutputTerminal,
@@ -16,6 +17,7 @@ import {
   type OutputTerminalPlacement,
 } from '../nodeTestOutputTerminal'
 import type * as OwnedNodeTestRunModule from '../ownedNodeTestRun'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { nodeServerEventDetail } from '../utils/nodeServerEventDetail'
 import {
   ProcessOutputTerminalSlot,
@@ -27,6 +29,7 @@ import {
 import type { NodeTestExecutionPlan } from '../utils/planNodeTestExecution'
 
 import { createManualClock } from './utils/createManualClock'
+import { defer } from './utils/defer'
 import { loadModule } from './utils/loadModule'
 import { createScriptHarness, settle } from './utils/nodeScriptRunHarness'
 import { createHarness, until } from './utils/nodeServerRunHarness'
@@ -2512,5 +2515,135 @@ test("the server's output terminal says which variables the server starts with a
       'Codebook sends request 1 of 2: GET /stream?token=[masked] with accept-language: xx.',
       'Codebook sends request 2 of 2: POST /message with a body of 2 bytes.',
     ],
+  )
+})
+
+// Value: protects=a learner who sees no pause: the server's output terminal says that a stop was there and that the server ran on, why one stands all the same, and what a long hold means for an answer of 500; fails_when=the terminal stays silent about any of them; no_claim=the terminal's place in the editor
+test('the server output terminal tells a recorded stop, why one stands, and how long stops held a request that failed', async () => {
+  // Arrange
+  const { editor, created } = createFakeEditor()
+  let isClosed = false
+  const history = new Proxy({} as NodeServerHistorySink, {
+    get: (_target, name) => () => name === 'takesNothing' && isClosed,
+  })
+  const harness = createHarness({
+    recording: [true],
+    history,
+    prepareOutputTerminalPlace: async () => ({
+      viewColumn: 1 as vscode.ViewColumn,
+      finalizeAfterOpen: async () => undefined,
+      release: async () => undefined,
+    }),
+    outputTerminalEditor: editor,
+  })
+  await harness.run.prepare()
+  await harness.run.sendRequest('key-1')
+
+  // Act
+  harness.debug.hit(0)
+  await until(harness, ({ captures }) => captures[0]?.heldMs !== undefined)
+  isClosed = true
+  harness.debug.hit(0)
+  const kept = await until(harness, (view) => view.pause !== undefined)
+  harness.clock.advance(14_900)
+  await harness.run.continue(kept.pause!)
+  harness.sender.response.resolve({
+    status: 500,
+    body: 'TIMEOUT',
+    bodyBytes: 7,
+    readCut: false,
+    elapsedMs: 15_000,
+  })
+  await until(harness, (view) => view.state === 'responded')
+
+  // Assert
+  const text = created[0]!.chunks.join('')
+  assert.ok(
+    text.includes(
+      'Codebook recorded stop 1 (src/routes/users.ts:14) and let the server run on after 0 ms.',
+    ),
+    text,
+  )
+  assert.ok(
+    text.includes(
+      "The server stands at stop 1 (src/routes/users.ts:14) until somebody continues it, because this run's history takes no more entries.",
+    ),
+    text,
+  )
+  assert.ok(
+    text.includes(
+      "Stops held the server for 14.9 s of this request, and the application's own limits (timeouts, deadlines) went on meanwhile; Codebook cannot tell whether that changed the outcome.",
+    ),
+    text,
+  )
+  await harness.run.stop()
+})
+
+// Value: protects=the learner's reading of the terminal: what the server printed before a stop stands above the sentence about it, and its error above the sentence about the long hold; fails_when=Codebook's sentence goes ahead of lines that wait for the answer to be masked; why_new=both sentences went to the terminal at once, the server's lines only with the answer; seam=the test's request sender and clock; no_claim=the sentence about a request that goes out, which is written before its first byte
+test('the server output terminal tells a recorded stop and a long hold below the lines the server printed before them', async () => {
+  // Arrange
+  const { editor, created } = createFakeEditor()
+  const history = new Proxy({} as NodeServerHistorySink, {
+    get: () => () => false,
+  })
+  const harness = createHarness({
+    useRealOutputCapture: true,
+    recording: [true],
+    additionalRequests: [
+      { method: 'GET', path: '/cart', carries: { cookies: true } },
+    ],
+    history,
+    prepareOutputTerminalPlace: async () => ({
+      viewColumn: 1 as vscode.ViewColumn,
+      finalizeAfterOpen: async () => undefined,
+      release: async () => undefined,
+    }),
+    outputTerminalEditor: editor,
+  })
+  await harness.run.prepare()
+  await harness.run.sendRequest('key-1')
+  const resume = defer<void>()
+  harness.debug.resumeGate = resume.promise
+
+  // Act
+  await harness.emitOutput('looks up the cart\n')
+  harness.debug.hit(0)
+  await waitUntil(
+    () => harness.order.includes('resume:1') || undefined,
+    'the continue of the recorded stop',
+  )
+  harness.clock.advance(14_900)
+  resume.resolve()
+  await until(harness, ({ captures }) => captures[0]?.heldMs !== undefined)
+  await harness.emitOutput('Error: TIMEOUT\n', 'stderr')
+  const [exchange] = harness.sender.exchanges
+  exchange?.onSetCookie?.(['cart=k7Q2xW9bL4k7Q2xW9bL4; Path=/'])
+  exchange?.onHead?.({ status: 500 })
+  harness.sender.response.resolve({
+    status: 500,
+    body: 'TIMEOUT',
+    bodyBytes: 7,
+    readCut: false,
+    elapsedMs: 15_000,
+  })
+  await until(harness, (view) => view.state === 'responded')
+  await harness.run.stop()
+
+  // Assert
+  const lines = created[0]!.chunks.join('').split('\r\n')
+  const placeOf = (start: string): number =>
+    lines.findIndex((line) => line.startsWith(start))
+  const places = [
+    placeOf('Codebook sends request 1'),
+    placeOf('looks up the cart'),
+    placeOf('Codebook recorded stop 1'),
+    placeOf('Error: TIMEOUT'),
+    placeOf('Stops held the server for 14.9 s'),
+  ]
+  assert.equal(places.includes(-1), false, lines.join('\n'))
+  assert.deepEqual(
+    places,
+    [...places].sort((left, right) => left - right),
+    lines.join('\n'),
   )
 })

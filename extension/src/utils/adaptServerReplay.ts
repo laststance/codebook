@@ -90,7 +90,7 @@ function sanitizeServerReplayEvent(
     case 'output':
       return { ...event, text: shownOutput.get(event.sequence)! }
     case 'request':
-      return { ...event, path: stripTerminalControls(event.path) }
+      return sanitizeRequestEvent(event)
     case 'sign-in':
       return {
         ...event,
@@ -120,6 +120,30 @@ function sanitizeServerReplayEvent(
       }
     case 'end':
       return sanitizeEndEvent(event)
+  }
+}
+
+/**
+ * Strips a recorded request's printed texts: its path and the values it took from earlier answers; called by {@link sanitizeServerReplayEvent}.
+ * @param event - The recorded request.
+ * @returns The request with both stripped.
+ * @example sanitizeRequestEvent({ type: 'request', path: '/a\u202E', … }) // => { type: 'request', path: '/a', … }
+ */
+function sanitizeRequestEvent(
+  event: Extract<ServerReplayEvent, { type: 'request' }>,
+): ServerReplayEvent {
+  return {
+    ...event,
+    path: stripTerminalControls(event.path),
+    ...(event.carriedValues
+      ? {
+          carriedValues: event.carriedValues.map((carried) => ({
+            ...carried,
+            field: stripTerminalControls(carried.field),
+            value: stripTerminalControls(carried.value),
+          })),
+        }
+      : {}),
   }
 }
 

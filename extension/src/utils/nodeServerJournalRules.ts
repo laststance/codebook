@@ -2,7 +2,10 @@ import type {
   BashScriptHistoryEntry,
   BashScriptHistoryHeader,
 } from '../bashScriptHistorySchemas'
-import { NODE_SERVER_HISTORY_MAX_STOPS } from '../constants'
+import {
+  NODE_SERVER_HISTORY_MAX_STOPS,
+  RECORDING_STOPS_AND_VALUES_API,
+} from '../constants'
 import {
   nodeScriptHeaderSupportsLibrary,
   type NodeScriptHistoryEntry,
@@ -28,7 +31,8 @@ import type {
 
 import {
   headerFormatHasSignIn,
-  headerFormatNamesRequests,
+  headerFormatIsOfApi172,
+  headerNamesRequests,
 } from './nodeServerHistoryHeaderFormat'
 import { canBecome, type RequestAttemptState } from './requestAttemptState'
 
@@ -57,6 +61,8 @@ export type NodeServerJournalProgress = {
   stopCount: number
   /** How many hits each declared stop index has so far. */
   hitsByStop: Map<number, number>
+  /** The generations of the stops no `stop-held` entry has told the hold of yet. */
+  untoldHolds: Set<number>
   /** The `(path, hash)` pairs a `source` entry already holds. */
   sources: Set<string>
   hasOutputTruncated: boolean
@@ -87,6 +93,7 @@ export function newNodeServerJournalProgress(): NodeServerJournalProgress {
     requests: new Map<number, NamedRequestProgress>(),
     stopCount: 0,
     hitsByStop: new Map<number, number>(),
+    untoldHolds: new Set<number>(),
     sources: new Set<string>(),
     hasOutputTruncated: false,
     hasEnd: false,
@@ -110,6 +117,7 @@ export function cloneNodeServerJournalProgress(
     ...progress,
     requests: new Map(progress.requests),
     hitsByStop: new Map(progress.hitsByStop),
+    untoldHolds: new Set(progress.untoldHolds),
     sources: new Set(progress.sources),
   }
 }
@@ -126,7 +134,7 @@ export function nodeServerSourceKey(path: string, hash: string): string {
 }
 
 /**
- * Applies the node-server journal's ordering rules to the next entry: consecutive sequences, time that never goes back, at most one open request attempt, stops only while an attempt is open and after their `source` exists, at most 16 stops, one terminal entry that closes the request, and `end` last. A journal whose header format names requests ({@link headerFormatNamesRequests}) holds up to eight of them: each is opened after the one before it was sent, closed once by its own terminal entry, and named by every stop. Called for each entry by the node-server writer before it writes, by {@link advanceRecordingScan} while another window records, and by the store's full read.
+ * Applies the node-server journal's ordering rules to the next entry: consecutive sequences, time that never goes back, at most one open request attempt, stops only while an attempt is open and after their `source` exists, at most 16 stops, one terminal entry that closes the request, and `end` last. A journal whose header names requests ({@link headerNamesRequests}) holds up to eight of them: each is opened after the one before it was sent, closed once by its own terminal entry, and named by every stop. One whose format tells holds ({@link headerFormatIsOfApi172}) says once for a stop how long it held the server. Called for each entry by the node-server writer before it writes, by {@link advanceRecordingScan} while another window records, and by the store's full read.
  * @param progress - What the entries before this one established; updated only when the entry is accepted.
  * @param entry - The next parsed entry.
  * @param header - The history's header, whose declared stops bound `declaredStopIndex`.
@@ -297,9 +305,17 @@ type EntryOfType<Type extends NodeServerHistoryEntry['type']> = Extract<
 type RuleHeader = Pick<NodeServerHistoryHeader, 'declaredStops'> & {
   formatVersion?: number
   library?: NodeScriptHistoryLibrary
-  /** The declaration of a server history, whose requests a journal that names them may open. */
-  configuration?: { additionalRequests?: readonly unknown[] }
+  /** The declaration of a server history, whose requests a journal that names them may open, with the values each may take. */
+  configuration?: Parameters<typeof headerNamesRequests>[0]['configuration'] & {
+    additionalRequests?: readonly { carries?: TakenValues | undefined }[]
+  }
 }
+
+/** The plain values of earlier answers a request declares. */
+type TakenValues = { values?: readonly TakenValue[] | undefined }
+
+/** Where a plain value of an earlier answer stands: the request and the property. */
+type TakenValue = { request: number; field: string }
 
 /** The rule of an `output` entry: nothing follows an output cut. */
 const acceptOutput = (
@@ -384,6 +400,11 @@ const ENTRY_RULES: {
       throw new Error('Node server history stops outside an open request.')
     acceptCountedStop(progress, entry, header, SERVER_SUBJECT)
   },
+  // A hold may end after the request's own end: work the answer left behind reaches stops too.
+  'stop-held': (progress, { generation }) => {
+    if (!progress.untoldHolds.delete(generation))
+      throw new Error('Node server history tells the hold of no standing stop.')
+  },
   'response-started': () => {
     throw new Error('Node server history starts an answer it cannot name.')
   },
@@ -416,6 +437,7 @@ const NAMED_ENTRY_RULES: typeof ENTRY_RULES = {
       throw new Error('Node server history opens a request out of its order.')
     if (entry.attempt !== progress.lastAttempt + 1)
       throw new Error('Node server history request attempts are not counted.')
+    refuseUndeclaredValues(entry, header)
     progress.lastAttempt = entry.attempt
     progress.openAttempt = entry.attempt
     progress.openAttemptSent = false
@@ -508,6 +530,31 @@ function isNextRequest(
   )
 }
 
+/**
+ * Refuses a request entry that names other values of earlier answers than its request declares.
+ *
+ * Why it exists: the replay says of such an entry which answer a value came from, and only the declaration says that the run could take it there; a changed file must not make it claim more. Called by {@link NAMED_ENTRY_RULES} for each request; a request that went out without its values names none.
+ * @param entry - The request entry.
+ * @param header - The history's header, whose declaration names the values.
+ * @throws When the entry's values are not the declared ones, each once and in their order.
+ * @example refuseUndeclaredValues({ …, requestNumber: 2, carriedValues: [{ request: 1, field: 'id', value: '42' }] }, header) // passes when request 2 declares the id of request 1
+ */
+function refuseUndeclaredValues(
+  { requestNumber = 1, carriedValues }: EntryOfType<'request'>,
+  { configuration }: RuleHeader,
+): void {
+  if (!carriedValues) return
+  // The first declared request is no additional one, so request 2 is the first of these.
+  const declared =
+    configuration?.additionalRequests?.[requestNumber - 2]?.carries?.values
+  const placesOf = (values: readonly TakenValue[] = []): string =>
+    JSON.stringify(values.map(({ request, field }) => [request, field]))
+  if (placesOf(carriedValues) !== placesOf(declared))
+    throw new Error(
+      'Node server history takes a value its request does not declare.',
+    )
+}
+
 /** Says whether a failed sign-in closed the story before any request. */
 function isClosedBySignIn(progress: NodeServerJournalProgress): boolean {
   return progress.hasTerminal && progress.requests.size === 0
@@ -538,10 +585,23 @@ function refuseNamedRequest(entry: NodeServerHistoryEntry): void {
     'headers' in entry ||
     'stillOpen' in entry ||
     'carried' in entry ||
+    'carriedValues' in entry ||
     'attribution' in entry
   )
     throw new Error(
       'Node server history names a request without a format 8 header.',
+    )
+}
+
+/** Refuses an entry that says how long a stop held the server, or which value a request took of an earlier answer, in a journal whose format has neither, for the same reason as {@link refuseNamedRequest}. */
+function refuseApi172Fact(entry: NodeServerHistoryEntry): void {
+  if (
+    entry.type === 'stop-held' ||
+    'heldMs' in entry ||
+    'carriedValues' in entry
+  )
+    throw new Error(
+      `Node server history holds a fact of API ${RECORDING_STOPS_AND_VALUES_API} without a format 10 header.`,
     )
 }
 
@@ -551,8 +611,9 @@ function applyEntryRule(
   entry: NodeServerHistoryEntry,
   header: RuleHeader,
 ): void {
-  const namesRequests = headerFormatNamesRequests(header.formatVersion)
+  const namesRequests = headerNamesRequests(header)
   if (!namesRequests) refuseNamedRequest(entry)
+  if (!headerFormatIsOfApi172(header.formatVersion)) refuseApi172Fact(entry)
   const rules = namesRequests ? NAMED_ENTRY_RULES : ENTRY_RULES
   // The table is keyed by type, so each entry meets exactly its own rule; the lookup is the one place the union is narrowed.
   const rule = rules[entry.type] as (
@@ -776,6 +837,7 @@ function acceptCountedStop(
   )
     throw new Error(`${subject} stop has no earlier source entry.`)
   progress.hitsByStop.set(entry.declaredStopIndex, entry.hit)
+  progress.untoldHolds.add(entry.generation)
   progress.stopCount++
 }
 

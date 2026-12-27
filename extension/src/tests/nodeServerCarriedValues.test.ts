@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import type { NodeServerRuntime, NodeServerView } from '../runtime'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import {
   describeServerAnswers,
   describeServerReplayRow,
@@ -13,6 +14,7 @@ import { presentServerHistory } from '../utils/presentServerHistory'
 import { untilView } from './utils/realNodeServerDependencies'
 import { viewAt } from './utils/serverReplayModelOf'
 import { severalRequestsRun } from './utils/severalRequestsRun'
+import { takeNextStep } from './utils/takeNextStep'
 
 /** How long one real-process test may run, its server's start and the stop included. */
 const PROCESS_TEST_TIMEOUT_MS = 60_000
@@ -351,7 +353,7 @@ test(
   { timeout: PROCESS_TEST_TIMEOUT_MS },
   async (t) => {
     // Arrange
-    const { run } = await carriedRun(t, {
+    const { run, port } = await carriedRun(t, {
       request: { method: 'POST', path: '/cart/late' },
       additionalRequests: [{ ...WHO, carries: { cookies: true } }],
       stops: [{ at: 'who' }],
@@ -363,6 +365,7 @@ test(
     const early = await run
       .sendRequest('second')
       .catch((error: { code: string }) => error.code)
+    await takeNextStep(port)
     await throughStops(run)
     const ready = run.view().nextRequest?.waitsForRequest
     await run.sendRequest('second')
@@ -802,5 +805,106 @@ test(
         .filter((type) => ['request', 'stop', 'response'].includes(type)),
       ['request', 'stop', 'response'],
     )
+  },
+)
+
+/** What a learner steps through between the start and the end of a saved run: output with its channel and text, joined where one text was saved in two entries; the runtime's own lines about its debugger are left out. */
+function savedMoments(
+  history: SavedRun['history'],
+): { what: string; elapsedMs: number }[] {
+  const moments: { what: string; elapsedMs: number }[] = []
+  for (const entry of history.entries) {
+    if (['start', 'source', 'end'].includes(entry.type)) continue
+    const { elapsedMs } = entry
+    if (entry.type !== 'output') {
+      moments.push({ what: entry.type, elapsedMs })
+      continue
+    }
+    if (/^(?:Debugger |For help)/.test(entry.text)) continue
+    const what = `${entry.channel}: ${entry.text}`
+    const last = moments.at(-1)
+    if (
+      last?.elapsedMs === elapsedMs &&
+      last.what.startsWith(`${entry.channel}: `)
+    )
+      last.what += entry.text
+    else moments.push({ what, elapsedMs })
+  }
+  return moments
+}
+
+// protects=the cause before its effect: an error a server logs before it answers 500 stands before that answer in the replay, in the server's own order across stdout, stderr and the stop, although the run holds the output until the answer names a value to mask; fails_when=one channel is saved behind the other, a line takes the time of the answer, or the id that leaves in two writes shows a part of itself or moves the line between them; no_claim=two lines printed on both channels within one moment, which two pipes cannot order
+test(
+  'the output of a request whose answer names a secret is saved in the order and at the time the server printed it',
+  { timeout: PROCESS_TEST_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const { run, port, events, issued, sealAndRead, savedDirectory } =
+      await carriedRun(t, {
+        request: { method: 'POST', path: '/cart/steps' },
+        additionalRequests: [{ ...WHO, carries: { cookies: true } }],
+        stops: [{ at: 'steps' }],
+      })
+    /** Between which times each step was taken; the server prints one line in each. */
+    const steps: { from: number; to: number }[] = []
+    const step = async (): Promise<void> => {
+      const from = run.elapsedSinceLaunchMs()
+      await takeNextStep(port)
+      steps.push({ from, to: run.elapsedSinceLaunchMs() })
+    }
+
+    // Act
+    await run.sendRequest('first')
+    await step()
+    await step()
+    // The third line is printed behind the stop.
+    const third = step()
+    const { pause } = await untilView(run, ({ state }) => state === 'paused')
+    assert.ok(pause)
+    await run.continue(pause)
+    await third
+    await step()
+    await step()
+    await step()
+    // This step is the answer, which names the value.
+    await takeNextStep(port)
+    await untilView(run, ({ state }) => state === 'responded')
+    await step()
+    await waitUntil(
+      () => JSON.stringify(events).includes('6 closes the price'),
+      'the line behind the answer',
+    )
+    const { history } = await sealAndRead()
+
+    // Assert
+    const moments = savedMoments(history)
+    assert.deepEqual(
+      moments.map(({ what }) => what),
+      [
+        'request',
+        'request-sent',
+        'stdout: 1 reads the price\n',
+        'stderr: 2 the price is old\n',
+        'stop',
+        'stdout: 3 opens [masked]',
+        'stderr: 4 the stock is low\n',
+        'stdout:  for the guest\n',
+        'stderr: 5 cannot save the price\n',
+        'response-started',
+        'response',
+        'stdout: 6 closes the price\n',
+      ],
+    )
+    const lines = moments.filter(({ what }) => what.startsWith('std'))
+    assert.equal(lines.length, steps.length)
+    for (const [index, { what, elapsedMs }] of lines.entries()) {
+      const { from = NaN, to = NaN } = steps[index] ?? {}
+      assert.ok(from <= elapsedMs && elapsedMs <= to, what)
+    }
+    const [cartId] = await issued()
+    assert.ok(cartId)
+    const saved = await savedBytesOf(savedDirectory)
+    assert.equal(saved.includes(cartId.slice(0, 9)), false)
+    assert.equal(saved.includes(cartId.slice(9)), false)
   },
 )

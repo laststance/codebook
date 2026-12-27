@@ -24,6 +24,7 @@ import {
   START_OPTIONS_API,
 } from './constants'
 import { ERROR_RECOVERY, type ErrorCode } from './errors'
+import { MOVED_STOP_HELP } from './movedStopHelp'
 import { nodeOptionsHelp } from './nodeOptionsHelp'
 import {
   NODE_SCRIPT_ARG_MAX_CHARS,
@@ -283,6 +284,7 @@ export function nodeScriptHelp() {
       ...nodeOptionsHelp('entry'),
       library: LIBRARY_WITH_NODE_OPTIONS_MESSAGE,
     },
+    movedStops: MOVED_STOP_HELP,
     samples: NODE_SCRIPT_HELP_SAMPLES,
     supportedShape: [
       'The entry is a .ts, .mts, .cts, .js, .mjs or .cjs file run by `node` (optionally through the repository\'s own tsx) or, when `loader: "bun"` is declared explicitly, by `bun`. Omitting `loader` defaults `.ts`/`.mts`/`.cts` to `"tsx"` and `.js`/`.mjs`/`.cjs` to `"node"`. Since API ' +

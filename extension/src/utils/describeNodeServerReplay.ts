@@ -4,6 +4,7 @@ import type {
   ServerReplayEvent,
   ServerReplayModel,
 } from './buildServerReplayModel'
+import { describeRecordedHold } from './describeRecordedHold'
 import { describeRunEndHeadline, describeRunEndRegion } from './describeRunEnd'
 import { formatEventSeconds } from './formatEventSeconds'
 import { isResponseStillOpen } from './isResponseStillOpen'
@@ -253,6 +254,15 @@ export function describeServerReplayRow(
   return `${summary.title ?? summary.question} · Server replay · ${requests}${signedIn} · ${describeServerRowStatus(summary)}`
 }
 
+/** The line that says how long the server stood at a stop, for a history that tells it. */
+function holdLinesOf(
+  { generation }: Extract<ServerReplayEvent, { type: 'stop' }>,
+  { holds }: Partial<Pick<ServerReplayModel, 'holds'>>,
+): string[] {
+  const hold = holds?.get(generation)
+  return hold ? [describeRecordedHold(hold)] : []
+}
+
 /** Joins the texts that exist, one per line. @example joinLines(undefined, 'body') // => 'body' */
 function joinLines(...texts: ReadonlyArray<string | undefined>): string {
   return texts.filter((text) => text !== undefined).join('\n')
@@ -486,7 +496,7 @@ export function listByRequest(
 export function describeServerEventRow(
   event: ServerReplayEvent,
   model: Pick<ServerReplayModel, 'repeatedStops'> &
-    Partial<Pick<ServerReplayModel, 'header'>>,
+    Partial<Pick<ServerReplayModel, 'header' | 'holds'>>,
 ): ServerReplayEventRow {
   const time = `${formatEventSeconds(event.elapsedMs)} s`
   const place = `${requestSuffixOf(event, model)} · ${time}`
@@ -525,6 +535,7 @@ export function describeServerEventRow(
               `${name}: ${typeof value === 'string' ? value : JSON.stringify(value)}`,
             ),
           ),
+          ...holdLinesOf(event, model),
         ].join('\n'),
       }
     case 'response':

@@ -22,6 +22,10 @@ export type NodeServerArmedStop = {
   declaredStopIndex: number
   breakpointId?: number
   boundLine?: number
+  /** Present when the debugger moved the stop to a later line of its own statement ({@link createStatementLineRule}): it is the declared stop there. */
+  movedTo?: { line: number; column?: number }
+  /** Present when the debugger put the stop elsewhere: why a hit there holds and is not recorded ({@link misplacedStopReason}). */
+  heldBecause?: string
 }
 
 /**
@@ -48,6 +52,8 @@ export type NodeServerDebuggerPause = {
   reason: string
   /** Set for an owned hit: the declared stop the pause is. */
   declaredStopIndex?: number
+  /** Set for an owned hit at a place that is not the declared one ({@link NodeServerArmedStop.heldBecause}): the run holds it and records nothing of it. */
+  heldBecause?: string
   /** The top frame, repository-relative when backed by a workspace file, else the file name alone (`synthetic: true` for external or synthetic `sourceURL` frames). */
   location?: { path: string; line: number; synthetic?: boolean }
   /**
@@ -94,6 +100,8 @@ export type NodeServerDebuggerHandlers = {
   onArrival?(token: number): void
   /** A pause after the entry pause: a hit of an armed stop or any other pause. */
   onPause(pause: NodeServerDebuggerPause): void
+  /** The adapter's news changed where the armed stops stand, as when the module of a stop is loaded: the places known now, before any hit. */
+  onStopsPlaced?(stops: NodeServerArmedStop[]): void
   /** The paused thread ran on, by Codebook's resume or by the learner's own Continue or step; also a stop announced by {@link onArrival} that ended before it was reported. */
   onResume(token: number): void
   /** The debug session ended while the run was live. */
@@ -177,8 +185,15 @@ export interface NodeServerDebugger {
     pause: NodeServerDebuggerPause,
     signal: AbortSignal,
   ): Promise<NodeServerStopCapture>
-  /** Resumes the paused thread (the run reserved the pause before). */
-  resume(pause: NodeServerDebuggerPause, signal: AbortSignal): Promise<void>
+  /**
+   * Resumes the paused thread (the run reserved the pause before).
+   * With `alone` nobody asked for it, so it lets nothing else go: with any other thread stopped, also at one of Codebook's own stops, it names its thread alone, and it refuses ({@link NodeServerResumeRefusedError}) where the adapter cannot do that, while the learner holds or asked for a pause, at the first stop after a step of the learner, and while a Continue or a step for the stop is already on its way.
+   */
+  resume(
+    pause: NodeServerDebuggerPause,
+    signal: AbortSignal,
+    options?: { alone?: boolean },
+  ): Promise<void>
   /** Retires every owned breakpoint, one after the other, confirmed by the adapter; the stops that already arrived are classified first, so a stop that hit while the request was out is still known as an owned hit. */
   retireStops(signal: AbortSignal): Promise<void>
   /** Removes the owned breakpoints, ends the session (detach, which resumes the target) and stops listening; safe to call again after a failure. */

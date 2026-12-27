@@ -109,7 +109,7 @@ function nodeServerStateWord(
  * - `state`: one of the ten {@link NodeServerState} words
  * - `nextActions`: `http-request` while `ready`, and while a run with several requests has one left and does not stand at a stop; `continue-server` while paused at a declared stop, `stop` until the run is released
  * - `participant`: the server participant; `continueArguments` (`answer: 'next'`, session, thread, generation) only while paused at a declared stop and controllable
- * - `nodeServer`: address, stops, stops hit at start and reached, the pause with its capture's facts, a held pause, the request, the response, the request failure, every request of a run with several (`requests`) and what the next one sends (`nextRequest`), the capture count, whether the capture budget was exhausted and the count of failed stops
+ * - `nodeServer`: address, stops, stops hit at start and reached, the pause with its capture's facts, a held pause, the request, the response, the request failure, every request of a run with several (`requests`) and what the next one sends (`nextRequest`), the stops that went on by themselves (`recordedStops`), the capture count, whether the capture budget was exhausted and the count of failed stops
  * @example
  * projectNodeServerState({ ...input, view: pausedView }).participant.continueArguments?.generation // => 3
  */
@@ -178,6 +178,7 @@ export function projectNodeServerState(input: NodeServerProjectionInput) {
           }
         : {}),
       ...(view.nextRequest ? { nextRequest: view.nextRequest } : {}),
+      ...(view.recordedStops ? { recordedStops: view.recordedStops } : {}),
       captureCount: view.captures.length,
       captureBudgetExhausted: view.captureBudgetExhausted,
       failedStops: view.failedStops,

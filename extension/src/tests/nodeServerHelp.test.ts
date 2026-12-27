@@ -66,6 +66,7 @@ test('the node-server help samples parse as starts once their placeholders are r
     'postWithJsonBody',
     'signInThenPost',
     'signInCreateThenList',
+    'createThenArchive',
     'monorepoPackageRoot',
     'secondRequestWhileOpen',
   ])
@@ -402,7 +403,7 @@ test('the node-server help documents signIn: questions, failure, observed 401, A
   assert.match(text, /they must stay non-secret/)
   assert.match(
     text,
-    /history format 3 \(9 with signIn\.token, headers, env or additionalRequests\), which an older Codebook does not list/,
+    /history format 3 \(9 with signIn\.token, headers, env or additionalRequests, 11 with carries\.values or hold, or when a request was answered with 500 or more after a long hold\), which an older Codebook does not list/,
   )
   assert.match(
     walkthrough,
@@ -640,7 +641,7 @@ test('the README names the limits of the request context and when a stop of the 
 })
 
 // protects=a chat that has a question about a header, a full server or a stream finds the fields and what it owes the learner: the first page points to the section, and the section says what is refused, how the next request is sent, how a stop names its request and that an open response is not complete; fails_when=the pointer or one of these rules is missing; no_claim=that a chat follows them
-test('the node-server help leads a question about headers, variables or a second request to its rules', async () => {
+test('the node-server help leads a question about headers, variables, a second request or a time limit to its rules', async () => {
   // Arrange
   const harness = await createHarness()
   try {
@@ -659,6 +660,8 @@ test('the node-server help leads a question about headers, variables or a second
     for (const phrase of [
       'declare request.headers, env or additionalRequests (API 1.70)',
       'read codebook://help/node-server/requests first',
+      'declare hold: \\"record\\" on it (API 1.72): see codebook://help/node-server/recordedStops',
+      '"recordedStops":"a stop inside work that has a time limit"',
     ])
       assert.ok(page.text.includes(phrase), phrase)
     for (const phrase of [
@@ -667,6 +670,8 @@ test('the node-server help leads a question about headers, variables or a second
       'not while the server stands at a stop: continue the stop first',
       'pause.requestNumber names the request',
       'Report it as open, never as complete',
+      '{{itemId}} says where it goes: a whole segment of the path',
+      'it is no way for a secret',
       'Before each send say what goes out',
     ])
       assert.ok(section.text.includes(phrase), phrase)

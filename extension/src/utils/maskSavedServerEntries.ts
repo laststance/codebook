@@ -2,6 +2,7 @@ import type { NodeServerHistoryEntry } from '../nodeServerHistorySchemas'
 
 import { maskSavedOutputEntries } from './maskSavedOutputEntries'
 import { maskSecretQueryValues } from './maskSecretQueryValues'
+import { redactSecretText } from './redactSecretText'
 
 /**
  * Masks what a saved Node server history's entries hold beside their stops: the output, the request path and the response's redirect location, so a history saved before the shape rules serves no Cookie line, Authorization value, `?code=` or `?token=` value.
@@ -15,8 +16,7 @@ export function maskSavedServerEntries(
   entries: readonly NodeServerHistoryEntry[],
 ): NodeServerHistoryEntry[] {
   return maskSavedOutputEntries(entries).map((entry) => {
-    if (entry.type === 'request')
-      return { ...entry, path: maskSecretQueryValues(entry.path) }
+    if (entry.type === 'request') return maskRequestEntry(entry)
     // A sign-in exchange's path may carry a query as a request path does.
     if (entry.type === 'sign-in')
       return { ...entry, path: maskSecretQueryValues(entry.path) }
@@ -25,4 +25,22 @@ export function maskSavedServerEntries(
       return { ...entry, location: maskSecretQueryValues(entry.location) }
     return entry
   })
+}
+
+/** Masks the path of a request entry and the values it took from earlier answers. Called by {@link maskSavedServerEntries}. */
+function maskRequestEntry(
+  entry: Extract<NodeServerHistoryEntry, { type: 'request' }>,
+): NodeServerHistoryEntry {
+  return {
+    ...entry,
+    path: maskSecretQueryValues(entry.path),
+    ...(entry.carriedValues
+      ? {
+          carriedValues: entry.carriedValues.map((carried) => ({
+            ...carried,
+            value: redactSecretText(carried.value),
+          })),
+        }
+      : {}),
+  }
 }

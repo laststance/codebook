@@ -7,9 +7,11 @@ import {
 } from './isNodeInspectorLine'
 
 /** One channel's filter of the inspector's own lines: feed text to `write`, call `end` once at the channel's end. */
-export type InspectorLineStage = {
+type InspectorLineStage = {
   /** Returns the text that is settled now, with every complete inspector line left out with its line end, also one that begins after text of its line that was released already; the end of a line that may still become one waits for the rest of its line. */
   write(text: string): string
+  /** The end of the unfinished line that waits, as written. */
+  waiting(): string
   /** Releases the end of the unfinished last line it still holds, without the whole inspector line that end may be. */
   end(): string
 }
@@ -76,7 +78,7 @@ function firstInspectorLinePlace(
  * Makes the stateful filter that leaves the inspector's own lines ({@link isNodeInspectorLine}: its `Debugger listening on ws://…` address, the help line, `Debugger attached.` and its other notices) out of one output channel, also where a chunk boundary splits one and where one begins after text another writer left on its line without a line feed.
  * Why it exists: the address names the live debugger's endpoint, a connection detail that must stay out of the chat and saved evidence; the attach reads it from the capture's raw announcement instead.
  * An inspector line runs from where it begins to its line's end and is left out with that line end, while the text before it on its line stays. Only the end of a line that can still become an inspector line waits for the rest of that line, at most {@link INSPECTOR_LINE_HOLD_LIMIT_CHARS} characters; any other text is released at once, so output keeps its order around a debugger stop, and nothing is released on a timer.
- * Called by {@link captureProcessOutput} for standard error when its caller asks for it ({@link ProcessOutputOptions.dropInspectorLines}): the owned test launch ({@link launchNodeTest}).
+ * Called by {@link createStreamedOutput} and {@link ArrivalOrderedOutput} for standard error when their caller asks for it ({@link OutputMasks.dropInspectorLines}): the owned test launch ({@link launchNodeTest}).
  * @returns A fresh {@link InspectorLineStage}; one per channel, never shared.
  * @example
  * const stage = createInspectorLineStage()
@@ -116,6 +118,7 @@ export function createInspectorLineStage(): InspectorLineStage {
       }
       return settled
     },
+    waiting: () => held,
     end(): string {
       const line = held
       held = ''

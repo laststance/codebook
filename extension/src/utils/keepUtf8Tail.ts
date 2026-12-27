@@ -1,6 +1,6 @@
 /**
  * Keeps the last bytes of a text as UTF-8, cut at a character boundary, so a bounded output tail never starts with a broken character (U+FFFD) where the cut fell inside one.
- * Called by {@link captureProcessOutput} and {@link launchDevelopmentServer} for the output tails they keep.
+ * Called by {@link createOutputDelivery} and {@link launchDevelopmentServer} for the output tails they keep.
  * @param text - The text whose end is kept.
  * @param limitBytes - The most UTF-8 bytes to keep.
  * @returns `text` itself when it fits; otherwise its end of at most `limitBytes` bytes, starting at the first whole character.

@@ -1,5 +1,8 @@
 import { NODE_SERVER_PROFILE } from '../constants'
-import type { NodeServerHistoryEntry } from '../nodeServerHistorySchemas'
+import type {
+  NodeServerHistoryEntry,
+  NodeServerStopHold,
+} from '../nodeServerHistorySchemas'
 import type { NodeServerHistoryTypes } from '../nodeServerHistoryTypes'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import type { ResourceContent } from '../resources'
@@ -26,6 +29,25 @@ function requestNumberField(entry: { requestNumber?: number }): {
     : { requestNumber: entry.requestNumber }
 }
 
+/** How long stops held the server while the request was out, in a history that tells it. */
+function heldField({ heldMs }: { heldMs?: number }): { heldMs?: number } {
+  return heldMs === undefined ? {} : { heldMs }
+}
+
+/** What a request took from earlier answers, in a history that says so. */
+function carriedFields({
+  carried,
+  carriedValues,
+}: Extract<NodeServerHistoryEntry, { type: 'request' }>): Pick<
+  Extract<NodeServerHistoryEntry, { type: 'request' }>,
+  'carried' | 'carriedValues'
+> {
+  return {
+    ...(carried ? { carried } : {}),
+    ...(carriedValues ? { carriedValues } : {}),
+  }
+}
+
 /** A response in its lean form; a stream reads as one in every saved format. */
 function leanResponse(
   entry: Extract<NodeServerHistoryEntry, { type: 'response' }>,
@@ -41,6 +63,7 @@ function leanResponse(
     bodyBytes: entry.bodyBytes,
     readCut: entry.readCut,
     ...(isResponseStillOpen(entry) ? { stillOpen: true } : {}),
+    ...heldField(entry),
   }
 }
 
@@ -57,7 +80,31 @@ function leanStop(
 }
 
 /**
- * Reduces one journal entry to its lean, citable form, or to nothing for an entry no learning step may cite (`source`, `end`, the send marks and `output-truncated`).
+ * Gives how long a stop held the server and what ended that, which the journal keeps in an entry of its own behind the stop.
+ *
+ * Why it exists: a chat that explains a saved run has to know that the server did not wait at a stop, and the learner's replay says so too. Called by {@link readNodeRunHistoryResource} for each event of the list and for an entry's detail.
+ * @param entry - A journal entry.
+ * @param entries - The entries read with it: a list pinned before the hold ended does not tell it.
+ * @returns The two fields for a stop whose hold is told; nothing for any other entry, and for a history that tells none.
+ * @example holdOf(stop, entries) // => { heldMs: 130, until: 'went-on' }
+ */
+function holdOf(
+  entry: NodeServerHistoryEntry,
+  entries: readonly NodeServerHistoryEntry[],
+): Partial<Omit<NodeServerStopHold, 'generation'>> {
+  if (entry.type !== 'stop') return {}
+  const hold = entries.find(
+    (candidate) =>
+      candidate.type === 'stop-held' &&
+      candidate.generation === entry.generation,
+  )
+  return hold?.type === 'stop-held'
+    ? { heldMs: hold.heldMs, until: hold.until }
+    : {}
+}
+
+/**
+ * Reduces one journal entry to its lean, citable form, or to nothing for an entry no learning step may cite (`source`, `end`, the send marks, `stop-held` and `output-truncated`).
  * Called by {@link readServerHistoryResource} for the events list; the whole entry, snapshot and body included, is {@link readServerHistoryResource}'s per-entry detail. A stop's facts are masked again by {@link maskSavedFacts}, so a history saved before the shape rules serves no Cookie, Authorization or secret URL query value.
  * @param entry - A server journal entry whose output, request path and location were masked again ({@link maskSavedServerEntries}).
  * @returns The lean event, or `undefined` for a storage-only entry.
@@ -76,7 +123,7 @@ function leanServerEvent(
         ...requestNumberField(entry),
         method: entry.method,
         path: entry.path,
-        ...(entry.carried ? { carried: entry.carried } : {}),
+        ...carriedFields(entry),
         bodyBytes: entry.bodyBytes,
       }
     case 'response':
@@ -101,6 +148,7 @@ function leanServerEvent(
         ...requestNumberField(entry),
         code: entry.code,
         message: entry.message,
+        ...heldField(entry),
       }
     case 'stop':
       return leanStop(entry)
@@ -116,6 +164,7 @@ const SERVER_RESOURCE_PROFILE: NodeRunResourceProfile<NodeServerHistoryTypes> =
   {
     mask: maskSavedServerEntries,
     lean: leanServerEvent,
+    toldElsewhere: holdOf,
     rehydrate: (entries) => rehydrateNodeServerEntries(entries),
     // The header is masked again too: a history saved before `code` was masked kept the callback code in its declared request path.
     maskHeader: maskSavedServerHeader,

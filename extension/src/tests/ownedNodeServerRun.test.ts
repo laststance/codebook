@@ -687,7 +687,7 @@ test('the request times out after 30 s of running time and a pause does not coun
   assert.equal(view.requestFailure?.code, 'REQUEST_TIMEOUT')
   assert.equal(
     view.requestFailure?.message,
-    'The server did not answer within 30 s of running time.',
+    'The server did not answer within 30 s of running time. Stops held the server for 200.0 s of this request, and the application\'s own limits (timeouts, deadlines) went on meanwhile; Codebook cannot tell whether that changed the outcome. A stop with hold: "record" is recorded and lets the server run on.',
   )
   assert.equal(view.runFailure, undefined)
   assert.equal(harness.debug.retireCount, 1)
@@ -717,7 +717,7 @@ test('the request ends as timed out at the 15 minute wall-time backstop even whe
   assert.equal(view.requestFailure?.code, 'REQUEST_TIMEOUT')
   assert.equal(
     view.requestFailure?.message,
-    'The server did not answer within 15 minutes of waiting, however long it was paused.',
+    'The server did not answer within 15 minutes of waiting, however long it was paused. Stops held the server for 900.0 s of this request, and the application\'s own limits (timeouts, deadlines) went on meanwhile; Codebook cannot tell whether that changed the outcome. A stop with hold: "record" is recorded and lets the server run on.',
   )
 })
 

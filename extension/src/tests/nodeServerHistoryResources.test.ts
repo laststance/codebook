@@ -13,44 +13,14 @@ import {
   SERVER_WORKSPACE_KEY,
   serverStopCapture,
 } from './utils/nodeServerHistoryFixture'
+import { readResourcePage } from './utils/readResourcePage'
+import { readWholeResource } from './utils/readWholeResource'
 import { realProcessStart } from './utils/realProcessStart'
 import { writeServerHistory } from './utils/sealedServerHistory'
 
 before(async () => {
   await realProcessStart(process.pid)
 })
-
-/** Reads a resource and returns the page object its text holds. */
-async function pageOf(
-  service: Parameters<typeof readResource>[0],
-  uri: string,
-) {
-  const resource = await readResource(service, uri)
-  if (!('text' in resource)) throw new Error(`${uri} did not return JSON.`)
-  return JSON.parse(resource.text) as {
-    sourceUri: string
-    content: string
-    complete: boolean
-    nextUri?: string
-    totalBytes: number
-  }
-}
-
-/** Reads every page of a resource by following `nextUri` and parses the joined content. */
-async function wholeJson(
-  service: Parameters<typeof readResource>[0],
-  uri: string,
-): Promise<{ value: unknown; pages: number }> {
-  let page = await pageOf(service, uri)
-  let content = page.content
-  let pages = 1
-  while (page.nextUri) {
-    page = await pageOf(service, page.nextUri)
-    content += page.content
-    pages++
-  }
-  return { value: JSON.parse(content), pages }
-}
 
 /** A service over a repository whose server store holds the history `build` writes. */
 async function serviceWith<Result>(
@@ -76,7 +46,7 @@ test('the node-history catalog lists a server history with its request line, res
   )
 
   // Act
-  const { value } = await wholeJson(service, 'codebook://node-history')
+  const { value } = await readWholeResource(service, 'codebook://node-history')
 
   // Assert
   const [entry] = value as Array<Record<string, unknown>>
@@ -127,7 +97,7 @@ test('the history resource returns saved, capture and learning verdicts with twe
   })
 
   // Act
-  const { value } = await wholeJson(
+  const { value } = await readWholeResource(
     service,
     `codebook://node-history/${built.studyId}`,
   )
@@ -161,7 +131,7 @@ test('the events list names citable events with a stop reduced to its position, 
   )
 
   // Act
-  const { value } = await wholeJson(
+  const { value } = await readWholeResource(
     service,
     `codebook://node-history/${built.header.studyId}/events`,
   )
@@ -224,7 +194,7 @@ test('the events list names the sign-in exchange with its path, status and outco
   })
 
   // Act
-  const { value } = await wholeJson(
+  const { value } = await readWholeResource(
     service,
     `codebook://node-history/${built.studyId}/events`,
   )
@@ -280,7 +250,7 @@ test('a sixteen-hit history with two hundred output lines lists its events in at
   )
 
   // Act
-  const { pages } = await wholeJson(
+  const { pages } = await readWholeResource(
     service,
     `codebook://node-history/${built.header.studyId}/events`,
   )
@@ -298,7 +268,7 @@ test('an entry detail returns a stop by its facts, its rehydrated snapshot at de
 
   // Act
   const stop = (
-    await wholeJson(
+    await readWholeResource(
       service,
       `codebook://node-history/${built.header.studyId}/events/4`,
     )
@@ -307,12 +277,12 @@ test('an entry detail returns a stop by its facts, its rehydrated snapshot at de
     facts: Record<string, string>
     debuggerSnapshotUri: string
   }
-  const stopState = (await wholeJson(service, stop.debuggerSnapshotUri))
+  const stopState = (await readWholeResource(service, stop.debuggerSnapshotUri))
     .value as {
     debuggerSnapshot: { frames: Array<{ source: { text: string } }> }
   }
   const response = (
-    await wholeJson(
+    await readWholeResource(
       service,
       `codebook://node-history/${built.header.studyId}/events/5`,
     )
@@ -374,7 +344,7 @@ test('output appended between two pages of one events read does not change the p
     return { header, writer }
   })
   const uri = `codebook://node-history/${built.header.studyId}/events`
-  const first = await pageOf(service, uri)
+  const first = await readResourcePage(service, uri)
 
   // Act
   await built.writer.appendOutput({
@@ -385,7 +355,7 @@ test('output appended between two pages of one events read does not change the p
   let page = first
   let content = first.content
   while (page.nextUri) {
-    page = await pageOf(service, page.nextUri)
+    page = await readResourcePage(service, page.nextUri)
     content += page.content
   }
 
@@ -455,7 +425,10 @@ test('a Node server history saved with a callback code in its declared request p
   )
 
   // Act
-  const page = await pageOf(service, `codebook://node-history/${built.studyId}`)
+  const page = await readResourcePage(
+    service,
+    `codebook://node-history/${built.studyId}`,
+  )
 
   // Assert
   assert.equal(page.complete, true)
@@ -479,7 +452,7 @@ test('the node-history catalog lists a Node server history saved with a callback
   )
 
   // Act
-  const { value } = await wholeJson(service, 'codebook://node-history')
+  const { value } = await readWholeResource(service, 'codebook://node-history')
   const summaries = await repository.list()
 
   // Assert
@@ -528,7 +501,7 @@ test("a server history's own page names the request, every stop hit and the resp
   )
 
   // Act
-  const { value } = await wholeJson(
+  const { value } = await readWholeResource(
     service,
     `codebook://node-history/${built.header.studyId}`,
   )

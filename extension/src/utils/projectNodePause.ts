@@ -22,6 +22,10 @@ export function projectNodePause(
         generation: pause.generation,
         path: capture.path,
         line: capture.line,
+        // The debugger moved the stop to a later line of its statement: the chat names the line it stands on.
+        ...(capture.declaredLine === undefined
+          ? {}
+          : { declaredLine: capture.declaredLine }),
         sourceHash: capture.sourceHash,
         facts: capture.facts,
         unavailable: capture.unavailable,
@@ -34,6 +38,10 @@ export function projectNodePause(
           ? {}
           : { openRequests: capture.openRequests }),
         capturedAtMs: capture.capturedAtMs,
+        // A recorded stop that somebody has to continue all the same says why.
+        ...(pause.heldBecause === undefined
+          ? {}
+          : { heldBecause: pause.heldBecause }),
       }
     : undefined
 }

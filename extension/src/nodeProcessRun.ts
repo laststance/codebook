@@ -27,6 +27,7 @@ import type {
   NodeServerStopCause,
 } from './runtime'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
+import { ArrivalTurns } from './utils/arrivalTurns'
 import type {
   KnownValueMask,
   ProcessOutputEvent,
@@ -59,6 +60,7 @@ import type { CauseRoots } from './utils/sanitizeCause'
 import type { signalProcessGroup } from './utils/signalProcessGroup'
 import { thrownMessage } from './utils/thrownMessage'
 import { unboundBunStopText } from './utils/unboundBunStopText'
+import { untilAborted } from './utils/untilAborted'
 
 /** What the launcher returns ({@link launchNodeServer}). */
 type LaunchedNodeProcess = Awaited<ReturnType<typeof launchNodeServer>>
@@ -129,6 +131,10 @@ export type NodeProcessRunHooks = {
     read: NodeServerStopCapture,
     cause: NodeServerStopCause,
   ): void
+  /** A captured stop holds the process no longer: it went on, was continued, or the run ends. Told once for each, behind {@link NodeProcessRunHooks.onStopCaptured}. */
+  onStopHeld?(elapsedMs: number, stop: HeldStop): void
+  /** Lets declared stops go on by themselves once they are recorded (`hold: "record"`); an owner whose stops always hold gives none. */
+  recordingStops?: RecordingStopHooks
   /** The capture budget was spent at this hit. */
   onCaptureBudgetExhausted?(): void
   /** A release began: the owner's resources (a port claim) start to be given back. */
@@ -139,6 +145,26 @@ export type NodeProcessRunHooks = {
   onDebuggerSessionEnded?(reason: string): boolean
   /** The stop completed; the owner may report what it finds apart (never delays or fails the stop). */
   onStopped?(): Promise<void>
+}
+
+/** What ended the hold of a captured stop: Codebook let it go on by itself, somebody continued it, or the run ended while the process stood there. */
+type HoldEnd = 'went-on' | 'continued' | 'run-ended'
+
+/** A captured stop whose hold is over. */
+export type HeldStop = {
+  capture: Readonly<NodeServerCapture>
+  heldMs: number
+  until: HoldEnd
+}
+
+/** What the owner decides about stops that go on by themselves. */
+type RecordingStopHooks = {
+  /** Whether a declared stop goes on by itself. */
+  isDeclaredAt(declaredStopIndex: number): boolean
+  /** Why a stop recorded now would be kept nowhere, so it has to hold; `undefined` while it is kept. */
+  refusal(): string | undefined
+  /** Such a stop holds all the same; `reason` completes "because". */
+  onKept(capture: Readonly<NodeServerCapture>, reason: string): void
 }
 
 /** How a run's owner chooses between the stop paths the server run keeps and the ones a script run needs; every option is off by default, which is the server's behavior. */
@@ -174,6 +200,8 @@ export type NodeProcessRunInput = {
   options?: NodeProcessRunOptions
   /** The owner's known secret values, handed to the launcher to mask the process's output; absent when the owner holds none. */
   knownValues?: KnownValueMask
+  /** Gives the process's output out in the order and with the times it arrived in ({@link ArrivalOrderedOutput}), so the owner can put its own reports in their place between it; only with `knownValues`. */
+  keepsArrivalOrder?: boolean
   /** Masks the owner's known secret values in the text of a stop's capture (the debugger's snapshot and the facts); read at call time. Absent when the owner holds none. */
   maskKnownText?: (text: string) => string
   /** The nouns the run's error and refusal sentences use; the server's when absent. */
@@ -223,6 +251,7 @@ export type NodeProcessSnapshot = {
     declaredStopIndex: number
     stopNumber: number
     captureIndex: number
+    heldBecause?: string
   }
   heldPause?: NodeServerHeldPause
   captures: NodeServerCapture[]
@@ -273,6 +302,14 @@ const CLASSIFICATION_OF_CONTEXT: Record<
   outside: { kind: 'unattributed' },
 }
 
+/** Whether the debugger bound a stop on its declared line, or on a later line of the same statement. Called for the stops a Bun run arms late. @example isBoundAsDeclared({ declaredStopIndex: 0, boundLine: 178, movedTo: { line: 178 } }, { line: 177 }) // => true */
+const isBoundAsDeclared = (
+  armed: NodeServerArmedStop,
+  stop: Pick<NodeServerStopTarget, 'line'>,
+): boolean =>
+  armed.boundLine === stop.line ||
+  (armed.boundLine !== undefined && armed.movedTo !== undefined)
+
 /** A pause of the debugger that the run reports as the current declared-stop pause. */
 type OwnedPause = {
   identity: PauseIdentity
@@ -280,6 +317,16 @@ type OwnedPause = {
   native: NodeServerDebuggerPause
   declaredStopIndex: number
   captureIndex: number
+}
+
+/** One native pause that holds the process now. */
+type NativeHold = Pick<NodeServerDebuggerPause, 'sessionId' | 'threadId'> & {
+  /** When the native stop arrived. */
+  sinceMs: number
+  /** Ends the bound of the hold. */
+  cancelBound(): void
+  /** What was captured there, once the run took it. */
+  capture?: NodeServerCapture
 }
 
 /**
@@ -383,17 +430,27 @@ export class NodeProcessRun {
   // Pauses.
   private generation = 0
   private pause?: OwnedPause
+  /** Every stop of Codebook's own that waits for a Continue, by token; {@link pause} is the newest, and the next one takes its place once it is continued. */
+  private readonly standingPauses = new Map<number, OwnedPause>()
   private reservedGeneration?: number
   private readonly heldPauses = new Map<number, NodeServerHeldPause>()
-  private readonly nativeHolds = new Map<number, () => void>()
-  /** The native stops the debugger announced as arrived ({@link onDebuggerArrival}) that the run has not heard reported or ended yet; the running-time limits stay held for each. */
-  private readonly arrivingStops = new Set<number>()
+  private readonly nativeHolds = new Map<number, NativeHold>()
+  /** The native stops the debugger announced as arrived ({@link onDebuggerArrival}) that the run has not heard reported or ended yet, each with the time it arrived; the running-time limits stay held for each. */
+  private readonly arrivingStops = new Map<number, number>()
   /** The owner's requests that were out when each announced stop arrived ({@link NodeProcessRunHooks.requestsOut}), kept until the stop is classified: a response that was already on its way may end one meanwhile. */
   private readonly requestsOutAtArrival = new Map<number, readonly number[]>()
   private readonly ownResumes = new Set<number>()
+  /** The recorded stops whose Continue Codebook sends by itself, by token, until their hold ends. */
+  private readonly goingOn = new Set<number>()
   private readonly ownedHits = new Map<number, number>()
+  /** The Continues Codebook sent by itself that have no answer yet; a stop of the run waits for them. */
+  private readonly continuesOut = new Set<Promise<void>>()
   /** The captures of declared hits that are being read, so the history can wait for the ones that arrived before the request's end ({@link whenArrivedStopsAreRecorded}). */
   private readonly captureWork = new Set<Promise<void>>()
+  /** Captures overlap when a stop is reached while the one before is read; they are taken in the order of the hits. */
+  private readonly captureTurns = new ArrivalTurns()
+  /** How many places of the capture budget are taken: by captures, and by hits that are being read. */
+  private takenPlaces = 0
   private readonly stopsHitAtStart: number[] = []
   private readonly stopsHitDuringSignIn: number[] = []
   private readonly stopsHitByOtherRequests: number[] = []
@@ -507,6 +564,7 @@ export class NodeProcessRun {
   /** The run's state as the owner derives its view from. */
   snapshot(): NodeProcessSnapshot {
     const pause = this.pause
+    const heldBecause = pause && this.captures[pause.captureIndex]?.heldBecause
     return {
       lifecycle: this.currentLifecycle,
       prepared: this.prepared,
@@ -522,6 +580,7 @@ export class NodeProcessRun {
         declaredStopIndex: pause.declaredStopIndex,
         stopNumber: pause.declaredStopIndex + 1,
         captureIndex: pause.captureIndex,
+        ...(heldBecause ? { heldBecause } : {}),
       },
       heldPause: this.heldPauses.values().next().value,
       captures: [...this.captures],
@@ -1091,7 +1150,7 @@ export class NodeProcessRun {
           !current.some(
             (arm) =>
               arm.declaredStopIndex === stop.declaredStopIndex &&
-              arm.boundLine === stop.line,
+              isBoundAsDeclared(arm, stop),
           ),
       )
       if (unbound) return unboundBunStopText(unbound)
@@ -1131,7 +1190,7 @@ export class NodeProcessRun {
       const answer = byIndex.get(stop.declaredStopIndex)
       if (!answer || answer.boundLine === undefined)
         throw new Error(unboundBunStopText(stop, runKind))
-      if (answer.boundLine !== stop.line)
+      if (!isBoundAsDeclared(answer, stop))
         throw new Error(
           `Declared stop ${stop.declaredStopIndex + 1} at ${stop.path}:${stop.line} bound to line ${answer.boundLine} instead of its declared line.`,
         )
@@ -1225,6 +1284,7 @@ export class NodeProcessRun {
         ...(this.input.knownValues
           ? { knownValues: this.input.knownValues }
           : {}),
+        ...(this.input.keepsArrivalOrder ? { keepsArrivalOrder: true } : {}),
         ...(this.input.bunScriptHoldToken
           ? { bunScriptHoldToken: this.input.bunScriptHoldToken }
           : {}),
@@ -1314,6 +1374,7 @@ export class NodeProcessRun {
       onArrival: (token) => this.onDebuggerArrival(token),
       onPause: (pause) => this.onDebuggerPause(pause),
       onResume: (token) => this.onDebuggerResume(token),
+      onStopsPlaced: (stops) => this.onStopsPlaced(stops),
       onEnd: (reason) => void this.onDebuggerEnd(reason),
     })
   }
@@ -1347,12 +1408,21 @@ export class NodeProcessRun {
     this.applyBoundLines(armed)
   }
 
-  /** Copies the lines the debugger bound the stops to into the view. */
+  /** Copies the lines the debugger bound the stops to into the view, with why a stop it put elsewhere holds. A stop that is bound nowhere now, as at the end of the run, keeps what was known. */
   private applyBoundLines(armed: NodeServerArmedStop[]): void {
-    for (const stop of armed) {
-      const view = this.stopViews[stop.declaredStopIndex]
-      if (view && stop.boundLine !== undefined) view.boundLine = stop.boundLine
+    for (const { declaredStopIndex, boundLine, heldBecause } of armed) {
+      const view = this.stopViews[declaredStopIndex]
+      if (!view || boundLine === undefined) continue
+      view.boundLine = boundLine
+      if (heldBecause === undefined) delete view.heldBecause
+      else view.heldBecause = heldBecause
     }
+  }
+
+  /** The debugger's news of where the stops stand (its `onStopsPlaced`): a module that loads late binds its stops only then. */
+  private onStopsPlaced(stops: NodeServerArmedStop[]): void {
+    this.applyBoundLines(stops)
+    this.notify()
   }
 
   /** Records the launched process for the orphan sweep of the next activation; a start time that cannot be read leaves no record, which the sweep could not match. */
@@ -1454,25 +1524,47 @@ export class NodeProcessRun {
   // ---------------------------------------------------------------- pauses
 
   /**
-   * Starts holding for a native pause: the running-time limits stop counting and the pause-hold bound runs.
-   * @param token - The native pause.
+   * Starts holding for a native pause: the running-time limits stop counting and the pause-hold bound runs. The hold counts from the arrival of the native stop, when the debugger reported one.
+   * @param pause - The native pause.
    */
-  private beginHold(token: number): void {
+  private beginHold(pause: NodeServerDebuggerPause): void {
     this.hooks.holdLimits()
-    this.nativeHolds.set(
-      token,
-      this.clock.set(() => this.expireHold(), REPOSITORY_PAUSE_HOLD_TIMEOUT_MS),
-    )
+    this.nativeHolds.set(pause.token, {
+      sessionId: pause.sessionId,
+      threadId: pause.threadId,
+      sinceMs: this.arrivingStops.get(pause.token) ?? this.clock.now(),
+      cancelBound: this.clock.set(
+        () => this.expireHold(),
+        REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
+      ),
+    })
   }
 
-  /** Ends the hold of a native pause; `false` when it held nothing. */
+  /**
+   * Ends the hold of a native pause, once: a confirmed resume, a newer stop of its thread and the run's end all come here.
+   * @param token - The native pause.
+   * @returns `false` when it held nothing any more.
+   */
   private endHold(token: number): boolean {
-    const cancel = this.nativeHolds.get(token)
-    if (!cancel) return false
-    cancel()
+    const hold = this.nativeHolds.get(token)
+    if (!hold) return false
+    hold.cancelBound()
     this.nativeHolds.delete(token)
+    this.tellHold(hold, this.goingOn.delete(token) ? 'went-on' : 'continued')
     this.hooks.releaseLimits()
     return true
+  }
+
+  /** Tells the owner how long a captured stop held the process; a pause without a capture is nobody's evidence. */
+  private tellHold({ capture, sinceMs }: NativeHold, until: HoldEnd): void {
+    if (!capture) return
+    const heldMs = Math.round(this.clock.now() - sinceMs)
+    capture.heldMs = heldMs
+    this.hooks.onStopHeld?.(this.elapsedSinceLaunchMs(), {
+      capture,
+      heldMs,
+      until,
+    })
   }
 
   /**
@@ -1484,7 +1576,7 @@ export class NodeProcessRun {
   private onDebuggerArrival(token: number): void {
     if (this.currentLifecycle !== 'live' || this.arrivingStops.has(token))
       return
-    this.arrivingStops.add(token)
+    this.arrivingStops.set(token, this.clock.now())
     const requestsOut = this.hooks.requestsOut?.()
     if (requestsOut) this.requestsOutAtArrival.set(token, requestsOut)
     this.hooks.holdLimits()
@@ -1632,7 +1724,7 @@ export class NodeProcessRun {
     }
     try {
       if (this.currentLifecycle !== 'live') return
-      this.dropPauseReplacedBy(pause)
+      this.dropStopsReplacedBy(pause)
       this.generation += 1
       const classification = this.classify(pause)
       if (classification.kind === 'start-hit') {
@@ -1647,7 +1739,7 @@ export class NodeProcessRun {
         this.continueOtherRequestHit(pause)
         return
       }
-      this.beginHold(pause.token)
+      this.beginHold(pause)
       if (pause.declaredStopIndex !== undefined)
         this.ownedHits.set(pause.token, pause.declaredStopIndex)
       if (classification.kind === 'request-hit')
@@ -1662,24 +1754,27 @@ export class NodeProcessRun {
   }
 
   /**
-   * Ends the current published pause when a newer stop of the same thread replaces it, even while Codebook's own Continue of that pause is reserved.
+   * Ends every stop of Codebook's own that a newer stop of the same thread replaces, even while its Continue is reserved or on its way.
    * Why it exists: the debugger's resume notice for the replaced pause is suppressed during the reservation, and a Continue the adapter rejects afterwards cannot make the older stop live again; without this the rejected Continue would leave the replaced pause published, with a hold that expires and kills the run while the learner's newer stop is the only real pause.
+   * A stop the learner holds stays theirs until a resume is confirmed.
    * Called by {@link onDebuggerPause} for every pause of a live run.
    * @param pause - The newer stop the debugger reports.
-   * @example this.dropPauseReplacedBy({ token: 7, sessionId: 's1', threadId: 1 }) // the published pause of thread 1 with a lower token is dropped
+   * @example this.dropStopsReplacedBy({ token: 7, sessionId: 's1', threadId: 1 }) // the stops of thread 1 with a lower token are dropped
    */
-  private dropPauseReplacedBy(pause: NodeServerDebuggerPause): void {
-    const current = this.pause
-    if (
-      !current ||
-      current.identity.sessionId !== pause.sessionId ||
-      current.identity.threadId !== pause.threadId ||
-      current.token >= pause.token
-    )
-      return
-    this.pause = undefined
-    this.endHold(current.token)
-    this.ownedHits.delete(current.token)
+  private dropStopsReplacedBy(pause: NodeServerDebuggerPause): void {
+    for (const token of [...this.ownedHits.keys()]) {
+      const hold = this.nativeHolds.get(token)
+      if (
+        hold?.sessionId !== pause.sessionId ||
+        hold.threadId !== pause.threadId ||
+        token >= pause.token ||
+        this.heldPauses.has(token)
+      )
+        continue
+      this.withdrawPause(token)
+      this.endHold(token)
+      this.ownedHits.delete(token)
+    }
   }
 
   /** A declared stop hit before readiness is recorded and continued: the AI can say the request may not reach that line. */
@@ -1713,7 +1808,7 @@ export class NodeProcessRun {
   }
 
   /**
-   * Lets an owned hit run on as Codebook's own resume, capturing nothing.
+   * Lets an owned hit run on as Codebook's own resume, capturing nothing; at a stop that goes on by itself the learner comes first here too.
    * @param pause - The hit.
    * @param step - The step named when the resume fails the run.
    */
@@ -1723,7 +1818,9 @@ export class NodeProcessRun {
   ): void {
     this.ownResumes.add(pause.token)
     this.requireDebugger()
-      .resume(pause, this.abort.signal)
+      .resume(pause, this.abort.signal, {
+        alone: this.goesOnByItself(pause.declaredStopIndex),
+      })
       .catch((error: unknown) => this.onOwnResumeRefused(pause, error, step))
     this.notify()
   }
@@ -1763,7 +1860,7 @@ export class NodeProcessRun {
       cause: why,
     })
     // A start or sign-in hit begins no hold of its own, so the hold bound starts here.
-    if (!this.nativeHolds.has(pause.token)) this.beginHold(pause.token)
+    if (!this.nativeHolds.has(pause.token)) this.beginHold(pause)
     this.holdPause('learner', pause)
   }
 
@@ -1835,66 +1932,141 @@ export class NodeProcessRun {
     cause: NodeServerStopCause,
   ): Promise<void> {
     try {
-      if (this.captures.length >= NODE_SERVER_REQUEST_CAPTURE_LIMIT) {
+      // Decided in the turn the hit arrives: the hits before it that are still being read have their places.
+      if (this.takenPlaces >= NODE_SERVER_REQUEST_CAPTURE_LIMIT) {
         await this.continueUncaptured(pause)
         return
       }
+      await this.captureInTurn(pause, generation, cause)
+    } catch (error) {
+      this.onHitFailed(pause, error)
+    }
+  }
+
+  /**
+   * Handles a hit that could not be read, or that Codebook could not let go on: one that a later stop replaced, or that the learner continued, ended by itself; one that the learner has to continue stays held and the journal says why; anything else ends the run.
+   * Called by {@link captureHit}, and by {@link startContinue} for a fault of its own.
+   * @param pause - The native pause.
+   * @param error - What was thrown.
+   */
+  private onHitFailed(pause: NodeServerDebuggerPause, error: unknown): void {
+    if (this.currentLifecycle !== 'live' || !this.nativeHolds.has(pause.token))
+      return
+    if (error instanceof NodeServerResumeRefusedError) {
+      this.ownResumes.delete(pause.token)
+      if (error.reason !== 'superseded')
+        this.holdPauseCodebookCannotResume(pause, error.message)
+      return
+    }
+    this.failRun(
+      error instanceof StudyError
+        ? error
+        : this.stepFailed('capturing a declared stop', error),
+    )
+  }
+
+  /**
+   * Reads a hit, keeps what was read in the order the hits arrived, and says what becomes of the stop: it waits for a Continue, or goes on by itself.
+   * An answer waits for the stops that arrived before it, so this ends once the stop is kept: a Continue of Codebook's own is followed apart from it ({@link startContinue}).
+   * Called by {@link captureHit}.
+   * @param pause - The native pause; its place in the capture budget is taken now, and given back when nothing is kept.
+   * @param generation - Its run-wide pause generation.
+   * @param cause - How the hit was tied to its request.
+   * @returns Settles once the stop is kept or given up, as the hits behind it wait for it.
+   * @throws What the debugger's capture throws.
+   */
+  private async captureInTurn(
+    pause: NodeServerDebuggerPause,
+    generation: number,
+    cause: NodeServerStopCause,
+  ): Promise<void> {
+    this.takenPlaces += 1
+    const turn = this.captureTurns.take()
+    let isKept = false
+    try {
       const read = await this.requireDebugger().capture(
         pause,
         this.abort.signal,
       )
-      // A pause the learner resumed while it was captured is no pause any more.
-      if (!this.nativeHolds.has(pause.token)) return
-      this.acceptCapture(pause, generation, read, cause)
-    } catch (error) {
-      if (
-        this.currentLifecycle !== 'live' ||
-        !this.nativeHolds.has(pause.token)
-      )
-        return
-      // A stop that cannot be continued without releasing the learner's pause stays held; one that a later stop replaced ended by itself.
-      if (error instanceof NodeServerResumeRefusedError) {
-        this.ownResumes.delete(pause.token)
-        if (error.reason === 'learner-pause-elsewhere')
-          this.holdPauseCodebookCannotResume(pause, error.message)
-        return
+      if (turn.earlier) await turn.earlier
+      // A pause that somebody resumed while it was captured is no pause any more.
+      const hold = this.nativeHolds.get(pause.token)
+      if (hold) {
+        isKept = true
+        // In the same turn: whatever was true of the pause when it was kept is true of what becomes of it.
+        this.settleStop(this.keepCapture(hold, pause, generation, read, cause))
       }
-      this.failRun(
-        error instanceof StudyError
-          ? error
-          : this.stepFailed('capturing a declared stop', error),
-      )
+    } finally {
+      if (!isKept) this.takenPlaces -= 1
+      turn.end()
     }
   }
 
-  /** Publishes a captured hit as the run's current pause, with how it was tied to the declared request. */
-  private acceptCapture(
+  /** Publishes a kept stop, or lets one that is declared so go on by itself; one that the debugger put elsewhere holds and says why. */
+  private settleStop(stop: OwnedPause): void {
+    const { heldBecause } = stop.native
+    if (heldBecause !== undefined) this.keepStanding(stop, heldBecause)
+    else if (this.goesOnByItself(stop.declaredStopIndex))
+      this.startContinue(stop)
+    else this.publishPause(stop)
+  }
+
+  /** Whether a declared stop goes on by itself once it is recorded. */
+  private goesOnByItself(declaredStopIndex: number | undefined): boolean {
+    return (
+      declaredStopIndex !== undefined &&
+      this.hooks.recordingStops?.isDeclaredAt(declaredStopIndex) === true
+    )
+  }
+
+  /**
+   * Starts to let a recorded stop go on and follows it until it did, or stands after all.
+   * Why it exists: the debugger may confirm the Continue only after the server answered. The answer keeps its own time and does not wait for it; the end of the run does ({@link stopWithinDeadline}).
+   * Called by {@link settleStop} in the turn the stop was kept.
+   * @param stop - The stop, which the history has already.
+   */
+  private startContinue(stop: OwnedPause): void {
+    const continued = this.letGoOn(stop)
+      .catch((error: unknown) => this.onHitFailed(stop.native, error))
+      .finally(() => this.continuesOut.delete(continued))
+    this.continuesOut.add(continued)
+  }
+
+  /** Keeps a captured hit in the run and hands it to the history, with how it was tied to the declared request. */
+  private keepCapture(
+    hold: NativeHold,
     pause: NodeServerDebuggerPause,
     generation: number,
     unmaskedRead: NodeServerStopCapture,
     cause: NodeServerStopCause,
-  ): void {
+  ): OwnedPause {
     const index = pause.declaredStopIndex!
     // The facts carry the run's values as the debugger read them; the owner's known secret values are masked before the capture is kept or handed to the history.
     const read = this.maskedCapture(unmaskedRead)
-    this.captures.push(
-      toCapture(
-        read,
-        { index, generation },
-        this.server?.elapsedMs() ?? 0,
-        cause,
-      ),
-    )
-    // Queued in this turn, ahead of the pause being published: the history never delays the live run.
-    this.hooks.onStopCaptured?.(
-      this.elapsedSinceLaunchMs(),
-      pause,
-      generation,
+    const capture = toCapture(
       read,
+      { index, generation },
+      this.server?.elapsedMs() ?? 0,
       cause,
     )
-    this.stopsReached.push(index)
-    this.pause = {
+    hold.capture = capture
+    this.captures.push(capture)
+    // A stop that the debugger put elsewhere did not reach its declared place, and the history claims nothing of it.
+    if (pause.heldBecause === undefined) {
+      const declaredLine = this.stopViews[index]?.declaredLine
+      if (declaredLine !== undefined && declaredLine !== read.line)
+        capture.declaredLine = declaredLine
+      // Queued in this turn, ahead of the pause being published or continued: the history never delays the live run.
+      this.hooks.onStopCaptured?.(
+        this.elapsedSinceLaunchMs(),
+        pause,
+        generation,
+        read,
+        cause,
+      )
+      this.stopsReached.push(index)
+    }
+    return {
       identity: {
         sessionId: pause.sessionId,
         threadId: pause.threadId,
@@ -1905,12 +2077,86 @@ export class NodeProcessRun {
       declaredStopIndex: index,
       captureIndex: this.captures.length - 1,
     }
+  }
+
+  /** Publishes a captured stop as one that waits for a Continue; the newest of those that stand is the run's current pause. */
+  private publishPause(stop: OwnedPause): void {
+    this.standingPauses.set(stop.token, stop)
+    this.pause = this.newestStandingPause()
     this.record('node-server.pause', {
-      declaredStopIndex: index,
-      stopNumber: index + 1,
-      pauseGeneration: generation,
+      declaredStopIndex: stop.declaredStopIndex,
+      stopNumber: stop.declaredStopIndex + 1,
+      pauseGeneration: stop.identity.generation,
     })
     this.notify()
+  }
+
+  /** Takes a stop that ended out of the ones that stand; another one that is still there becomes the current pause. A stop that never was published changes nothing. */
+  private withdrawPause(token: number): void {
+    if (this.standingPauses.delete(token))
+      this.pause = this.newestStandingPause()
+  }
+
+  /** The stop reached last of those that wait for a Continue. */
+  private newestStandingPause(): OwnedPause | undefined {
+    return this.standingPauses.get(Math.max(...this.standingPauses.keys()))
+  }
+
+  /**
+   * Lets a recorded stop go on by itself, or keeps it for somebody to continue and says why.
+   *
+   * Why it exists: the application's own limits go on while a stop holds the server, so a request can fail only because its stops held it. The learner comes first: what they paused or asked to pause, and every other stop, stays as it is.
+   * Called by {@link startContinue} in the turn the stop was kept. Nothing is awaited between the last check and the Continue, here and in the debugger; the run's own {@link continue} needs a published pause and is not used.
+   * @param stop - The stop, which the history has already.
+   */
+  private async letGoOn(stop: OwnedPause): Promise<void> {
+    const refusal = this.hooks.recordingStops?.refusal()
+    if (refusal) {
+      this.keepStanding(stop, refusal)
+      return
+    }
+    const capture = this.captures[stop.captureIndex]
+    if (capture) capture.goesOn = true
+    // Written before the Continue is sent: its answer may come behind the next stop.
+    this.ownResumes.add(stop.token)
+    this.goingOn.add(stop.token)
+    try {
+      const debug = this.requireDebugger()
+      debug.assertSourcesUnchanged()
+      const { signal } = this.abort
+      await untilAborted(
+        debug.resume(stop.native, signal, { alone: true }),
+        signal,
+      )
+      this.onDebuggerResume(stop.token)
+    } catch (error) {
+      this.ownResumes.delete(stop.token)
+      this.goingOn.delete(stop.token)
+      this.keepStanding(
+        stop,
+        sanitizeRunCause(this.maskCauseBeforeCut(error), this.input.workspace),
+      )
+    }
+  }
+
+  /**
+   * Publishes a stop that holds for a reason of its own, so the chat or the learner continues it like any other: one that does not go on by itself after all, or one the debugger put elsewhere.
+   * Called by {@link letGoOn} and {@link settleStop}. A stop that ended meanwhile, and one of a run that is ending, is left alone.
+   * @param stop - The stop.
+   * @param why - Why, as the end of a sentence with "because"; the sentence brings its own full stop.
+   */
+  private keepStanding(stop: OwnedPause, why: string): void {
+    const capture = this.nativeHolds.get(stop.token)?.capture
+    if (this.currentLifecycle !== 'live' || !capture) return
+    const reason = why.replace(/\.$/, '')
+    delete capture.goesOn
+    capture.heldBecause = reason
+    this.record('node-server.recorded-stop-kept', {
+      declaredStopIndex: stop.declaredStopIndex,
+      cause: reason,
+    })
+    this.hooks.recordingStops?.onKept(capture, reason)
+    this.publishPause(stop)
   }
 
   /**
@@ -1933,7 +2179,7 @@ export class NodeProcessRun {
     }
   }
 
-  /** The hit beyond the capture limit: every owned breakpoint is retired and the server continues uncaptured. */
+  /** The hit beyond the capture limit: every owned breakpoint is retired and the server continues uncaptured; at a stop that goes on by itself the learner comes first here too. */
   private async continueUncaptured(
     pause: NodeServerDebuggerPause,
   ): Promise<void> {
@@ -1945,7 +2191,9 @@ export class NodeProcessRun {
     const debug = this.requireDebugger()
     await debug.retireStops(this.abort.signal)
     this.ownResumes.add(pause.token)
-    await debug.resume(pause, this.abort.signal)
+    await debug.resume(pause, this.abort.signal, {
+      alone: this.goesOnByItself(pause.declaredStopIndex),
+    })
     this.endHold(pause.token)
     this.ownedHits.delete(pause.token)
     this.notify()
@@ -1967,7 +2215,7 @@ export class NodeProcessRun {
     const declaredStopIndex = this.ownedHits.get(token)
     this.ownedHits.delete(token)
     this.heldPauses.delete(token)
-    if (this.pause?.token === token) this.pause = undefined
+    this.withdrawPause(token)
     if (!wasHeld) return
     if (!ownResume && declaredStopIndex !== undefined)
       this.record('node-server.learner-resumed', { declaredStopIndex })
@@ -2017,7 +2265,25 @@ export class NodeProcessRun {
     if (this.nativeHolds.size === 0) return
     throw new StudyError(
       'RUN_NOT_READY',
-      `The ${this.words.noun} stands at a declared stop and cannot take the next request. Nothing was sent; continue the stop first.`,
+      this.isOnlyRecording()
+        ? `Codebook is recording a stop of the ${this.words.noun}, which goes on by itself in a moment. Nothing was sent; send the request again with the same key.`
+        : `The ${this.words.noun} stands at a declared stop and cannot take the next request. Nothing was sent; continue the stop first.`,
+    )
+  }
+
+  /** Whether every stop that holds the process is one Codebook records and lets go on, so nobody has to continue anything. */
+  private isOnlyRecording(): boolean {
+    return [...this.nativeHolds.keys()].every((token) =>
+      this.isBeingRecorded(token),
+    )
+  }
+
+  /** Whether a pause is a stop that goes on by itself and that nobody has to continue all the same. */
+  private isBeingRecorded(token: number): boolean {
+    return (
+      this.goesOnByItself(this.ownedHits.get(token)) &&
+      !this.standingPauses.has(token) &&
+      !this.heldPauses.has(token)
     )
   }
 
@@ -2080,7 +2346,7 @@ export class NodeProcessRun {
         : this.stepFailed(`continuing the ${this.words.noun}`, error)
     }
     this.reservedGeneration = undefined
-    if (this.pause === pause) this.pause = undefined
+    this.withdrawPause(pause.token)
     this.endHold(pause.token)
     this.ownedHits.delete(pause.token)
     this.notify()
@@ -2109,8 +2375,13 @@ export class NodeProcessRun {
     this.freezeElapsed()
     this.currentLifecycle = 'stopping'
     this.abort.abort()
+    // A stop the server still stands at is told before the owner ends its requests: their outcomes come behind it.
+    for (const [token, hold] of this.nativeHolds) {
+      hold.cancelBound()
+      // A Continue is out and its answer never comes: whether the server ran on is unknown, so no end of the hold is told.
+      if (!this.ownResumes.has(token)) this.tellHold(hold, 'run-ended')
+    }
     this.hooks.onStopAdmitted()
-    for (const cancel of this.nativeHolds.values()) cancel()
     this.nativeHolds.clear()
     this.notify()
     const attempt = this.stopWithinDeadline(afterPreparation).catch(
@@ -2154,7 +2425,11 @@ export class NodeProcessRun {
       expired = true
       cancelDeadline()
     }
+    // The abort ended each Continue that was still out, so nothing of one is told after the run reads stopped.
+    if (this.continuesOut.size > 0)
+      await Promise.allSettled([...this.continuesOut])
     this.currentLifecycle = 'stopped'
+    this.standingPauses.clear()
     this.pause = undefined
     this.heldPauses.clear()
     this.record('node-server.stopped', { pid: this.server?.pid })

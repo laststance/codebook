@@ -60,6 +60,24 @@ function declaredWords(name: string, value: unknown): EventFields {
     : {}
 }
 
+/** The plain values a request took from earlier answers, each with the request and the property it came from; nothing for a request that took none. @example carriedValuesField({ carriedValues: [{ request: 1, field: 'id', value: '42' }] }) // => the same */
+function carriedValuesField({ carriedValues }: EventFields): EventFields {
+  if (!Array.isArray(carriedValues)) return {}
+  return {
+    carriedValues: carriedValues.map((carried: EventFields) => ({
+      request: integerField(carried.request),
+      field: boundedText(
+        carried.field,
+        NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS,
+      ),
+      value: boundedText(
+        carried.value,
+        NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS,
+      ),
+    })),
+  }
+}
+
 /** What each `node-server.*` event publishes, field by field; a field a run's event carries beyond these never leaves the run (paths, argument lists, environment names). One row per type: a new event type is a new row, and every type without one reads `{ omitted: true }`. */
 const NODE_SERVER_EVENT_FIELDS: Record<
   string,
@@ -77,6 +95,7 @@ const NODE_SERVER_EVENT_FIELDS: Record<
     path: boundedText(input.path, NODE_SERVER_REQUEST_PATH_LIMIT_CHARS),
     // Words of Codebook's own (`cookies`, `token`), never a value.
     ...declaredWords('carried', input.carried),
+    ...carriedValuesField(input),
     bodyBytes: integerField(input.bodyBytes),
     address: boundedText(
       input.address,
@@ -106,6 +125,9 @@ const NODE_SERVER_EVENT_FIELDS: Record<
     readCut: input.readCut === true,
     location: boundedText(input.location, NODE_SERVER_EVENT_PATH_LIMIT_CHARS),
     elapsedMs: integerField(input.elapsedMs),
+    ...(input.heldMs === undefined
+      ? {}
+      : { heldMs: integerField(input.heldMs) }),
   }),
   'node-server.learner-paused': (input) => ({
     kind: input.kind === 'unattributed' ? 'unattributed' : 'learner',
@@ -170,6 +192,16 @@ const NODE_SERVER_EVENT_FIELDS: Record<
     declaredStopIndex: integerField(input.declaredStopIndex),
     stopNumber: integerField(input.stopNumber),
     pauseGeneration: integerField(input.pauseGeneration),
+  }),
+  // A recorded stop that went on by itself, and one that waits for somebody all the same.
+  'node-server.stop-recorded': (input) => ({
+    declaredStopIndex: integerField(input.declaredStopIndex),
+    stopNumber: integerField(input.stopNumber),
+    heldMs: integerField(input.heldMs),
+  }),
+  'node-server.recorded-stop-kept': (input) => ({
+    declaredStopIndex: integerField(input.declaredStopIndex),
+    cause: boundedText(input.cause, NODE_SERVER_FAILURE_CAUSE_LIMIT_CHARS),
   }),
   'node-server.capture-budget-exhausted': (input) => ({
     limit: integerField(input.limit),

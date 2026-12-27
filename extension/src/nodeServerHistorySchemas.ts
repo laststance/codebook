@@ -10,6 +10,8 @@ import {
   NODE_SERVER_HISTORY_UNAVAILABLE_PATH_LIMIT_CHARS,
   NODE_SERVER_HISTORY_FORMAT_VERSION,
   NODE_SERVER_HISTORY_HEADER_FORMAT_VERSION,
+  NODE_SERVER_HISTORY_API_1_72_HEADER_FORMAT_VERSION,
+  NODE_SERVER_HISTORY_API_1_72_SIGN_IN_HEADER_FORMAT_VERSION,
   NODE_SERVER_HISTORY_MAX_ENTRIES,
   NODE_SERVER_HISTORY_MAX_STOPS,
   NODE_SERVER_HISTORY_BUN_HEADER_FORMAT_VERSION,
@@ -19,11 +21,14 @@ import {
   NODE_SERVER_HISTORY_REQUESTS_HEADER_FORMAT_VERSION,
   NODE_SERVER_HISTORY_REQUESTS_SIGN_IN_HEADER_FORMAT_VERSION,
   NODE_SERVER_HISTORY_SIGN_IN_HEADER_FORMAT_VERSION,
+  NODE_SERVER_CARRIED_VALUE_LIMIT,
   NODE_SERVER_OUTPUT_TEXT_LIMIT_CHARS,
   NODE_SERVER_PROFILE,
   NODE_SERVER_REQUEST_HEADER_VALUE_LIMIT_CHARS,
   NODE_SERVER_REQUEST_LIMIT,
   NODE_SERVER_RESPONSE_BODY_LIMIT_CHARS,
+  NODE_SERVER_SHOWN_VALUE_LIMIT_CHARS,
+  NODE_SERVER_TOKEN_FIELD_LIMIT_CHARS,
   BASH_SCRIPT_SOURCE_LIMIT_BYTES,
   NODE_SERVER_STOP_UNAVAILABLE_LIMIT,
   REPOSITORY_PATH_LIMIT_CHARS,
@@ -35,7 +40,10 @@ import { nodeServerConfigSchema } from './nodeServerConfigSchemas'
 import { replayDebugSnapshotSchema } from './replayDebugSchemas'
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { repositoryHashSchema } from './sourceSchemas'
-import { nodeServerHistoryHeaderFormatOf } from './utils/nodeServerHistoryHeaderFormat'
+import {
+  api172FormatOf,
+  nodeServerHistoryHeaderFormatOf,
+} from './utils/nodeServerHistoryHeaderFormat'
 import { SHOWN_RESPONSE_HEADERS } from './utils/shownResponseHeadersOf'
 
 /** The fields every entry of a node run's journal (server or script) carries: its consecutive `sequence` and the `elapsedMs` since launch. */
@@ -45,7 +53,7 @@ export const nodeRunEntryBase = {
 }
 const base = nodeRunEntryBase
 const attempt = z.number().int().positive()
-/** Which declared request an entry belongs to, from 1; written only in the journals whose header format names requests ({@link headerFormatNamesRequests}), where every request, answer and failure has it. */
+/** Which declared request an entry belongs to, from 1; written only in the journals whose header format names requests ({@link headerNamesRequests}), where every request, answer and failure has it. */
 const requestNumber = z
   .number()
   .int()
@@ -83,7 +91,7 @@ export const nodeRunSourceHashesSchema = z
  */
 export const nodeServerHistoryHeaderSchema = z
   .strictObject({
-    // Header 1 is a history saved before recorded caller locations; all are read, new ones write 2, 3 when the run declared `signIn`, 4 for `loader: "bun"` and 5 for both, 6 for `nodeOptions` or a TypeScript entry on plain Node and 7 for that with `signIn`, 8 for request headers, `env` or several requests and 9 for those with `signIn`.
+    // Header 1 is a history saved before recorded caller locations; all are read, new ones write 2, 3 when the run declared `signIn`, 4 for `loader: "bun"` and 5 for both, 6 for `nodeOptions` or a TypeScript entry on plain Node and 7 for that with `signIn`, 8 for request headers, `env` or several requests and 9 for those with `signIn`, 10 for `hold: "record"` on a stop or values of earlier answers in a request and 11 for those with `signIn`; a header of any other run is raised to 10 or 11 by the first entry that tells a long hold.
     formatVersion: z.union([
       z.literal(NODE_SERVER_HISTORY_FORMAT_VERSION),
       z.literal(NODE_SERVER_HISTORY_HEADER_FORMAT_VERSION),
@@ -94,6 +102,8 @@ export const nodeServerHistoryHeaderSchema = z
       z.literal(NODE_SERVER_HISTORY_NODE_START_SIGN_IN_HEADER_FORMAT_VERSION),
       z.literal(NODE_SERVER_HISTORY_REQUESTS_HEADER_FORMAT_VERSION),
       z.literal(NODE_SERVER_HISTORY_REQUESTS_SIGN_IN_HEADER_FORMAT_VERSION),
+      z.literal(NODE_SERVER_HISTORY_API_1_72_HEADER_FORMAT_VERSION),
+      z.literal(NODE_SERVER_HISTORY_API_1_72_SIGN_IN_HEADER_FORMAT_VERSION),
     ]),
     profile: z.literal(NODE_SERVER_PROFILE),
     workspaceKey: repositoryHashSchema,
@@ -121,10 +131,11 @@ export const nodeServerHistoryHeaderSchema = z
       // The format follows the configuration; a plain run may also keep the first format.
       value.formatVersion ===
         nodeServerHistoryHeaderFormatOf(value.configuration) ||
+      value.formatVersion === api172FormatOf(value.configuration) ||
       (value.formatVersion === NODE_SERVER_HISTORY_FORMAT_VERSION &&
         nodeServerHistoryHeaderFormatOf(value.configuration) ===
           NODE_SERVER_HISTORY_HEADER_FORMAT_VERSION),
-    'Node server history format 3 belongs to a configuration with signIn, 4 to one with loader bun and 5 to both, 6 to one with nodeOptions or a TypeScript entry on plain Node and 7 to that with signIn, 8 to one with request headers, env or several requests and 9 to that with signIn, and only to them.',
+    'Node server history format 3 belongs to a configuration with signIn, 4 to one with loader bun and 5 to both, 6 to one with nodeOptions or a TypeScript entry on plain Node and 7 to that with signIn, 8 to one with request headers, env or several requests and 9 to that with signIn, and only to them; 10 belongs to any without signIn and 11 to any with it.',
   )
 
 const stopSource = z.strictObject({
@@ -201,6 +212,23 @@ const nodeServerStopEntrySchema = nodeRunStopEntrySchema.extend({
     .optional(),
 })
 
+/** How long stops held the server while a request was out, on its answer or failure; only in a journal that tells holds ({@link headerFormatIsOfApi172}). */
+const heldMs = z.number().finite().positive().optional()
+
+/**
+ * The entry that says how long a stop held the server, and what ended it. It follows its stop, which is written before anything continues, and names it by its generation.
+ * - `went-on`: a stop with `hold: "record"` that Codebook let go on by itself
+ * - `continued`: the chat or the learner continued or stepped
+ * - `run-ended`: the run ended while the server stood there; a run that ended while a Continue was on its way writes no entry, because nobody knows
+ */
+const nodeServerStopHeldEntrySchema = z.strictObject({
+  type: z.literal('stop-held'),
+  ...base,
+  generation: z.number().int().nonnegative(),
+  heldMs: z.number().finite().nonnegative(),
+  until: z.enum(['went-on', 'continued', 'run-ended']),
+})
+
 /** The entry that says the output budget was spent: later output was not recorded. */
 export const nodeRunOutputTruncatedEntrySchema = z.strictObject({
   type: z.literal('output-truncated'),
@@ -260,6 +288,18 @@ export const nodeServerHistoryEntrySchema = z.discriminatedUnion('type', [
       .min(1)
       .max(2)
       .optional(),
+    // The plain values it took, each with the request and the property it came from; only from format 10 on.
+    carriedValues: z
+      .array(
+        z.strictObject({
+          request: z.number().int().min(1).max(NODE_SERVER_REQUEST_LIMIT),
+          field: z.string().min(1).max(NODE_SERVER_TOKEN_FIELD_LIMIT_CHARS),
+          value: z.string().max(NODE_SERVER_SHOWN_VALUE_LIMIT_CHARS),
+        }),
+      )
+      .min(1)
+      .max(NODE_SERVER_CARRIED_VALUE_LIMIT)
+      .optional(),
     method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']),
     path: z.string().min(1).max(NODE_SERVER_HISTORY_LOCATION_LIMIT_CHARS),
     bodyBytes: z.number().int().nonnegative(),
@@ -274,6 +314,7 @@ export const nodeServerHistoryEntrySchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('request-sent'), ...base, attempt }),
   nodeRunSourceEntrySchema,
   nodeServerStopEntrySchema,
+  nodeServerStopHeldEntrySchema,
   // The moment the status and headers arrived, before the body is over; only in a journal that names requests.
   z.strictObject({
     type: z.literal('response-started'),
@@ -296,11 +337,13 @@ export const nodeServerHistoryEntrySchema = z.discriminatedUnion('type', [
       .max(NODE_SERVER_HISTORY_LOCATION_LIMIT_CHARS)
       .nullable(),
     requestDurationMs: z.number().finite().nonnegative(),
+    heldMs,
   }),
   z.strictObject({
     type: z.literal('request-failed'),
     ...base,
     requestNumber,
+    heldMs,
     code: z.string().min(1).max(NODE_SERVER_HISTORY_CODE_LIMIT_CHARS),
     message: z.string().max(NODE_SERVER_HISTORY_MESSAGE_LIMIT_CHARS),
   }),
@@ -333,6 +376,11 @@ export type NodeServerSealReason = z.infer<typeof historySealReasonSchema>
 export type NodeServerStopEntry = Extract<
   NodeServerHistoryEntry,
   { type: 'stop' }
+>
+/** How long a stop held the server, and what ended it, as a `stop-held` entry keeps it. */
+export type NodeServerStopHold = Pick<
+  z.infer<typeof nodeServerStopHeldEntrySchema>,
+  'generation' | 'heldMs' | 'until'
 >
 /** One `source` entry of a node-server journal. */
 export type NodeServerSourceEntry = Extract<

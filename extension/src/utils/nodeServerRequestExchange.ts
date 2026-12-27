@@ -10,6 +10,7 @@ import type {
 } from '../runtime'
 
 import type { AnswerProgress } from './carriedValues'
+import { HeldTime } from './heldTime'
 import {
   canBecome,
   isAttemptOver,
@@ -54,6 +55,8 @@ export class RequestExchange {
   isDeclaredOpen: boolean
   private readonly requestLimit: RunningTimeLimit
   private readonly settleLimit: RunningTimeLimit
+  /** How long pauses held the server since the declared request's first byte left; what held a sign-in is not told. */
+  private readonly held: HeldTime
   private cancelWall?: () => void
   private readSoFar?: () => NodeServerResponse | undefined
 
@@ -67,6 +70,7 @@ export class RequestExchange {
     public phase: 'sign-in' | 'request' = 'request',
   ) {
     this.isDeclaredOpen = phase === 'request'
+    this.held = new HeldTime(clock)
     this.requestLimit = new RunningTimeLimit(
       NODE_SERVER_REQUEST_TIMEOUT_MS,
       clock,
@@ -88,6 +92,8 @@ export class RequestExchange {
   become(state: RequestAttemptState): boolean {
     if (!canBecome(this.state, state)) return false
     this.state = state
+    // What held the server before the request reached it held another one, or the sign-in. A declared request that never leaves was held by nothing.
+    if (state === 'written' && this.phase === 'request') this.held.start()
     return true
   }
 
@@ -124,14 +130,21 @@ export class RequestExchange {
 
   /** A pause of the server begins: running time stops counting. @example exchange.hold() */
   hold(): void {
+    this.held.hold()
     this.requestLimit.hold()
     this.settleLimit.hold()
   }
 
   /** A pause of the server ended. @example exchange.release() */
   release(): void {
+    this.held.release()
     this.requestLimit.release()
     this.settleLimit.release()
+  }
+
+  /** How long pauses held the server while the request was out, until now; read when its outcome is known. @example exchange.heldMs // => 14900 */
+  get heldMs(): number {
+    return this.held.totalMs
   }
 
   /** Ends every time limit, when the attempt reached its outcome or the run ends. @example exchange.stopLimits() */
@@ -162,9 +175,11 @@ export class RequestExchange {
     return this.state === 'headers' ? this.readSoFar?.() : undefined
   }
 
-  /** The answer the run shows for this request. @example exchange.answer()?.status // => 503 */
+  /** The answer the run shows for this request; one that is still open says how long the pauses held it that are over. @example exchange.answer()?.status // => 503 */
   answer(): NodeServerResponse | undefined {
     if (this.response) return this.response
-    return this.isShownOpen ? this.openResponse() : undefined
+    const open = this.isShownOpen ? this.openResponse() : undefined
+    const heldMs = this.held.settledMs
+    return open && heldMs > 0 ? { ...open, heldMs } : open
   }
 }
