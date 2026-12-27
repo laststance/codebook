@@ -28,7 +28,10 @@ import { captureSkillRemoval } from './utils/captureSkillRemoval'
 import { createStepOrder } from './utils/createStepOrder'
 import { declaresProjectMcpServer } from './utils/declaresProjectMcpServer'
 import { isCommandStartable } from './utils/isCommandStartable'
-import { refreshSetupPieces } from './utils/refreshSetupPieces'
+import {
+  refreshSetupPieces,
+  type SetupRefreshResult,
+} from './utils/refreshSetupPieces'
 import { underSetupLock } from './utils/underSetupLock'
 
 /** What the setup of the Claude Code extension needs from the running window; tests pass their own. */
@@ -246,7 +249,7 @@ export function ensureClaudeWikiSkill(
  */
 export function refreshClaudeCode(
   input: ClaudeCodeSetupInput,
-): Promise<'none' | 'refreshed'> {
+): Promise<SetupRefreshResult> {
   return inStepOrder(() => refreshInOrder(input))
 }
 
@@ -267,7 +270,7 @@ async function verifyRecordedNode(storageRoot: string): Promise<void> {
 /** The body of {@link refreshClaudeCode}, run when no other step of this window runs. */
 function refreshInOrder(
   input: ClaudeCodeSetupInput,
-): Promise<'none' | 'refreshed'> {
+): Promise<SetupRefreshResult> {
   if ((input.platform ?? process.platform) === 'win32')
     return Promise.resolve('none')
   return refreshSetupPieces({

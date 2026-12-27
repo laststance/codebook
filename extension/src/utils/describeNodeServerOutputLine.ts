@@ -1,9 +1,10 @@
 import type { RunId } from '../domainTypes'
+import type { RunLogLevel } from '../runtime'
 
 import { describeHold } from './longHold'
 
 /** One plain entry for the Output › Codebook channel: its text and whether it reports a failure. */
-export type NodeServerOutputLine = { level: 'info' | 'error'; text: string }
+export type NodeServerOutputLine = { level: RunLogLevel; text: string }
 
 /**
  * Words a node-server run's failure as one plain Output › Codebook line that names the run.

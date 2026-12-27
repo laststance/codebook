@@ -91,7 +91,10 @@ import { CdpRequestTimeoutError } from './runtimeSupport/utils/cdpRequestTimeout
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { waitUntil } from './runtimeSupport/utils/waitUntil'
 import { assertConfiguredSourceDocuments } from './utils/assertConfiguredSourceDocuments'
-import { bindOwnedNodeTestDebugSession } from './utils/bindOwnedNodeTestDebugSession'
+import {
+  bindOwnedNodeTestDebugSession,
+  type BoundNodeTestSession,
+} from './utils/bindOwnedNodeTestDebugSession'
 import { boundElsewhereRefusalText } from './utils/boundElsewhereRefusalText'
 import { bunTestAttachOptions } from './utils/bunTestAttachOptions'
 import { bunTestCallbackApartText } from './utils/bunTestCallbackApartText'
@@ -170,7 +173,10 @@ import { titlesEqual } from './utils/titlesEqual'
 import { unboundBunStopText } from './utils/unboundBunStopText'
 import { unconfirmedBunTestWindowText } from './utils/unconfirmedBunTestWindowText'
 import { verifyBunTestResult } from './utils/verifyBunTestResult'
-import { verifyNodeNativeTestResult } from './utils/verifyNodeNativeTestResult'
+import {
+  type SingleTestResult,
+  verifyNodeNativeTestResult,
+} from './utils/verifyNodeNativeTestResult'
 import {
   NodeTestInspectorFolderError,
   verifyNodeTestInspectorOwnership,
@@ -232,7 +238,7 @@ export type NodeTestSourceStop = {
   sessionId: DebugSessionId
   threadId: DebugThreadId
   elapsedMs: number
-  worker: Awaited<ReturnType<typeof bindOwnedNodeTestDebugSession>>['identity']
+  worker: BoundNodeTestSession['identity']
   source: NodeTestConfiguration['source']
   frame: DebugProtocol.StackFrame
   variables: DebugProtocol.Variable[]
@@ -713,7 +719,7 @@ export class OwnedNodeTestRun {
   ) => Promise<void>
   /** Leaves {@link outputTerminal} to the window at the run's end, when it shows the test's output. */
   private leaveOutputToWindow?: () => boolean
-  private bound?: Awaited<ReturnType<typeof bindOwnedNodeTestDebugSession>>
+  private bound?: BoundNodeTestSession
   private preparation?: Promise<NodeTestSourceStop>
   /** The release under way ({@link release}); a failed one is dropped, so the next call runs it again. */
   private cleanup?: Promise<void>
@@ -1774,9 +1780,7 @@ export class OwnedNodeTestRun {
     launch: PreparedOwnedTestLaunch,
     workingDirectory: string,
     signal: AbortSignal,
-  ): Promise<
-    Awaited<ReturnType<typeof bindOwnedNodeTestDebugSession>> | undefined
-  > {
+  ): Promise<BoundNodeTestSession | undefined> {
     let folderRefusal: Error | undefined
     for (const session of this.active.values()) {
       // A session without a parent is taken as js-debug's target-less attach root and never asked (its requestCDPProxy never answers).
@@ -3999,7 +4003,7 @@ export class OwnedNodeTestRun {
    */
   private requireFinalCompletionState(): {
     stop: NodeTestSourceStop
-    bound: Awaited<ReturnType<typeof bindOwnedNodeTestDebugSession>>
+    bound: BoundNodeTestSession
     owned: Awaited<ReturnType<typeof launchNodeTest>>
     launch: PreparedOwnedTestLaunch
   } {
@@ -4034,7 +4038,7 @@ export class OwnedNodeTestRun {
   private resolveCompletionReportStatus(
     launch: PreparedOwnedTestLaunch,
     result: { exitCode: number | null; signal: NodeJS.Signals | null },
-    report: { status?: 'passed' | 'failed'; failure?: string },
+    report: { status?: SingleTestResult; failure?: string },
   ): 'failed' | undefined {
     const exitPassed = result.exitCode === 0 && result.signal === null
     if (exitPassed && report.failure !== undefined)
@@ -4190,7 +4194,7 @@ export class OwnedNodeTestRun {
   private async verifyRunnerReport(
     launch: PreparedOwnedTestLaunch,
     output: string,
-  ): Promise<'passed' | 'failed'> {
+  ): Promise<SingleTestResult> {
     if (launch.runner === 'bun-test') {
       const status = await verifyBunTestResult({
         reportFile: launch.report.file,
@@ -4224,7 +4228,7 @@ export class OwnedNodeTestRun {
     launch: PreparedOwnedTestLaunch,
     output: string,
     resultElapsedMs?: number,
-  ): Promise<'passed' | 'failed'> {
+  ): Promise<SingleTestResult> {
     const refusalBefore = this.refusedByReport
     try {
       return await this.verifyRunnerReport(launch, output)

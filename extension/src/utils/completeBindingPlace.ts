@@ -1,7 +1,4 @@
-import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
-
-/** A one-based source position. */
-type SourcePlace = { line: OneBasedLine; column: OneBasedColumn }
+import type { OneBasedColumn, OneBasedLine, SourcePlace } from '../domainTypes'
 
 /** A binding's whole place, with where its column was taken from: the binding itself, the adapter's own report of that breakpoint, or the paused top frame. */
 export type CompletedBindingPlace = SourcePlace & {

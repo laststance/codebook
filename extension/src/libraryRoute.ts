@@ -6,7 +6,7 @@ import {
   LIBRARY_RUN_FOLDER_PREFIX,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
 } from './constants'
-import type { CdpScriptId, RuntimeId } from './domainTypes'
+import type { CdpScriptId, Participant, RuntimeId } from './domainTypes'
 import { StudyError } from './errors'
 import {
   prepareLibraryCore,
@@ -86,14 +86,11 @@ export type PlannedLibrary = {
   privateFolder: string
 }
 
-/** Which debugger session announced a script: the owned page (`browser`) or the owned server (`server`). */
-type LibraryParticipant = 'browser' | 'server'
-
 /** One script a debugger announced as parsed. */
 export type LibraryScript = {
   url: string
   /** The session that announced the script; absent means `browser`. Script ids repeat across sessions, so an attribution identifies a script by participant and id. */
-  participant?: LibraryParticipant
+  participant?: Participant
   /** The debugger's id of the script; an attribution that keeps per-script state counts each id once. */
   scriptId?: CdpScriptId
   /** The `Debugger.scriptParsed` content hash; a bundler that matches a compilation report uses it. */

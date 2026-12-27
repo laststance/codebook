@@ -11,6 +11,13 @@ import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { RepositoryInspection } from './repositoryConfigSchemas'
 import type { NodeTestFact } from './utils/inspectNodeTestVariables'
 
+/**
+ * The program that runs a server or a script; the debugger reads the source maps and scopes of each in its own way.
+ * Made from the `loader` that the run's configuration declares.
+ * @example 'bun' // `loader: "bun"`
+ */
+export type ServerRuntime = 'node' | 'bun'
+
 /** One declared stop of a node-server run as the debugger arms it: index 0 is the configuration's `source`, then its `additionalStops` in order. */
 export type NodeServerStopTarget = {
   declaredStopIndex: StopIndex
@@ -137,7 +144,7 @@ export interface NodeServerDebugger {
     pid: number
     processGroup: number
     signal: AbortSignal
-    runtime?: 'node' | 'bun'
+    runtime?: ServerRuntime
     bunScriptMode?: boolean
   }): Promise<void>
   /** Starts the run's listening; called once after {@link attach}. */

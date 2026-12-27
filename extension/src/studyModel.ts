@@ -33,6 +33,11 @@ export {
 type StudyParticipant = z.infer<typeof participantSchema>
 type SourceBaseline = z.infer<typeof sourceSchema> & { path: string }
 export type SourceBaselines = Record<StudyParticipant, SourceBaseline>
+/**
+ * What the service says of one run at a time: its state, its pauses and captures, its recording and the next steps.
+ * Made by {@link StudyService.state} for each answer to a chat and each message to the panes; it copies no event log.
+ * @example service.state(record).state // => 'paused'
+ */
 export type LiveStudy = ReturnType<StudyService['state']>
 export type CitationSourceStates = Awaited<
   ReturnType<RepositorySourceService['inspect']>

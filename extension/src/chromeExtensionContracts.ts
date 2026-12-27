@@ -7,6 +7,13 @@ import type {
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { ViewportRecordingObserver } from './runtimeSupport/browserViewport'
 
+/**
+ * The host name under which Codebook serves a content script's page on this machine.
+ * Made by {@link resolveChromeExtensionRun}, which takes the one that the manifest's `matches` allow.
+ * @example 'localhost' // the manifest matches `http://localhost/*` only
+ */
+export type LoopbackHostname = '127.0.0.1' | 'localhost'
+
 /** The execution context a declared chrome-extension stop names: the surface page, the extension's service worker, or an injected content script on a local host page. */
 export type ExtensionStopContext = 'page' | 'service-worker' | 'content-script'
 
@@ -71,7 +78,7 @@ export type ResolvedExtensionClick =
 export type ResolvedExtensionHostPage =
   | {
       kind: 'built-in'
-      hostname: '127.0.0.1' | 'localhost'
+      hostname: LoopbackHostname
       /** Root-anchored encoded request path, e.g. `/index.html`. */
       pathname: string
       /** Optional exact-port predicate re-verified once the OS binds an ephemeral port. */
@@ -79,7 +86,7 @@ export type ResolvedExtensionHostPage =
     }
   | {
       kind: 'file'
-      hostname: '127.0.0.1' | 'localhost'
+      hostname: LoopbackHostname
       /** Root-anchored encoded request path matched against `content_scripts`, e.g. `/fixtures/host.html`. */
       pathname: string
       /** Canonical directory under the repository from which relative sibling assets may be served. */

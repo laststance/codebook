@@ -26,13 +26,35 @@ export type HistoryEntryBase = {
   elapsedMs: number
 }
 
+/**
+ * How a history was closed: `complete` when it holds everything of its run, `partial` when something is missing.
+ * Made by {@link StudyService} at a test's end, or by the profile's own writer from what it recorded; a `complete` that the journal does not prove is refused ({@link HistoryWriterRules.assertSealable}).
+ * @example 'partial' // the learner stopped the run
+ */
+export type HistorySealStatus = 'complete' | 'partial'
+
+/**
+ * What a reader finds of a history: its seal's {@link HistorySealStatus}, `recording` while a window still writes it, or `interrupted` when it has no seal and nobody writes it any more.
+ * Made by the store that reads the history's folder.
+ * @example 'interrupted' // the window that recorded it crashed
+ */
+export type HistorySummaryStatus =
+  'recording' | 'complete' | 'partial' | 'interrupted'
+
+/**
+ * Whether a history's files could be read and match their seal; an `unavailable` one stands in the list with its reason and cannot be opened.
+ * Made by the store when it lists its histories.
+ * @example 'verified'
+ */
+export type HistoryVerification = 'verified' | 'unavailable'
+
 /** The fields every seal has, whatever its profile. */
 export type HistorySealBase = {
   studyId: StudyId
   entryCount: number
   journalBytes: number
   journalHash: string
-  status: 'complete' | 'partial'
+  status: HistorySealStatus
   endedAt: string
   reason?: string
 }
@@ -42,9 +64,9 @@ export type HistorySummaryBase = {
   studyId: StudyId
   createdAt: string
   profile: string
-  status: 'recording' | 'complete' | 'partial' | 'interrupted'
+  status: HistorySummaryStatus
   reason?: string
-  verification: 'verified' | 'unavailable'
+  verification: HistoryVerification
 }
 
 /** The fields every saved learning material has, whatever its profile. */
@@ -75,7 +97,7 @@ export type HistoryIndexOf<Types extends HistoryTypes> = {
   header: Types['Header']
   entries: Types['Entry'][]
   seal?: Types['Seal']
-  status: 'recording' | 'complete' | 'partial' | 'interrupted'
+  status: HistorySummaryStatus
   reason?: string
 }
 
@@ -102,11 +124,11 @@ export type HistoryWriterRules<Types extends HistoryTypes> = {
   /** Whether the journal holds nothing to replay, so the folder is removed at the seal. */
   holdsNothingToReplay(entryCount: number): boolean
   /** Refuses a seal the profile cannot honestly make, before the journal is read. @throws The refusal. */
-  assertSealable(status: 'complete' | 'partial', failed: boolean): void
+  assertSealable(status: HistorySealStatus, failed: boolean): void
   /** Builds and validates the seal from the journal as written. */
   buildSeal(input: {
     studyId: StudyId
-    status: 'complete' | 'partial'
+    status: HistorySealStatus
     reason?: string
     journal: Buffer
     entryCount: number

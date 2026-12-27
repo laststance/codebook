@@ -4,6 +4,7 @@
  * Which kind of type to use for a new one:
  * - One function makes every value of it, and nothing else may: a hard brand beside that function, as the four path types of `utils/resolveNextPackage.ts`.
  * - The value comes from many places (the editor, a debugger, a saved file, a chat): a {@link Named} type here. A plain `string` or `number` is accepted, so nobody needs a cast; a value that has the name of another concept is refused.
+ * - A list of literals or a shape that several features read: a plain type at the module that makes its values, and here only when no single module does.
  *
  * What a {@link Named} type cannot tell: whether a plain value holds what its name says. Give the type first to the place where the value is made; the compiler then names every place that says something else.
  * This file imports nothing, and every file imports it with `import type`.
@@ -18,6 +19,34 @@ export type Named<
 > = Value & {
   readonly [conceptMark]?: Concept
 }
+
+/**
+ * A place in a source file, its line and its column both counted from 1, as a chat declares a stop and the debugger answers one.
+ * Made from the run's declaration, from a paused frame, or from a source map's answer once it counts from 1.
+ * @example { line: 38, column: 9 }
+ */
+export type SourcePlace = { line: OneBasedLine; column: OneBasedColumn }
+
+/**
+ * The stream a program wrote a piece of its output to.
+ * Made by the run that reads the program's two streams; its history keeps it with each piece of output.
+ * @example 'stderr'
+ */
+export type OutputChannel = 'stdout' | 'stderr'
+
+/**
+ * The side of a page's run that a stop, a script or a pause belongs to: the page in the browser, or the server that renders for it.
+ * Made by the chat, which declares it with each stop; the run then names its two debug sessions by it.
+ * @example 'server' // a stop in a Server Component
+ */
+export type Participant = 'browser' | 'server'
+
+/**
+ * Whether something of a failed run or operation may have reached the page, a server or the test: `none` when nothing did, `unknown` when Codebook cannot tell.
+ * Made where the failure is worded, such as {@link OperationRefusal}; the chat reads it to decide on a retry.
+ * @example 'unknown' // the press was sent, and then the page did not answer
+ */
+export type OperationSideEffects = 'none' | 'unknown'
 
 /**
  * The id of a saved study: the window's service and the run, `<instanceId>_<runId>`. It also names the study's folder.

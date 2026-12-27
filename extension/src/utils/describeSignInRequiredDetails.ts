@@ -1,12 +1,17 @@
 import { SET_UP_SAVED_SESSION_COMMAND } from '../constants'
 import type { SignInRequiredReason } from '../constants'
-import type { OperationNumber, RunId } from '../domainTypes'
+import type {
+  OperationNumber,
+  OperationSideEffects,
+  RunId,
+} from '../domainTypes'
+import type { BrowserSessionStart } from '../runtime'
 import type { SavedSessionStatus } from '../runtimeSupport/savedSessionTypes'
 
 /** What the service knows of a run when it words a sign-in refusal: the service's run id, which profile the run used and the saved-session status it read at admission. */
 export type SignInRunFacts = {
   runId: RunId
-  session?: 'saved' | 'fresh'
+  session?: BrowserSessionStart
   savedSession?: SavedSessionStatus
 }
 
@@ -24,10 +29,10 @@ export type SignInRunFacts = {
  */
 export function describeSignInRequiredDetails(input: {
   reason: SignInRequiredReason
-  session?: 'saved' | 'fresh'
+  session?: BrowserSessionStart
   savedSession?: SavedSessionStatus
   sent: 'sent' | 'not-sent'
-  sideEffects?: 'none' | 'unknown'
+  sideEffects?: OperationSideEffects
   operationIndex?: OperationNumber
   runUri?: string
   logId: string
@@ -76,7 +81,7 @@ export function describeSignInRequiredDetails(input: {
  */
 function setUpRetryOf(input: {
   reason: SignInRequiredReason
-  session?: 'saved' | 'fresh'
+  session?: BrowserSessionStart
   savedSession?: SavedSessionStatus
 }): string {
   if (input.reason === 'package-root-fresh-session')

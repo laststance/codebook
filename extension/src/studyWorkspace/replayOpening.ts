@@ -152,7 +152,7 @@ import {
 import { askToPlaceReplay, letLearnerPlaceReplay } from './chatOpenPlace'
 import type { PresentationStepTiming } from './formatPresentationTiming'
 import { PresentationStopwatch } from './presentationStopwatch'
-import type { ReaderEntryRequest } from './readerEntry'
+import type { ReaderEntryRequest, StudyEntryOrigin } from './readerEntry'
 import type { ReplayOpeningHost } from './replayOpeningHost'
 import type { ReplayOpenIntents } from './replayOpenIntents'
 import {
@@ -718,7 +718,7 @@ export class ReplayOpening {
    * @example this.sourceReturnOfEntry('study', true) // => undefined: an agent's entry never places a closed source
    */
   sourceReturnOfEntry(
-    origin: 'study' | 'repository' | 'presentation',
+    origin: StudyEntryOrigin,
     forAgent: boolean,
   ): RecordedSourceReturn | undefined {
     // The Wiki's evidence open, a layout change and an agent's entry keep the background rules.
@@ -749,7 +749,7 @@ export class ReplayOpening {
    * @example this.revealPlaybackForEntry('study', false, false) // the learner's Open Study Workspace after Close All Editor Groups, after closing only the source tab, or after a move that the closed source refused
    */
   revealPlaybackForEntry(
-    origin: 'study' | 'repository' | 'presentation',
+    origin: StudyEntryOrigin,
     forAgent: boolean,
     opensReader: boolean,
   ): void {

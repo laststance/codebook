@@ -1,3 +1,4 @@
+import type { OutputChannel } from './domainTypes'
 import { HistoryJournalWriter } from './nodeHistoryJournalWriter'
 import {
   appendStopEvidence,
@@ -65,7 +66,7 @@ export abstract class NodeRunHistoryWriter<
    */
   appendOutput(event: {
     elapsedMs: number
-    channel: 'stdout' | 'stderr'
+    channel: OutputChannel
     text: string
   }): Promise<void> {
     return this.accounting.appendOutput(event, (input) =>

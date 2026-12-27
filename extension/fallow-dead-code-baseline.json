@@ -90,7 +90,6 @@
     "unlisted_dependencies": [],
     "unlisted_binaries": [],
     "duplicate_exports": [
-      "duplicate-export:BookAnchor:src/repositorySchemas.ts|src/sourceSchemas.ts",
       "duplicate-export:HTTP_BODY_LIMIT_BYTES:src/constants.ts|src/runtimeSupport/constants.ts",
       "duplicate-export:capturedImageSchema:src/studyModel.ts|src/studySchemas.ts",
       "duplicate-export:learnerDecisionSchema:src/studyModel.ts|src/studySchemas.ts",

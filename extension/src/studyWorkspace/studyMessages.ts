@@ -9,8 +9,8 @@ import type {
 } from '../nodeTestHistorySchemas'
 import type { PlaybackBundle } from '../playbackController'
 import { projectBrowserReplayFigures } from '../replayFigures/projectBrowserReplayFigures'
-import type { StudyRecord, StudyService } from '../service'
-import { projectStudy } from '../studyModel'
+import type { StudyRecord } from '../service'
+import { type LiveStudy, projectStudy } from '../studyModel'
 import type { StudyWorkspace } from '../studyWorkspace'
 import type { StudyViewMessage } from '../ui/studyHtml'
 import { configuredStops } from '../utils/configuredStops'
@@ -35,12 +35,11 @@ import { NODE_HISTORY_READER_PAGE_SIZE } from './support'
 
 type StudyField = NonNullable<StudyViewMessage['study']>
 type SelectedStudy = ReturnType<StudyWorkspace['selectedStudy']>
-type ServiceState = ReturnType<StudyService['state']>
 
 /** The current run as the panes see it. */
 interface ShownRun {
   readonly record: ReturnType<StudyWorkspace['currentRecord']>
-  readonly live: ServiceState | undefined
+  readonly live: LiveStudy | undefined
   /** The run's browser Study; a test, server, script, Rust test or extension run has none. */
   readonly descriptor: ReturnType<typeof describeStudy> | undefined
   readonly nextAction: StudyViewMessage['nextAction']
@@ -59,7 +58,7 @@ interface ShownRecording {
 /** What tells whether the selected study's displayed bytes are the ones that were saved. */
 interface StudySave {
   /** The state of the run the study was captured from, while this window still has it. */
-  readonly state: ServiceState | undefined
+  readonly state: LiveStudy | undefined
   /** Whether that run has material the displayed study lacks. */
   readonly isStale: boolean
   readonly historyOutcome: StudyField['historyOutcome']
@@ -86,7 +85,7 @@ interface ShownNodeMoment {
  */
 function shownLiveState(
   record: Pick<StudyRecord, 'stopped'> | undefined,
-  live: Pick<ServiceState, 'state'> | undefined,
+  live: Pick<LiveStudy, 'state'> | undefined,
 ): StudyViewMessage['liveState'] {
   return record?.stopped ? 'stopped' : live?.state
 }
@@ -574,7 +573,7 @@ export class StudyMessages {
    */
   private historyOutcomeOf(
     study: NonNullable<SelectedStudy>,
-    state: ServiceState | undefined,
+    state: LiveStudy | undefined,
     isStale: boolean,
   ): StudyField['historyOutcome'] {
     if (state)

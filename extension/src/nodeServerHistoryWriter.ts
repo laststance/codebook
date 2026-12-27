@@ -2,6 +2,7 @@ import {
   NODE_SERVER_HISTORY_FORMAT_VERSION,
   NODE_SERVER_HISTORY_LOCATION_LIMIT_CHARS,
 } from './constants'
+import type { HistorySealStatus } from './historyStorageDescriptor'
 import type { NodeRunWriterStop } from './nodeRunHistoryEvidence'
 import { NodeRunHistoryWriter } from './nodeRunHistoryWriter'
 import {
@@ -239,7 +240,7 @@ export class NodeServerHistoryWriter extends NodeRunHistoryWriter<NodeServerHist
    * @example await writer.finish('partial')
    */
   override finish(
-    _status?: 'complete' | 'partial',
+    _status?: HistorySealStatus,
     _reason?: string,
   ): Promise<string | undefined> {
     return this.seal({

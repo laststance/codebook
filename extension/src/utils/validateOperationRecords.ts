@@ -9,7 +9,7 @@ import {
 import type { OperationNumber } from '../domainTypes'
 
 import { afterOperationOf } from './afterOperationOf'
-import { configuredStops } from './configuredStops'
+import { type ConfiguredStop, configuredStops } from './configuredStops'
 import { declaredOperationsOf } from './declaredOperationsOf'
 import { stopOfObservation } from './stopOfObservation'
 import { usesServerRenderEvidence } from './studyFormatOfConfiguration'
@@ -93,7 +93,7 @@ function assertSentTimes(records: readonly ConfiguredOperationRecord[]): void {
  */
 function areStopsContinuedUpTo(
   study: StudyWithoutImages,
-  stops: ReturnType<typeof configuredStops>,
+  stops: ConfiguredStop[],
   operationIndex: OperationNumber,
 ): boolean {
   const continuedPosition = study.observations.findIndex(

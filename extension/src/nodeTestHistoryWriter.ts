@@ -6,7 +6,10 @@ import {
   NODE_TEST_HISTORY_VERSION,
 } from './constants'
 import type { StopIndex, StudyId } from './domainTypes'
-import type { HistoryWriterRules } from './historyStorageDescriptor'
+import type {
+  HistorySealStatus,
+  HistoryWriterRules,
+} from './historyStorageDescriptor'
 import { HistoryJournalWriter } from './nodeHistoryJournalWriter'
 import {
   nodeTestHistoryEntrySchema,
@@ -130,7 +133,7 @@ class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
     return entryCount === 0
   }
 
-  assertSealable(status: 'complete' | 'partial', failed: boolean): void {
+  assertSealable(status: HistorySealStatus, failed: boolean): void {
     // Stops that no test owns are no complete evidence of the cited test, whatever its result.
     if (
       status === 'complete' &&
@@ -146,7 +149,7 @@ class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
 
   buildSeal(input: {
     studyId: StudyId
-    status: 'complete' | 'partial'
+    status: HistorySealStatus
     reason?: string
     journal: Buffer
     entryCount: number

@@ -4,7 +4,7 @@ import {
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
   RUST_BIN_RUN_TIMEOUT_MS,
 } from './constants'
-import type { RunId } from './domainTypes'
+import type { OutputChannel, RunId } from './domainTypes'
 import { StudyError } from './errors'
 import type {
   OutputTerminalEditor,
@@ -371,7 +371,7 @@ export class OwnedRustBinRun
     return unremoved
   }
 
-  protected handleRawOutput(text: string, channel: 'stdout' | 'stderr'): void {
+  protected handleRawOutput(text: string, channel: OutputChannel): void {
     if (this.isTerminal() || !text) return
     const redacted = this.redactors[channel].write(text)
     if (redacted) this.showOutput(this.hideRoots(redacted), channel)

@@ -2,11 +2,11 @@ import type { StopIndex } from '../domainTypes'
 import type { RetainedRepositoryConfiguration } from '../repositoryConfigSchemas'
 
 import { configuredStopFields } from './configuredStopFields'
-import { configuredStops } from './configuredStops'
+import { type ConfiguredStop, configuredStops } from './configuredStops'
 
 /** A committed snapshot's declared stop, its position among the declared stops and where the agent wrote it. */
 export interface DeclaredStopOfSnapshot {
-  stop: ReturnType<typeof configuredStops>[number]
+  stop: ConfiguredStop
   /** Zero-based position among the declared stops, which is also the snapshot's position among the committed ones. */
   index: StopIndex
   /** Where the configuration holds the stop's line and column: `configuration.source` for the first stop; for a later one `configuration.additionalStops[<i>].source` (version 2), or `configuration.additionalStops[<i>]` in a version 1 configuration, whose later stops hold `line` and `column` themselves. */

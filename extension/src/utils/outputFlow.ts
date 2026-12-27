@@ -1,3 +1,5 @@
+import type { OutputChannel } from '../domainTypes'
+
 import type { KnownValueMask } from './createKnownValueMaskStage'
 import type { CauseRoots } from './sanitizeCause'
 
@@ -5,7 +7,7 @@ import type { CauseRoots } from './sanitizeCause'
 export type ProcessOutputEvent = {
   sequence: number
   elapsedMs: number
-  channel: 'stdout' | 'stderr'
+  channel: OutputChannel
   text: string
 }
 

@@ -19,6 +19,7 @@ import { sanitizeCause } from '../utils/sanitizeCause'
 import { showPlainNotice } from '../utils/showPlainNotice'
 import { withoutEditorLayoutLeaves } from '../utils/withoutEditorLayoutLeaves'
 
+import type { ForeignTabFocusReturn } from './presentationGuards'
 import { tellKeyboardNoticeOnce } from './support'
 import type { WorkspaceClosingHost } from './workspaceClosingHost'
 
@@ -506,7 +507,7 @@ export class WorkspaceClosing {
    * @example return !(await this.returnsKeyboardToChatAfterSideBars(giveKeyboardBackToChat))
    */
   async returnsKeyboardToChatAfterSideBars(
-    giveKeyboardBackToChat: ReturnType<StudyWorkspace['retainForeignTabFocus']>,
+    giveKeyboardBackToChat: ForeignTabFocusReturn,
   ): Promise<boolean> {
     if (!giveKeyboardBackToChat) return false
     // A return the editor refuses leaves the keyboard to the active editor group, and the learner is told; a return to the chat is told with the Close's own sentence, since the editor reads the same whether that chat or the terminal or a view had the keyboard (row 649).

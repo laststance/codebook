@@ -19,7 +19,10 @@ import {
   RECORDING_TERMINAL_RESERVE_BYTES,
 } from './constants'
 import type { StudyId } from './domainTypes'
-import type { HistoryWriterRules } from './historyStorageDescriptor'
+import type {
+  HistorySealStatus,
+  HistoryWriterRules,
+} from './historyStorageDescriptor'
 import { HistoryJournalWriter } from './nodeHistoryJournalWriter'
 import { cutHistoryReason } from './utils/cutHistoryReason'
 import {
@@ -297,7 +300,7 @@ export class ChromeExtensionHistoryWriter extends HistoryJournalWriter<Extension
    * @example await writer.finish('partial')
    */
   override finish(
-    _status?: 'complete' | 'partial',
+    _status?: HistorySealStatus,
     _reason?: string,
   ): Promise<string | undefined> {
     return this.seal()

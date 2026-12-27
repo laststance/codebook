@@ -2,8 +2,12 @@ import { join } from 'node:path'
 
 import { isSameFileInAnyCase } from './isSameFileInAnyCase'
 
-/** Where a source file lies: its path from the app's folder (`undefined` for a file outside it) and from the repository root, and both folders. */
-type SourcePlace = {
+/**
+ * Where a source file lies: its path from the app's folder (`undefined` for a file outside it) and from the repository root, and both folders.
+ * Made by {@link ConfiguredBrowserRun} for a stop in the Vite dev server's process.
+ * @example { inApp: 'src/App.tsx', inRepository: 'apps/web/src/App.tsx', appFolder: '/repo/apps/web', repositoryFolder: '/repo' }
+ */
+type ServedSourcePlace = {
   inApp: string | undefined
   inRepository: string
   appFolder: string
@@ -23,7 +27,7 @@ type SourcePlace = {
  */
 export function isViteServedCopyOfSource(
   scriptUrl: string | undefined,
-  place: SourcePlace,
+  place: ServedSourcePlace,
   isSameFile?: (first: string, second: string) => boolean,
 ): boolean {
   let pathname: string

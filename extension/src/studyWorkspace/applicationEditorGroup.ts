@@ -20,6 +20,17 @@ import { tabModelShapeText } from '../utils/tabModelShapeText'
 import { toPixelEditorLayout } from '../utils/toPixelEditorLayout'
 
 import type { ApplicationEditorGroupHost } from './applicationEditorGroupHost'
+import type { MainEditorGrid } from './mainEditorMeasurement'
+import type { ForeignTabFocusReturn } from './presentationGuards'
+
+/**
+ * The Application pane in its prepared group, whether this preparation created it, and the return of the keyboard that waits until the layout queue is free.
+ * Made by {@link ApplicationEditorGroup.prepareApplicationLayout}.
+ * @example { panel, created: true, restoreFocus } // `restoreFocus` is absent when nobody is owed the keyboard
+ */
+export type PreparedApplicationLayout = Awaited<
+  ReturnType<ApplicationEditorGroup['prepareApplicationLayout']>
+>
 
 /**
  * Prepares the editor group the Application pane stands in: it reuses the group that is there or reserves a new one in the first column, places the pane in it, locks it, and names it for everyone who asks.
@@ -185,14 +196,14 @@ export class ApplicationEditorGroup {
    */
   async retireLeftoversBeforePreparation(signal?: AbortSignal): Promise<{
     proofKeptKeyboard: boolean
-    chatReturn: ReturnType<StudyWorkspace['retainForeignTabFocus']>
+    chatReturn: ForeignTabFocusReturn
   }> {
     const giveBack = this.host.retainForeignTabFocus(undefined)
     const proof = await this.host.retireLeftoverApplicationGroup(signal)
     // Only a proof that focused a group moved the keyboard.
     if (!proof) return { proofKeptKeyboard: false, chatReturn: undefined }
     // The return tells the proof's own cause, whichever its caller names: a proof that closed nothing says so (Cycle 0046 FX-D1-1).
-    const chatReturn: ReturnType<StudyWorkspace['retainForeignTabFocus']> =
+    const chatReturn: ForeignTabFocusReturn =
       giveBack &&
       ((takenByEditor, stillCurrent) =>
         giveBack(takenByEditor, stillCurrent, proof))
@@ -281,7 +292,7 @@ export class ApplicationEditorGroup {
       assertCurrent: () => void
       retiredContextGroup?: vscode.TabGroup
       cancelEntryFocusReturn?: () => void
-      chatReturn?: ReturnType<StudyWorkspace['retainForeignTabFocus']>
+      chatReturn?: ForeignTabFocusReturn
       /** `true` for a live run's lease: {@link reserveApplicationGroup} then makes the stop files' destination the main editor's last active group ({@link RunStopFiles.prepareStopFileDestination}). */
       placesStopFileDestination?: boolean
     },
@@ -345,9 +356,7 @@ export class ApplicationEditorGroup {
       | 'placesStopFileDestination'
     >,
     retiredIdentity: symbol | undefined,
-  ): Promise<
-    Awaited<ReturnType<ApplicationEditorGroup['prepareApplicationLayout']>>
-  > {
+  ): Promise<PreparedApplicationLayout> {
     const { assertCurrent } = input
     const owned = this.host.applicationGroup,
       retained = owned && this.preparedApplicationPanel(owned)
@@ -399,9 +408,7 @@ export class ApplicationEditorGroup {
       | 'chatReturn'
       | 'placesStopFileDestination'
     >,
-  ): Promise<
-    Awaited<ReturnType<ApplicationEditorGroup['prepareApplicationLayout']>>
-  > {
+  ): Promise<PreparedApplicationLayout> {
     const activeTerminalGroup =
       this.host.activeOwnedOutputTerminalGroupForStudy()
     if (activeTerminalGroup)
@@ -436,14 +443,10 @@ export class ApplicationEditorGroup {
     lifetime: number,
     assertCurrent: () => void,
     cancelEntryFocusReturn?: () => void,
-    chatReturn?: ReturnType<StudyWorkspace['retainForeignTabFocus']>,
+    chatReturn?: ForeignTabFocusReturn,
     placesStopFileDestination = false,
-  ): Promise<
-    Awaited<ReturnType<ApplicationEditorGroup['prepareApplicationLayout']>>
-  > {
-    let restorePreparationFocus: Awaited<
-      ReturnType<ApplicationEditorGroup['prepareApplicationLayout']>
-    >['restoreFocus']
+  ): Promise<PreparedApplicationLayout> {
+    let restorePreparationFocus: PreparedApplicationLayout['restoreFocus']
     const existingPanel = this.host.app,
       returnFocus = this.host.captureApplicationPreparationReturn(
         existingPanel,
@@ -624,7 +627,7 @@ export class ApplicationEditorGroup {
   rememberManualApplication(
     parked: NonNullable<StudyWorkspace['applicationGroup']>,
     panel: vscode.WebviewPanel,
-    grid: Awaited<ReturnType<StudyWorkspace['readMainEditorGrid']>>,
+    grid: MainEditorGrid,
   ): void {
     const tab = this.uniqueApplicationTab(),
       currentGroup =
@@ -670,7 +673,7 @@ export class ApplicationEditorGroup {
   private rememberRetainedApplication(
     owned: NonNullable<StudyWorkspace['applicationGroup']>,
     retained: vscode.WebviewPanel,
-    grid: Awaited<ReturnType<StudyWorkspace['readMainEditorGrid']>>,
+    grid: MainEditorGrid,
   ): void {
     // Retiring our old Context changes the main count; never retain the pre-retirement grid as the new live target.
     if (this.host.applicationGroup !== owned || this.host.app !== retained)

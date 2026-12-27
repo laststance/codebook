@@ -11,7 +11,12 @@ import {
   NODE_SERVER_WRITER_QUEUE_LIMIT_BYTES,
   NODE_SERVER_WRITER_QUEUE_LIMIT_ENTRIES,
 } from './constants'
-import type { OneBasedColumn, OneBasedLine, StopIndex } from './domainTypes'
+import type {
+  OneBasedColumn,
+  OneBasedLine,
+  OutputChannel,
+  StopIndex,
+} from './domainTypes'
 import type {
   NodeRunEvidenceEntryInput,
   nodeRunStopEntrySchema,
@@ -110,7 +115,7 @@ export class NodeRunEntryAccounting {
   appendOutput(
     event: {
       elapsedMs: number
-      channel: 'stdout' | 'stderr'
+      channel: OutputChannel
       text: string
     },
     queue: QueueEvidenceEntry,

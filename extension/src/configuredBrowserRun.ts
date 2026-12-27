@@ -218,6 +218,8 @@ import type {
   RuntimeSnapshot,
   StudyRuntime,
   Participant,
+  BrowserSessionStart,
+  RunLogLevel,
 } from './runtime'
 import type { BrowserViewportFactory } from './runtimeSupport/browserViewport'
 import { Cdp } from './runtimeSupport/cdp'
@@ -341,7 +343,7 @@ import { configuredConditionHint } from './utils/configuredConditionHint'
 import { configuredDomExpression } from './utils/configuredDomExpression'
 import { configuredScrollExpression } from './utils/configuredScrollExpression'
 import { configuredStopFields } from './utils/configuredStopFields'
-import { configuredStops } from './utils/configuredStops'
+import { type ConfiguredStop, configuredStops } from './utils/configuredStops'
 import { continuationReceipts } from './utils/continuationReceipts'
 import { createApiServerOutputJournal } from './utils/createApiServerOutputJournal'
 import {
@@ -1185,7 +1187,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /** The next operation while the run refused it unsent and takes it again with another selector ({@link reopenRefusedOperation}). */
   private operationRefused?: OperationRefused
   /** Which profile a version 3 run opened, once admitted ({@link admitSession}): the learner's saved session or a fresh one. */
-  private session?: 'saved' | 'fresh'
+  private session?: BrowserSessionStart
   /** The hold on the saved-session folder, from admission until the browser's exit was confirmed ({@link releaseSessionLease}). */
   private sessionLease?: SavedSessionRunLease
   /** The saved-session status read at admission, served as the run resource's `savedSession`; absent when the run declared a fresh profile. */
@@ -1901,7 +1903,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * if (!(await this.registerViteLibraryStop(stop, vitePackage))) outside.push(stop.source.path)
    */
   private async registerViteLibraryStop(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     vitePackage: ResolvedVitePackage,
   ): Promise<boolean> {
     if (
@@ -1953,7 +1955,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * const request = { ...(await this.viteLibraryRequest(stop, adapter, ownedOrigin)) }
    */
   private viteLibraryRequest(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     adapter: DevelopmentServerAdapter,
     ownedOrigin: string,
     generation = 0,
@@ -2065,9 +2067,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private async stopFilesOutside(
     resolved: ResolvedPackage,
-    isHandled?: (
-      stop: ReturnType<typeof configuredStops>[number],
-    ) => Promise<boolean>,
+    isHandled?: (stop: ConfiguredStop) => Promise<boolean>,
   ): Promise<string[]> {
     const outside: string[] = []
     for (const stop of configuredStops(this.definition.configuration))
@@ -2146,7 +2146,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * if (!(await this.freezeLibraryStop(stop, nextPackage))) outside.push(stop.source.path)
    */
   private async freezeLibraryStop(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     nextPackage: ResolvedNextPackage,
   ): Promise<boolean> {
     // Only a version 3 run freezes a library build, for a stop of either participant.
@@ -3405,7 +3405,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param text - The event.
    * @example this.logRunStart('info', 'web app session: saved')
    */
-  private logRunStart(level: 'info' | 'error', text: string): void {
+  private logRunStart(level: RunLogLevel, text: string): void {
     try {
       this.options.control?.outputLog?.({
         level,
@@ -3769,9 +3769,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @returns `true` for a server stop declared `afterOperation: 0` that is not frozen as a library stop.
    * @example this.isWindowStop(stop) // true for a server stop declared afterOperation 0 in app/db.ts
    */
-  private isWindowStop(
-    stop: ReturnType<typeof configuredStops>[number],
-  ): boolean {
+  private isWindowStop(stop: ConfiguredStop): boolean {
     return (
       stop.participant === 'server' &&
       afterOperationOf(stop) === 0 &&
@@ -3847,7 +3845,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example this.windowRequestedLine(stop, 'const client = postgres(url)\n') // 1 or 2 by the stop's required inspections
    */
   private windowRequestedLine(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     sourceText: string,
   ): number {
     const lines = sourceText.split(/\r\n|\r|\n/)
@@ -6953,7 +6951,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example this.appLibraryOverrides('server') // => { '/repo/src/mutation.ts': '/repo/packages/query-core/src/mutation.ts' }
    */
   private appLibraryOverrides(
-    participant: 'browser' | 'server',
+    participant: Participant,
   ): Record<string, string> {
     return libraryMapOverridesFor(this.appLibraryEntries(), participant)
   }
@@ -7238,7 +7236,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * ```
    */
   private async sealDeclaredStop(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     index: number,
     adapter: DevelopmentServerAdapter,
     ownedOrigin: string,
@@ -7931,7 +7929,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * this.refuseServerOnlyPagesStop(stop, this.pagesRun) // throws for a browser stop in src/pages/api/hello.ts, and for a server stop of a version 2 run
    */
   private refuseServerOnlyPagesStop(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     pagesRun: NextPagesEntry,
   ): void {
     const place = `${stop.source.path}:${stop.source.line}`
@@ -8057,7 +8055,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example await this.routeHandlerStopOf(stop, 0, '/repo') // undefined for a stop in lib/data.ts
    */
   private async routeHandlerStopOf(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     index: number,
     root: string,
     pagesFolder: string | undefined,
@@ -8112,7 +8110,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example this.pagesApiRouteOfStop(stop, 'src/pages') // { route: '/api/data', packageRelative: 'src/pages/api/data.ts' }
    */
   private pagesApiRouteOfStop(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     pagesFolder: string | undefined,
   ): { route: string; packageRelative: string } | undefined {
     if (stop.participant !== 'server' || pagesFolder === undefined)
@@ -8143,7 +8141,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private async finishRouteHandlerStop(
     kind: RouteHandlerKind,
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     index: number,
     root: string,
     file: { route: string; packageRelative: string },
@@ -8397,7 +8395,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example const prepared = this.assemblePreparedStop(stop, 0, acquired, undefined, true)
    */
   private assemblePreparedStop(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     index: number,
     acquired: DevelopmentBundle,
     freeze: LibraryFreeze | undefined,
@@ -8447,7 +8445,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * const { armed } = this.placeSealedStop(stop, 0, acquired, undefined, true)
    */
   private placeSealedStop(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     index: number,
     acquired: DevelopmentBundle,
     freeze: LibraryFreeze | undefined,
@@ -8560,7 +8558,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * this.libraryStateOf(stop, freeze, 'packages/lib/build/modern/core.js') // => { builtLine: 12, … }
    */
   private libraryStateOf(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     freeze: LibraryFreeze,
     builtPath: string,
   ): LibraryStopState {
@@ -8701,10 +8699,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * ```
    */
   private takeDeclaredPosition(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     stopIndex: StopIndex,
     journalDecision: boolean,
-  ): ReturnType<typeof configuredStops>[number]['source'] {
+  ): ConfiguredStop['source'] {
     const taken = takenStopPosition(
       stop.source,
       this.definition.descriptor.sources,
@@ -8736,7 +8734,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * ```
    */
   private requestAfterSelfDeclaringLine(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     lines: readonly string[],
     scan: MappedPositionsScan,
     citationEndLine: number,
@@ -10250,9 +10248,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @returns `true` for a server stop when `apiServer` is declared.
    * @example this.isApiServerStop(serverStop) // => true in an apiServer run
    */
-  private isApiServerStop(
-    stop: ReturnType<typeof configuredStops>[number],
-  ): boolean {
+  private isApiServerStop(stop: ConfiguredStop): boolean {
     return (
       stop.participant === 'server' && this.apiServerDeclaration() !== undefined
     )
@@ -10270,7 +10266,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example await this.apiServerStopOf(stop, 0, '/repo', '/repo/apps/api') // { kind: 'node-api', route: 'apps/api/src/rpc/a.ts', … }
    */
   private async apiServerStopOf(
-    stop: ReturnType<typeof configuredStops>[number],
+    stop: ConfiguredStop,
     index: number,
     root: string,
     apiRoot: string | undefined,
@@ -13413,11 +13409,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param text - The event.
    * @example this.logOperation(1, 'info', 'sending (click)')
    */
-  private logOperation(
-    index: number,
-    level: 'info' | 'error',
-    text: string,
-  ): void {
+  private logOperation(index: number, level: RunLogLevel, text: string): void {
     const total = this.operationsConfiguration
       ? declaredOperationsOf(this.operationsConfiguration).length
       : 0

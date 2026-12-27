@@ -9,7 +9,7 @@ import {
   writtenRegionsOf,
   type TextRange,
 } from './maskedSource'
-import type { LineRange } from './rangesByLine'
+import type { PartOfLine } from './rangesByLine'
 import { lineAt } from './sourcePlaces'
 
 /** What a gate reads of a source. */
@@ -17,7 +17,7 @@ export type GuardedSource = {
   text: string
   path: string
   /** What the search for secrets hides of it, line by line. */
-  hidden: readonly LineRange[]
+  hidden: readonly PartOfLine[]
   /** Its lines with that hidden. */
   shown: readonly string[]
   /** The values among what it hides. */

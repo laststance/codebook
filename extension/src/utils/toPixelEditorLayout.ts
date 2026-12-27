@@ -1,13 +1,12 @@
-import type { z } from 'zod'
-
 import {
   EDITOR_GROUP_MINIMUM_HEIGHT_PX,
   HORIZONTAL_EDITOR_ORIENTATION,
 } from '../constants'
 
-import { editorLayoutSchema } from './isProportionalEditorLayout'
-
-type EditorLayout = z.infer<typeof editorLayoutSchema>
+import {
+  type EditorLayout,
+  editorLayoutSchema,
+} from './isProportionalEditorLayout'
 
 /** Sizes {@link StudyWorkspace} placement from measured native axes when a host retains a minimum-size group.
  * @param expected - The requested editor group proportions.

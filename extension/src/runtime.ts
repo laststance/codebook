@@ -50,6 +50,8 @@ import type {
   DebugThreadId,
   OneBasedLine,
   OperationNumber,
+  OperationSideEffects,
+  Participant,
   RunId,
   RuntimeId,
   StopIndex,
@@ -106,6 +108,7 @@ import type {
   SwiftTestRuntime,
   SwiftToolchainStatus,
 } from './swiftTestRuntimeTypes'
+import type { LoopbackHost } from './utils/acceptsLoopbackConnection'
 import type { StateChangingRequestQuestion } from './utils/askToSendStateChangingRequest'
 import type { CarriedKind } from './utils/carriedValues'
 import type { BunTestReadiness } from './utils/createBunTestReadinessCheck'
@@ -113,6 +116,7 @@ import type { DeclaredRequestSummary } from './utils/describeDeclaredRequest'
 import type { RepositoryPackageManagerStatus } from './utils/describeRepositoryPackageManager'
 import type { WxtProjectReport } from './utils/discoverWxtProjects'
 import type { CarriedValue } from './utils/fillCarriedValues'
+import type { NextRouterName } from './utils/findNextRouteFolder'
 import type {
   RetryVitestListingRelease,
   VitestListingReleaseFailure,
@@ -344,7 +348,7 @@ export type NodeServerView = {
   /** The launched server's pid (also its process group). */
   pid?: number
   /** The loopback endpoint readiness selected (`127.0.0.1` when both accept). */
-  address?: { host: '127.0.0.1' | '::1'; port: number }
+  address?: { host: LoopbackHost; port: number }
   stops: NodeServerStop[]
   /** Zero-based indices of declared stops hit during preparation, before readiness: the request may not reach those lines. */
   stopsHitAtStart: number[]
@@ -642,7 +646,7 @@ export type OperationFailure = {
   /** The configuration path the fix is made at, such as `operations[2].selector`. */
   path?: string
   sent: 'not-sent' | 'sent'
-  sideEffects: 'none' | 'unknown'
+  sideEffects: OperationSideEffects
   /** `<runId>#<operationIndex>`: the id of the structured Output > Codebook line that records the failure. */
   logId: string
   /** Set only for `SIGN_IN_REQUIRED`: why the page asked for sign-in. */
@@ -695,6 +699,12 @@ type EntryLoadFailure = {
   router?: 'pages'
 }
 export type RuntimeDefinition = ConfiguredDefinition
+/**
+ * How serious a line in Output > Codebook is.
+ * Made by whoever writes the line: `error` for a refusal or a failure, `info` for everything else.
+ * @example 'info' // an operation was sent
+ */
+export type RunLogLevel = 'info' | 'error'
 export type RuntimeControl = Readonly<{
   signal: AbortSignal
   deadlineAt: number
@@ -702,7 +712,7 @@ export type RuntimeControl = Readonly<{
   /** The service's id of the run, which an operation's log id (`<runId>#<operationIndex>`) and Output > Codebook lines name; the run's own id when absent. */
   runId?: RunId
   /** Receives one plain Output > Codebook line per operation event of a version 3 run (dispatch, receipt, effect, refusal); the lines never hold a secret. */
-  outputLog?: (line: { level: 'info' | 'error'; text: string }) => void
+  outputLog?: (line: { level: RunLogLevel; text: string }) => void
   /** Reads, read-only, the secrets the learner typed in any run of the service as they stand at each read (the service's {@link StudyService.learnerSecretsOfRuns}), so the run's request facts cut a kept path at a secret of an earlier run too; absent for a run no service started, which then knows only its own. */
   learnerSecretsOfRuns?: () => ReadonlySet<string>
   /** Awaits exclusive secret registration on {@link StudyService}'s {@link SecretWriteGate} before a secret enters the page or response output. */
@@ -729,7 +739,7 @@ export type RuntimeSource = {
   /** The size limits the run's adapter sealed under; the source resource bounds the JavaScript and map it returns by them. Absent means today's shared limits. */
   limits?: SourceMapLimits
 }
-export type Participant = 'server' | 'browser'
+export type { Participant } from './domainTypes'
 export type RuntimeParticipant = {
   sessionId?: DebugSessionId
   pause: PauseIdentity | undefined
@@ -738,6 +748,12 @@ export type RuntimeParticipant = {
   continued?: PauseIdentity
   conflict: boolean
 }
+/**
+ * Which profile a page's run started its browser with: the learner's `saved` sign-in, or a `fresh` one that knows nobody.
+ * Made by {@link ConfiguredBrowserRun} when it plans the run, from what the learner saved and what the configuration asks for.
+ * @example 'saved' // the app opens signed in
+ */
+export type BrowserSessionStart = 'fresh' | 'saved'
 export type ConfiguredRuntimeView = {
   runId: RuntimeId
   /** The origin the owned app listens on (the project's own port), once it is ready. */
@@ -765,7 +781,7 @@ export type ConfiguredRuntimeView = {
   /** Set while a library run waits for the learner (`confirming`) or builds (`building`); absent once the server starts. */
   libraryPhase?: 'confirming' | 'building'
   /** The route a Next run in a workspace with a Pages folder resolved its entry path to, once known: the router that serves it, the manifest key, and for a Pages route its workspace-relative source. Absent for a Vite run and a Next run in a workspace without a Pages folder. */
-  nextRoute?: { router: 'app' | 'pages'; route: string; source?: string }
+  nextRoute?: { router: NextRouterName; route: string; source?: string }
   /** The `next` package version of a Pages run that declares server stops, once read. */
   nextVersion?: string
   /** What happened to the hits of a Pages run's server stops: the pauses taken (by evidence), the pauses published `unconfirmed` and the hits resumed (by reason). Present for a Pages run that declares a server stop. */
@@ -857,7 +873,7 @@ export type ConfiguredRuntimeView = {
   /** The first failure of an operation of a version 3 run; absent otherwise. */
   operationFailure?: OperationFailure
   /** Which profile a version 3 run used: the learner's saved session or a fresh one; absent for versions 1 and 2 and until the run planned it. */
-  session?: 'saved' | 'fresh'
+  session?: BrowserSessionStart
   /** `kept` for a run that started with the saved session: the app data the profile already had stays (such a run never writes `initialStorage`: a configuration that declares it is refused). */
   appState?: 'kept'
   /** `package-root` for a run that declared a `packageRoot` other than "." and so never loaded the repository's saved session; the run resource serves it as `savedSessionSkipped`. */
@@ -938,6 +954,14 @@ export type NodeTestPreparationControl = {
     retryRelease: RetryVitestListingRelease,
   ) => void
 }
+/**
+ * What this window can run: whether it is ready as a whole, what is missing, and the same for each profile.
+ * Made by {@link StudyEnvironment.prerequisites}; `codebook_status` shows it, and a start waits on the part of its profile.
+ * @example { ready: false, missing: ['Trust this folder.'], profiles: { 'bash-script': { ready: true, missing: [] } } }
+ */
+export type RunPrerequisites = Awaited<
+  ReturnType<StudyEnvironment['prerequisites']>
+>
 export interface StudyEnvironment {
   readonly workspace: string
   readonly host: HostConfiguration

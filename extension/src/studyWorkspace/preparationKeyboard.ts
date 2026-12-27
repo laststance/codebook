@@ -14,9 +14,19 @@ import { editorShowsDocument } from '../utils/editorShowsDocument'
 import { isChatEditorTabInput } from '../utils/isChatEditorTabInput'
 import { isCodebookPaneViewType } from '../utils/isCodebookPaneViewType'
 
-import type { ApplicationEditorGroup } from './applicationEditorGroup'
+import type { PreparedApplicationLayout } from './applicationEditorGroup'
 import type { PreparationKeyboardHost } from './preparationKeyboardHost'
+import type { ForeignTabFocusReturn } from './presentationGuards'
 import { type ChatKeyboardReturnCause, tellKeyboardNoticeOnce } from './support'
+
+/**
+ * Gives the keyboard back to whoever had it before an Application preparation, once the pane is placed.
+ * Made by {@link PreparationKeyboard.captureApplicationPreparationReturn} before the preparation's first editor command.
+ * @example await returnFocus(signal, stillCurrent, assertPlaced, { onlyEditorPart: true, forAgentRun: false, tookKeyboard: true, ownedByReturn: false })
+ */
+export type ApplicationPreparationReturn = ReturnType<
+  PreparationKeyboard['captureApplicationPreparationReturn']
+>
 
 /** What an Application preparation knows when it gives the keyboard back ({@link PreparationKeyboard.returnPreparationFocus}). */
 export interface PreparedApplicationFocus {
@@ -54,16 +64,10 @@ export class PreparationKeyboard {
     signal: AbortSignal | undefined
     assertCurrent: () => void
     assertPlaced: () => void
-    returnFocus: ReturnType<
-      PreparationKeyboard['captureApplicationPreparationReturn']
-    >
+    returnFocus: ApplicationPreparationReturn
     onlyEditorPart: boolean
     tookKeyboard: boolean
-  }): NonNullable<
-    Awaited<
-      ReturnType<ApplicationEditorGroup['prepareApplicationLayout']>
-    >['restoreFocus']
-  > {
+  }): NonNullable<PreparedApplicationLayout['restoreFocus']> {
     const { signal, assertCurrent, assertPlaced, returnFocus, onlyEditorPart } =
       input
     const selections = JSON.stringify(
@@ -109,7 +113,7 @@ export class PreparationKeyboard {
   captureApplicationPreparationReturn(
     existingPanel: vscode.WebviewPanel | undefined,
     cancelEntryFocusReturn?: () => void,
-    chatReturn?: ReturnType<StudyWorkspace['retainForeignTabFocus']>,
+    chatReturn?: ForeignTabFocusReturn,
   ): (
     signal: AbortSignal | undefined,
     stillCurrent: () => boolean,
@@ -186,7 +190,7 @@ export class PreparationKeyboard {
   private async returnPreparationFocus(
     captured: {
       focusedPanel: vscode.WebviewPanel | undefined
-      giveBack: ReturnType<StudyWorkspace['retainForeignTabFocus']>
+      giveBack: ForeignTabFocusReturn
       restoreFocus:
         ReturnType<StudyWorkspace['capturePresentationFocus']> | undefined
       knowsLearnersPlace: boolean

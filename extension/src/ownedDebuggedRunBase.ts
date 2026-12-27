@@ -1,4 +1,5 @@
 import { NODE_SERVER_STOP_DEADLINE_MS } from './constants'
+import type { OutputChannel } from './domainTypes'
 import { StudyError, type ErrorCode } from './errors'
 import type {
   DebuggedRunEnd,
@@ -215,16 +216,13 @@ export abstract class OwnedDebuggedRunBase<
     })
   }
 
-  protected handleRawOutput(text: string, channel: 'stdout' | 'stderr'): void {
+  protected handleRawOutput(text: string, channel: OutputChannel): void {
     if (super.isTerminal() || !text) return
     this.showOutput(this.redactors[channel].write(text), channel)
   }
 
   /** The terminal shows a secret Codebook knows as little as the chat does. */
-  protected override showOutput(
-    masked: string,
-    channel: 'stdout' | 'stderr',
-  ): void {
+  protected override showOutput(masked: string, channel: OutputChannel): void {
     super.showOutput(this.hideRoots(masked), channel)
   }
 

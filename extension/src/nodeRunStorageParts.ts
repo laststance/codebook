@@ -5,6 +5,7 @@ import type { StopIndex } from './domainTypes'
 import type {
   HistoryLearningMaterialCodec,
   HistorySealBase,
+  HistorySummaryStatus,
   HistoryTypes,
 } from './historyStorageDescriptor'
 import type {
@@ -116,7 +117,7 @@ export function verifyRunSeal(
  * @example summarizeRunEvidence({ status: 'complete', entries, reasons: [], learning: { coverage: 'complete', missing: [] } }).captureComplete // => true
  */
 export function summarizeRunEvidence<LearningPart>(input: {
-  status: 'recording' | 'complete' | 'partial' | 'interrupted'
+  status: HistorySummaryStatus
   reason?: string
   entries: ReadonlyArray<{ type: string; declaredStopIndex?: StopIndex }>
   reasons: readonly NodeServerSealReason[]

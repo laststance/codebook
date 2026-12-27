@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 
+import type { SourcePlace } from '../domainTypes'
 import type {
   functionBodiesOf,
   TokenizedSource,
@@ -7,7 +8,7 @@ import type {
 import { lineAt } from '../utils/sourcePlaces'
 import { tokenTextOf } from '../utils/sourceTokens'
 
-import { surroundingsOf, type SourcePlace } from './isBoundAroundBoth'
+import { surroundingsOf } from './isBoundAroundBoth'
 
 /** A source with what its braces open. */
 export type ReadSource = TokenizedSource & {

@@ -1,7 +1,7 @@
 import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
 import { viteRefusal } from '../viteRefusals'
 
-import type { configuredStops } from './configuredStops'
+import type { ConfiguredStop } from './configuredStops'
 import { createBindingLineRule } from './createBindingLineRule'
 import { declaredInspectionBindings } from './declaredInspectionBindings'
 import {
@@ -37,10 +37,7 @@ export function effectiveSfcCitationEndLine(
  * @example requiredBindingsDeclaredOn(stop, ['const nextTheme = "dark";']) // => ['nextTheme']
  */
 export function requiredBindingsDeclaredOn(
-  stop: Pick<
-    ReturnType<typeof configuredStops>[number],
-    'source' | 'inspections'
-  >,
+  stop: Pick<ConfiguredStop, 'source' | 'inspections'>,
   lines: readonly string[],
   sfcRegion?: SfcStopRegion,
 ): string[] {

@@ -3,6 +3,8 @@ import { dirname, resolve } from 'node:path'
 
 import { z } from 'zod'
 
+import type { CargoTargetKind } from '../rustTestRuntimeTypes'
+
 import {
   type CargoManifestFailure,
   readCargoManifest,
@@ -27,7 +29,7 @@ type ManifestTargets = z.infer<typeof manifestTargetsSchema>
 
 /** The target whose harness is asked, as the planner selected it from `cargo metadata`: its kind, its name and its canonical root file (`src_path`). */
 type CargoTargetIdentity = {
-  kind: 'lib' | 'bin' | 'test'
+  kind: CargoTargetKind
   name: string
   srcRealPath: string
 }

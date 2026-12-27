@@ -20,6 +20,7 @@ import type {
   NodeServerDebuggerPause,
   NodeServerStopCapture,
   NodeServerStopTarget,
+  ServerRuntime,
 } from './nodeServerDebugger'
 import type {
   NodeServerCapture,
@@ -1346,7 +1347,7 @@ export class NodeProcessRun {
     server: OwnedNodeProcess,
     packageRoot: string,
     signal: AbortSignal,
-    runtime: 'node' | 'bun',
+    runtime: ServerRuntime,
     bunScriptMode: boolean,
   ): Promise<void> {
     const debug = this.requireDebugger()
@@ -1386,7 +1387,7 @@ export class NodeProcessRun {
     packageRoot: string,
     stops: NodeServerStopTarget[],
     signal: AbortSignal,
-    runtime: 'node' | 'bun',
+    runtime: ServerRuntime,
   ): Promise<void> {
     const debug = this.requireDebugger()
     await this.attachInspectorAndSubscribe(

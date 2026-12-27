@@ -8,6 +8,15 @@ import { awaitResponse } from '../runtimeSupport/utils/awaitResponse'
 
 import { verifyNodeTestInspectorOwnership } from './verifyNodeTestInspectorOwnership'
 
+/**
+ * A debug session proven to be this run's: the editor's session, a protocol connection of Codebook's own to the same process, and that process's identity.
+ * Made by {@link bindOwnedNodeTestDebugSession}; whoever keeps it closes `cdp`.
+ * @example bound.session.id // the debug session of the process that runs the test
+ */
+export type BoundNodeTestSession = Awaited<
+  ReturnType<typeof bindOwnedNodeTestDebugSession>
+>
+
 const proxySchema = z.strictObject({
   host: z.enum(['127.0.0.1', 'localhost', '::1']),
   port: z.number().int().min(1).max(TCP_PORT_MAX),

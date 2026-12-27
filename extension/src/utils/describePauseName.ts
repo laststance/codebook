@@ -1,4 +1,4 @@
-import type { OneBasedLine, OperationNumber } from '../domainTypes'
+import type { OneBasedLine, OperationNumber, Participant } from '../domainTypes'
 
 /** The kinds of code a recorded pause can be in; `server-render`, `server-action`, `route-handler` and `api-route` are server participants, `browser` keeps its own names. */
 export type PauseExecution =
@@ -11,7 +11,7 @@ export type PauseAttribution =
 /** What {@link describePauseName} reads from one recorded pause. */
 type PauseNameInput = {
   /** The pause's participant; a format 7 study has no `execution`, so a `server` participant reads as a server action. */
-  participant?: 'browser' | 'server'
+  participant?: Participant
   execution?: PauseExecution
   attribution?: PauseAttribution
   /** `module` for a pause inside a module's evaluation (format 12). */

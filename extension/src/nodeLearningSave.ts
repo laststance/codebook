@@ -19,6 +19,7 @@ import { offerOpenReplay } from './utils/offerOpenReplay'
 import { sanitizeCause } from './utils/sanitizeCause'
 import { sanitizedStack } from './utils/sanitizedStack'
 import { SaveSerializer } from './utils/SaveSerializer'
+import type { NoticeSeverity } from './utils/showPlainNotice'
 
 /** What the Save of a test run needs from the editor and the extension, so it is tested without the Study workspace. */
 export type NodeLearningSaveHost = {
@@ -31,7 +32,7 @@ export type NodeLearningSaveHost = {
   ask: (text: string, actions: readonly string[]) => Promise<string | undefined>
   /** Shows a notification; resolves to the action chosen, or `undefined`. */
   notify: (
-    severity: 'information' | 'warning' | 'error',
+    severity: NoticeSeverity,
     text: string,
     actions: readonly string[],
   ) => Promise<string | undefined>

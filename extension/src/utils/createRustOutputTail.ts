@@ -3,6 +3,7 @@ import {
   RUST_OUTPUT_TAIL_LINE_CHARS,
   RUST_OUTPUT_TAIL_LINES,
 } from '../constants'
+import type { OutputChannel } from '../domainTypes'
 
 import { formatRustTextForChat } from './formatRustTextForChat'
 import { redactSecretText } from './redactSecretText'
@@ -13,7 +14,7 @@ export type RustOutputEnding = 'test-exited' | 'run-interrupted'
 /** The last lines a Rust test wrote, as the run resource shows them. */
 export type RustOutputTail = {
   /** Takes one chunk of the test's output, as the channel's streaming redactor released it. */
-  push(text: string, channel: 'stdout' | 'stderr'): void
+  push(text: string, channel: OutputChannel): void
   /** Ends the unfinished last line of each channel, once no more output can come: shown when the test exited, the unfinished-line marker when the run was interrupted. */
   flush(ending: RustOutputEnding): void
   /** The kept lines, oldest first. */
@@ -111,13 +112,13 @@ function showsSecretInAnyReading(
  */
 export function createRustOutputTail(
   hideRoots: (text: string) => string = (text) => text,
-  onJudgedLine?: (line: string, channel: 'stdout' | 'stderr') => void,
+  onJudgedLine?: (line: string, channel: OutputChannel) => void,
 ): RustOutputTail {
   const kept: string[] = []
   const unfinished = { stdout: '', stderr: '' }
   // Set once a channel's unfinished line outgrew the line bound: the rest of that line is dropped up to its line break.
   const isDroppingLine = { stdout: false, stderr: false }
-  const keep = (line: string, channel: 'stdout' | 'stderr'): void => {
+  const keep = (line: string, channel: OutputChannel): void => {
     const shown = lineForChat(line)
     onJudgedLine?.(`${hideRoots(shown)}\n`, channel)
     // An empty stderr line carries nothing worth a marked line of its own.

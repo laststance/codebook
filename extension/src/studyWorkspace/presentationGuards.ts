@@ -59,6 +59,15 @@ import {
   STUDY_PANE_KINDS,
 } from './support'
 
+/**
+ * Gives the keyboard back to the tab or the chat that had it before Codebook moved it, and answers whether it ran a focus command; `undefined` when no such place had the keyboard.
+ * Made by {@link PresentationGuards.retainForeignTabFocus} right before an arrangement; the caller runs it once the arrangement is done.
+ * @example await giveKeyboardBackToChat?.() // => true once the chat's own focus command ran
+ */
+export type ForeignTabFocusReturn = ReturnType<
+  PresentationGuards['retainForeignTabFocus']
+>
+
 /** The place outside the text editors and the Study panes that had the keyboard before an arrangement, and what tells later whether only Codebook moved it since; {@link PresentationGuards.retainForeignTabFocus} captures it. */
 interface HeldForeignFocus {
   /** The column and the number of groups at the capture. */
@@ -875,7 +884,7 @@ export class PresentationGuards {
    */
   private async returnForeignFocusAfterFailure(
     focusedPane: ReturnType<StudyWorkspace['trackFocusedStudyPane']>,
-    returnForeignFocus: ReturnType<StudyWorkspace['retainForeignTabFocus']>,
+    returnForeignFocus: ForeignTabFocusReturn,
     lifetime: number,
     borrowsBefore: number,
   ): Promise<void> {

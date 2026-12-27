@@ -29,6 +29,13 @@ import { sourceMapGeneratedRange } from './sourceMapGeneratedRange'
 import { sourceMapMappedPositions } from './sourceMapMappedPositions'
 import { walkSourceMapSegments } from './walkSourceMapSegments'
 
+/**
+ * The checks that one sealed script and its map answer: its hashes, where a source line stands in the script, and which source line a paused place is.
+ * Made by {@link createBundleVerifier} for each script a declared stop is in.
+ * @example verifier.mappedColumnsOfLine(1) // => [1, 9]
+ */
+export type BundleVerifier = ReturnType<typeof createBundleVerifier>
+
 /** The message {@link createBundleVerifier} refuses a map with whose original text is not the frozen one; {@link isChangedOriginalError} reads it. */
 const CHANGED_ORIGINAL_MESSAGE = 'Map original differs from frozen source'
 

@@ -1,4 +1,5 @@
 import { NODE_SCRIPT_HISTORY_SEAL_VERSION } from './constants'
+import type { HistorySealStatus } from './historyStorageDescriptor'
 import { NodeRunHistoryWriter } from './nodeRunHistoryWriter'
 import {
   NodeRunWriterRules,
@@ -136,7 +137,7 @@ export class NodeScriptHistoryWriter extends NodeRunHistoryWriter<NodeScriptHist
    * @example await writer.finish('partial')
    */
   override finish(
-    _status?: 'complete' | 'partial',
+    _status?: HistorySealStatus,
     _reason?: string,
   ): Promise<string | undefined> {
     return this.seal()

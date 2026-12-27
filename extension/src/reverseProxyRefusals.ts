@@ -3,6 +3,7 @@ import {
   type ReverseProxyRefusalReason,
   type ReverseProxyUnreachableKind,
 } from './constants'
+import type { OperationSideEffects } from './domainTypes'
 import { StudyError } from './errors'
 
 /** What a `REVERSE_PROXY_REFUSED` refusal is worded from: the declaration, what the run knows about its cleanup, and the reason's own fields. */
@@ -184,7 +185,7 @@ const OPTIONAL_DETAIL_FIELDS = [
 function sideEffectsOf(
   reason: ReverseProxyRefusalReason,
   facts: ReverseProxyRefusalFacts,
-): 'none' | 'unknown' {
+): OperationSideEffects {
   // A reset after the write may follow a forward by the proxy; a refused connection cannot.
   if (reason === 'proof-unreachable')
     return facts.requestWritten ? 'unknown' : 'none'
@@ -252,7 +253,7 @@ function fixOf(
 function detailsOf(
   reason: ReverseProxyRefusalReason,
   facts: ReverseProxyRefusalFacts,
-  sideEffects: 'none' | 'unknown',
+  sideEffects: OperationSideEffects,
 ): Record<string, unknown> {
   // Only the facts the caller has become fields; the others stay absent instead of undefined.
   const given = OPTIONAL_DETAIL_FIELDS.filter(

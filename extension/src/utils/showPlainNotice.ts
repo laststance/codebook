@@ -1,10 +1,13 @@
 import type * as vscode from 'vscode'
 
 import { plainNotificationText } from './plainNotificationText'
-import type { WikiUpdateNotice } from './wikiUpdateNotice'
 
-/** How loud a notification is; it selects the editor's information, warning or error notification. */
-export type NoticeSeverity = WikiUpdateNotice['severity']
+/**
+ * How loud a notification is; it selects the editor's information, warning or error notification.
+ * Made by whoever words the notification, such as {@link wikiUpdateNotice} from how the update ended.
+ * @example 'error' // it stays until the learner dismisses it when it has a button
+ */
+export type NoticeSeverity = 'error' | 'warning' | 'information'
 
 /** The part of the editor's `window` that shows a notification; the caller passes `vscode.window`, a test passes its fake. */
 type NoticeWindow = Pick<

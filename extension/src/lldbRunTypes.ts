@@ -1,5 +1,10 @@
 import type { DEBUGGED_RUN_STOPPERS } from './constants'
-import type { OneBasedColumn, OneBasedLine, StopIndex } from './domainTypes'
+import type {
+  OneBasedColumn,
+  OneBasedLine,
+  OutputChannel,
+  StopIndex,
+} from './domainTypes'
 import type { StudyError } from './errors'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
@@ -96,7 +101,7 @@ export type DebuggedRunEnd<Stops extends LldbRunEndStops> =
 
 /** Through which a run under a debugger of Codebook's own feeds its history; started after the learner confirmed. */
 export interface DebuggedRunHistorySink<TargetFacts, End> {
-  output(elapsedMs: number, channel: 'stdout' | 'stderr', text: string): void
+  output(elapsedMs: number, channel: OutputChannel, text: string): void
   /** What ran the program, told once the program reached the debugger. */
   target(elapsedMs: number, facts: TargetFacts): void
   stop(

@@ -1,5 +1,9 @@
 import type { StudyId } from './domainTypes'
 import type {
+  HistorySummaryStatus,
+  HistoryVerification,
+} from './historyStorageDescriptor'
+import type {
   NodeScriptLearningMaterial,
   NodeScriptLearningMaterialContent,
 } from './nodeScriptLearningSchemas'
@@ -23,9 +27,9 @@ export type RustBinHistorySummary = {
   studyId: StudyId
   createdAt: string
   profile: 'rust-bin'
-  status: 'recording' | 'complete' | 'partial' | 'interrupted'
+  status: HistorySummaryStatus
   reason?: string
-  verification: 'verified' | 'unavailable'
+  verification: HistoryVerification
   question: string
   /** Saved learning title, absent until the chat calls `codebook_explain_node_history`. */
   title?: string

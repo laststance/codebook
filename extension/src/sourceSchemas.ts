@@ -27,4 +27,9 @@ export const bookAnchorSchema = z
     (anchor) => anchor.endLine >= anchor.startLine,
     'Anchor endLine must not precede startLine.',
   )
+/**
+ * The lines of one source file that a node of an article cites, with the SHA-256 the file had then.
+ * Made by the chat that writes the article, and checked by {@link bookAnchorSchema}.
+ * @example { path: 'src/cart.ts', hash: '9f86d081…', startLine: 12, endLine: 30 }
+ */
 export type BookAnchor = z.infer<typeof bookAnchorSchema>

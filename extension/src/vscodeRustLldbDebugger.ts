@@ -18,6 +18,7 @@ import type {
   DebugFrameId,
   DebugThreadId,
   OneBasedLine,
+  OutputChannel,
   RunId,
   StopIndex,
 } from './domainTypes'
@@ -124,7 +125,7 @@ export type RustLldbLaunchInput = {
   onUnattributedHit?(stopIndex: StopIndex): void
   /** Whether a value's text says that the debugger could not read it; without it every text counts as the value. */
   isUnreadableValue?(value: string): boolean
-  onOutput(text: string, channel: 'stdout' | 'stderr'): void
+  onOutput(text: string, channel: OutputChannel): void
   /** The test paused at a declared stop and its values were read. */
   onDeclaredStop(identity: PauseIdentity, capture: RustTestCapture): void
   /** The test paused for another reason (the learner's step or breakpoint, a signal); Codebook never resumes it. */

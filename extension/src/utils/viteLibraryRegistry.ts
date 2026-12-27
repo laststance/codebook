@@ -1,6 +1,6 @@
 import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
 
-import type { LibraryPackage } from './libraryBuildStop'
+import type { WorkspaceLibrary } from './libraryBuildStop'
 import type { ViteLibraryModuleSource } from './selectViteLibraryCandidate'
 
 /** The place a stop is declared at: the key a run keeps its per-stop library facts under. */
@@ -30,7 +30,7 @@ type PackedRoute = Readonly<{
  * registry.libraryOf({ path: 'packages/core/src/a.ts', line: 3, column: 1 })?.name // => '@scope/core'
  */
 export class ViteLibraryRegistry {
-  private readonly libraries = new Map<string, LibraryPackage>()
+  private readonly libraries = new Map<string, WorkspaceLibrary>()
   private readonly moduleSources = new Map<
     string,
     { generation: number; source: ViteLibraryModuleSource }
@@ -47,7 +47,7 @@ export class ViteLibraryRegistry {
    * @param library - The library holding the stop file.
    * @example registry.register(stop.source, library)
    */
-  register(place: StopPlace, library: LibraryPackage): void {
+  register(place: StopPlace, library: WorkspaceLibrary): void {
     this.libraries.set(ViteLibraryRegistry.keyOf(place), library)
   }
 
@@ -60,7 +60,7 @@ export class ViteLibraryRegistry {
    * @param library - The declared library with its checked-out real folder.
    * @example registry.registerPacked(stop.source, library)
    */
-  registerPacked(place: StopPlace, library: LibraryPackage): void {
+  registerPacked(place: StopPlace, library: WorkspaceLibrary): void {
     this.register(place, library)
     this.packedPlaces.add(ViteLibraryRegistry.keyOf(place))
   }
@@ -93,7 +93,7 @@ export class ViteLibraryRegistry {
    * @returns The library, or `undefined` for a stop inside the app. A stop on the packed route gets the package name and the packed folder as its walk folder once the route is planned.
    * @example registry.libraryOf(stop.source)?.name // => '@scope/core'
    */
-  libraryOf(place: StopPlace): LibraryPackage | undefined {
+  libraryOf(place: StopPlace): WorkspaceLibrary | undefined {
     const key = ViteLibraryRegistry.keyOf(place)
     const library = this.libraries.get(key)
     if (!library || !this.packedPlaces.has(key) || !this.packedRoute)
@@ -115,7 +115,7 @@ export class ViteLibraryRegistry {
    */
   moduleSourceFor(
     generation: number,
-    library: LibraryPackage,
+    library: WorkspaceLibrary,
     create: () => ViteLibraryModuleSource,
   ): ViteLibraryModuleSource {
     // A newer generation replaces the older ones: their served `?v=` addresses are stale and their texts only cost memory.

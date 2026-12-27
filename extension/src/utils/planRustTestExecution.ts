@@ -18,6 +18,7 @@ import {
   type RustTargetSelector,
   type RustTestConfiguration,
 } from '../rustTestConfigSchemas'
+import type { CargoTargetKind } from '../rustTestRuntimeTypes'
 
 import {
   assertOneStopPerLine,
@@ -90,7 +91,7 @@ export type RustTestExecutionPlan = {
   manifestPath: string
   targetDirectory: string
   target: {
-    kind: 'lib' | 'bin' | 'test'
+    kind: CargoTargetKind
     name: string
     srcRealPath: string
   }
@@ -161,7 +162,7 @@ function metadataTimeout(
 /** Canonicalizes a Cargo target's kind array into the supported `'lib' | 'bin' | 'test'` kind, or `undefined` for unsupported kinds (`example`, `bench`, `custom-build`). */
 function supportedTargetKind(
   kinds: readonly string[],
-): 'lib' | 'bin' | 'test' | undefined {
+): CargoTargetKind | undefined {
   if (kinds.includes('test')) return 'test'
   if (kinds.includes('bin')) return 'bin'
   if (
@@ -181,7 +182,7 @@ type ResolvedPackage = RustPackageFolder & {
   /** Its `Cargo.toml` as Cargo names it. */
   manifestPath: string
   targets: Array<{
-    kind: 'lib' | 'bin' | 'test'
+    kind: CargoTargetKind
     name: string
     srcRealPath: string
   }>

@@ -27,6 +27,8 @@ import type { RustBinHistorySummary } from '../rustBinHistoryTypes'
 import type { RustTestHistorySummary } from '../rustTestHistoryTypes'
 import type { LiveStudy, projectStudy } from '../studyModel'
 import type { StudyCatalogEntry } from '../studySchemas'
+import type { StudyPaneKind } from '../studyWorkspace/paneMessages'
+import type { RemovedStudyKind } from '../studyWorkspace/savedStudyRemoval'
 import type { StepUnderstandingView } from '../studyWorkspace/stepUnderstandingSessions'
 import type { SwiftTestHistorySummary } from '../swiftTestHistoryTypes'
 import type { PauseNameParts } from '../utils/describePauseName'
@@ -34,6 +36,7 @@ import type { StudyDescriptor } from '../utils/describeStudy'
 import { escapeHtml } from '../utils/escapeHtml'
 import { installPaneFocusMemory } from '../utils/installPaneFocusMemory'
 import { installShortcutKey } from '../utils/installShortcutKey'
+import type { ReplayStepDirection } from '../utils/nodeHistoryStepTarget'
 import { presentedInHistoryGap } from '../utils/presentedInHistoryGap'
 import type { projectLearningSummary } from '../utils/projectLearningSummary'
 import type { NodeLearningSummaryProjection } from '../utils/projectNodeLearningSummary'
@@ -290,8 +293,8 @@ declare function acquireVsCodeApi(): {
  * markupOnlyIn('context', 'moments', 'hidden') // => ''
  */
 function markupOnlyIn(
-  kind: 'context' | 'moments',
-  shownIn: 'context' | 'moments',
+  kind: StudyPaneKind,
+  shownIn: StudyPaneKind,
   markup: string,
 ): string {
   return kind === shownIn ? markup : ''
@@ -305,7 +308,7 @@ function markupOnlyIn(
  * @example studyHtml('moments', 'Codebook shows your studies here once you trust this folder.')
  */
 export function studyHtml(
-  kind: 'context' | 'moments',
+  kind: StudyPaneKind,
   firstWords = 'Loading study…',
 ): string {
   const nonce = randomUUID()
@@ -928,7 +931,7 @@ function studyClient(
   const nearestMoment = <Moment extends { atMs: number }>(
     moments: Moment[],
     positionMs: number,
-    direction: 'previous' | 'next',
+    direction: ReplayStepDirection,
   ): Moment | undefined =>
     direction === 'previous'
       ? moments
@@ -943,7 +946,7 @@ function studyClient(
    * @returns The nearest sent operation in that direction, or `undefined`.
    * @example operationStep('next')?.index
    */
-  const operationStep = (direction: 'previous' | 'next') => {
+  const operationStep = (direction: ReplayStepDirection) => {
     const recording = current?.recording
     if (!recording || recording.readiness !== 'ready') return undefined
     // The sought operation's own moment stands for the position only while it is still presented: a fractional moment shown at whole milliseconds must not select the same operation again, and a move made in another pane counts from where it went.
@@ -1489,7 +1492,7 @@ function studyClient(
     text('pause-announcement', '')
   }
   /** Finds a real captured stop for toolbar stepping; never synthesizes runtime state between observations. @example recordedStep('next') */
-  const recordedStep = (direction: 'previous' | 'next'): number | undefined => {
+  const recordedStep = (direction: ReplayStepDirection): number | undefined => {
     const message = current
     if (
       !message?.recording?.range ||
@@ -1908,7 +1911,7 @@ function studyClient(
    * @example stepTestReplay('next', 'stop')
    */
   const stepTestReplay = (
-    direction: 'previous' | 'next',
+    direction: ReplayStepDirection,
     unit: 'event' | 'stop',
   ): void => {
     if (current?.nodeHistory)
@@ -2524,7 +2527,7 @@ function studyClient(
     | {
         studyId: StudyId
         profile?: NodeHistoryProfile
-        targetKind?: 'browser' | 'node'
+        targetKind?: RemovedStudyKind
       }
     | undefined => {
     if (target)

@@ -13,7 +13,7 @@ import {
 import { viteRefusal } from '../viteRefusals'
 
 import { ViteLibraryFetchBound } from './createViteLibraryModuleSource'
-import type { LibraryPackage } from './libraryBuildStop'
+import type { WorkspaceLibrary } from './libraryBuildStop'
 import { ownedModuleUrl } from './ownedModuleUrl'
 import { readRepositoryBuildText } from './readRepositoryBuildText'
 import { normalizeServedMap } from './readViteServedModule'
@@ -31,7 +31,7 @@ type ViteLibrarySealRequest = Readonly<{
   /** The app's canonical repository-relative package root, named in a refusal. */
   packageRootRelative: string
   /** The library holding the stop file; for a packed stop `realFolder` is the run's packed copy, `folder` the checked-out one. */
-  library: LibraryPackage
+  library: WorkspaceLibrary
   /** Set for a stop in the checked-out library of a run that built and packed it: refusals name the packed build and carry `sideEffects: "partial"`. */
   packed?: ViteLibraryPackedFacts
   /** The opened repository's root. */

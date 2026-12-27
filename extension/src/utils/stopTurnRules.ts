@@ -11,7 +11,7 @@ import type {
   EventReceipt,
   PreparedStop,
 } from './configuredBrowserRunHelpers'
-import type { configuredStops } from './configuredStops'
+import type { ConfiguredStop } from './configuredStops'
 import { isInsideFolder } from './isInsideFolder'
 import { type FrameDocument } from './isSameFrameDocument'
 
@@ -86,7 +86,7 @@ export function documentAtPauseOf(
  * @example await assertBrowserStopOutsideApi(stop, '/repo', '/repo/apps/api')
  */
 export async function assertBrowserStopOutsideApi(
-  stop: ReturnType<typeof configuredStops>[number],
+  stop: ConfiguredStop,
   root: string,
   apiRoot: string | undefined,
 ): Promise<void> {

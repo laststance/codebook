@@ -38,6 +38,7 @@ import type {
   NodeServerView,
 } from './runtime'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
+import type { LoopbackHost } from './utils/acceptsLoopbackConnection'
 import { buildSignInBody } from './utils/buildSignInBody'
 import type {
   KnownValueMask,
@@ -105,7 +106,7 @@ type MaskCache = { forms: ReadonlySet<string>; longestChars: number }
 
 /** The server and the loopback endpoint a request that passed the run's state checks goes to. */
 type ReadyForRequest = {
-  host: '127.0.0.1' | '::1'
+  host: LoopbackHost
   port: number
   server: OwnedNodeProcess
 }
@@ -261,7 +262,7 @@ function stopPlace({
 }
 
 /** The loopback endpoint readiness selected. */
-type ServerAddress = { host: '127.0.0.1' | '::1'; port: number }
+type ServerAddress = { host: LoopbackHost; port: number }
 
 /** What a run needs from outside, injected so the whole state machine runs against fakes: the process core's dependencies ({@link NodeProcessRunDependencies}) and the utilities of the request and listener parts. */
 export type NodeServerRunDependencies = NodeProcessRunDependencies & {
@@ -274,10 +275,10 @@ export type NodeServerRunDependencies = NodeProcessRunDependencies & {
     port: number
     hasTimeLeft: () => boolean
     signal: AbortSignal
-  }): Promise<{ host: '127.0.0.1' | '::1'; bothAccept: boolean } | undefined>
+  }): Promise<{ host: LoopbackHost; bothAccept: boolean } | undefined>
   verifyListener(input: {
     port: number
-    selectedHost: '127.0.0.1' | '::1'
+    selectedHost: LoopbackHost
     ownerPid: number
     processGroup: number
     acceptedWithoutListener?: boolean
@@ -1119,7 +1120,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   private async awaitAcceptance(
     server: OwnedNodeProcess,
     port: number,
-  ): Promise<{ host: '127.0.0.1' | '::1'; bothAccept: boolean }> {
+  ): Promise<{ host: LoopbackHost; bothAccept: boolean }> {
     const exited = server.whenExited()
     const outcome = await Promise.race([
       this.dependencies.waitForReadiness({

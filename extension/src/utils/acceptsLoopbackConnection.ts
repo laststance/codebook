@@ -1,6 +1,10 @@
 import { connect } from 'node:net'
 
-/** A loopback address a node-server run talks to. */
+/**
+ * A loopback address a node-server run talks to.
+ * Made by {@link waitForServerReadiness}, which tries both and keeps the one the server accepts on.
+ * @example '::1' // a server that listens on IPv6 only
+ */
 export type LoopbackHost = '127.0.0.1' | '::1'
 
 /**

@@ -28,6 +28,7 @@ import {
 } from '../utils/describeSavedReplay'
 import { explainedStopsOf } from '../utils/explainedStopsOf'
 import { isDeclaredResultNotSeen } from '../utils/isDeclaredResultNotSeen'
+import type { LibraryListSource } from '../utils/learningLibraryView'
 import { nameOfBrowserStudy } from '../utils/nameOfBrowserStudy'
 import { savedReplayKind } from '../utils/savedReplayKind'
 import { savedReplayLabel } from '../utils/savedReplayLabel'
@@ -257,7 +258,7 @@ export class SavedReplays {
    * @returns The rows, and why a part is missing. It does not reject for a storage that cannot be read.
    * @example (await savedReplays.list('disk')).replays[0]?.label // => 'Adding an invoice'
    */
-  async list(source: 'disk' | 'memory'): Promise<SavedReplayList> {
+  async list(source: LibraryListSource): Promise<SavedReplayList> {
     try {
       await this.host.initialize()
       if (source === 'disk' || this.isFailureStale) await this.listFromDisk()

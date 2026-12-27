@@ -15,6 +15,7 @@ import {
 import { isMissingEntryError } from './isMissingEntryError'
 import { openWithoutFollowing } from './openWithoutFollowing'
 import { readUpToLimit } from './readUpToLimit'
+import type { SingleTestResult } from './verifyNodeNativeTestResult'
 
 // Node24 can load this ESM package synchronously; the VSIX build bundles it as CJS.
 const { decodeXML }: typeof EntitiesDecode = require('entities/decode')
@@ -214,7 +215,7 @@ export async function verifyBunTestResult(input: {
   output: string
   workingFolderHasBunfig?: boolean
   limitBytes?: number
-}): Promise<'passed' | 'failed'> {
+}): Promise<SingleTestResult> {
   const {
     reportFile,
     workingFolder,

@@ -7,11 +7,10 @@ import {
 
 import {
   boundedText,
+  type EventFields,
   integerField,
   sanitizedEventFields,
 } from './eventFieldReaders'
-
-type EventFields = Record<string, unknown>
 
 /** The contexts a stop or an output line names. */
 function contextField(

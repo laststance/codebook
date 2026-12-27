@@ -1,14 +1,13 @@
-import type { z } from 'zod'
-
 import {
   EDITOR_GROUP_MINIMUM_HEIGHT_PX,
   HORIZONTAL_EDITOR_ORIENTATION,
 } from '../constants'
 
-import { editorLayoutSchema } from './isProportionalEditorLayout'
-
-/** The groups of one level of a measured editor layout, in view-column order. */
-type EditorLayoutGroups = z.infer<typeof editorLayoutSchema>['groups']
+import {
+  type EditorLayout,
+  type EditorLayoutGroup,
+  editorLayoutSchema,
+} from './isProportionalEditorLayout'
 
 /**
  * Says whether one group is a strip of its tab row among taller groups of its stack; called by {@link isCollapsedEditorGroup} for the group at the asked view column.
@@ -23,8 +22,8 @@ type EditorLayoutGroups = z.infer<typeof editorLayoutSchema>['groups']
  * isStripAmongTallerGroups({ size: 70 }, [{ size: 70 }, { size: 70 }], true)  // => false
  */
 function isStripAmongTallerGroups(
-  group: EditorLayoutGroups[number],
-  groups: EditorLayoutGroups,
+  group: EditorLayoutGroup,
+  groups: EditorLayout['groups'],
   isStack: boolean,
 ): boolean {
   return (
@@ -60,7 +59,7 @@ export function isCollapsedEditorGroup(
   let visitedGroups = 0
   /** Walks one level of the grid in view-column order; sizes alternate between widths and heights from one level to the next. */
   const isCollapsedIn = (
-    groups: EditorLayoutGroups,
+    groups: EditorLayout['groups'],
     isStack: boolean,
   ): boolean =>
     groups.some((group) => {

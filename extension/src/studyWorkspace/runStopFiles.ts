@@ -17,7 +17,10 @@ import { focusEditorGroupCommand } from '../utils/focusEditorGroupCommand'
 import { holdsEditorTab } from '../utils/holdsEditorTab'
 import { isChatEditorTabInput } from '../utils/isChatEditorTabInput'
 
-import type { ApplicationEditorGroup } from './applicationEditorGroup'
+import type {
+  ApplicationEditorGroup,
+  PreparedApplicationLayout,
+} from './applicationEditorGroup'
 import type { RunStopFilesHost } from './runStopFilesHost'
 
 /** Where a file a paused-file watch left behind the Application pane stands in its skip ({@link StudyWorkspace}'s `refreshLeftBehindFiles`): `until-hidden` while the pane has not yet been seen in front of it, `until-front` while it stays behind the pane. */
@@ -874,11 +877,7 @@ export class RunStopFiles {
       | 'chatReturn'
       | 'placesStopFileDestination'
     >,
-  ): Promise<
-    Awaited<
-      ReturnType<ApplicationEditorGroup['prepareApplicationLayout']>
-    >['restoreFocus']
-  > {
+  ): Promise<PreparedApplicationLayout['restoreFocus']> {
     const { assertCurrent } = input
     // Cheap exits first, before any native read.
     if (

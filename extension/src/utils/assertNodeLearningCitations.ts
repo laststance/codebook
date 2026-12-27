@@ -1,4 +1,4 @@
-import type { LearningStepId, StopIndex } from '../domainTypes'
+import type { LearningStepId, OutputChannel, StopIndex } from '../domainTypes'
 import { StudyError } from '../errors'
 
 import type { CitableEvent } from './recordingJournalScan'
@@ -10,7 +10,7 @@ export type CitationReference = {
   sourceHash?: string
   /** The declared stop a server stop citation names; when given, the cited stop must be a hit of it. */
   declaredStopIndex?: StopIndex
-  channel?: 'stdout' | 'stderr'
+  channel?: OutputChannel
   /** The context an extension stop or pause citation names (`page`, `service-worker`); when given, the cited event must have been recorded in it. */
   context?: string
   /** The target URL an extension stop or pause citation names; when given, the cited event must carry it. */

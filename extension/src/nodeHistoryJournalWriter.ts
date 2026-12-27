@@ -11,6 +11,7 @@ import {
   STORAGE_LOCK_RELEASE_RETRY_DELAY_MS,
 } from './constants'
 import type {
+  HistorySealStatus,
   HistoryTypes,
   HistoryWriterRules,
 } from './historyStorageDescriptor'
@@ -316,7 +317,7 @@ export class HistoryJournalWriter<Types extends HistoryTypes> {
    * @example await writer.finish('partial', 'Cancelled by the learner.') // => 'a3f…'
    */
   finish(
-    status: 'complete' | 'partial',
+    status: HistorySealStatus,
     reason?: string,
   ): Promise<string | undefined> {
     if (this.closed) return Promise.resolve(this.sealedHash)
@@ -367,7 +368,7 @@ export class HistoryJournalWriter<Types extends HistoryTypes> {
    * @example await withHistoryPublicationTurn(this.directory, (holdsPublicationLock) => this.publishSeal('partial', 'Cancelled by the learner.', journal, holdsPublicationLock)) // => 'a3f…'
    */
   private async publishSeal(
-    status: 'complete' | 'partial',
+    status: HistorySealStatus,
     reason: string | undefined,
     journal: Buffer,
     holdsPublicationLock: boolean,

@@ -28,6 +28,7 @@ import {
 import type {
   OneBasedColumn,
   OneBasedLine,
+  SourcePlace,
   ZeroBasedColumn,
   ZeroBasedLine,
 } from '../domainTypes'
@@ -47,8 +48,12 @@ import { resolveArmedPlace } from './resolveArmedPlace'
 import type { ResolvedPackage } from './resolveNextPackage'
 import { walkSourceMapSegments } from './walkSourceMapSegments'
 
-/** A workspace library the Next app imports through a link inside the repository, as {@link detectLibraryPackage} found it. */
-export type LibraryPackage = Readonly<{
+/**
+ * A library of the opened repository that a declared stop stands in: its name, its folder and that folder's real path; a library packed for a run is the `LibraryPackage` of `libraryPackage.ts`.
+ * Made by {@link detectLibraryPackage} for a stop outside the app's folder, and by {@link detectPackedLibraryStop} when the run packs the library.
+ * @example { name: '@scope/core', folder: 'packages/core', realFolder: '/repo/packages/core' }
+ */
+export type WorkspaceLibrary = Readonly<{
   /** The `name` of the library's `package.json`. */
   name: string
   /** The library folder's repository-relative path, `/`-separated. */
@@ -56,6 +61,9 @@ export type LibraryPackage = Readonly<{
   /** The library folder's real (absolute, symlink-free) path. */
   realFolder: string
 }>
+
+/** The old name of {@link WorkspaceLibrary}, which only tests still import; it is no packed library. */
+export type LibraryPackage = WorkspaceLibrary
 
 /** The part of {@link ResolvedPackage} (a Next or a Vite app) library detection reads: the app folder and the two ways to tell a path is inside it. */
 export type LibraryAppFolder = Pick<
@@ -72,7 +80,7 @@ export type FreezeLibraryBuildRequest = Readonly<{
   repositoryRoot: string
   /** The Next app's package root, repository-relative (`.` for the root app); named in a refusal. */
   packageRootRelative: string
-  library: LibraryPackage
+  library: WorkspaceLibrary
   stop: Readonly<{
     /** The repository-relative path of the stop's file. */
     path: string
@@ -108,12 +116,9 @@ export type LibraryBuildCandidate = Readonly<{
 /** A place of a built file, one-based line and column. */
 type BuiltPlace = Readonly<{ builtPath: string; builtLine: number }>
 
-/** A place of the library source, one-based line and column. */
-type SourcePlace = Readonly<{ line: OneBasedLine; column: OneBasedColumn }>
-
 /** The triple (source, build map, built file) of every candidate, frozen before any process starts, with the translations between source and build. */
 export type FrozenLibraryBuild = Readonly<{
-  library: LibraryPackage
+  library: WorkspaceLibrary
   /** The repository-relative path of the stop's file. */
   stopPath: string
   /** The one-based source line the stop is armed at: the declared line, or the first later line of the citation that every candidate maps ({@link resolveArmedPlace} rule). */
@@ -138,7 +143,7 @@ export type FrozenLibraryBuild = Readonly<{
     builtPath: string,
     builtLine: number,
     builtColumn: number | undefined,
-  ): SourcePlace | undefined
+  ): Readonly<SourcePlace> | undefined
   /**
    * Gives the module path as Next writes it relative to the app folder.
    * @param builtPath - A candidate's built path (repository-relative).
@@ -222,7 +227,7 @@ export async function detectLibraryPackage(
   nextPackage: LibraryAppFolder,
   stopPath: string,
   signal?: AbortSignal,
-): Promise<LibraryPackage | undefined> {
+): Promise<WorkspaceLibrary | undefined> {
   // A path that is absolute or climbs is no repository path.
   if (isAbsolute(stopPath) || normalize(stopPath).split(sep)[0] === '..')
     return undefined
@@ -253,7 +258,7 @@ async function libraryOfFile(
   nextPackage: LibraryAppFolder,
   realFile: string,
   signal?: AbortSignal,
-): Promise<LibraryPackage | undefined> {
+): Promise<WorkspaceLibrary | undefined> {
   let folder = dirname(realFile)
   // The walk ends at the repository root, which is the last folder tried.
   while (isAtOrInsideFolder(root, folder)) {
@@ -297,7 +302,7 @@ type Spend = { totalBytes: number; entries: number }
 /** Lists the build maps below the library's `build/`, `dist/` and `lib/`, never following a linked folder and skipping a map link that leaves the repository. */
 async function listLibraryMaps(
   root: string,
-  library: LibraryPackage,
+  library: WorkspaceLibrary,
   signal: AbortSignal,
   spend: Spend,
 ): Promise<string[]> {

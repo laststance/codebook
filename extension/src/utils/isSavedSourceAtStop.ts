@@ -1,7 +1,4 @@
-import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
-
-/** A one-based source position. */
-type SourcePosition = { line: OneBasedLine; column: OneBasedColumn }
+import type { OneBasedLine, SourcePlace } from '../domainTypes'
 
 /**
  * Tells whether the position a saved observation was captured at is the place of its declared stop, for {@link validateConfiguredStudyEvidence} when a study is decoded or reopened.
@@ -19,9 +16,9 @@ type SourcePosition = { line: OneBasedLine; column: OneBasedColumn }
  * isSavedSourceAtStop({ line: 23, column: 5 }, false, { line: 22, column: 3 }, { endLine: 95 }) // => false
  */
 export function isSavedSourceAtStop(
-  observed: SourcePosition,
+  observed: SourcePlace,
   hasDebuggerState: boolean,
-  declared: SourcePosition,
+  declared: SourcePlace,
   citation: { endLine: OneBasedLine } | undefined,
 ): boolean {
   if (observed.line === declared.line && observed.column === declared.column)

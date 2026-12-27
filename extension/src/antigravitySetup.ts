@@ -41,7 +41,10 @@ import { createStepOrder } from './utils/createStepOrder'
 import { isCommandStartable } from './utils/isCommandStartable'
 import { isInsideFolder } from './utils/isInsideFolder'
 import { realOrSame } from './utils/realOrSame'
-import { refreshSetupPieces } from './utils/refreshSetupPieces'
+import {
+  refreshSetupPieces,
+  type SetupRefreshResult,
+} from './utils/refreshSetupPieces'
 import {
   PUT_FOLDER_IN_PLACE_OR_REMOVE_LINK,
   stepPastNoRealFolder,
@@ -336,7 +339,7 @@ async function setUpInOrder(
  */
 export function refreshAntigravity(
   input: AntigravitySetupInput,
-): Promise<'none' | 'refreshed'> {
+): Promise<SetupRefreshResult> {
   return inStepOrder(() => refreshInOrder(input))
 }
 
@@ -357,7 +360,7 @@ async function verifyRecordedNode(storageRoot: string): Promise<void> {
 /** The body of {@link refreshAntigravity}, run when no other step of this window runs. */
 async function refreshInOrder(
   input: AntigravitySetupInput,
-): Promise<'none' | 'refreshed'> {
+): Promise<SetupRefreshResult> {
   // A remote window's storage is the remote machine's, whose launcher and skill the Agent panel never starts.
   if (input.remoteName) return 'none'
   const homeRoot = input.homeRoot ?? homedir()

@@ -88,7 +88,13 @@ import {
   SWIFT_TEST_PROFILE,
   WHILE_EDITOR_ASKS,
 } from './constants'
-import type { InstanceId, OperationNumber, RunId, StudyId } from './domainTypes'
+import type {
+  InstanceId,
+  OperationNumber,
+  Participant,
+  RunId,
+  StudyId,
+} from './domainTypes'
 import {
   BUSY_AWAITING_CONFIRMATION_RECOVERY,
   NodeLearningRevisionChangedError,
@@ -96,6 +102,7 @@ import {
   StudyError,
   domainError,
 } from './errors'
+import type { HistorySealStatus } from './historyStorageDescriptor'
 import {
   learningSummarySchema,
   type LearningSummary,
@@ -183,6 +190,7 @@ import type {
   NodeServerRuntime,
   NodeTestRuntime,
   OperationFailure,
+  RunPrerequisites,
   RuntimeSnapshot,
   RuntimeView,
   StudyEnvironment,
@@ -233,6 +241,7 @@ import {
   type RunInput,
   type StartInput,
 } from './schemas'
+import type { LiveStudy } from './studyModel'
 import type { StudyWorkspace } from './studyWorkspace'
 import {
   swiftTestConfigSchema,
@@ -1601,7 +1610,7 @@ type ContinueAnswer =
       accepted: boolean
       runUri: string
       next?: string
-      state: ReturnType<StudyService['state']>
+      state: LiveStudy
     }
 
 /** What `codebook_start` answers: the run's receipt, and for a chrome-extension run also the loaded extension (`phase`, `extension`) or, when its preparation ended in an error, `failure` with the run's `state`. */
@@ -1611,7 +1620,7 @@ type StartAnswer = ReturnType<StudyService['start']> & {
   /** What a `wxt-build` run built, once the build ended. */
   build?: ChromeExtensionView['build']
   failure?: ReturnType<StudyError['describe']>
-  state?: ReturnType<StudyService['state']>
+  state?: LiveStudy
 }
 
 /** Says whether a continuation names the stop a test stands at, and not an earlier one; asked by {@link StudyService.continue}. @example namesTestStop({ ...input, generation: 1 }, { ...stop, index: 0 }) // => true */
@@ -2132,9 +2141,7 @@ export class StudyService {
    * @returns The same report whose `missing` sentences, and those of each profile, are sanitized.
    * @example this.sanitizedPrerequisites({ ready: false, missing: ["EACCES: permission denied, lstat '/Users/ada/repo/.next'"] }).missing // => ["EACCES: permission denied, lstat '<workspace>/.next'"]
    */
-  private sanitizedPrerequisites(
-    reported: Awaited<ReturnType<StudyEnvironment['prerequisites']>>,
-  ): Awaited<ReturnType<StudyEnvironment['prerequisites']>> {
+  private sanitizedPrerequisites(reported: RunPrerequisites): RunPrerequisites {
     const sanitized = (prerequisite: {
       ready: boolean
       missing: string[]
@@ -2621,9 +2628,7 @@ export class StudyService {
    * @example this.nodeScriptProfileEntry(undefined, { ready: true, missing: [] }).prerequisites.ready // => true when the adapter and storage exist
    */
   private nodeScriptProfileEntry(
-    profilePrerequisites: Awaited<
-      ReturnType<StudyEnvironment['prerequisites']>
-    >['profiles'],
+    profilePrerequisites: RunPrerequisites['profiles'],
     commonPrerequisites: { ready: boolean; missing: string[] },
   ) {
     const reported =
@@ -2658,9 +2663,7 @@ export class StudyService {
    * @example this.rustTestProfileEntry(undefined, { ready: true, missing: [] }).prerequisites.ready // => true when the adapter and storage exist
    */
   private rustTestProfileEntry(
-    profilePrerequisites: Awaited<
-      ReturnType<StudyEnvironment['prerequisites']>
-    >['profiles'],
+    profilePrerequisites: RunPrerequisites['profiles'],
     commonPrerequisites: { ready: boolean; missing: string[] },
   ) {
     const reported =
@@ -2683,9 +2686,7 @@ export class StudyService {
 
   /** Describes the `rust-bin` profile for `codebook_status` using the passive Rust toolchain check and run factory readiness. */
   private rustBinProfileEntry(
-    profilePrerequisites: Awaited<
-      ReturnType<StudyEnvironment['prerequisites']>
-    >['profiles'],
+    profilePrerequisites: RunPrerequisites['profiles'],
     commonPrerequisites: { ready: boolean; missing: string[] },
   ) {
     const profilePrereq =
@@ -2706,9 +2707,7 @@ export class StudyService {
 
   /** Describes the `swift-test` profile for `codebook_status` from the passive check of the developer tools, the run factory and the storage. */
   private swiftTestProfileEntry(
-    profilePrerequisites: Awaited<
-      ReturnType<StudyEnvironment['prerequisites']>
-    >['profiles'],
+    profilePrerequisites: RunPrerequisites['profiles'],
     commonPrerequisites: { ready: boolean; missing: string[] },
   ) {
     const own = profilePrerequisites?.[SWIFT_TEST_PROFILE]
@@ -2731,9 +2730,7 @@ export class StudyService {
 
   /** Describes the `bash-script` profile for `codebook_status` from the check of the system, the run factory and the storage. */
   private bashScriptProfileEntry(
-    profilePrerequisites: Awaited<
-      ReturnType<StudyEnvironment['prerequisites']>
-    >['profiles'],
+    profilePrerequisites: RunPrerequisites['profiles'],
     commonPrerequisites: { ready: boolean; missing: string[] },
   ) {
     const own = profilePrerequisites?.[BASH_SCRIPT_PROFILE]
@@ -2755,9 +2752,7 @@ export class StudyService {
 
   /** Describes the `php-test` profile for `codebook_status` from the passive check of PHP and Xdebug, the run factory and the storage. */
   private phpTestProfileEntry(
-    profilePrerequisites: Awaited<
-      ReturnType<StudyEnvironment['prerequisites']>
-    >['profiles'],
+    profilePrerequisites: RunPrerequisites['profiles'],
     commonPrerequisites: { ready: boolean; missing: string[] },
   ) {
     const own = profilePrerequisites?.[PHP_TEST_PROFILE]
@@ -2786,9 +2781,7 @@ export class StudyService {
    * @example this.chromeExtensionProfileEntry(undefined, { ready: true, missing: [] }).prerequisites.ready // => true when the adapter exists
    */
   private chromeExtensionProfileEntry(
-    profilePrerequisites:
-      | Awaited<ReturnType<StudyEnvironment['prerequisites']>>['profiles']
-      | undefined,
+    profilePrerequisites: RunPrerequisites['profiles'] | undefined,
     commonPrerequisites: { ready: boolean; missing: string[] },
   ) {
     const reported =
@@ -4201,7 +4194,7 @@ export class StudyService {
    * sealFailure?.code // => 'HISTORY_SEAL_FAILED' after a full disk at the seal
    */
   async stopForTool(input: RunInput): Promise<{
-    state: ReturnType<StudyService['state']>
+    state: LiveStudy
     sealFailure?: StudyError
   }> {
     const record = this.record(input)
@@ -6485,7 +6478,7 @@ export class StudyService {
    */
   private browserRunParticipant(
     { record, runtime, canControl }: RunReading,
-    name: 'server' | 'browser',
+    name: Participant,
   ) {
     const participant = runtime?.participants[name],
       snapshot = participant?.snapshot
@@ -8784,7 +8777,7 @@ export class StudyService {
    */
   private async finishNodeHistory(
     writer: NodeTestHistoryWriter,
-    status: 'complete' | 'partial',
+    status: HistorySealStatus,
     reason: string | undefined,
   ): Promise<string | undefined> {
     try {

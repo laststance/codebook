@@ -42,6 +42,15 @@ import type { ChangedLayoutPart } from '../utils/unconfirmedLayoutReason'
 import type { PresentationReceiptsHost } from './presentationStateHost'
 
 /**
+ * Where the Application, the Study pane and the captured source stand: each one's panel or group and its column.
+ * Made by {@link PresentationReceipts.studyPanePositions}; a receipt keeps it, so a later look tells the learner's move from Codebook's own.
+ * @example { app, appColumn: 1, context: undefined, contextColumn: undefined, sourceGroup, sourceColumn: 2 } // the Study pane is closed
+ */
+export type StudyPanePositions = ReturnType<
+  PresentationReceipts['studyPanePositions']
+>
+
+/**
  * Holds the presentation state, the layout receipts and the study pane positions that {@link StudyWorkspace} reads for every mode change, so the state and its confirmation are read apart from the entry and placement code.
  *
  * The workspace builds one in a field initialiser with a host from {@link createPresentationReceiptsHost}; every member other code calls stays on the workspace as a one-line delegate with the same name and signature.
@@ -1058,7 +1067,7 @@ export class PresentationReceipts {
    * @example this.sameStudyPanePositions(receipt.panes, receipt.sourceTargetColumn)
    */
   sameStudyPanePositions(
-    previous: ReturnType<StudyWorkspace['studyPanePositions']>,
+    previous: StudyPanePositions,
     sourceTargetColumn?: vscode.ViewColumn,
   ): boolean {
     const current = this.host.studyPanePositions()
@@ -1081,8 +1090,8 @@ export class PresentationReceipts {
    * @example this.keepsSourcePane(receipt.panes, this.host.studyPanePositions(), undefined)
    */
   private keepsSourcePane(
-    previous: ReturnType<StudyWorkspace['studyPanePositions']>,
-    current: ReturnType<StudyWorkspace['studyPanePositions']>,
+    previous: StudyPanePositions,
+    current: StudyPanePositions,
     sourceTargetColumn: vscode.ViewColumn | undefined,
   ): boolean {
     if (

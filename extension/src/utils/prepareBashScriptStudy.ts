@@ -1,8 +1,12 @@
 import type { BashScriptConfiguration } from '../bashScriptConfigSchemas'
 import { BASH_SCRIPT_PROFILE } from '../constants'
+import type { RepositoryBookStore } from '../repositoryBook'
 
 import { hashWithoutArguments } from './hashWithoutArguments'
-import { prepareNodeServerStudy } from './prepareNodeServerStudy'
+import {
+  prepareNodeServerStudy,
+  type StudyPreparationControl,
+} from './prepareNodeServerStudy'
 
 /**
  * Pins a `bash-script` run's declared stops to the retained article before anything of the project runs.
@@ -16,8 +20,8 @@ import { prepareNodeServerStudy } from './prepareNodeServerStudy'
  */
 export async function prepareBashScriptStudy(
   configuration: BashScriptConfiguration,
-  books: Parameters<typeof prepareNodeServerStudy>[1],
-  control: Parameters<typeof prepareNodeServerStudy>[2],
+  books: RepositoryBookStore,
+  control: StudyPreparationControl,
   now = Date.now,
 ) {
   const prepared = await prepareNodeServerStudy(

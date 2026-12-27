@@ -8,12 +8,13 @@ import {
 import { describeMinutes } from './describeMinutes'
 import { formatClockTime } from './formatClockTime'
 import { plainNotificationText } from './plainNotificationText'
+import type { NoticeSeverity } from './showPlainNotice'
 import { wikiDraftChatOf, type WikiDraftChat } from './wikiDraftChatOf'
 import type { WikiUpdateStatus } from './wikiUpdateRun'
 
 /** The editor notification for one ended generation: how loud it is, what it says and the buttons it offers. */
 type WikiGenerateNotice = {
-  severity: 'information' | 'warning' | 'error'
+  severity: NoticeSeverity
   message: string
   /** Button labels; an error notification with a button stays until the learner dismisses it. */
   actions: string[]

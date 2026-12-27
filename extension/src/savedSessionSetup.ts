@@ -7,6 +7,7 @@ import {
 import type { DevelopmentServerAdapterName } from './developmentServerAdapter'
 import { StudyError, type ErrorCode } from './errors'
 import type { ReverseProxyDeclaration } from './reverseProxyDeclarationSchema'
+import type { RunLogLevel } from './runtime'
 import type {
   SavedSessionManagerPort,
   SavedSessionSetupLease,
@@ -20,6 +21,7 @@ import type {
 import { chromeMajorOf } from './runtimeSupport/utils/chromeMajorOf'
 import { hideSavedProfilePath } from './runtimeSupport/utils/hideSavedProfilePath'
 import { SignInBrowserStopUnconfirmedError } from './runtimeSupport/utils/signInBrowserStopUnconfirmedError'
+import type { NoticeSeverity } from './utils/showPlainNotice'
 import { thrownMessage } from './utils/thrownMessage'
 
 /** Where a setup stands (DES-2). `stuck`: the browser's exit or the release of the folder's lock could not be confirmed, so the lock is kept and a retry (Retry, Done, Close setup or the window closing) finishes the setup the way it was first ended. */
@@ -42,11 +44,11 @@ export interface SavedSessionSetupUi {
   warnClosingSoon(): PromiseLike<'Done' | undefined>
   /** Shows a non-modal notice; returns the pressed button. */
   notify(
-    severity: 'information' | 'warning' | 'error',
+    severity: NoticeSeverity,
     message: string,
     ...actions: string[]
   ): PromiseLike<string | undefined>
-  log(level: 'info' | 'error', line: string): void
+  log(level: RunLogLevel, line: string): void
   showLog(): void
 }
 

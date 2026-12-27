@@ -3,7 +3,7 @@ import type { OneBasedLine, StopIndex } from '../domainTypes'
 import type { RetainedRepositoryConfiguration } from '../repositoryConfigSchemas'
 
 import { configuredStopFields } from './configuredStopFields'
-import { configuredStops } from './configuredStops'
+import { type ConfiguredStop, configuredStops } from './configuredStops'
 
 /**
  * Says whether a citation contains a source line; called by {@link describeCitationMismatch} for the citation a stop selects and by {@link describeStopOutsideCitation} to find the citation that covers the stop instead.
@@ -41,7 +41,7 @@ function describeStopOutsideCitation(
   configuration: RetainedRepositoryConfiguration,
   anchors: ConfiguredDescriptor['anchors'],
   stopIndex: StopIndex,
-  stop: ReturnType<typeof configuredStops>[number],
+  stop: ConfiguredStop,
 ): string {
   const { path, line } = stop.source
   const selected = anchors[stop.anchorIndex]

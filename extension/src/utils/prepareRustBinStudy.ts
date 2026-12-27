@@ -1,8 +1,12 @@
 import { RUST_BIN_PROFILE } from '../constants'
+import type { RepositoryBookStore } from '../repositoryBook'
 import type { RustBinConfiguration } from '../rustBinConfigSchemas'
 
 import { hashWithoutArguments } from './hashWithoutArguments'
-import { prepareNodeServerStudy } from './prepareNodeServerStudy'
+import {
+  prepareNodeServerStudy,
+  type StudyPreparationControl,
+} from './prepareNodeServerStudy'
 
 /**
  * Computes the public `configurationHash` of a `rust-bin` declaration without hashing raw CLI `args` values (replacing them with `argCount`), so neither the public manifest nor `header.json` enables offline dictionary guessing of sensitive CLI arguments.
@@ -31,8 +35,8 @@ export function publicRustBinConfigurationHash(
  */
 export async function prepareRustBinStudy(
   configuration: RustBinConfiguration,
-  books: Parameters<typeof prepareNodeServerStudy>[1],
-  control: Parameters<typeof prepareNodeServerStudy>[2],
+  books: RepositoryBookStore,
+  control: StudyPreparationControl,
   now = Date.now,
 ) {
   const prepared = await prepareNodeServerStudy(

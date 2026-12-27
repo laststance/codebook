@@ -9,6 +9,7 @@ import type {
   RepositoryFocusTarget,
   RepositoryLayoutFocus,
 } from '../repositoryReader'
+import type { StudyLayoutMode } from '../utils/isBalancedEditorLayout'
 import { isProportionalEditorLayout } from '../utils/isProportionalEditorLayout'
 import { layoutKeepsEveryGroup } from '../utils/layoutKeepsEveryGroup'
 import { toPixelEditorLayout } from '../utils/toPixelEditorLayout'
@@ -20,7 +21,7 @@ import type { StudyArrangementHost } from './studyArrangementHost'
 interface StudyArrangementRequest {
   readonly signal: AbortSignal | undefined
   /** The Study's layout, or the Wiki's even groups. */
-  readonly mode: 'study' | 'repository'
+  readonly mode: StudyLayoutMode
   /** Whether only a layout Codebook owns may be replaced. */
   readonly ownedOnly: boolean
   readonly focus: RepositoryLayoutFocus | undefined

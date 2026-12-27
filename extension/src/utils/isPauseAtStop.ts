@@ -2,14 +2,14 @@ import type { Protocol } from 'devtools-protocol'
 
 import type { OneBasedLine } from '../domainTypes'
 
-import type { createBundleVerifier } from './createBundleVerifier'
+import type { BundleVerifier } from './createBundleVerifier'
 
 /** What a pause is compared with: a declared stop's module once the runtime announced it, its declared line, the sealed map's line reader and, once known, where the debugger bound it. */
 export interface PauseStopTarget {
   /** The stop's module as the runtime announced it; absent until that script is parsed. */
   script?: Pick<Protocol.Debugger.ScriptParsedEvent, 'scriptId'>
   source: { line: OneBasedLine }
-  verifier: Pick<ReturnType<typeof createBundleVerifier>, 'originalLine'>
+  verifier: Pick<BundleVerifier, 'originalLine'>
   /** The line the debugger verified the stop's breakpoint on, once that binding is known; it may be a later line than declared. */
   bound?: { line: OneBasedLine }
   /** Tells whether a line other than the declared one may be the stop's binding; asked only while the binding is not known yet. */

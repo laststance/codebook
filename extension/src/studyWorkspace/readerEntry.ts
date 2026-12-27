@@ -8,16 +8,24 @@ import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { StudyWorkspace } from '../studyWorkspace'
 import { editorLayoutGroupCount } from '../utils/editorLayoutGroupCount'
 
+import type { ForeignTabFocusReturn } from './presentationGuards'
 import type { ReaderEntryHost } from './readerEntryHost'
 import { FIRST_REPLAY_POSITION_WARNING } from './support'
 
 type LayoutReceipt = StudyWorkspace['layoutReceipt']
 
+/**
+ * What an entry into the reader serves, which decides what it may place: a study, a visit from the Repository Wiki, or a change of the presentation.
+ * Made by the caller of {@link StudyWorkspace.open}.
+ * @example 'repository' // the learner chose a saved observation in the Wiki
+ */
+export type StudyEntryOrigin = 'repository' | 'study' | 'presentation'
+
 /** What one entry into the reader was asked for; {@link StudyWorkspace.open} fills it. */
 export interface ReaderEntryRequest {
   readonly signal: AbortSignal | undefined
   /** The navigation and placement contract of the entry. */
-  readonly origin: 'study' | 'repository' | 'presentation'
+  readonly origin: StudyEntryOrigin
   readonly preserveRecordingKeyboard: boolean
   /** Whether an agent asked for the entry. */
   readonly forAgent: boolean
@@ -48,16 +56,12 @@ const selectionOwnsForeignReturn = (): void => {}
  */
 class EntryKeyboardReturn {
   /** The return to the tab that had the keyboard; cleared once an Application preparation gave it back. */
-  private returnForeignFocus: ReturnType<
-    StudyWorkspace['retainForeignTabFocus']
-  >
+  private returnForeignFocus: ForeignTabFocusReturn
   private readonly borrowsBefore: number
   /** Whether this entry notes its own refusal for the learner's newer input; a presentation's entry leaves that to the presentation (row 736). */
   private ownsLearnerRefusal: boolean
   /** The return of the chat whose keyboard the entry's first measurement borrowed ({@link StudyWorkspace.measureBeforePanesBesideForeignTab}). */
-  private borrowedFromForeignTab: ReturnType<
-    StudyWorkspace['retainForeignTabFocus']
-  >
+  private borrowedFromForeignTab: ForeignTabFocusReturn
   /** Set when the preparation this entry waited for gave Cursor's Agent chat its keyboard back and no foreign tab was remembered: the learner's last sign in an editor then, which a later one revokes. */
   private chatReturnAfterWait?: { learnerSignAtMs: number | undefined }
 
@@ -73,7 +77,7 @@ class EntryKeyboardReturn {
   }
 
   /** Remembers the tab outside the Study that has the keyboard now, if any. @example this.returnForeignFocus = this.capture() */
-  private capture(): ReturnType<StudyWorkspace['retainForeignTabFocus']> {
+  private capture(): ForeignTabFocusReturn {
     return this.host.retainForeignTabFocus(
       undefined,
       false,

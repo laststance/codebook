@@ -4,7 +4,10 @@ import {
   WIKI_CONTEXT_WINDOW_TRAIL_LINES,
 } from '../constants'
 
-import { enclosingLongDeclarationOf, type LineRange } from './codeUnitOfLine'
+import {
+  enclosingLongDeclarationOf,
+  type ZeroBasedLineRange,
+} from './codeUnitOfLine'
 import type { ComponentScriptScope } from './componentScriptLines'
 import { matchesRouteIdentifier } from './matchesRouteIdentifier'
 import { isQualifiedRouteMember } from './routeIdentifierMember'
@@ -50,7 +53,7 @@ function linesBetween(first: number, last: number): number[] {
  * windowOfLongFunction({ first: 0, last: 120 }, [41, 79]) // => [0, 41, 42, ..., 79]: one span holds both anchors
  */
 function windowOfLongFunction(
-  declaration: LineRange,
+  declaration: ZeroBasedLineRange,
   anchors: readonly number[],
 ): number[] {
   const { first, last } = declaration
@@ -102,7 +105,7 @@ function windowOfLongFunction(
  * namedWindowOfLongFunction({ first: 0, last: 67 }, [40, 46]) // => [0, 38, 39, ..., 50]
  */
 function namedWindowOfLongFunction(
-  declaration: LineRange,
+  declaration: ZeroBasedLineRange,
   anchors: readonly number[],
 ): number[] {
   const headLast = Math.min(
@@ -177,7 +180,7 @@ export function longFunctionWindowsOf(
 ): LongFunctionWindow[] {
   const groups = new Map<
     number,
-    { declaration: LineRange; anchors: number[] }
+    { declaration: ZeroBasedLineRange; anchors: number[] }
   >()
   for (const anchor of anchors) {
     const declaration = enclosingLongDeclarationOf(

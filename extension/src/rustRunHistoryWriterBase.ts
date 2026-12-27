@@ -1,3 +1,4 @@
+import type { HistorySealStatus } from './historyStorageDescriptor'
 import { NodeRunHistoryWriter } from './nodeRunHistoryWriter'
 import {
   NodeRunWriterRules,
@@ -84,7 +85,7 @@ export abstract class RustRunHistoryWriterBase<
   }
 
   override finish(
-    _status?: 'complete' | 'partial',
+    _status?: HistorySealStatus,
     _reason?: string,
   ): Promise<string | undefined> {
     return this.seal()

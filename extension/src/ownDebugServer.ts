@@ -12,6 +12,7 @@ import {
 import { DebuggedProcess, type DebuggedProcessEnd } from './debuggedProcess'
 import type { DebugThreadId } from './domainTypes'
 import type { SpawnedLldbProcess } from './lldbDebugAdapter'
+import type { ProcessTreeSignal } from './utils/buildProcessTypes'
 import { scheduleWithRealTimer } from './utils/captureProcessOutput'
 import type { FoundValueMask } from './utils/createFoundValueMaskStage'
 import {
@@ -185,7 +186,7 @@ export abstract class OwnDebugServer<
   }
 
   /** A stop's signals: `SIGTERM` asks for the end, `SIGKILL` says that the stop's time is over. */
-  signalTree(signal: 'SIGTERM' | 'SIGKILL'): void {
+  signalTree(signal: ProcessTreeSignal): void {
     if (this.program?.hasExited()) this.program.signal(signal)
     else if (signal === 'SIGKILL') this.program?.kill()
     else this.end()

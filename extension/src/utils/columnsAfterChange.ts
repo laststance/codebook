@@ -1,5 +1,3 @@
-import type { z } from 'zod'
-
 import {
   EDITOR_GROUP_MINIMUM_WIDTH_PX,
   EDITOR_LAYOUT_ROUNDING_FRACTION,
@@ -8,12 +6,10 @@ import {
 
 import { flatColumnWidths } from './flatColumnWidths'
 import {
+  type EditorLayout,
   isProportionalEditorLayout,
-  type editorLayoutSchema,
 } from './isProportionalEditorLayout'
 import { toPixelEditorLayout } from './toPixelEditorLayout'
-
-type EditorLayout = z.infer<typeof editorLayoutSchema>
 
 /** Gives one column's part of the whole width. @example shareOfColumn([455, 845], 0) // => 0.35 */
 function shareOfColumn(widths: readonly number[], index: number): number {

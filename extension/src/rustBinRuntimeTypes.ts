@@ -1,4 +1,4 @@
-import type { RunId } from './domainTypes'
+import type { OutputChannel, RunId } from './domainTypes'
 import type { StudyError } from './errors'
 import type { ConfirmedLldbRunState } from './lldbRunTypes'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
@@ -96,7 +96,7 @@ export type RustBinEnd =
  * Implemented by `RustBinHistorySinkImpl`; created lazily via `onConfirmed` so declined or timed-out confirmations never touch learning storage on disk.
  */
 export interface RustBinHistorySink {
-  output(elapsedMs: number, channel: 'stdout' | 'stderr', text: string): void
+  output(elapsedMs: number, channel: OutputChannel, text: string): void
   target(elapsedMs: number, facts: RustBinTargetFacts): void
   stop(
     elapsedMs: number,

@@ -11,7 +11,7 @@ import {
   type PressRefusalReason,
   type SignInRequiredReason,
 } from './constants'
-import type { OperationNumber } from './domainTypes'
+import type { OperationNumber, OperationSideEffects } from './domainTypes'
 import type { OperationConfirmationFact } from './operationsConfirmationTypes'
 import type { RepositoryOperation } from './repositoryConfigSchemas'
 import type { Cdp } from './runtimeSupport/cdp'
@@ -51,9 +51,6 @@ type OperationRefusalCode =
   | 'RUN_FAILED_UNEXPECTEDLY'
   | 'SECRET_BECAME_VISIBLE'
   | 'SIGN_IN_REQUIRED'
-
-/** Whether anything of the operation reached the page before the failure, and what a retry may rely on. */
-type OperationSideEffects = 'none' | 'unknown'
 
 /**
  * The failure of one operation of a version 3 run: its code, its words and the fields the agent needs to decide a retry (DX-5).

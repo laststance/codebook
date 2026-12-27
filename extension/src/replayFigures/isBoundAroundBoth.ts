@@ -1,10 +1,8 @@
-import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
+import type { SourcePlace } from '../domainTypes'
 import type { TokenizedSource } from '../utils/functionBodiesOf'
 import { tokenFrom } from '../utils/sourcePlaces'
 import { tokenTextOf } from '../utils/sourceTokens'
 
-/** A place of a source, both counted from 1. */
-export type SourcePlace = { line: OneBasedLine; column: OneBasedColumn }
 /** The token that begins at a place, and the braces around it, outermost first; each by its token. */
 type Surroundings = { token: number; braces: readonly number[] }
 

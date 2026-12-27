@@ -1,11 +1,9 @@
-import type { z } from 'zod'
-
 import { VERTICAL_EDITOR_ORIENTATION } from '../constants'
 
-import type { editorLayoutSchema } from './isProportionalEditorLayout'
-
-type EditorLayout = z.infer<typeof editorLayoutSchema>
-type EditorLayoutGroup = EditorLayout['groups'][number]
+import type {
+  EditorLayout,
+  EditorLayoutGroup,
+} from './isProportionalEditorLayout'
 
 /**
  * Lists the stacks of rows of an editor layout as `vscode.getEditorLayout` gives it: the root's groups when the root stands in rows, and the groups of every nested split whose groups stand in rows, a nested split lying across the one it is in; read by {@link hasRowAtMinimumHeight} and {@link stackRowsAtOneHeight} (Cycle 0046 row 704: a learner's row split into columns, or a column split into rows).

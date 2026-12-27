@@ -27,8 +27,8 @@ import type { Cdp } from '../runtimeSupport/cdp'
 import type { PauseGate, PauseIdentity } from '../runtimeSupport/pauseGate'
 
 import { afterOperationOf } from './afterOperationOf'
-import type { configuredStops } from './configuredStops'
-import type { createBundleVerifier } from './createBundleVerifier'
+import type { ConfiguredStop } from './configuredStops'
+import type { BundleVerifier } from './createBundleVerifier'
 import type { HoldAwareTimeout } from './createHoldAwareTimeout'
 import type { RenderRunMessageInput } from './describeRenderRunMessage'
 import type { GeneratedPosition } from './isGeneratedPositionBefore'
@@ -76,7 +76,7 @@ export type PaintReadWorld = {
 /** One script a runtime parsed for a declared stop's module: the sealed one, or the same module loaded for another webpack layer. */
 export type StopModule = {
   bundle: BundleSource
-  verifier: ReturnType<typeof createBundleVerifier>
+  verifier: BundleVerifier
   script?: Protocol.Debugger.ScriptParsedEvent
   coexisting?: true
 }
@@ -175,7 +175,7 @@ export type LibraryFreeze = {
   frozen: FrozenLibraryBuild
   sourceText: string
   realRoot: string
-  participants: Set<'browser' | 'server'>
+  participants: Set<Participant>
   appBrowser?: {
     appResolvedPaths: Readonly<Record<string, readonly string[]>>
     sourceRealPath: string
@@ -192,7 +192,7 @@ export type LibraryStopState = LibraryFreeze & {
 
 /** One server stop of the preparation window: its provisional native breakpoint and the declared source it was placed from. */
 export type ProvisionalStop = {
-  stop: ReturnType<typeof configuredStops>[number]
+  stop: ConfiguredStop
   index: number
   breakpoint: OwnedRepositoryBreakpoint
   sourcePath: string
@@ -205,7 +205,7 @@ export type ProvisionalStop = {
 /** One server stop in an App Router route handler or Pages API route. */
 export type RouteHandlerStop = {
   kind: RouteHandlerKind
-  stop: ReturnType<typeof configuredStops>[number]
+  stop: ConfiguredStop
   index: number
   route: string
   operationIndex: OperationNumber
@@ -228,7 +228,7 @@ export type PreparationWindow = {
   heldDuringRequest: boolean
 }
 
-export type PreparedStop = ReturnType<typeof configuredStops>[number] & {
+export type PreparedStop = ConfiguredStop & {
   preparationRequest?: 'readiness' | 'warm-load'
   routeHandler?: { method: string; route: string; path: string }
   apiRoute?: { method: string; route: string; path: string }
@@ -240,7 +240,7 @@ export type PreparedStop = ReturnType<typeof configuredStops>[number] & {
   sourceLines?: readonly string[]
   declaredIndex: StopIndex
   bundle: BundleSource
-  verifier: ReturnType<typeof createBundleVerifier>
+  verifier: BundleVerifier
   script?: Protocol.Debugger.ScriptParsedEvent
   /** The name the page loaded the file under when it differs from the file's own in letter case; the stop is sealed and watched under it. */
   loadedAs?: LoadedModuleName

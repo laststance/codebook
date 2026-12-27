@@ -13,6 +13,7 @@ import type { NodeHistoryProfile } from '../nodeHistoryRepository'
 import type {
   NodeTestHistoryEntry,
   NodeTestHistoryIndex,
+  NodeTestHistoryStop,
 } from '../nodeTestHistorySchemas'
 import type { NodeHistoryMomentInput } from '../replayDebuggerSlot'
 import {
@@ -34,12 +35,6 @@ import type { SlotDeadline } from '../utils/slotDeadline'
 
 import type { NodeReplayMomentsHost } from './nodeReplayMomentsHost'
 import { plainMarkdownText } from './support'
-
-/** A saved test stop, the only journal entry with captured source and a debugger snapshot. */
-export type NodeTestHistoryStop = Extract<
-  NodeTestHistoryEntry,
-  { type: 'stop' }
->
 
 /** How {@link StudyWorkspace}'s return to a test replay's committed moment ended: the slot shows that moment again, a newer selection took over, or the slot could not show it (its row says why). */
 export type NodeMomentReturn = 'returned' | 'superseded' | 'not-shown'

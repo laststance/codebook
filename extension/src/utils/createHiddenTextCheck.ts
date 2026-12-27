@@ -4,7 +4,7 @@ import type { OneBasedLine } from '../domainTypes'
 import { isSecretName } from './isSecretName'
 import { isWordIn } from './isWordIn'
 import { knownSecretRangesOf } from './knownSecretRangesOf'
-import { rangesByLine, type LineRange } from './rangesByLine'
+import { rangesByLine, type PartOfLine } from './rangesByLine'
 import { splitNameIntoWords } from './splitNameIntoWords'
 import { withoutOrdinaryWords } from './withoutOrdinaryWords'
 
@@ -93,7 +93,7 @@ export const isWordForSecrets = (text: string): boolean =>
 export function createHiddenTextCheck(
   text: string,
   path: string,
-  hidden: readonly LineRange[],
+  hidden: readonly PartOfLine[],
   shown: readonly string[],
 ): (written: string) => number | undefined {
   // Most sources hide nothing.
@@ -102,7 +102,7 @@ export function createHiddenTextCheck(
   // By the shortest text from there on, so most places are passed over with one look.
   const starts = new Map<string, ValueStart[]>()
   const wholeValues = new Map<string, number>()
-  const addValuesOf = (read: string, ranges: readonly LineRange[]): void => {
+  const addValuesOf = (read: string, ranges: readonly PartOfLine[]): void => {
     for (const { start, end, line } of ranges) {
       const part = read.slice(start, end)
       // Both as it is written and without the signs that write a quote mark into a text.

@@ -3,6 +3,7 @@ import { dirname, join, posix, relative, resolve } from 'node:path'
 
 import type { ChromeExtensionConfiguration } from './chromeExtensionConfigSchemas'
 import type {
+  LoopbackHostname,
   ResolvedExtensionClick,
   ResolvedExtensionDeclaration,
   ResolvedExtensionHostCandidate,
@@ -296,11 +297,11 @@ function matchingLoopbackCandidates(
   manifest: ExtensionManifest,
   pathname: string,
 ): {
-  hostname: '127.0.0.1' | 'localhost'
+  hostname: LoopbackHostname
   entries: ExtensionContentScriptEntry[]
 }[] {
   const candidates: {
-    hostname: '127.0.0.1' | 'localhost'
+    hostname: LoopbackHostname
     entries: ExtensionContentScriptEntry[]
   }[] = []
   for (const hostname of ['127.0.0.1', 'localhost'] as const) {
@@ -443,7 +444,7 @@ function buildCandidatePinnedHashes(
 
 /** Builds one resolved loopback host candidate (`hostPage`, `stops`, and `pinnedHashes`) for a validated loopback host. */
 function buildContentScriptHostCandidate(
-  hostname: '127.0.0.1' | 'localhost',
+  hostname: LoopbackHostname,
   pathname: string,
   entries: readonly ExtensionContentScriptEntry[],
   stopProviderGroups: readonly (readonly ExtensionContentScriptEntry[])[],
@@ -505,7 +506,7 @@ function pickCandidateError(current: unknown, next: unknown): unknown {
 /** Tries each matching loopback candidate in order and returns every candidate that resolves all declared stops so binding can fall back to the next host if a candidate cannot bind an eligible port. */
 async function resolveLoopbackCandidates(options: {
   candidates: readonly {
-    hostname: '127.0.0.1' | 'localhost'
+    hostname: LoopbackHostname
     entries: ExtensionContentScriptEntry[]
   }[]
   pathname: string

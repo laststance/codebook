@@ -1,4 +1,5 @@
 import type { StudyId } from './domainTypes'
+import type { HistoryVerification } from './historyStorageDescriptor'
 import type {
   NodeTestHistoryEntry,
   NodeTestHistoryHeader,
@@ -27,7 +28,7 @@ export type NodeTestHistorySummary = {
   profile: 'node-test'
   status: NodeTestHistoryIndex['status']
   reason?: string
-  verification: 'verified' | 'unavailable'
+  verification: HistoryVerification
   /** The cited test file and its title path, as the header names them, for labels such as a failed open's notification. */
   testFile: string
   testTitles?: string[]

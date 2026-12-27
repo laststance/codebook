@@ -49,6 +49,13 @@ import { unconfirmedWritersInLocalTime } from '../utils/unconfirmedWritersInLoca
 
 import type { SavedStudyRemovalHost } from './savedStudyRemovalHost'
 
+/**
+ * Which of the two stores a saved study to delete or to copy stands in: `browser` for a page's recording, `node` for the history of any other run, a Rust or a PHP test's too.
+ * Made by the Study pane for the chosen study ({@link studyClient}), or by {@link SavedStudyRemoval.resolveRemovalTarget} when the caller does not know it.
+ * @example 'node' // the replay of a `rust-test` run
+ */
+export type RemovedStudyKind = 'browser' | 'node'
+
 /** Snapshot of workspace lifecycle and debugger ownership taken before deleting a non-browser replay so post-deletion transitions abort cleanly if the reader closes, moves on, opens a browser Recording, or returns to Live. */
 export type NonBrowserRemovalTransitionGuard = {
   readonly lifetime: number
@@ -292,7 +299,7 @@ export class SavedStudyRemoval {
   resolveRemovalTarget(
     studyId: StudyId,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ):
     | { kind: 'browser'; entry: StudyCatalogEntry }
     | { kind: 'node'; profile: NodeHistoryProfile; summary: NodeHistorySummary }
@@ -351,7 +358,7 @@ export class SavedStudyRemoval {
   private studyRemovalRefusal(
     studyId: StudyId,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ): string | undefined {
     const sentences =
       this.host.studyRemovalAvailability() === 'no-trash'
@@ -454,7 +461,7 @@ export class SavedStudyRemoval {
   private refuseStudyRemoval(
     studyId: StudyId,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ): boolean {
     const refusal = this.studyRemovalRefusal(studyId, profile, targetKind)
     if (!refusal) return false
@@ -490,7 +497,7 @@ export class SavedStudyRemoval {
   private async refuseRemovalWithoutTrash(
     studyId: StudyId,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ): Promise<boolean> {
     if (this.host.studyRemovalAvailability() !== 'no-trash') return false
     const target = this.host.resolveRemovalTarget(studyId, profile, targetKind)
@@ -553,7 +560,7 @@ export class SavedStudyRemoval {
     studyId: StudyId,
     asking?: Pick<vscode.Webview, 'postMessage'>,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ): Promise<void> {
     const answer = await this.writeStudyFilesToClipboard(
       studyId,
@@ -572,7 +579,7 @@ export class SavedStudyRemoval {
   private async writeStudyFilesToClipboard(
     studyId: StudyId,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ): Promise<StudyFilesCopied> {
     const files = this.host.removalFilesOf(studyId, profile, targetKind)
     const identity = { studyId, ...(profile ? { profile } : {}) }
@@ -601,7 +608,7 @@ export class SavedStudyRemoval {
   removalFilesOf(
     studyId: StudyId,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ): StudyRemovalView['files'] {
     if (targetKind === 'browser')
       return profile ? undefined : this.host.listedStudyFiles.get(studyId)
@@ -730,7 +737,7 @@ export class SavedStudyRemoval {
   private async studyRemovalConfirmed(
     studyId: StudyId,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ): Promise<
     | { kind: 'browser'; studyId: StudyId }
     | { kind: 'node'; studyId: StudyId; profile: NodeHistoryProfile }
@@ -755,9 +762,9 @@ export class SavedStudyRemoval {
   private removalConfirmationPrompt(
     studyId: StudyId,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ):
-    | { kind: 'browser' | 'node'; detail: string; profile?: NodeHistoryProfile }
+    | { kind: RemovedStudyKind; detail: string; profile?: NodeHistoryProfile }
     | undefined {
     const before = this.host.resolveRemovalTarget(studyId, profile, targetKind)
     const messages = studyRemovalMessages()
@@ -785,9 +792,9 @@ export class SavedStudyRemoval {
   /** Re-validates a confirmed removal target against the current state after the modal dialog closes. */
   recheckConfirmedRemoval(
     studyId: StudyId,
-    expectedKind: 'browser' | 'node',
+    expectedKind: RemovedStudyKind,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ):
     | { kind: 'browser'; studyId: StudyId }
     | { kind: 'node'; studyId: StudyId; profile: NodeHistoryProfile }
@@ -833,7 +840,7 @@ export class SavedStudyRemoval {
     studyId: StudyId,
     removalRequest?: number,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ): Promise<void> {
     // No await while nothing is in front: two requests of one moment must not both pass this line before the first is taken. A waiting request that another one overtook waits for that one.
     while (this.isFilesRequestInFront()) await this.studyRemovalCheck
@@ -851,7 +858,7 @@ export class SavedStudyRemoval {
     studyId: StudyId,
     removalRequest?: number,
     profile?: NodeHistoryProfile,
-    targetKind?: 'browser' | 'node',
+    targetKind?: RemovedStudyKind,
   ): Promise<void> {
     // One removal at a time: a second request while this one is checked, while the dialog is open or while files are moving opens no second dialog.
     if (this.studyRemovalTakenOrInProgress()) return

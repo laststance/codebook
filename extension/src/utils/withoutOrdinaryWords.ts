@@ -4,7 +4,7 @@ import {
 } from '../constants'
 
 import { languageOf } from './maskedSource'
-import { textRegionsOf, type TextRegion } from './textRegionsOf'
+import { textRegionsOf, type NonCodeRegion } from './textRegionsOf'
 
 /** Files whose lines are written sentences. */
 const DOCUMENT_PATH = /\.(?:mdx?|rst|adoc)$/i
@@ -36,7 +36,7 @@ const withoutSentence = (text: string, least: number): string =>
 /** Finds what a text in quotes says. Called by {@link sentenceIn}. @returns The place of its words, or `undefined` where its quote marks stand against a word (`don't`), so they may not belong together. @example quotedPartOf("say('No.')", { start: 4, end: 9, kind: 'text' }) // => { start: 5, end: 8 } */
 function quotedPartOf(
   text: string,
-  { start, end }: TextRegion,
+  { start, end }: NonCodeRegion,
 ): { start: number; end: number } | undefined {
   // The letters of a raw text (`rb"…"`) belong to its quotes.
   const isApart =
@@ -51,7 +51,7 @@ function quotedPartOf(
 /** Finds the part of a comment or a text in quotes that can be a sentence. Called by {@link withoutOrdinaryWords}. @param isSettings - Whether the file is read as settings, whose comments are found by {@link SETTINGS_COMMENT} and whose quotes close on their line. */
 function sentenceIn(
   text: string,
-  region: TextRegion,
+  region: NonCodeRegion,
   isSettings: boolean,
 ): { start: number; end: number } | undefined {
   if (region.kind === 'text') {

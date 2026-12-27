@@ -1,5 +1,9 @@
 import type { StudyId } from './domainTypes'
 import type {
+  HistorySummaryStatus,
+  HistoryVerification,
+} from './historyStorageDescriptor'
+import type {
   NodeScriptHistoryEntry,
   NodeScriptHistoryHeader,
   NodeScriptHistorySeal,
@@ -22,9 +26,9 @@ export type NodeScriptHistorySummary = {
   studyId: StudyId
   createdAt: string
   profile: 'node-script'
-  status: 'recording' | 'complete' | 'partial' | 'interrupted'
+  status: HistorySummaryStatus
   reason?: string
-  verification: 'verified' | 'unavailable'
+  verification: HistoryVerification
   question: string
   /** The saved learning title, absent before the chat saved its explanation. */
   title?: string

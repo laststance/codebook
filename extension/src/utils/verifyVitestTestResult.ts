@@ -4,6 +4,8 @@ import { z } from 'zod'
 
 import { VITEST_REPORT_LIMIT_BYTES } from '../constants'
 
+import type { SingleTestResult } from './verifyNodeNativeTestResult'
+
 const reportSchema = z.object({
   testResults: z.array(
     z.object({
@@ -66,7 +68,7 @@ export async function verifyVitestTestResult(
   testFile: string,
   testTitles: readonly string[],
   limitBytes = VITEST_REPORT_LIMIT_BYTES,
-): Promise<'passed' | 'failed'> {
+): Promise<SingleTestResult> {
   const size = await stat(reportFile).then(
     (entry) => entry.size,
     () => undefined,

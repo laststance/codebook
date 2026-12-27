@@ -8,6 +8,15 @@ import type { CitedStopRefusalProfile } from './describeCitedStopMismatch'
 import { pinCitedBookNode, type CitedStopDeclaration } from './pinCitedBookNode'
 
 /**
+ * What can end a run's preparation: the run's cancellation, and the time at which its preparation expires.
+ * Made by {@link StudyService} when a run starts.
+ * @example { signal: controller.signal, deadlineAt: 1_766_800_000_000 }
+ */
+export type StudyPreparationControl = Required<
+  NonNullable<Parameters<RepositorySourceService['prepare']>[1]>
+>
+
+/**
  * Pins a node-server run's declared stops to the exact retained article revision before the server can be launched (D12), so a stop whose citation or file changed is refused while nothing runs.
  * Called by {@link StudyService} as the first asynchronous step of a node-server preparation, after the workspace trust check.
  * @param configuration - The strictly parsed node-server declaration.
@@ -36,9 +45,7 @@ export async function prepareNodeServerStudy<
 >(
   configuration: Configuration,
   books: RepositoryBookStore,
-  control: Required<
-    NonNullable<Parameters<RepositorySourceService['prepare']>[1]>
-  >,
+  control: StudyPreparationControl,
   now = Date.now,
   subject:
     | 'Node server'

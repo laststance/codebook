@@ -7,6 +7,7 @@ import {
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
   SWIFT_TEST_RUN_TIMEOUT_MS,
 } from './constants'
+import type { OutputChannel } from './domainTypes'
 import { StudyError } from './errors'
 import { OwnedLldbRunBase, type SharedLldbRunInput } from './ownedLldbRunBase'
 import type { SwiftTestConfiguration } from './swiftTestConfigSchemas'
@@ -346,7 +347,7 @@ export class OwnedSwiftTestRun
     )
   }
 
-  protected handleRawOutput(text: string, channel: 'stdout' | 'stderr'): void {
+  protected handleRawOutput(text: string, channel: OutputChannel): void {
     if (this.isTerminal() || !text) return
     this.showOutput(this.redactors[channel].write(text), channel)
   }

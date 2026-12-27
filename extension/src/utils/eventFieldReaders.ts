@@ -1,6 +1,13 @@
 import { redactSecretText } from './redactSecretText'
 
 /**
+ * The fields of a run's event by name, before or after its private values are cut out; each value is still to be checked.
+ * Made by {@link sanitizedEventFields} from what the run recorded, then by each profile's choice of the fields it keeps.
+ * @example { path: 'src/cart.ts', line: 12 }
+ */
+export type EventFields = Record<string, unknown>
+
+/**
  * Reads a text field of a run's event: masked first, then cut, so a secret split by the cut can never survive.
  * @param value - The raw field.
  * @param limit - The most characters kept.
@@ -35,7 +42,7 @@ export function integerField(value: unknown): number | null {
 export function sanitizedEventFields(
   detail: unknown,
   sanitize: (text: string) => string,
-): Record<string, unknown> {
+): EventFields {
   const entries =
     detail && typeof detail === 'object' ? Object.entries(detail) : []
   return Object.fromEntries(

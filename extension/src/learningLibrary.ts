@@ -139,6 +139,15 @@ function isSameCommitPointer(
   )
 }
 
+/**
+ * A saved study with the state of its catalog file: `saved` when that file describes exactly this archive, `failed` with the reason when it does not and Retry storage has to write it again.
+ * Made by {@link LearningLibrary.readCheckpoint}.
+ * @example { study, status: 'failed', reason: 'History checkpoint incomplete; retry storage. …' }
+ */
+export type SavedCheckpoint = Awaited<
+  ReturnType<LearningLibrary['readCheckpoint']>
+>
+
 /** Moves one file or directory of a saved study to the system Trash; injected into {@link LearningLibrary.removeStudy} so the library stays free of the editor API. @example const moveToTrash: StudyMover = (path) => workspace.fs.delete(Uri.file(path), { recursive: true, useTrash: true }) */
 export type StudyMover = (path: string) => Promise<void>
 
@@ -1329,7 +1338,7 @@ export class LearningLibrary {
       metadata: ReturnType<LearningLibrary['parseMetadataBytes']>
       stat: Pick<ArchiveStat, 'size' | 'mtimeMs'>
     }>,
-  ): ReturnType<LearningLibrary['readCheckpoint']> {
+  ): Promise<SavedCheckpoint> {
     try {
       const { metadata, stat } = await loadMetadataAndStat()
       const { archive, ...checkpointedFields } = metadata
@@ -1364,7 +1373,7 @@ export class LearningLibrary {
   readCheckpointForPointer(
     id: string,
     pointer: StudyCommitPointer,
-  ): ReturnType<LearningLibrary['readCheckpoint']> {
+  ): Promise<SavedCheckpoint> {
     return this.checkpointFromPointer(studyIdSchema.parse(id), pointer)
   }
 
@@ -1415,7 +1424,7 @@ export class LearningLibrary {
   private async checkpointFromPointer(
     identity: string,
     pointer: StudyCommitPointer,
-  ): ReturnType<LearningLibrary['readCheckpoint']> {
+  ): Promise<SavedCheckpoint> {
     const { study, storage, stat } = await this.readArchiveFromPointer(
       identity,
       pointer,
@@ -1448,7 +1457,7 @@ export class LearningLibrary {
   private async checkpointOf(
     identity: string,
     newerFormat: number | undefined,
-  ): ReturnType<LearningLibrary['readCheckpoint']> {
+  ): Promise<SavedCheckpoint> {
     const { study, storage, path } = await this.readArchive(
       identity,
       newerFormat,

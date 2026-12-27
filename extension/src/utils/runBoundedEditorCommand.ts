@@ -2,6 +2,13 @@ import { sleepUntilAborted } from './sleepUntilAborted'
 import { thrownMessage } from './thrownMessage'
 import { waitWithin, type BoundedWait } from './waitWithin'
 
+/**
+ * How an editor command failed to do its work: it `threw`, or it did not answer in time.
+ * Made by {@link runBoundedEditorCommand}; the hand-over to a chat words its refusal from it.
+ * @example 'timed-out' // `devin.sendTextToChat` had not answered after 5 seconds
+ */
+export type EditorCommandFailureState = 'threw' | 'timed-out'
+
 /** One bounded editor command execution outcome returned by {@link runBoundedEditorCommand}. */
 export type BoundedCommandOutcome =
   | { state: 'ok'; wasInvoked: true }
@@ -171,7 +178,10 @@ export async function checkPanelCommandsWithin(options: {
   sleep?: (delayMs: number, signal: AbortSignal) => Promise<void>
   unavailableReason: (commands: readonly string[]) => string | undefined
   formatListFailure: (
-    outcome: Extract<BoundedCommandOutcome, { state: 'timed-out' | 'threw' }>,
+    outcome: Extract<
+      BoundedCommandOutcome,
+      { state: EditorCommandFailureState }
+    >,
   ) => string
 }): Promise<string | undefined> {
   const signal = options.signal ?? new AbortController().signal
@@ -225,10 +235,16 @@ export async function runBoundedPanelHandOver(options: {
   unavailableReason: (commands: readonly string[]) => string | undefined
   failBeforeSend: (
     stepLabel: string,
-    outcome: Extract<BoundedCommandOutcome, { state: 'timed-out' | 'threw' }>,
+    outcome: Extract<
+      BoundedCommandOutcome,
+      { state: EditorCommandFailureState }
+    >,
   ) => PanelWikiHandOver
   failAtSend: (
-    outcome: Extract<BoundedCommandOutcome, { state: 'timed-out' | 'threw' }>,
+    outcome: Extract<
+      BoundedCommandOutcome,
+      { state: EditorCommandFailureState }
+    >,
   ) => PanelWikiHandOver
 }): Promise<PanelWikiHandOver> {
   const wait: BoundedWait = {

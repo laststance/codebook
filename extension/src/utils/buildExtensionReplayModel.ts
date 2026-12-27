@@ -5,6 +5,7 @@ import type {
   ExtensionPauseCloseReason,
 } from '../chromeExtensionHistorySchemas'
 import type { OneBasedLine, StopNumber, StudyId } from '../domainTypes'
+import type { HistorySummaryStatus } from '../historyStorageDescriptor'
 
 import { extensionCaptureHasSource } from './extensionCaptureHasSource'
 
@@ -82,7 +83,7 @@ export type ExtensionReplayMoment = {
 export type ExtensionReplayModel = {
   studyId: StudyId
   header: ExtensionHistoryHeader
-  status: 'recording' | 'complete' | 'partial' | 'interrupted'
+  status: HistorySummaryStatus
   reason?: string
   /** The timeline in order: by run-clock time, equal times by journal sequence. */
   events: readonly ExtensionReplayEvent[]

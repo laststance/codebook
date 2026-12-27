@@ -17,10 +17,17 @@ const repository = z.strictObject({
   groups: z.array(leaf).min(REPOSITORY_MIN_EDITOR_GROUP_COUNT),
 })
 
+/**
+ * What an arrangement of the editor's groups is for: `study` for the Application, the source and the Study pane, `repository` for the Wiki's columns.
+ * Made by {@link StudyWorkspace.open}'s caller and passed on to each arrangement.
+ * @example 'repository' // the Wiki takes the columns that stand
+ */
+export type StudyLayoutMode = 'repository' | 'study'
+
 /** Verifies requested equal splits before {@link StudyWorkspace} adopts a host receipt, excluding manual sizes and other topologies. @example isBalancedEditorLayout({ orientation: 0, groups: [{ size: 220 }, { size: 220 }, { size: 220 }] }, 'repository') // true */
 export function isBalancedEditorLayout(
   layout: unknown,
-  mode: 'study' | 'repository',
+  mode: StudyLayoutMode,
 ): boolean {
   const parsed =
     mode === 'study' ? study.safeParse(layout) : repository.safeParse(layout)

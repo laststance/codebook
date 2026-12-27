@@ -3,11 +3,12 @@ import {
   NODE_SERVER_OUTPUT_COALESCE_MS,
   NODE_SERVER_OUTPUT_TEXT_LIMIT_CHARS,
 } from '../constants'
+import type { OutputChannel } from '../domainTypes'
 
 /** One chunk of server output that waits for its history, or several joined to one at the time of the first. */
 export type HeldOutput = {
   elapsedMs: number
-  channel: 'stdout' | 'stderr'
+  channel: OutputChannel
   text: string
 }
 

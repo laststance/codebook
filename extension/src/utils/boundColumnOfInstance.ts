@@ -1,11 +1,8 @@
 import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
 
-import type { createBundleVerifier } from './createBundleVerifier'
+import type { BundleVerifier } from './createBundleVerifier'
 
-type ColumnsOfLine = Pick<
-  ReturnType<typeof createBundleVerifier>,
-  'mappedColumnsOfLine'
->
+type ColumnsOfLine = Pick<BundleVerifier, 'mappedColumnsOfLine'>
 
 /**
  * Gives the column at which a script's own map puts the statement that a stop was bound on in another script of the same module, so a pause in that script is judged by its own map and not by the column of the other script's map.

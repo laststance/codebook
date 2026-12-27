@@ -19,7 +19,7 @@ import { afterOperationOf } from './afterOperationOf'
 import { assertConfiguredDescriptor } from './assertConfiguredDescriptor'
 import { assertObservationFormatFields } from './assertObservationFormatFields'
 import { assertTypedCharacters } from './assertTypedCharacters'
-import { configuredStops } from './configuredStops'
+import { type ConfiguredStop, configuredStops } from './configuredStops'
 import { declaredOperationsOf } from './declaredOperationsOf'
 import { declaresDevServer } from './declaresDevServer'
 import { declaresViteServerStop } from './declaresViteServerStop'
@@ -59,7 +59,7 @@ function isValidCapturedTypeValue(
 
 /** Validates one declared stop inspection against its resolved captured/unavailable observation maps. */
 function assertDeclaredInspectionResult(
-  inspection: ReturnType<typeof configuredStops>[number]['inspections'][number],
+  inspection: ConfiguredStop['inspections'][number],
   values: ReadonlyMap<string, ConfiguredObservation['values'][string]>,
   unavailable: ReadonlyMap<string, string>,
   allowFormat28: boolean,
@@ -87,7 +87,7 @@ function assertDeclaredInspectionResult(
 function assertObservationFacts(
   study: Omit<ConfiguredStudy, 'captures'>,
   observation: ConfiguredObservation,
-  stop: ReturnType<typeof configuredStops>[number],
+  stop: ConfiguredStop,
   index: number,
   continuedIndex: number,
 ): Map<string, ConfiguredObservation['values'][string]> {
@@ -126,7 +126,7 @@ function assertObservationFacts(
 /** Validates interpretation identities and cited facts of one observation against its resolved captured values. */
 function assertObservationInterpretations(
   observation: ConfiguredObservation,
-  stop: ReturnType<typeof configuredStops>[number],
+  stop: ConfiguredStop,
   values: ReadonlyMap<string, ConfiguredObservation['values'][string]>,
   allowFormat28: boolean,
   seenInterpretationIds: Set<string>,
@@ -156,7 +156,7 @@ function assertObservationInterpretations(
 function assertObservationFactsAndInterpretations(
   study: Omit<ConfiguredStudy, 'captures'>,
   observation: ConfiguredObservation,
-  stop: ReturnType<typeof configuredStops>[number],
+  stop: ConfiguredStop,
   index: number,
   continuedIndex: number,
   seenInterpretationIds: Set<string>,
@@ -322,7 +322,7 @@ function assertObservationIdentity(
 function sealedSourceOf(
   descriptor: ConfiguredDescriptor,
   observation: ConfiguredObservation,
-  stop: ReturnType<typeof configuredStops>[number],
+  stop: ConfiguredStop,
 ): ConfiguredDescriptor['sources'][number] {
   const source = descriptor.sources.find(
     ({ path }) => path === stop.source.path,
@@ -406,7 +406,7 @@ function continuedObservationIndexOf(
 function assertObservations(
   study: Omit<ConfiguredStudy, 'captures'>,
   descriptor: ConfiguredDescriptor,
-  stops: ReturnType<typeof configuredStops>,
+  stops: ConfiguredStop[],
 ): void {
   const continuedIndex = continuedObservationIndexOf(study)
   const sessions = new PauseSessions(),

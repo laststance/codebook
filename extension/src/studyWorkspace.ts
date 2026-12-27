@@ -96,7 +96,7 @@ import {
   repositorySelectionSchema,
   type RepositorySelection,
 } from './learnerSchemas'
-import { LearningLibrary } from './learningLibrary'
+import { LearningLibrary, type SavedCheckpoint } from './learningLibrary'
 import {
   NodeHistoryRepository,
   isNodeHistoryProfile,
@@ -117,6 +117,7 @@ import { NodeServerLearningSave } from './nodeServerLearningSave'
 import {
   type NodeTestHistoryIndex,
   type NodeTestHistoryLearningDecision,
+  type NodeTestHistoryStop,
 } from './nodeTestHistorySchemas'
 import type {
   NodeHistoryStore,
@@ -195,6 +196,7 @@ import {
   type LearnerProgress,
   type SourceBaselines,
   type CitationSourceStates,
+  type LiveStudy,
 } from './studyModel'
 import { itemSchema, type StudyCatalogEntry } from './studySchemas'
 import { ApplicationEditorGroup } from './studyWorkspace/applicationEditorGroup'
@@ -229,12 +231,11 @@ import {
   type AdmittedNodeMoment,
   type NodeMomentReturn,
   type ExtensionMomentPresentation,
-  type NodeTestHistoryStop,
 } from './studyWorkspace/nodeReplayMoments'
 import { createNodeReplayMomentsHost } from './studyWorkspace/nodeReplayMomentsHost'
 import { OutputTerminalColumn } from './studyWorkspace/outputTerminalColumn'
 import { createOutputTerminalColumnHost } from './studyWorkspace/outputTerminalColumnHost'
-import { PaneMessages } from './studyWorkspace/paneMessages'
+import { PaneMessages, type StudyPaneKind } from './studyWorkspace/paneMessages'
 import {
   messageSchema,
   type PaneMessageOf,
@@ -252,15 +253,24 @@ import {
 import { createPreparationKeyboardHost } from './studyWorkspace/preparationKeyboardHost'
 import { PresentationChange } from './studyWorkspace/presentationChange'
 import { createPresentationChangeHost } from './studyWorkspace/presentationChangeHost'
-import { PresentationGuards } from './studyWorkspace/presentationGuards'
+import {
+  type ForeignTabFocusReturn,
+  PresentationGuards,
+} from './studyWorkspace/presentationGuards'
 import { createPresentationGuardsHost } from './studyWorkspace/presentationGuardsHost'
 import { PresentationPlacement } from './studyWorkspace/presentationPlacement'
 import { createPresentationPlacementHost } from './studyWorkspace/presentationPlacementHost'
-import { PresentationReceipts } from './studyWorkspace/presentationState'
+import {
+  PresentationReceipts,
+  type StudyPanePositions,
+} from './studyWorkspace/presentationState'
 import { createPresentationReceiptsHost } from './studyWorkspace/presentationStateHost'
 import { ReaderControls } from './studyWorkspace/readerControls'
 import { createReaderControlsHost } from './studyWorkspace/readerControlsHost'
-import { ReaderEntry } from './studyWorkspace/readerEntry'
+import {
+  ReaderEntry,
+  type StudyEntryOrigin,
+} from './studyWorkspace/readerEntry'
 import { createReaderEntryHost } from './studyWorkspace/readerEntryHost'
 import { ReplayBottomPanel } from './studyWorkspace/replayBottomPanel'
 import { replayInvalidationLabel } from './studyWorkspace/replayInvalidationLabel'
@@ -387,7 +397,10 @@ import type {
 } from './utils/installNodeTestOutput'
 import { isPaneHeightReport } from './utils/installPaneHeightReport'
 import type { isApplicationGroupMarkerProven } from './utils/isApplicationGroupMarkerProven'
-import { isBalancedEditorLayout } from './utils/isBalancedEditorLayout'
+import {
+  isBalancedEditorLayout,
+  type StudyLayoutMode,
+} from './utils/isBalancedEditorLayout'
 import { isChatEditorTabInput } from './utils/isChatEditorTabInput'
 import { isCodebookPaneViewType } from './utils/isCodebookPaneViewType'
 import { isCollapsedEditorGroup } from './utils/isCollapsedEditorGroup'
@@ -530,9 +543,7 @@ interface ClosingReader {
   readonly hadKeyboardInEditors: boolean
   /** One of the reader's own panes or its captured source was the active editor. */
   readonly closesActiveEditor: boolean
-  readonly giveKeyboardBackToChat: ReturnType<
-    StudyWorkspace['retainForeignTabFocus']
-  >
+  readonly giveKeyboardBackToChat: ForeignTabFocusReturn
 }
 // What the reader selects while no saved study is shown: at first start, and after the last study that could be opened was removed.
 const NO_STUDY_SELECTION: RetainedStudySelection = {
@@ -582,9 +593,7 @@ function fileOfTabInput(input: unknown): vscode.Uri | undefined {
 function missingLearningParts(
   archive: RetainedStudy,
   recording: Awaited<ReturnType<RecordingStore['read']>>,
-  recordedStudyOutcome: ReturnType<
-    StudyService['state']
-  >['recordedStudyOutcome'],
+  recordedStudyOutcome: LiveStudy['recordedStudyOutcome'],
 ): string[] {
   const missing: string[] = []
   if (!projectLearningSummary(archive))
@@ -1121,7 +1130,7 @@ export class StudyWorkspace {
    * The tab outside the text editors and the Study panes that had the keyboard when the editor last showed one (Cursor's Agent chat as a tab of another editor part), kept by {@link sampleKeyboardOutsideEditors} for {@link PauseKeyboard.returnsKeyboardToChatAtPause}: `giveBack` is what {@link retainForeignTabFocus} answered then, and `leftAtMs` the moment a text editor or a Study pane became active afterwards. `pause` is set from a stack frame of the editor's debugger until the next frame or the end of the pause ({@link judgeKeyboardAtPauseBegin}, {@link judgeKeyboardAtPauseEnd}): `openedByDebugger` names the document the debugger had opened with the keyboard when the frame was reported, `undefined` when no text editor was active then, and `state` says whether the reader's one return of that pause is still owed (`'unsettled'`), running (`'settling'`, {@link PauseKeyboard.owedPauseOf}) or done (`'settled'`). The whole record is `undefined` while a text editor or a Study pane is known to have the keyboard, which is also what a side-view chat reads as.
    */
   private keyboardOutsideEditors?: {
-    giveBack: NonNullable<ReturnType<StudyWorkspace['retainForeignTabFocus']>>
+    giveBack: NonNullable<ForeignTabFocusReturn>
     leftAtMs?: number
     pause?: KeyboardPauseOfRecord
   }
@@ -1217,9 +1226,9 @@ export class StudyWorkspace {
     mode: 'study' | 'repository' | 'study-reentry'
     signature: string
     groups: { group: vscode.TabGroup; column: vscode.ViewColumn }[]
-    panes: ReturnType<StudyWorkspace['studyPanePositions']>
+    panes: StudyPanePositions
     sourceTargetColumn?: vscode.ViewColumn
-    pendingPanes?: ReturnType<StudyWorkspace['studyPanePositions']>
+    pendingPanes?: StudyPanePositions
   }
   /** The main layout Codebook confirmed last: its signature (the layout's JSON), the groups and their columns, and the panes' positions; `undefined` while no layout is confirmed. */
   private get layoutReceipt(): StudyWorkspace['confirmedLayoutReceipt'] {
@@ -1254,8 +1263,8 @@ export class StudyWorkspace {
     signature: string
     studyLayout: unknown
     groups: NonNullable<StudyWorkspace['layoutReceipt']>['groups']
-    before: ReturnType<StudyWorkspace['studyPanePositions']>
-    after: ReturnType<StudyWorkspace['studyPanePositions']>
+    before: StudyPanePositions
+    after: StudyPanePositions
   }
   private readonly editorGroupIdentities = new WeakMap<
     vscode.TabGroup,
@@ -2238,7 +2247,7 @@ export class StudyWorkspace {
   private async applyTestReplaySqueezedSpacing(
     owned: NonNullable<StudyWorkspace['applicationGroup']>,
     layout: unknown,
-    panes: ReturnType<StudyWorkspace['studyPanePositions']>,
+    panes: StudyPanePositions,
     assertCurrent: () => void,
   ): Promise<boolean> {
     const outcome =
@@ -2604,13 +2613,7 @@ export class StudyWorkspace {
     namesEmptyGroupHeldByChat?: Parameters<
       PresentationGuards['retainForeignTabFocus']
     >[3],
-  ):
-    | ((
-        takenByEditor?: boolean,
-        stillCurrent?: () => boolean,
-        toldCause?: ChatKeyboardReturnCause,
-      ) => Promise<boolean>)
-    | undefined {
+  ): ForeignTabFocusReturn {
     return this.presentationGuards.retainForeignTabFocus(
       activatedByClose,
       withoutPanePress,
@@ -2993,7 +2996,7 @@ export class StudyWorkspace {
     input: PresentationIntent,
     transition: NonNullable<StudyWorkspace['presentationTransition']>,
     restoreFocus?: ReturnType<StudyWorkspace['capturePresentationFocus']>,
-    returnForeignFocus?: ReturnType<StudyWorkspace['retainForeignTabFocus']>,
+    returnForeignFocus?: ForeignTabFocusReturn,
     requester: PresentationRequester = 'learner',
   ): Promise<PresentationState> {
     return await new PresentationChange(this.presentationChangeHost, {
@@ -4210,7 +4213,7 @@ export class StudyWorkspace {
   private async readLinkedCheckpoint(
     binding: BookObservationBinding,
     assertCurrent: () => void,
-  ): ReturnType<LearningLibrary['readCheckpoint']> {
+  ): Promise<SavedCheckpoint> {
     const checkpoint = await this.library!.readCheckpoint(binding.studyId)
     assertCurrent()
     const holdsLinkedObservation = checkpoint.study.observations.some(
@@ -4642,7 +4645,7 @@ export class StudyWorkspace {
   private async measureBeforePanesBesideForeignTab(
     signal: AbortSignal | undefined,
     lifetime: number,
-  ): Promise<ReturnType<StudyWorkspace['retainForeignTabFocus']>> {
+  ): Promise<ForeignTabFocusReturn> {
     const giveBack = this.retainForeignTabFocus(undefined)
     const firstInput = vscode.window.tabGroups.all.find(
       (group) => group.viewColumn === vscode.ViewColumn.One,
@@ -4675,7 +4678,7 @@ export class StudyWorkspace {
    */
   async open(
     signal?: AbortSignal,
-    origin: 'study' | 'repository' | 'presentation' = 'study',
+    origin: StudyEntryOrigin = 'study',
     preserveRecordingKeyboard = false,
     forAgent = false,
   ): Promise<void> {
@@ -4886,7 +4889,7 @@ export class StudyWorkspace {
    */
   private entryPlacesSourceDestination(
     forAgent: boolean,
-    origin: 'study' | 'repository' | 'presentation',
+    origin: StudyEntryOrigin,
   ): boolean {
     if (forAgent && this.liveComposition && origin === 'study') return true
     return !forAgent && this.summaryComposition && this.app === undefined
@@ -5487,7 +5490,7 @@ export class StudyWorkspace {
    */
   private async finishCurrentReturn(
     lifetime: number,
-    returnForeignFocus: ReturnType<StudyWorkspace['retainForeignTabFocus']>,
+    returnForeignFocus: ForeignTabFocusReturn,
     learnersPlace?: ReturnType<StudyWorkspace['learnersKeyboardPlace']>,
     chatCause?: ChatKeyboardReturnCause,
     yieldedToLearner = false,
@@ -6175,7 +6178,7 @@ export class StudyWorkspace {
    * @example const movedKeyboardToSideBar = await this.endEnlargementAtClose(giveKeyboardBackToChat)
    */
   private async endEnlargementAtClose(
-    giveKeyboardBackToChat: ReturnType<StudyWorkspace['retainForeignTabFocus']>,
+    giveKeyboardBackToChat: ForeignTabFocusReturn,
   ): Promise<boolean> {
     if (!this.workspaceClosing.hasEnlargementToEndAtClose()) return false
     // Native group creation/removal already ends maximization; its newer layout must not be expanded again or replaced by the old reading sizes.
@@ -12433,7 +12436,7 @@ export class StudyWorkspace {
    * Serializes {@link releaseApplicationGroup} and {@link retireEmptyCreatedGroups} inside one retirement queue turn (permitted during `dispose()` too so workspace replacement never leaks empty columns) and restores chat focus if close-time unlocking borrowed it.
    */
   private async releaseAndRetireGroupsAtClose(
-    giveKeyboardBackToChat: ReturnType<StudyWorkspace['retainForeignTabFocus']>,
+    giveKeyboardBackToChat: ForeignTabFocusReturn,
   ): Promise<void> {
     const chatReturnBeforeRetire =
       giveKeyboardBackToChat ??
@@ -12560,7 +12563,7 @@ export class StudyWorkspace {
    */
   private async parkApplicationForRepository(
     saved: NonNullable<StudyWorkspace['repositoryLayoutOrigin']>,
-    grid: Awaited<ReturnType<StudyWorkspace['readMainEditorGrid']>>,
+    grid: MainEditorGrid,
     assertCurrent: () => void,
     retainInput: (
       guard: ReturnType<ArticleLayout['retainArticleReturnInput']>,
@@ -14208,9 +14211,7 @@ export class StudyWorkspace {
   }
 
   /** Forwards to {@link PresentationReceipts.studyPanePositions}, where this member's body moved (Cycle 0094 task 13). */
-  private studyPanePositions(): ReturnType<
-    PresentationReceipts['studyPanePositions']
-  > {
+  private studyPanePositions(): StudyPanePositions {
     return this.presentationReceipts.studyPanePositions()
   }
 
@@ -14232,7 +14233,7 @@ export class StudyWorkspace {
 
   /** Forwards to {@link PresentationReceipts.sameStudyPanePositions}, where this member's body moved (Cycle 0094 task 13). */
   private sameStudyPanePositions(
-    previous: ReturnType<StudyWorkspace['studyPanePositions']>,
+    previous: StudyPanePositions,
     sourceTargetColumn?: vscode.ViewColumn,
   ): boolean {
     return this.presentationReceipts.sameStudyPanePositions(
@@ -14697,8 +14698,8 @@ export class StudyWorkspace {
     saved: NonNullable<StudyWorkspace['repositoryLayoutOrigin']>,
     restoredLayout: unknown,
     studyLayout: unknown,
-    before: ReturnType<StudyWorkspace['studyPanePositions']>,
-    after: ReturnType<StudyWorkspace['studyPanePositions']>,
+    before: StudyPanePositions,
+    after: StudyPanePositions,
   ): void {
     // Native minimum sizes can expand the editor area; certify the saved split proportions, then retain exact returned pixels.
     if (
@@ -14746,7 +14747,7 @@ export class StudyWorkspace {
   private adoptManualApplicationLayout(
     owned: NonNullable<StudyWorkspace['applicationGroup']>,
     layout: unknown,
-    panes: ReturnType<StudyWorkspace['studyPanePositions']>,
+    panes: StudyPanePositions,
   ): void {
     owned.layout = layout
     this.groupSizesBeforeExpand = undefined
@@ -14762,7 +14763,7 @@ export class StudyWorkspace {
    */
   private writeMeasuredReceipt(
     layout: unknown,
-    panes: ReturnType<StudyWorkspace['studyPanePositions']>,
+    panes: StudyPanePositions,
   ): void {
     this.layoutReceipt = {
       mode: 'study',
@@ -14779,7 +14780,7 @@ export class StudyWorkspace {
   /** Switches explicit reader entry between owned layouts without merging groups or replacing manual arrangements. @example await this.arrange(signal, 'repository', true) */
   private async arrange(
     signal?: AbortSignal,
-    mode: 'study' | 'repository' = 'study',
+    mode: StudyLayoutMode = 'study',
     ownedOnly = false,
     focus?: RepositoryLayoutFocus,
     beforeScopeFocus?: (acquire?: RepositoryFocusTarget) => void,
@@ -14906,10 +14907,7 @@ export class StudyWorkspace {
   }
 
   /** Says whether a layout has the proportions {@link arrange} asked for in a mode. @example this.isLayoutOfMode('study', layout) */
-  private isLayoutOfMode(
-    mode: 'study' | 'repository',
-    layout: unknown,
-  ): boolean {
+  private isLayoutOfMode(mode: StudyLayoutMode, layout: unknown): boolean {
     return mode === 'study'
       ? isProportionalEditorLayout(this.studyLayout(), layout)
       : isBalancedEditorLayout(layout, mode)
@@ -14925,7 +14923,7 @@ export class StudyWorkspace {
    * @example await this.rememberLayout('study', lifetime, groups)
    */
   private async rememberLayout(
-    mode: 'study' | 'repository',
+    mode: StudyLayoutMode,
     lifetime: number,
     retainedGroups: readonly vscode.TabGroup[],
   ): Promise<StudyWorkspace['layoutReceipt']> {
@@ -15146,7 +15144,7 @@ export class StudyWorkspace {
    */
   private async receivePaneMessage(
     value: unknown,
-    origin: 'context' | 'moments',
+    origin: StudyPaneKind,
     owner: PaneMessageOwner,
   ): Promise<void> {
     const reply = this.openReplyOwedTo(value, owner)
@@ -15286,7 +15284,7 @@ export class StudyWorkspace {
   /** Forwards to {@link PaneMessages.receive}, which validates and carries out what a pane sends. */
   private receive(
     value: unknown,
-    origin: 'context' | 'moments',
+    origin: StudyPaneKind,
     owner?: PaneMessageOwner,
   ): Promise<void> {
     return this.paneMessages.receive(value, origin, owner)

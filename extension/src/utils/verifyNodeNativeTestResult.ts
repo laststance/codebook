@@ -12,6 +12,13 @@ import { isMissingEntryError } from './isMissingEntryError'
 import { openWithoutFollowing } from './openWithoutFollowing'
 import { readUpToLimit } from './readUpToLimit'
 
+/**
+ * How the one cited test ended.
+ * Made from the test runner's own report by {@link verifyNodeNativeTestResult}, {@link verifyBunTestResult} and {@link verifyVitestTestResult}, which throw when the report proves neither.
+ * @example 'failed' // the test ran and an assertion refused its result
+ */
+export type SingleTestResult = 'passed' | 'failed'
+
 /** Decodes report bytes strictly as UTF-8, rejecting invalid sequences. */
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true })
 
@@ -356,7 +363,7 @@ function assertSingleLeafCounts(
   ran: OutcomeRecord,
   complete: CompleteRecord,
   citedFile: string,
-): 'passed' | 'failed' {
+): SingleTestResult {
   const { counts } = complete
   if (counts.tests !== 1)
     throw new Error(NODE_NATIVE_REPORT_REFUSAL.countMismatch)
@@ -389,7 +396,7 @@ function verifySingleLeafOutcome(
   complete: CompleteRecord,
   testTitles: readonly string[],
   citedFile: string,
-): 'passed' | 'failed' {
+): SingleTestResult {
   const titlesMatch =
     ran.titlePath.length === testTitles.length &&
     ran.titlePath.every((title, index) => title === testTitles[index])
@@ -425,7 +432,7 @@ export async function verifyNodeNativeTestResult(input: {
   citedFile: string
   testTitles: readonly string[]
   limitBytes?: number
-}): Promise<'passed' | 'failed'> {
+}): Promise<SingleTestResult> {
   const limitBytes = input.limitBytes ?? NODE_NATIVE_TEST_REPORT_LIMIT_BYTES
   const read = await readNodeNativeReportFile(input.reportFile, limitBytes)
   if (read.kind === 'missing')

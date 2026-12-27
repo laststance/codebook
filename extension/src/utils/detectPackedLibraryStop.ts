@@ -2,7 +2,7 @@ import { realpath } from 'node:fs/promises'
 import { isAbsolute, normalize, relative, resolve, sep } from 'node:path'
 
 import { isInsideFolder } from './isInsideFolder'
-import type { LibraryPackage } from './libraryBuildStop'
+import type { WorkspaceLibrary } from './libraryBuildStop'
 
 /** The folder name that keeps a published copy out of the checked-out library's source. */
 const NODE_MODULES_SEGMENT = 'node_modules'
@@ -25,7 +25,7 @@ export async function detectPackedLibraryStop(
   declaredPackageRoot: string,
   stopPath: string,
   signal?: AbortSignal,
-): Promise<LibraryPackage | undefined> {
+): Promise<WorkspaceLibrary | undefined> {
   // A path that is absolute or climbs is no repository path.
   if (isAbsolute(stopPath) || normalize(stopPath).split(sep)[0] === '..')
     return undefined

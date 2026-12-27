@@ -14,7 +14,7 @@ import {
 } from './constants'
 import type { StudyId } from './domainTypes'
 import { StudyArchiveUnavailableError, StudyError } from './errors'
-import type { LearningLibrary } from './learningLibrary'
+import type { LearningLibrary, SavedCheckpoint } from './learningLibrary'
 import { RecordingStore } from './recordingStore'
 import {
   bookIdSchema,
@@ -95,10 +95,7 @@ export class RepositoryBookStore {
       revision,
     )
     const links = [],
-      checkpoints = new Map<
-        StudyId,
-        ReturnType<LearningLibrary['readCheckpoint']>
-      >()
+      checkpoints = new Map<StudyId, Promise<SavedCheckpoint>>()
     const recordings = new RecordingStore(
       this.library.directory,
       this.library.workspaceKey,
@@ -263,10 +260,7 @@ export class RepositoryBookStore {
         )
       const sourceChecks = await prepared.revalidate()
       // Final checkpoint checks share the same writer ownership as archive/learner/recorder saves.
-      const checkpoints = new Map<
-        StudyId,
-        ReturnType<LearningLibrary['readCheckpoint']>
-      >()
+      const checkpoints = new Map<StudyId, Promise<SavedCheckpoint>>()
       for (const binding of observations) {
         this.assertActive(deadlineAt, signal)
         await this.verifyBinding(binding, checkpoints)
@@ -354,10 +348,7 @@ export class RepositoryBookStore {
     signal: AbortSignal,
   ): Promise<BookObservationBinding[]> {
     const bindings: BookObservationBinding[] = []
-    const checkpoints = new Map<
-      StudyId,
-      Awaited<ReturnType<LearningLibrary['readCheckpoint']>>
-    >()
+    const checkpoints = new Map<StudyId, SavedCheckpoint>()
     for (const node of document.nodes) {
       for (const [linkIndex, link] of node.observations.entries()) {
         this.assertActive(deadlineAt, signal)
@@ -414,9 +405,7 @@ export class RepositoryBookStore {
    * @throws A `BOOK_UNAVAILABLE` {@link StudyError} naming the study when the library no longer holds it (the learner deleted it), instead of the library's bare sentence; any other read failure as it is.
    * @example await this.readLinkedCheckpoint(link.studyId)
    */
-  private readLinkedCheckpoint(
-    studyId: StudyId,
-  ): ReturnType<LearningLibrary['readCheckpoint']> {
+  private readLinkedCheckpoint(studyId: StudyId): Promise<SavedCheckpoint> {
     return this.library.readCheckpoint(studyId).catch((error: unknown) => {
       // Only the library's own class says that the archive is gone; another failure with the same words is passed on.
       if (!(error instanceof StudyArchiveUnavailableError)) throw error
@@ -431,10 +420,7 @@ export class RepositoryBookStore {
   /** Revalidates captured facts against the independent saved checkpoint on commit and every public read. @example await this.verifyBinding(binding) */
   private async verifyBinding(
     binding: BookObservationBinding,
-    checkpoints = new Map<
-      StudyId,
-      ReturnType<LearningLibrary['readCheckpoint']>
-    >(),
+    checkpoints = new Map<StudyId, Promise<SavedCheckpoint>>(),
   ): Promise<void> {
     let pending = checkpoints.get(binding.studyId)
     if (!pending) {

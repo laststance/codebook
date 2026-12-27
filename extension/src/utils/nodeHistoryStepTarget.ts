@@ -1,6 +1,13 @@
 import type { NodeTestHistoryIndex } from '../nodeTestHistorySchemas'
 
 /**
+ * Which way a step through a replay goes.
+ * Made by the transport's buttons and keys in the Study pane.
+ * @example 'next' // Next stop
+ */
+export type ReplayStepDirection = 'next' | 'previous'
+
+/**
  * Finds the event a test replay's Previous or Next moves to, by event or by stop (DS12: Previous stop and Next stop are the transport's primary buttons, Previous event and Next event its secondary ones); called by the Study workspace when the Study pane sends `node-history-step`.
  * Without a selected event, Next moves to the first candidate and Previous to the last.
  * @param entries - The history's events in sequence order.
@@ -14,7 +21,7 @@ import type { NodeTestHistoryIndex } from '../nodeTestHistorySchemas'
 export function nodeHistoryStepTarget(
   entries: readonly NodeTestHistoryIndex['entries'][number][],
   current: number | undefined,
-  direction: 'previous' | 'next',
+  direction: ReplayStepDirection,
   unit: 'event' | 'stop' = 'event',
 ): number | undefined {
   const candidates =

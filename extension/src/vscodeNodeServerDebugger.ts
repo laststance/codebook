@@ -38,6 +38,7 @@ import type {
   NodeServerRequestContext,
   NodeServerStopCapture,
   NodeServerStopTarget,
+  ServerRuntime,
 } from './nodeServerDebugger'
 import {
   OwnedBreakpointMovedError,
@@ -53,7 +54,10 @@ import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { waitUntil } from './runtimeSupport/utils/waitUntil'
 import { assertConfiguredSourceDocuments } from './utils/assertConfiguredSourceDocuments'
-import { bindOwnedNodeTestDebugSession } from './utils/bindOwnedNodeTestDebugSession'
+import {
+  bindOwnedNodeTestDebugSession,
+  type BoundNodeTestSession,
+} from './utils/bindOwnedNodeTestDebugSession'
 import { boundElsewhereRefusalText } from './utils/boundElsewhereRefusalText'
 import {
   bunScriptGateUrls,
@@ -245,12 +249,12 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   private toldPlaces = ''
   /** The write stamp of each declared stop's file as the debugger attached, when a held program has loaded none of them yet; a file that could not be read then has none. */
   private readonly writeStampsAtAttach = new Map<string, string>()
-  private bound?: Awaited<ReturnType<typeof bindOwnedNodeTestDebugSession>>
+  private bound?: BoundNodeTestSession
   private handlers?: NodeServerDebuggerHandlers
   private entryReleased = false
   private entryToken?: number
   /** The runtime the attach named: a Bun launch maps Bun's source-map paths and copies its function scopes, which arrive as closures, into history. */
-  private runtime: 'node' | 'bun' = 'node'
+  private runtime: ServerRuntime = 'node'
   /** True only for a `node-script` `loader: "bun"` attach; keeps `node-server` `loader: "bun"` attach options unchanged. */
   private bunScriptMode = false
   /** Prepared Bun script gate pause held while declared stops are armed and verified before release. */
@@ -1132,7 +1136,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     pid: number
     processGroup: number
     signal: AbortSignal
-    runtime?: 'node' | 'bun'
+    runtime?: ServerRuntime
     bunScriptMode?: boolean
   }): Promise<void> {
     const { workspace, runId } = this.input

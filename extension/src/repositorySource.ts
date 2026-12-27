@@ -18,11 +18,11 @@ import {
 import { StudyError } from './errors'
 import {
   repositoryPathSchema,
-  type BookAnchor,
   type RepositorySource,
 } from './repositorySchemas'
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { ShellSourceFinder } from './shellSourceFinder'
+import type { BookAnchor } from './sourceSchemas'
 import { describeNestedWorkspaceRefusal } from './utils/describeNestedWorkspace'
 import { gitEnvironmentWithoutInherited } from './utils/gitEnvironmentWithoutInherited'
 import { gitExecutablePath } from './utils/gitExecutablePath'

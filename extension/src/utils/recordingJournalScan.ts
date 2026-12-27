@@ -1,7 +1,12 @@
 import { lstat, open } from 'node:fs/promises'
 
 import { NODE_TEST_HISTORY_LIMIT_BYTES } from '../constants'
-import type { OneBasedLine, StopIndex, StopNumber } from '../domainTypes'
+import type {
+  OneBasedLine,
+  OutputChannel,
+  StopIndex,
+  StopNumber,
+} from '../domainTypes'
 import type {
   HistoryEntryBase,
   HistoryHeaderBase,
@@ -47,7 +52,7 @@ export type CitableEvent =
       workerGeneration: number
       stopIndex: StopNumber
     }
-  | { type: 'output'; channel: 'stdout' | 'stderr' }
+  | { type: 'output'; channel: OutputChannel }
   | { type: 'result' }
   | { type: 'request' }
   /** The recorded sign-in of a node-server run that declared `signIn`; citable so a history without a request can still be explained. */

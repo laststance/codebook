@@ -1,4 +1,4 @@
-import type { TextRegion } from './textRegionsOf'
+import type { NonCodeRegion } from './textRegionsOf'
 
 /** What a token of a source is. */
 type SourceTokenKind =
@@ -64,7 +64,7 @@ const INLINE_HTML = /^\?>|<\?(?:php|=)?$/i
 /** Tells what a text or a comment is among the tokens. The page around PHP code ends the statement before it, as a semicolon does. Called by {@link sourceTokensOf}. */
 function kindOfRegion(
   text: string,
-  { start, end, kind }: TextRegion,
+  { start, end, kind }: NonCodeRegion,
 ): SourceTokenKind {
   if (kind === 'comment') return 'comment'
   if (end - start <= 2) return 'empty-text'
@@ -120,7 +120,7 @@ function pairBrackets(
  */
 export function sourceTokensOf(
   text: string,
-  regions: readonly TextRegion[],
+  regions: readonly NonCodeRegion[],
 ): SourceTokens {
   const tokens: SourceTokens = {
     kinds: [],

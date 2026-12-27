@@ -17,6 +17,7 @@ import {
 } from './nodeServerConfigSchemas'
 import type { Cdp } from './runtimeSupport/cdp'
 import { waitUntil } from './runtimeSupport/utils/waitUntil'
+import type { LoopbackHost } from './utils/acceptsLoopbackConnection'
 import { assertNodeServerPortFree } from './utils/assertNodeServerPortFree'
 import type { ProcessOutputEvent } from './utils/captureProcessOutput'
 import {
@@ -120,7 +121,7 @@ type OwnedApiServerIdentity = {
 }
 
 /** The loopback endpoint the API accepts on, with its listener verified as the launched process's. */
-type OwnedApiServerListener = { host: '127.0.0.1' | '::1'; port: number }
+type OwnedApiServerListener = { host: LoopbackHost; port: number }
 
 /**
  * Builds the live mask of the launcher: every member reads the learner's secrets at call time, so a value typed after the launch is masked from then on.

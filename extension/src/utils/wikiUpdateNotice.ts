@@ -10,14 +10,15 @@ import {
 import { describeWikiUpdate } from './describeWikiUpdate'
 import { formatClockTime } from './formatClockTime'
 import { plainNotificationText } from './plainNotificationText'
+import type { NoticeSeverity } from './showPlainNotice'
 import type { WikiUpdateStatus } from './wikiUpdateRun'
 
 /** The button of an update notification that opens the browser Wiki. */
 export const OPEN_WIKI_ACTION = 'Open LLM Wiki'
 
 /** The editor notification for one ended update: how loud it is, what it says and the buttons it offers. */
-export type WikiUpdateNotice = {
-  severity: 'information' | 'warning' | 'error'
+type WikiUpdateNotice = {
+  severity: NoticeSeverity
   message: string
   /** Button labels; an error notification with a button stays until the learner dismisses it. */
   actions: string[]

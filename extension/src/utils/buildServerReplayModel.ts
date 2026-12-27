@@ -4,6 +4,7 @@ import type {
   BashScriptHistoryHeader,
 } from '../bashScriptHistorySchemas'
 import type { StopNumber, StudyId } from '../domainTypes'
+import type { HistorySummaryStatus } from '../historyStorageDescriptor'
 import type {
   NodeScriptEndEntry,
   NodeScriptHistoryEntry,
@@ -43,6 +44,7 @@ import { describeEarlyEnd } from './evaluateNodeServerCapture'
 import { findServerReplayTerminal } from './findServerReplayTerminal'
 import { maskSavedOutputEntries } from './maskSavedOutputEntries'
 import { maskSavedServerHeader } from './maskSavedServerHeader'
+import type { ReplayStepDirection } from './nodeHistoryStepTarget'
 import {
   attemptStateAt,
   readRequestAttempts,
@@ -140,7 +142,7 @@ type RunHistoryEntry =
 
 /** What the store's read adds to either journal: its status and its seal. */
 type ReadHistoryExtras = {
-  status: 'recording' | 'complete' | 'partial' | 'interrupted'
+  status: HistorySummaryStatus
   seal?: unknown
 }
 
@@ -236,7 +238,7 @@ export type ServerReplayModel = {
     | SwiftTestHistoryHeader
     | BashScriptHistoryHeader
     | PhpTestHistoryHeader
-  status: 'recording' | 'complete' | 'partial' | 'interrupted'
+  status: HistorySummaryStatus
   events: readonly ServerReplayEvent[]
   /** The position of each event in {@link events}, by journal sequence. */
   indexBySequence: ReadonlyMap<number, number>
@@ -465,7 +467,7 @@ export function openingServerEvent(
 export function neighbourServerStop(
   model: ServerReplayModel,
   sequence: number,
-  direction: 'next' | 'previous',
+  direction: ReplayStepDirection,
 ): NodeServerStopEntry | undefined {
   const stops = model.events.filter(
     (event): event is NodeServerStopEntry => event.type === 'stop',

@@ -7,6 +7,7 @@ import {
   NODE_SERVER_REQUEST_HEADER_VALUE_LIMIT_CHARS,
   NODE_SERVER_SHOWN_VALUE_LIMIT_CHARS,
 } from './constants'
+import type { OutputChannel } from './domainTypes'
 import {
   NodeRunHistorySinkBase,
   type NodeRunHistorySinkInput,
@@ -53,7 +54,7 @@ export interface NodeServerHistorySink {
   /** The open attempt's bytes were handed to the socket. */
   markRequestSent(elapsedMs: number, requestNumber?: number): void
   /** The server printed a chunk, already through the run's output redactor. */
-  output(elapsedMs: number, channel: 'stdout' | 'stderr', text: string): void
+  output(elapsedMs: number, channel: OutputChannel, text: string): void
   /** No output from this time on is recorded: the history waited and cannot write all of it before its seal. */
   cutOutput(elapsedMs: number): void
   /** The run captured one hit of a declared stop inside the request window. */
@@ -566,7 +567,7 @@ export class NodeServerHistorySinkImpl
    */
   override output(
     elapsedMs: number,
-    channel: 'stdout' | 'stderr',
+    channel: OutputChannel,
     text: string,
   ): void {
     this.charsBehindStops += text.length

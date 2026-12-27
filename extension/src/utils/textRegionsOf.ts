@@ -9,8 +9,12 @@ import {
 } from './componentScriptLines'
 import { phpRegionsOf } from './phpRegionsOf'
 
-/** A comment, a text in quotes or a regular expression of a source: from its first character to the one after its last. */
-export type TextRegion = {
+/**
+ * A part of a source that is no code: a comment, a text in quotes or a regular expression, from its first character to the one after its last.
+ * Made by {@link textRegionsOf} and, for PHP, by {@link phpRegionsOf}.
+ * @example { start: 0, end: 12, kind: 'comment' }
+ */
+export type NonCodeRegion = {
   start: number
   end: number
   kind: 'comment' | 'text' | 'regex'
@@ -49,7 +53,7 @@ function regionAt(
   text: string,
   index: number,
   cache: RegexFailureCache,
-): Pick<TextRegion, 'end' | 'kind'> | undefined {
+): Pick<NonCodeRegion, 'end' | 'kind'> | undefined {
   const character = text[index]
   if (character === '`')
     return { end: skipTemplateLiteral(text, index, cache), kind: 'text' }
@@ -69,8 +73,8 @@ function regionAt(
 }
 
 /** Lists the comments, texts and regular expressions of JavaScript and TypeScript, where a regular expression can hold quotes and a template can hold templates. Called by {@link textRegionsOf}. @example javaScriptRegionsOf("run('a') // b").length // => 2 */
-function javaScriptRegionsOf(text: string): TextRegion[] {
-  const regions: TextRegion[] = []
+function javaScriptRegionsOf(text: string): NonCodeRegion[] {
+  const regions: NonCodeRegion[] = []
   const cache = createRegexFailureCache()
   const opener = /["'`/]/g
   for (
@@ -98,7 +102,7 @@ function javaScriptRegionsOf(text: string): TextRegion[] {
  * @example
  * textRegionsOf("run('a') // b", 'src/a.ts') // => [{ start: 4, end: 7, kind: 'text' }, { start: 9, end: 13, kind: 'comment' }]
  */
-export function textRegionsOf(text: string, path: string): TextRegion[] {
+export function textRegionsOf(text: string, path: string): NonCodeRegion[] {
   if (JAVASCRIPT_PATH.test(path)) return javaScriptRegionsOf(text)
   const extension = extname(path).toLowerCase()
   if (extension === '.php') return phpRegionsOf(text)
