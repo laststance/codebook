@@ -346,6 +346,8 @@ export type FakeWikiPageLoad = {
   isLoadedBeforeTheScript?: boolean
   /** The ids of headings the article's own content carries, in their order; none when omitted. A page published before the publisher kept such ids apart from the reader's may carry an id of the reader there. */
   articleHeadingIds?: string[]
+  /** Those of them that the list "On this page" does not name; it names every one when omitted. */
+  headingIdsOutsideTheOutline?: string[]
   /** The question form below the article, with the shell's theme button in the header; neither when omitted. */
   composer?: FakeWikiPageComposer
   /** The address of a started reader that answers the page's requests about the conversation; without one the conversation is empty. */
@@ -458,7 +460,10 @@ function buildComposer(composer: FakeWikiPageComposer): PageElement {
 }
 
 /** Builds the right rail of one layout. */
-function buildRail(layout: FakeWikiPageLayout): PageElement[] {
+function buildRail(
+  layout: FakeWikiPageLayout,
+  outlineIds: string[],
+): PageElement[] {
   const link = new PageElement(
     'a',
     {
@@ -472,7 +477,18 @@ function buildRail(layout: FakeWikiPageLayout): PageElement[] {
     { 'data-codebook-freshness': '', 'data-status': 'unknown' },
     ['Open from Codebook to check freshness'],
   )
-  const outline = new PageElement('nav', { 'aria-label': 'On this page' })
+  const outline = new PageElement('nav', { 'aria-label': 'On this page' }, [
+    new PageElement(
+      'ul',
+      { class: 'outline' },
+      outlineIds.map(
+        (id) =>
+          new PageElement('li', {}, [
+            new PageElement('a', { href: `#${id}` }, [`Section ${id}`]),
+          ]),
+      ),
+    ),
+  ])
   if (layout === 'no-rail') return []
   if (layout === 'link-without-freshness-label')
     return [new PageElement('aside', { class: 'right-rail' }, [link, outline])]
@@ -587,7 +603,12 @@ export async function openFakeWikiPage(
       ]),
       ...(load.composer ? [buildComposer(load.composer)] : []),
     ]),
-    ...buildRail(layout),
+    ...buildRail(
+      layout,
+      (load.articleHeadingIds ?? []).filter(
+        (id) => !load.headingIdsOutsideTheOutline?.includes(id),
+      ),
+    ),
   ])
   const root = new PageElement('html', {}, [head, body])
   const documentListeners = new Map<string, PageListener[]>()

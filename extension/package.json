@@ -870,7 +870,7 @@
     "package": "node scripts/package.mjs",
     "package:check": "node scripts/check-package.mjs",
     "test:shard": "node scripts/test-shard.mjs",
-    "test:package": "node --test --test-timeout=240000 --test-concurrency=4 \"scripts/tests/!(package).test.mjs\" && node --test --test-timeout=240000 scripts/tests/package.test.mjs",
+    "test:package": "node --test --test-timeout=240000 --test-concurrency=4 $(ls scripts/tests/*.test.mjs | grep -v /package.test.mjs) && node --test --test-timeout=240000 scripts/tests/package.test.mjs",
     "prepare": "node scripts/install-git-hooks.mjs",
     "test:coverage": "pnpm build && c8 node --test --test-timeout=300000 dist/tests/*.test.js",
     "lint": "eslint . --concurrency=2 --max-warnings=0",

@@ -141,7 +141,10 @@ async function draw() {
 function holdsPaths(name, revision) {
   if (options.path.length === 0) return true
   const tree = api(`repos/${name}/git/trees/${revision}?recursive=1`)?.tree
-  const paths = (tree ?? []).map((entry) => entry.path)
+  // GitHub lists the folders as well.
+  const paths = (tree ?? [])
+    .filter((entry) => entry.type === 'blob')
+    .map((entry) => entry.path)
   return options.path.every((path) => {
     const pattern = new RegExp(path)
     return (

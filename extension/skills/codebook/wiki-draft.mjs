@@ -30,6 +30,31 @@ function parsedOf(text, name, problems) {
   catch (error) { problems.push(`${name}: is no valid JSON: ${error.message}.`); return undefined; }
 }
 
+/**
+ * Finds a link on the way from a folder to one of its files, the file itself included.
+ *
+ * Why: a draft and a candidate lie in the project, where a cloned repository can bring links. What is read or written through one lies somewhere else, perhaps outside the project.
+ * Called by {@link draftTextOf} before a file of a draft is read, and by the publisher before it fills a candidate.
+ *
+ * @param folder - The folder, which itself is not looked at.
+ * @param name - The file's path in it, with `/`.
+ * @returns The part of the path that is a link, or undefined where none is.
+ * @example await linkOnWayTo('/repo/.codebook/scratch/run-1/draft', 'guides/first.html') // => 'guides' where that folder is a link
+ */
+export async function linkOnWayTo(folder, name) {
+  const parts = name.split('/'), ways = parts.map((_part, index) => parts.slice(0, index + 1).join('/'));
+  for (const way of ways) if ((await lstat(join(folder, way)).catch(() => undefined))?.isSymbolicLink()) return way;
+  return undefined;
+}
+
+/** Reads a file that a chat wrote into its draft, never through a link. Called by {@link readDraft}. @param problems - Takes why a file that is there cannot be read, so that one such file keeps nobody from the other pages and drafts. @returns Its text, or undefined where it is not there or cannot be read. @example await draftTextOf('/repo/.codebook/scratch/run-1/draft', 'index.html', []) // => '<h2>…' */
+async function draftTextOf(folder, name, problems) {
+  const link = await linkOnWayTo(folder, name);
+  if (link !== undefined) { problems.push(`${name}: ${link === name ? 'it' : link} is a link, and Codebook follows none in a draft. Write the file itself there.`); return undefined; }
+  try { return await readOptional(join(folder, name)); }
+  catch (error) { problems.push(`${name}: cannot be read (${error.code}). It has to be a file that this account can read.`); return undefined; }
+}
+
 /** Lists the files of a draft by their paths in it. A link is no file of the draft. Called by {@link readDraft}. @example await filesIn('/repo/.codebook/scratch/run-1/draft') // => ['index.html', 'wiki.json'] */
 async function filesIn(folder, prefix = '') {
   const entries = await readdir(join(folder, prefix), { withFileTypes: true }).catch(error => { if (error.code === 'ENOENT') return []; throw error; });
@@ -40,6 +65,15 @@ async function filesIn(folder, prefix = '') {
   return lists.flat().sort();
 }
 
+/** Tells whether a path of the plan stays in the folder it is read from. Called by {@link pathProblemsOf}. @example isPathInside('../notes.html') // => false */
+const isPathInside = path => !path.includes('\\') && !posix.isAbsolute(path) && posix.normalize(path) === path && path.split('/')[0] !== '..';
+
+/** Tells what is wrong with the path of a page. Called by {@link pageProblemsOf}. @example pathProblemsOf('notes.md', 'wiki.json: pages[0]') // => ['wiki.json: pages[0].path is “notes.md”; it has to end with .html, …'] */
+const pathProblemsOf = (path, place) => [
+  ...(isPathInside(path) ? [] : [`${place}.path is “${path}”; it has to lead to a place inside the Wiki, as index.html or guides/first-steps.html.`]),
+  ...(path.endsWith('.html') ? [] : [`${place}.path is “${path}”; it has to end with .html, as index.html or guides/first-steps.html.`]),
+];
+
 /** Tells what is wrong with one page of the plan. Called by {@link readDraft}. */
 function pageProblemsOf(page, index) {
   const place = `${DRAFT_PLAN}: pages[${index}]`;
@@ -49,7 +83,7 @@ function pageProblemsOf(page, index) {
     ...missing.map(name => `${place} needs “${name}”.`),
     ...other.map(name => `${place} has “${name}”, which is no field of a page. A page has path, section, title and, where it stands below another one, parent.`),
     ...(page.sources === undefined || Array.isArray(page.sources) && page.sources.every(source => isFilled(source?.path)) ? [] : [`${place}.sources has to be a list of { "path", "line" }.`]),
-    ...(isFilled(page.path) && !page.path.endsWith('.html') ? [`${place}.path is “${page.path}”; it has to end with .html, as index.html or guides/first-steps.html.`] : []),
+    ...(isFilled(page.path) ? pathProblemsOf(page.path, place) : []),
   ];
 }
 
@@ -68,14 +102,14 @@ function pageProblemsOf(page, index) {
  * ```
  */
 export async function readDraft(folder) {
-  const text = await readOptional(join(folder, DRAFT_PLAN)), { plan, problems } = planOf(text, folder);
+  const unread = [], text = await draftTextOf(folder, DRAFT_PLAN, unread), { plan, problems } = unread.length ? { problems: unread } : planOf(text, folder);
   if (problems.length) return { pages: [], images: [], excludedPaths: [], problems };
   const names = await filesIn(folder), planned = new Set(plan.pages.flatMap(({ path }) => [path, figuresNameOf(path)]));
   // A page that the plan does not name would be left out without a word.
   problems.push(...names.filter(name => (name.endsWith('.html') || name.endsWith(FIGURES_SUFFIX)) && !planned.has(name)).map(name => `${name} belongs to no page of ${DRAFT_PLAN}. Add its page there, or take the file out of the draft.`));
   const pages = [];
   for (const page of plan.pages) {
-    const contentHtml = await readOptional(join(folder, page.path)), figuresText = await readOptional(join(folder, figuresNameOf(page.path)));
+    const contentHtml = await draftTextOf(folder, page.path, problems), figuresText = await draftTextOf(folder, figuresNameOf(page.path), problems);
     pages.push({ ...page, contentHtml, figures: figuresText === undefined ? undefined : parsedOf(figuresText, figuresNameOf(page.path), problems) });
   }
   return { language: plan.language, excludedPaths: plan.excludedPaths ?? [], pages, images: names.filter(name => /\.(?:png|jpe?g|gif|webp|avif)$/i.test(name)), problems };
@@ -167,8 +201,8 @@ function nearestLineOf(words, lines) {
   return best * 2 >= sought.size ? bestLine : undefined;
 }
 
-/** A comment, or a heading of the second or third level with its attributes and its content. Read by {@link withHeadingIds}. */
-const COMMENT_OR_HEADING = /<!--[\s\S]*?-->|<h([23])(?=[\s>])((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/h\1\s*>/gi;
+/** A comment, a tag that begins no heading (its attributes can hold the text of one), or a heading of the second or third level with its attributes and its content. Read by {@link withHeadingIds} and, for the search of a page, by `render-wiki.mjs`. */
+export const COMMENT_OR_HEADING = /<!--[\s\S]*?-->|<(?!h[23][\s>])\/?[a-z](?:[^>"']|"[^"]*"|'[^']*')*>|<h([23])(?=[\s>])((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/h\1\s*>/gi;
 
 /** Makes the id of a heading that has none: its Latin letters and digits, or its place on the page where it has too few. Called by {@link withHeadingIds}. @example newHeadingId('How a retry works', 2, new Set()) // => 'how-a-retry-works' @example newHeadingId('再送のしくみ', 2, new Set()) // => 'section-2' */
 function newHeadingId(label, place, taken) {
@@ -293,7 +327,10 @@ export function pageOf({ contentHtml: written, figures, sources: others, outline
 }
 
 /** Reads the figures file of a page with its lines and quotations filled in. Called by {@link pageOf}. @returns `diagrams` and `explainers`, each only where the page has some. */
-function figuresOf({ diagrams, explainers, ...unknown } = {}, name, tools) {
+function figuresOf(figures = {}, name, tools) {
+  // JSON can be `null` or a list as well.
+  if (figures === null || typeof figures !== 'object' || Array.isArray(figures)) { tools.problems.push(`${name}: has to be an object that holds diagrams, explainers or both.`); return {}; }
+  const { diagrams, explainers, ...unknown } = figures;
   tools.problems.push(...Object.keys(unknown).map(field => `${name}: has “${field}”; it holds diagrams and explainers.`));
   return {
     ...(diagrams === undefined ? {} : { diagrams: Array.isArray(diagrams) ? diagramsOf(diagrams, name, tools) : diagrams }),
@@ -448,7 +485,8 @@ async function scratchFoldersOf(root, output) {
  * @example (await openDraftsOf('/repo', '/repo/.codebook/wiki', null))[0]?.notWritten // => ['send.html']
  */
 export async function openDraftsOf(root, output, baseline) {
-  const states = await Promise.all((await scratchFoldersOf(root, output)).map(draftStateOf));
+  // A folder that cannot be read keeps nobody from the other drafts, nor from a Wiki of another output.
+  const states = await Promise.all((await scratchFoldersOf(root, output)).map(scratch => draftStateOf(scratch).catch(() => undefined)));
   const isOpen = state => state !== undefined && state.record.repositoryRoot === root && state.record.output === output && (state.record.baseline ?? null) === baseline && holdsWork(state);
   return states.filter(isOpen).sort((one, other) => other.lastWriteMs - one.lastWriteMs);
 }

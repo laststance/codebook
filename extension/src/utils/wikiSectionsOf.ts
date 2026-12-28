@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { WIKI_READER_ELEMENT_IDS } from '../constants'
 
 import type { WikiIncludedSource } from './answerDeepWikiQuestion'
+import { browserAttributeText } from './browserAttributeText'
 import type { CitedPlace } from './citedPlacesOfFigure'
 import { figureCitationsOf } from './figureCitationsOf'
 import { inlineSourceLinksOf } from './inlineSourceLinksOf'
@@ -55,7 +56,8 @@ function addressOf(path: string, id: string | undefined): string {
 /** Lists the ids of an article with their places, in order. Called by {@link citationsUnderHeadings}. @example idsIn('<h2 id="flow">Flow</h2>') // => [{ id: 'flow', index: 0 }] */
 const idsIn = (html: string): { id: string; index: number }[] =>
   Array.from(html.matchAll(TAG_WITH_ID), (match) => ({
-    id: match[1] ?? match[2] ?? match[3] ?? '',
+    // The outline names the id as the browser reads it, not as it is written.
+    id: browserAttributeText(match[1] ?? match[2] ?? match[3] ?? ''),
     index: match.index,
   }))
 

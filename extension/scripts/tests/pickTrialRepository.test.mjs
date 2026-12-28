@@ -125,7 +125,7 @@ test(
   'a draw that asks for many files passes over a repository with fewer',
   onlyWithScripts,
   async (context) => {
-    // Arrange: every repository but one holds two files of code.
+    // Arrange: every repository but one holds two files of code, and a folder with such a name.
     const picker = await pickerOf(
       context,
       `const place = /[?&]page=(\\d+)/.exec(address)?.[1]
@@ -133,7 +133,7 @@ const isLarge = /door-[12]\\//.test(address)
 console.log(JSON.stringify(address.startsWith('search/')
   ? { total_count: 2, items: [{ full_name: 'shop/' + (place === '1' ? 'small' : 'door-2'), license: { key: 'mit' }, default_branch: 'main', stargazers_count: 200 }] }
   : address.includes('/git/trees/')
-    ? { tree: [{ path: 'README.md' }, ...Array.from({ length: isLarge ? 3 : 2 }, (_, index) => ({ path: index + '.go' }))] }
+    ? { tree: [{ path: 'README.md', type: 'blob' }, { path: 'folder.go', type: 'tree' }, ...Array.from({ length: isLarge ? 3 : 2 }, (_, index) => ({ path: index + '.go', type: 'blob' }))] }
     : { sha: 'a'.repeat(40) }))`,
     )
 

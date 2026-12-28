@@ -5,7 +5,7 @@ import { basename, extname, isAbsolute, join, posix, relative, sep } from 'node:
 import { excerptOf, MASK, squeezed } from './explainer-kit.mjs';
 import { EXPLAINER_SLOT, explainerEarlierOf, explainerPathsOf, pageGuardOf, renderWikiExplainers } from './explainer-patterns.mjs';
 import { addressFaultOf, browserText, contentIdsOf, DIAGRAM_SLOT, escapeHtml, figureSlotsOf, firstPlacesOf, hasUnreadBrowserReference, MOST_LINE_CHARACTERS, renderWikiDiagrams, scriptingClausesOf, unbalancedClauseOf, unreadMarkupOf, wikiAsciiLowerCase, withAttributeValues, withInlineCode, withoutAddressEdgeControls, withoutCodeMarks, withoutElements } from './render-wiki-diagrams.mjs';
-import { citedInFigures, DOCUMENT_EXTENSIONS } from './wiki-draft.mjs';
+import { citedInFigures, COMMENT_OR_HEADING, DOCUMENT_EXTENSIONS } from './wiki-draft.mjs';
 
 const READER_VERSION = 2;
 const MAX_PAGES = 256;
@@ -701,14 +701,12 @@ const BLOCK_END = /<\/(?:p|li|ul|ol|dl|h[1-6]|td|th|tr|table|dt|dd|caption|figca
 const SENTENCE_END = new RegExp(`\\s*${BLOCK_END_MARK}\\s*|(?<=[.!?])\\s+|(?<=。)`);
 /** Splits a page's article into the sentences a reader sees: a block end ({@link BLOCK_END}) or sentence punctuation (`.`, `!`, `?` before a space, or `。`) ends a sentence; comments, tags and character references are read as {@link articleTextOf} reads them. Called by {@link searchableHeadingsOf}. @example articleSentencesOf('<p>One. Two</p><li>Three</li>') // => ['One.', 'Two', 'Three'] */
 const articleSentencesOf = contentHtml => articleTextOf(contentHtml.replace(/<!--[\s\S]*?-->/g, ' ').replace(BLOCK_END, ` ${BLOCK_END_MARK} `)).split(SENTENCE_END).map(sentence => sentence.trim()).filter(Boolean);
-/** A heading of the two levels a reader sees as the parts of a page, with its text. Read by {@link sectionsOf}. */
-const SECTION_HEADING = /<h([23])(?=[\s>])(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/h\1\s*>/gi;
 /** A link with its text. Read by {@link isLinkList}. */
 const LINK_WITH_TEXT = /<a(?=[\s>])(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/a\s*>/gi;
 /** The sections of an article: each heading's text, level and id, and the HTML from it to the next heading. Called by {@link searchableHeadingsOf}. @example sectionsOf('<h2 id="a">One</h2><p>Text</p>') // => [{ heading: 'One', level: 2, id: 'a', body: '<p>Text</p>' }] */
 const sectionsOf = contentHtml => {
-  const html = contentHtml.replace(/<!--[\s\S]*?-->/g, ' '), starts = [...html.matchAll(SECTION_HEADING)];
-  return starts.map((start, index) => ({ heading: articleTextOf(start[2]), level: Number(start[1]), id: [...contentIdsOf(start[0])][0], body: html.slice(start.index + start[0].length, starts[index + 1]?.index) }));
+  const html = contentHtml.replace(/<!--[\s\S]*?-->/g, ' '), starts = [...html.matchAll(COMMENT_OR_HEADING)].filter(([, level]) => level !== undefined);
+  return starts.map((start, index) => ({ heading: articleTextOf(start[3]), level: Number(start[1]), id: [...contentIdsOf(start[0])][0], body: html.slice(start.index + start[0].length, starts[index + 1]?.index) }));
 };
 /** Whether a section only leads elsewhere: links to pages or the web make up at least half of its text and it holds no figure. Its heading names a list, as “Related chapters” does in any language, and not something the page tells. A link into the source stands on the words it proves, so it counts as text. Called by {@link searchableHeadingsOf}. @example isLinkList('<p>See also <a href="b.html">How the cache forgets</a>.</p>') // => true */
 const isLinkList = body => {

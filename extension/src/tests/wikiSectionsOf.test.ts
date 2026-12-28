@@ -145,6 +145,37 @@ test('a citation under a heading that the outline leaves out belongs to the one 
   )
 })
 
+// Protects: "Explained in" below an answer. Fails when a heading whose id is written with a character reference, which a browser and the publisher read as the outline's id, is not found, so its lines count for the section above it.
+test('a heading whose id is written with a character reference is the one the outline names', () => {
+  // Arrange
+  const pages = [
+    {
+      path: 'index.html',
+      title: 'Overview',
+      outline: [
+        { id: 'send', label: 'Sending' },
+        { id: 'retry', label: 'Trying again' },
+      ],
+      contentHtml: `<h2 id="send">Sending</h2><p>${linkTo('src/queue.ts', 5)}</p><h2 id="&#114;etry">Trying again</h2><p>${linkTo('src/queue.ts', 20)}</p>`,
+    },
+  ]
+
+  // Act
+  const sections = wikiSectionsOf(pages, SOURCES)
+
+  // Assert
+  assert.deepEqual(
+    sections.map(({ address, cited }) => [
+      address,
+      cited.map(({ line }) => line),
+    ]),
+    [
+      ['index.html#send', [5]],
+      ['index.html#retry', [20]],
+    ],
+  )
+})
+
 // Protects: a section whose lines stand in its figure alone, which is where many explain most. Fails when a figure counts for another section, for its slot in a comment, or for nothing; no_claim: which figures a page has
 test('the lines of a figure belong to the heading above the place where it is drawn', () => {
   // Arrange

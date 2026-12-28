@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cp, readFile, readdir, stat, writeFile } from 'node:fs/promises'
+import {
+  cp,
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import { register } from 'node:module'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -344,4 +352,86 @@ test('the state of a draft names its written and missing pages and the cited fil
     await readdir(project.projectRoot, { recursive: true }),
     filesBefore,
   )
+})
+
+// Value: protects=every other Wiki and draft of the project; fails_when=one draft whose page is a folder ends the preparation of a new one or the state of all
+test('a draft that holds a folder in place of a page stops neither the state nor a new preparation', async (context) => {
+  // Arrange
+  const project = await projectWith(context, FILES)
+  const broken = await draftWith(project, { 'wiki.json': PLAN })
+  await mkdir(join(broken.draft, 'index.html'))
+  const sound = await draftWith(project, {
+    'wiki.json': PLAN,
+    'index.html': FIRST_PAGE,
+  })
+
+  // Act
+  const { drafts } = await wikiDraftStatus(project)
+  const prepared = await prepareWikiStage(project)
+  const refusal = await refusalOf(
+    publishWikiDraft({ ...project, draftDirectory: broken.draft }),
+  )
+
+  // Assert
+  assert.equal(
+    drafts.some(
+      ({ draft, written }) => draft === sound.draft && written.length === 1,
+    ),
+    true,
+  )
+  assert.equal((await stat(prepared.draft)).isDirectory(), true)
+  assert.match(refusal, /index\.html: cannot be read \(EISDIR\)/)
+})
+
+// Value: protects=the next preparation into the same candidate folder; fails_when=a preparation that could not write its draft (a full disk) leaves its candidate, so the same command is refused from then on
+test('a preparation that cannot write its draft takes its candidate away again', async (context) => {
+  // Arrange: the disk is full when the list of the source files is written.
+  const project = await projectWith(context, FILES)
+  const stageDirectory = join(project.projectRoot, '.codebook/candidate')
+  register(new URL('./utils/markedCopyHooks.mjs', import.meta.url))
+  const interrupted =
+    await import('../../skills/codebook/publish-wiki.mjs?swapped-folder')
+  let isDiskFull = true
+  swapBeforeWriting(
+    (path) => path.endsWith('sources.json'),
+    () => {
+      if (isDiskFull) throw new Error('No space left on device.')
+    },
+  )
+
+  // Act
+  const ended = await refusalOf(
+    interrupted.prepareWikiStage({ ...project, stageDirectory }),
+  )
+  isDiskFull = false
+  const prepared = await prepareWikiStage({ ...project, stageDirectory })
+
+  // Assert
+  assert.equal(ended, 'No space left on device.')
+  assert.equal(prepared.stage, stageDirectory)
+})
+
+// Value: protects=the pages of every other chat; fails_when=one draft whose list of source files is gone ends the state of all
+test('the state names a damaged draft with what is wrong, and the others with their pages', async (context) => {
+  // Arrange
+  const project = await projectWith(context, FILES)
+  const damaged = await draftWith(project, {
+    'wiki.json': PLAN,
+    'index.html': FIRST_PAGE,
+  })
+  await rm(join(damaged.scratch, 'sources.json'))
+  const sound = await draftWith(project, {
+    'wiki.json': PLAN,
+    'index.html': FIRST_PAGE,
+  })
+
+  // Act
+  const { drafts } = await wikiDraftStatus(project)
+
+  // Assert
+  const stateOf = ({ draft }) => drafts.find((state) => state.draft === draft)
+  assert.deepEqual(stateOf(sound).notWritten, ['queue.html'])
+  assert.equal(stateOf(sound).problem, undefined)
+  assert.deepEqual(stateOf(damaged).written, ['index.html'])
+  assert.match(stateOf(damaged).problem, /cannot be read .*Prepare again/)
 })

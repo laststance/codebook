@@ -5421,7 +5421,12 @@ export function activate(
           wikiOutput,
           removalsBefore,
         )
-        // The checks and the skill take time (the freshness inspection hashes every source). A window that began to close meanwhile has already looked for a run to stop, so it starts none: no watch and no unattended agent.
+        const draftFolder = await stoppedWikiDraftFolderOf(
+          projectRoot,
+          wikiOutput.outputDirectory,
+          start.tokenAtStart,
+        )
+        // The checks, the skill and the draft take time (the freshness inspection hashes every source). A window that began to close meanwhile has already looked for a run to stop, so it starts none: no watch and no unattended agent.
         if (isExtensionStopping) {
           await leaveWikiMarkerOfRefusedStart(
             wikiOutput.outputDirectory,
@@ -5434,12 +5439,6 @@ export function activate(
           folderGeneration: startFolderGeneration,
           removalsBefore,
         })
-        const draft = await stoppedWikiDraftOf(
-          projectRoot,
-          wikiOutput.outputDirectory,
-          // The token names the manifest by its hash and its inode; a draft was begun from the hash.
-          start.tokenAtStart?.split('@')[0],
-        )
         await launchWikiRun(run, () =>
           buildWikiUpdatePrompt({
             outputDirectory: wikiOutput.outputDirectory,
@@ -5449,7 +5448,7 @@ export function activate(
             hasGitRepository,
             uncoveredPaths: run.uncoveredAtStart,
             skillCommand: isDevinHost ? DEVIN_SKILL_COMMAND : undefined,
-            draftFolder: draft?.folder,
+            draftFolder,
           }),
         )
       },
@@ -5574,6 +5573,19 @@ export function activate(
       Date.now(),
     )
     return restLeftMs === 0 ? draft : undefined
+  }
+  /** Names the folder of the draft a request tells its chat to go on with ({@link stoppedWikiDraftOf}). Asked by both starts before they look for the last time whether the window closes. @param tokenAtStart - For an update: the publish token of the Wiki it starts from, which names the manifest by its hash and its inode; a draft was begun from the hash. @example await stoppedWikiDraftFolderOf('/repo', '/repo/.codebook/wiki') // => '/repo/.codebook/scratch/run-3f6c/draft' */
+  const stoppedWikiDraftFolderOf = async (
+    projectRoot: string,
+    outputDirectory: string,
+    tokenAtStart?: string,
+  ): Promise<string | undefined> => {
+    const draft = await stoppedWikiDraftOf(
+      projectRoot,
+      outputDirectory,
+      tokenAtStart?.split('@')[0],
+    )
+    return draft?.folder
   }
   /** Asks the learner to confirm a generation with the folder, the runner and when Codebook stops waiting ({@link describeWikiGenerateConfirmation}). @returns `generate`, `change-location`, or `undefined` for a dismissal. @example await confirmWikiGenerate('/repo', wikiOutput) // => 'generate' */
   const confirmWikiGenerate = async (
@@ -5971,6 +5983,11 @@ export function activate(
           now: Date.now,
         })
         if (!start) return
+        // Read again: the learner may have looked at the confirmation while a chat of another window went on writing.
+        const draftFolder = await stoppedWikiDraftFolderOf(
+          projectRoot,
+          outputDirectory,
+        )
         // A window that began to close while the learner confirmed starts no run its shutdown no longer finds.
         if (isExtensionStopping) {
           await leaveWikiMarkerOfRefusedStart(outputDirectory, start.claim)
@@ -5991,8 +6008,6 @@ export function activate(
             removalsBefore,
           },
         )
-        // Read again: the learner may have looked at the confirmation while a chat of another window went on writing.
-        const draft = await stoppedWikiDraftOf(projectRoot, outputDirectory)
         await launchWikiRun(run, () =>
           buildWikiGeneratePrompt({
             outputDirectory,
@@ -6001,7 +6016,7 @@ export function activate(
             isReplyRead: !isCursorHost,
             hasGitRepository: start.hasGitRepository,
             skillCommand: isDevinHost ? DEVIN_SKILL_COMMAND : undefined,
-            draftFolder: draft?.folder,
+            draftFolder,
           }),
         )
       },

@@ -964,3 +964,25 @@ test('an answer whose lines no section of the Wiki cites says nothing of a secti
   // Assert
   assert.deepEqual(explainedOn(page), { text: '', links: [] })
 })
+
+// Protects: a reader who scrolled to a small heading inside a section. Fails when that heading, which the list "On this page" does not name, counts as the open section, so the first link leads to where they already are.
+test('a heading that the list of the page does not name belongs to the section the reader has open', async (context) => {
+  // Arrange: both headings have scrolled past the upper edge; the second one is not in the list.
+  const wiki = await serveAskedWiki(context)
+  await wiki.publishSections({ 'index.html#start': 3, 'other.html#a': 2 })
+  wiki.answerAtOnce(INDEXED_ORDER_ANSWER)
+  const page = await openPage(wiki.url, {
+    articleHeadingIds: ['start', 'detail'],
+    headingIdsOutsideTheOutline: ['detail'],
+  })
+  page.find('.wiki-article')!.top = 60
+  page.find('#start')!.top = -200
+  page.find('#detail')!.top = 40
+
+  // Act
+  await page.ask('Where is the order created?')
+  await page.until(() => texts(page, '.wiki-explained').some(Boolean))
+
+  // Assert
+  assert.equal(explainedOn(page).text, 'Explained in: ページ other.html › 節 a')
+})

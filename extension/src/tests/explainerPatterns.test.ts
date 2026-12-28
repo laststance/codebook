@@ -1973,3 +1973,15 @@ test('a row is not judged by a condition that another function names with the sa
   // Assert
   assert.match(outcome, /^<figure class="codebook-explainer"/)
 })
+
+// Protects: a screen reader on a page in another language. Fails when the name a record has inside, which nobody sees, decides whether Codebook's own heading beside it is read as English.
+test('Codebook’s own words are declared English whatever name the record has inside', async () => {
+  // Act
+  const html = await outcomeOf([{ ...DOOR_TABLE, id: 'Source' }], {
+    language: 'ja',
+  })
+
+  // Assert
+  assert.match(html, /<th [^>]*lang="en"[^>]*>Result<\/th>/)
+  assert.match(html, /<th [^>]*lang="en"[^>]*>Source<\/th>/)
+})

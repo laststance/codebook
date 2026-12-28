@@ -311,7 +311,8 @@ function countedOf(record) {
 }
 /** Makes the question whether a drawn text holds words of its record: it is a piece of one of the record's texts, as a wrapped name is, or it has one of them inside. Called by {@link renderWikiExplainers} for a page in another language than English. @example authoredBy({ title: '満潮の見張り' })('満潮') // => true */
 function authoredBy(record) {
-  const texts = textsIn(record, '', () => false).map(({ text }) => text);
+  // A name inside the record is drawn nowhere, so it says nothing about a drawn word.
+  const texts = textsIn(record, '', () => false).filter(({ place }) => !/(?:^|\.)id$/.test(place)).map(({ text }) => text);
   return drawn => { const words = drawn.trim(); return texts.some(text => text.includes(words) || text.length > 2 && words.includes(text)); };
 }
 /**

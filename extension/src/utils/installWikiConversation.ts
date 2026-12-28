@@ -333,9 +333,17 @@ export function installWikiConversation(
       Math.max(0, article.getBoundingClientRect().top) + HEADING_REACH_PX
     const topOf = (heading: Element): number =>
       heading.getBoundingClientRect().top
+    // A section begins at a heading of the list "On this page"; another one stands inside a section.
+    const listed = new Set(
+      Array.from(
+        document.querySelector('.outline')?.querySelectorAll('a') ?? [],
+        (link) => link.getAttribute('href'),
+      ),
+    )
     const headings = [...article.querySelectorAll('h2[id],h3[id]')].filter(
       // One in a closed disclosure is drawn nowhere.
-      (heading) => heading.getClientRects().length > 0,
+      (heading) =>
+        listed.has(`#${heading.id}`) && heading.getClientRects().length > 0,
     )
     const reached = headings.findLast((heading) => topOf(heading) <= edge)
     if (reached) return reached.id === id

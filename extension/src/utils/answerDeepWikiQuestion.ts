@@ -512,12 +512,16 @@ function namedFilesOf<Source extends { path: string }>(
   sources: readonly Source[],
 ): NamedFiles<Source> {
   const whole = namedSourcesInQuestion(question, sources)
+  // `queue.ts` names the file at the root where there is one, and not every other file of that name.
+  const wholePaths = new Set(whole.map(({ path }) => path.toLowerCase()))
   const ends = sourcesNamedByPathEnd(question, sources).filter(
-    ({ source }) => !whole.includes(source),
+    ({ source, end }) => !whole.includes(source) && !wholePaths.has(end),
   )
+  const filesByEnd = new Map<string, number>()
+  for (const { end } of ends)
+    filesByEnd.set(end, (filesByEnd.get(end) ?? 0) + 1)
   const isClear = (end: string): boolean =>
-    ends.filter((other) => other.end === end).length <=
-    WIKI_SOURCE_MATCH_LIMIT / 2
+    (filesByEnd.get(end) ?? 0) <= WIKI_SOURCE_MATCH_LIMIT / 2
   return {
     whole,
     byEnd: ends.filter(({ end }) => isClear(end)).map(({ source }) => source),
@@ -1227,18 +1231,23 @@ async function selectedSources(
   const { candidates, namedSources, importsOf } = search
   if (namedSources.length)
     return namedSelection(namedSources, candidates, importsOf)
+  /** Puts the files that the question names by their end first: they are quoted before the room is used up. */
+  const withNamedFirst = (chosen: SourceCandidate[]): SourceCandidate[] => {
+    // One that the editor chose as well keeps the names it gave.
+    const named = search.namedByEnd.map(
+      (source) => chosen.find(({ path }) => path === source.path) ?? source,
+    )
+    return [
+      ...named,
+      ...chosen.filter((source) => !named.includes(source)),
+    ].slice(0, WIKI_SOURCE_MATCH_LIMIT)
+  }
   const ranked = candidates.slice(0, WIKI_SOURCE_MATCH_LIMIT)
-  if (candidates.length <= WIKI_SOURCE_MATCH_LIMIT) return ranked
+  if (candidates.length <= WIKI_SOURCE_MATCH_LIMIT)
+    return withNamedFirst(ranked)
   // Natural questions can match incidental prose, so let the editor choose implementation paths from the Wiki's pages or the verified index.
-  const chosen = (await routedSources(search)) ?? ranked
-  // A file the reader names is asked about, also when the editor did not think of it; one it chose keeps the names it gave.
-  const named = search.namedByEnd.map(
-    (source) => chosen.find(({ path }) => path === source.path) ?? source,
-  )
-  return [
-    ...named,
-    ...chosen.filter((source) => !named.includes(source)),
-  ].slice(0, WIKI_SOURCE_MATCH_LIMIT)
+  // A file the reader names is asked about, also when the editor did not think of it.
+  return withNamedFirst((await routedSources(search)) ?? ranked)
 }
 
 /** Chooses the sources of a question ({@link selectedSources}) and marks in each the declarations of the names the question itself holds. Called by {@link answerDeepWikiQuestionWithPrompt} and {@link followUpSelection}. @example (await chosenSources({ question: 'What does print_usage do?', … }))[0].identifiers // => ['print_usage'] */

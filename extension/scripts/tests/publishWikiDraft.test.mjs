@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   cp,
   readdir,
   readFile,
+  rm,
   stat,
   symlink,
   writeFile,
@@ -863,4 +864,183 @@ test('a wrong citation, a wrong figure and a dead link on three pages stand in o
   assert.match(refusal, /index\.html: README\.md has no line with “Receives”/)
   assert.match(refusal, /figure\.html[^]*kind/)
   assert.match(refusal, /link\.html → gone\.html/)
+})
+
+// Value: protects=files outside the project: a cloned repository or a tool can leave a link in a draft; fails_when=the text behind a link stands in a page of the preview or in an answer
+for (const [name, linked, target] of [
+  ['the page itself', 'guides/queue.html', 'outside/page.html'],
+  ['the folder of the page', 'guides', 'outside'],
+  ['the figures of the page', 'guides/queue.figures.json', 'outside/page.html'],
+])
+  test(`a draft in which ${name} is a link is refused, and nothing behind the link is read`, async (context) => {
+    // Arrange
+    const project = await projectWith(context, FILES)
+    const outside = join(project.projectRoot, '..', `outside-${randomUUID()}`)
+    context.after(() => rm(outside, { recursive: true, force: true }))
+    const words = '<h2>Private</h2><p>kept beside the project</p>'
+    await writeFiles(outside, {
+      'outside/page.html': words,
+      'outside/queue.html': words,
+    })
+    const { draft } = await draftWith(project, PAGES)
+    await rm(join(draft, linked), { recursive: true })
+    await symlink(join(outside, target), join(draft, linked))
+
+    // Act
+    const refusal = await refusalOf({ ...project, draftDirectory: draft })
+    const drawn = await publishWikiDraft({
+      ...project,
+      draftDirectory: draft,
+      renderOnly: true,
+    }).catch((error) => error.message)
+
+    // Assert
+    assert.match(refusal, /is a link, and Codebook follows none in a draft/)
+    assert.doesNotMatch(
+      `${refusal}${JSON.stringify(drawn)}`,
+      /kept beside the project/,
+    )
+  })
+
+// Value: protects=files outside the draft; fails_when=a plan can name a page above its folder, whose text is then read
+test('a page that the plan places outside the Wiki is refused before it is read', async (context) => {
+  // Arrange
+  const project = await projectWith(context, FILES)
+  const { draft } = await draftWith(project, {
+    ...PAGES,
+    'wiki.json': {
+      language: 'en',
+      pages: [...PLAN.pages, { path: '../a.html', section: 'S', title: 'A' }],
+    },
+  })
+
+  // Act
+  const refusal = await refusalOf({ ...project, draftDirectory: draft })
+
+  // Assert
+  assert.match(refusal, /“\.\.\/a\.html”; it has to lead to a place inside/)
+})
+
+// Value: protects=one answer that names every fault of a draft; fails_when=a figures file that holds no object ends the publisher with an error of its own that names no file
+for (const text of ['null', '[]', '"way"'])
+  test(`a figures file that holds ${text} is named with what it has to hold`, async (context) => {
+    // Arrange
+    const project = await projectWith(context, FILES)
+    const { draft } = await draftWith(project, PAGES)
+    await writeFile(join(draft, 'guides/queue.figures.json'), text)
+
+    // Act
+    const refusal = await refusalOf({ ...project, draftDirectory: draft })
+
+    // Assert
+    assert.match(refusal, /guides\/queue\.figures\.json: has to be an object/)
+  })
+
+// Value: protects=files outside the candidate; fails_when=the manifest, a picture or a folder of the candidate is written through a link before the link is refused
+for (const [name, linked] of [
+  ['the manifest', 'codebook-wiki.json'],
+  ['a picture', 'letter.png'],
+  ['the folder of a picture', 'pictures'],
+])
+  test(`nothing is written through a link that stands for ${name} of the candidate`, async (context) => {
+    // Arrange
+    const project = await projectWith(context, FILES)
+    const { draft, stage } = await draftWith(project, {
+      ...PAGES,
+      'index.html': `${PAGES['index.html']}<p><img src="letter.png" alt="a letter"><img src="pictures/queue.png" alt="the queue"></p>`,
+      'letter.png': 'a picture',
+      'pictures/queue.png': 'another picture',
+    })
+    const outside = join(project.projectRoot, '..', `outside-${randomUUID()}`)
+    context.after(() => rm(outside, { recursive: true, force: true }))
+    await writeFiles(outside, { file: 'of the learner', 'folder/a.txt': 'a' })
+    const isFolder = linked === 'pictures'
+    await rm(join(stage, linked), { recursive: true, force: true })
+    await symlink(
+      join(outside, isFolder ? 'folder' : 'file'),
+      join(stage, linked),
+    )
+
+    // Act
+    const refusal = await refusalOf({ ...project, draftDirectory: draft })
+
+    // Assert
+    assert.match(refusal, /is a link, and Codebook writes through none/)
+    assert.equal(
+      await readFile(join(outside, 'file'), 'utf8'),
+      'of the learner',
+    )
+    assert.deepEqual(await readdir(join(outside, 'folder')), ['a.txt'])
+  })
+
+// Value: protects=a page over a file that is newer than its draft; fails_when=that file changes after the page was looked at, and the page is published without a word
+test('a cited file that came after the preparation and then changed waits until it was read again', async (context) => {
+  // Arrange: the file is written while the chat works, and changes after the first look at the page.
+  const project = await projectWith(context, FILES)
+  const { draft } = await draftWith(project, PAGES)
+  await writeFiles(project.projectRoot, {
+    'src/stamp.ts': 'export const stamp = () => 1\n',
+  })
+  await writeFiles(draft, {
+    'index.html':
+      '<h2>Letters</h2><p>Each gets <a href="source:src/stamp.ts#export const stamp">a stamp</a>. See <a href="guides/queue.html">the queue</a>.</p>',
+  })
+  const options = { ...project, draftDirectory: draft }
+  await publishWikiDraft({ ...options, renderOnly: true })
+  await writeFiles(project.projectRoot, {
+    'src/stamp.ts': 'export const stamp = () => 2\n',
+  })
+
+  // Act
+  const refusal = await refusalOf(options)
+  const published = await publishWikiDraft({
+    ...options,
+    readAgain: ['src/stamp.ts'],
+  })
+
+  // Assert
+  assert.match(refusal, /src\/stamp\.ts \(cited by index\.html\)/)
+  assert.equal(published.publishedFiles > 0, true)
+})
+
+// Value: protects=the revision a Wiki names: a reader finds the cited text there or is told that they cannot; fails_when=a Wiki that cites a file Git does not know yet calls the working tree clean
+test('a Wiki that cites a file which Git does not track yet says that the project is changed', async (context) => {
+  // Arrange
+  const project = await projectWith(context, FILES)
+  await writeFiles(project.projectRoot, {
+    'src/stamp.ts': 'export const stamp = () => 1\n',
+  })
+  const { draft } = await draftWith(project, PAGES)
+
+  // Act
+  await publishWikiDraft({ ...project, draftDirectory: draft })
+
+  // Assert
+  const { generated } = JSON.parse(
+    await readFile(join(project.outputDirectory, 'codebook-wiki.json'), 'utf8'),
+  )
+  assert.equal(generated.workingTree, 'Changed: src/stamp.ts')
+})
+
+// Value: protects=the search of a page and its list of sections; fails_when=the text of a heading that stands in an attribute is offered as a section nobody can find on the page
+test('the search offers no section for a heading that only an attribute holds', async (context) => {
+  // Arrange
+  const project = await projectWith(context, FILES)
+  const { draft } = await draftWith(project, {
+    ...PAGES,
+    'index.html': PAGES['index.html'].replace(
+      '<p>',
+      '<p title="<h2>Phantom</h2>">',
+    ),
+  })
+
+  // Act
+  await publishWikiDraft({ ...project, draftDirectory: draft })
+
+  // Assert
+  const html = await readFile(
+    join(project.outputDirectory, 'index.html'),
+    'utf8',
+  )
+  assert.equal(html.match(/Phantom/g).length, 1)
 })

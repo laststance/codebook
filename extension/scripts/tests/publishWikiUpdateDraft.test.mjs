@@ -9,6 +9,7 @@ import {
   prepareWikiStage,
   publishWiki,
   publishWikiDraft,
+  wikiDraftStatus,
 } from '../../skills/codebook/publish-wiki.mjs'
 
 import {
@@ -247,7 +248,7 @@ async function publishedByEarlierSkill(context, files, pages, fields = {}) {
   return project
 }
 
-// Value: protects=an earlier Wiki comes back as it was; fails_when=its first source, a label, a file that no page links or a kind of file is lost, a file that Git ignores counts as removed, or a link to a line without words stops the update
+// Value: protects=an earlier Wiki comes back as it was; fails_when=its first source, a label, a file that no page links or a kind of file is lost, a file that Git ignores counts as removed or as a part of the revision, or a link to a line without words stops the update
 test('an update without a change keeps the sources, the index and the links of an earlier Wiki', async (context) => {
   // Arrange
   const project = await publishedByEarlierSkill(
@@ -287,6 +288,8 @@ test('an update without a change keeps the sources, the index and the links of a
   assert.deepEqual(after.pages[0].sources.slice(0, 3), before.pages[0].sources)
   assert.equal(after.pages[0].contentHtml, before.pages[0].contentHtml)
   assert.deepEqual(after.includedSources, before.includedSources)
+  // Nobody finds the text of an ignored file in the revision.
+  assert.equal(after.generated.workingTree, 'Changed: build/routes.ts')
 })
 
 // Value: protects=no page stands over a file that changed unseen; fails_when=a file that only a source list names, or one longer than a mebibyte, changes without a word, or a long file counts as removed
@@ -490,5 +493,47 @@ test('a cited file that comes back changed after the preparation is read again f
   assert.match(
     refusal,
     /no longer the text their pages were written from: src\/queue\.ts/,
+  )
+})
+
+// Value: protects=a chat that asks for the state of its update after more files changed; fails_when=the answer leads to the longer lists of the preparation, which name other files than changed now
+test('the state of an update names the changes of now, also where the lists of its preparation are outdated', async (context) => {
+  // Arrange: 50 files changed before the preparation; afterwards one of them is as it was.
+  const names = Array.from({ length: 50 }, (_, index) => `src/part${index}.ts`)
+  const textOf = (value) => (name) => [name, `export const v = ${value}\n`]
+  const project = await projectWith(context, {
+    '.gitignore': '.codebook/\n',
+    ...Object.fromEntries(names.map(textOf(1))),
+  })
+  const first = await draftWith(project, {
+    'wiki.json': {
+      language: 'en',
+      pages: [{ path: 'index.html', section: 'Start', title: 'Parts' }],
+    },
+    'index.html':
+      '<h2>Parts</h2><p><a href="source:src/part0.ts#export const v">v</a></p>',
+  })
+  await publishWikiDraft({ ...project, draftDirectory: first.draft })
+  await writeFiles(
+    project.projectRoot,
+    Object.fromEntries(names.map(textOf(2))),
+  )
+  const { scratch, update } = await prepareWikiStage(project)
+  await writeFile(join(scratch, 'notes.md'), 'Every part has a value.\n')
+
+  // Act
+  const before = await wikiDraftStatus(project)
+  await writeFiles(
+    project.projectRoot,
+    Object.fromEntries([textOf(1)('src/part7.ts')]),
+  )
+  const after = await wikiDraftStatus(project)
+
+  // Assert
+  assert.equal(before.drafts[0].update.wholeLists, update.wholeLists)
+  assert.equal(after.drafts[0].update.wholeLists.changed.length, 49)
+  assert.equal(
+    after.drafts[0].update.wholeLists.changed.includes('src/part7.ts'),
+    false,
   )
 })

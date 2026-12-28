@@ -182,6 +182,16 @@ const languageOf = (manifest: object): string | undefined =>
     ? manifest.language
     : undefined
 
+/** Reads a list of texts that a manifest may hold, for {@link readDeepWikiManifest}. @returns Its texts; none when the field is missing, as in a Wiki of an earlier version, or no list. @example textsOf({ excludedPaths: ['old/', 3] }, 'excludedPaths') // => ['old/'] */
+function textsOf(manifest: object, field: string): string[] {
+  const value: unknown = Reflect.get(manifest, field)
+  return Array.isArray(value)
+    ? value.filter(
+        (entry: unknown): entry is string => typeof entry === 'string',
+      )
+    : []
+}
+
 /** Validates the generated output owner before the reader serves files or accepts repository questions; the manifest is read as a regular file of bounded size and never through a link ({@link readWikiFileToOpen}), and only when there is none at the Wiki folder or on its path in the project (a link, a file, or a folder whose real path leaves the project; {@link assertNoLinkOnWikiPath}), which the publisher refuses too. @param outputDirectory - Resolved Wiki output. @param projectRoot - Canonical opened repository. @returns The published file allowlist, the included sources and the manifest's `pages` as published, from which the question route builds the guide a routed question lists ({@link wikiPageGuideOf}) for questions alone, and the language they are written in, where the manifest declares it. @throws When the Wiki folder or a folder on its path in the project is a link, a file, or a folder whose real path leaves the project, and when the manifest is missing, no regular file, no JSON or does not identify a complete Wiki of this project. @example await readDeepWikiManifest('/repo/.codebook/wiki', '/repo') */
 export async function readDeepWikiManifest(
   outputDirectory: string,
@@ -273,24 +283,12 @@ export async function readDeepWikiManifest(
     typeof generated.revision === 'string'
       ? generated.revision
       : undefined
-  const excludedPaths =
-    'excludedPaths' in manifest && Array.isArray(manifest.excludedPaths)
-      ? manifest.excludedPaths.filter(
-          (path: unknown): path is string => typeof path === 'string',
-        )
-      : []
-  const indexedKinds =
-    'indexedKinds' in manifest && Array.isArray(manifest.indexedKinds)
-      ? manifest.indexedKinds.filter(
-          (kind: unknown): kind is string => typeof kind === 'string',
-        )
-      : []
   return {
     files: new Set(paths),
     sources,
     revision,
-    excludedPaths,
-    indexedKinds,
+    excludedPaths: textsOf(manifest, 'excludedPaths'),
+    indexedKinds: textsOf(manifest, 'indexedKinds'),
     pages,
     language: languageOf(manifest),
   }

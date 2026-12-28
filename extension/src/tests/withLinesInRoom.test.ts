@@ -63,6 +63,23 @@ test('a file too long to fit keeps room for its lines when the files after it wo
   assert.equal(sent[1]!.selectedLines.length, 290)
 })
 
+// Bug: two files that a question named filled the room to its last byte, and the third one was not sent at all.
+test('a small file behind two that fill the room is sent, and the second one is cut for it', () => {
+  // Arrange: 295 lines of 111 bytes twice are 65,490 of the 65,536 bytes.
+  const first = sourceOf(295, [])
+  const second = sourceOf(295, [])
+  const third = sourceOf(3, [])
+
+  // Act
+  const sent = withLinesInRoom([first, second, third], ['absent'], 65_536)
+
+  // Assert
+  assert.equal(sent.length, 3)
+  assert.equal(sent[0]!.selectedLines.length, 295)
+  assert.ok(sent[1]!.selectedLines.length > 100)
+  assert.equal(sent[2]!.selectedLines.length, 3)
+})
+
 test('a long file in which nothing matches is shown from its beginning', () => {
   // Act
   const [source] = withLinesInRoom([sourceOf(3_000, [])], ['absent'], 1_110)

@@ -182,3 +182,19 @@ test('encoded words find their line, and what stands in a comment cites nothing'
   assert.deepEqual(problems, [])
   assert.match(page.contentHtml, /href="open:a\.ts:1"/)
 })
+
+// Value: protects=a page whose attribute holds the text of a heading; fails_when=an id is written into that attribute, which breaks the page, or the list "On this page" names the attribute's words
+test('a heading written inside an attribute is no heading of the page', () => {
+  // Act
+  const { contentHtml, outline } = withHeadingIds(
+    '<p title="<h2>Send</h2>">How it is sent</p><h2>Send</h2>',
+    (html) => html,
+  )
+
+  // Assert
+  assert.deepEqual(outline, [{ id: 'send', label: 'Send' }])
+  assert.equal(
+    contentHtml,
+    '<p title="<h2>Send</h2>">How it is sent</p><h2 id="send">Send</h2>',
+  )
+})

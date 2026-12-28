@@ -144,6 +144,28 @@ function linesWithinRoom(
   return [...chosen].sort((first, second) => first - second)
 }
 
+/** The room a file needs at least to say something, as a part of the whole room. Read by {@link leastBytesOf}. */
+const LEAST_ROOM_SHARE = 32
+
+/** The room that the files of a group which are not sent whole need at least: a small part each, or all of a smaller file. Called by {@link withLinesInRoom}. @example leastBytesOf([large, small], new Map([[large, [0, 1]]]), 65_536) // => 90, all of the small one */
+function leastBytesOf<Source extends ChosenSource>(
+  group: readonly Source[],
+  whole: ReadonlyMap<Source, readonly number[]>,
+  limitBytes: number,
+): number {
+  return group
+    .filter((source) => !whole.has(source))
+    .reduce(
+      (sum, { lines }) =>
+        sum +
+        Math.min(
+          bytesOfLines(lines, [...lines.keys()]),
+          limitBytes / LEAST_ROOM_SHARE,
+        ),
+      0,
+    )
+}
+
 /**
  * Gives the chosen sources of a question as many of their lines as there is room for: each whole when it fits, else the blocks of code around the lines that match ({@link linesWithinRoom}). What only fills up (`context`) gets the room the others leave.
  *
@@ -188,6 +210,17 @@ export function withLinesInRoom<Source extends ChosenSource>(
       }
       room -= bytes
       linesOf.set(source, every)
+    }
+    // Where the whole files leave next to nothing for the others, the last of them is cut as well; the best match stays whole.
+    const whole = group.filter((source) => linesOf.has(source))
+    while (
+      whole.length > 1 &&
+      room < leastBytesOf(group, linesOf, limitBytes)
+    ) {
+      const source = whole.pop()!
+      room += bytesOfLines(source.lines, linesOf.get(source)!)
+      room -= ownBytes.get(source)!
+      linesOf.delete(source)
     }
     const cut = group.filter((source) => !linesOf.has(source))
     for (const [index, source] of cut.entries()) {

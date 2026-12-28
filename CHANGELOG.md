@@ -32,8 +32,6 @@ Cycle 0209 ([Issue #515](https://github.com/laststance/codebook/issues/515)), a 
 
 - In VS Code a chat works with a copy of the skill's folder. The publisher now finds its search for secrets there too, so a Wiki with figures is published at once.
 
-## [0.2.206.0] - 2026-12-29 (development candidate)
-
 ## [0.2.205.0] - 2026-12-28 (development candidate)
 
 Cycle 0224, part two ([Issue #511](https://github.com/laststance/codebook/issues/511)), a feature cycle. **Ask what happens when you press something in a page of your Laravel application, and one run shows both sides: it pauses in the page's own code, then in the PHP that answers this press, with the real values of both. MCP API `1.75`, bundled skill `1.1.20`. Every earlier saved study, history and Wiki stays readable.**

@@ -110,7 +110,7 @@ When you no longer know where you were in this conversation, do not prepare agai
 
 - `wiki.json`, the plan, with the pages in the order in which they are read:
 
-  `{ "language": "ja", "pages": [{ "path": "index.html", "section": "…", "title": "…" }, { "path": "guides/first.html", "section": "…", "title": "…", "parent": "guides/start.html" }], "excludedPaths": ["old/"] }`
+  `{ "language": "ja", "pages": [{ "path": "index.html", "section": "…", "title": "…" }, { "path": "guides/start.html", "section": "…", "title": "…" }, { "path": "guides/first.html", "section": "…", "title": "…", "parent": "guides/start.html" }], "excludedPaths": ["old/"] }`
 
   `language` is the tag of the language you write in (`en`, `ja`, `pt-BR`). `index.html` is the first page. `section` is the chapter a page stands in. `parent` is only for a page that explains a part of another page of its section. `excludedPaths` names what the Wiki leaves out on purpose, which then cannot be cited; leave it away when that is nothing. Codebook leaves out dependencies, generated files and every file that can hold credentials; do not open the last ones yourself (`.env` files, private keys, password and token files), and write no value of one into a page or a note.
 - one file for each page, at its `path`: the article alone, from its first `<h2>` down, then `<h3>`. No `h1`, no complete document, no form, script, style, SVG or CSS. Write `&lt;` for `<` and `&amp;` for `&` in code.

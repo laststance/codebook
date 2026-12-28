@@ -1077,6 +1077,60 @@ test('closing a Cursor window while the managed skill is deployed for a generati
   )
 })
 
+// Value: protects=the learner's project after its Cursor window closed; fails_when=a window that closes while a start reads the draft of a stopped generation starts an agent that nobody stops any more, or leaves its marker; seam=the read of the draft held open, for a generation and for an update
+test('closing a Cursor window while a generation or an update reads the draft it would go on with starts no agent and leaves no marker', async (context) => {
+  // Arrange: both starts have claimed their marker, and the next read of a draft is held open.
+  let agentStarts = 0
+  const openCursorWindow = () =>
+    openProjectWithoutWiki({
+      cursor: true,
+      cursorAgent: async () => {
+        agentStarts += 1
+        return 'Done.'
+      },
+    })
+  const generating = await openCursorWindow()
+  context.after(() => generating.close())
+  const updating = await openCursorWindow()
+  context.after(() => updating.close())
+  await publishGeneratedWiki(updating.outputDirectory, updating.projectRoot)
+  const pressAndHoldTheDraft = async (
+    project: typeof generating,
+    press: () => Promise<unknown>,
+  ) => {
+    const claim = project.hold('claim-answer')
+    const pressed = press().catch(() => undefined)
+    await claim.started
+    const draftRead = project.hold('draft-read')
+    claim.release()
+    await draftRead.started
+    return { pressed, draftRead }
+  }
+  const generation = await pressAndHoldTheDraft(generating, () =>
+    generating.runCommand(GENERATE_COMMAND),
+  )
+  const update = await pressAndHoldTheDraft(updating, () =>
+    updating.runUpdateCommand(),
+  )
+
+  // Act: both windows close, then the drafts are read.
+  await generating.closeWindow()
+  await updating.closeWindow()
+  generation.draftRead.release()
+  update.draftRead.release()
+  await Promise.all([generation.pressed, update.pressed])
+
+  // Assert
+  assert.deepEqual(
+    {
+      agentStarts,
+      generationMarkerLeft: await exists(generating.markerPath),
+      updateMarkerLeft: await exists(updating.markerPath),
+    },
+    { agentStarts: 0, generationMarkerLeft: false, updateMarkerLeft: false },
+  )
+})
+
 // Value: protects=a generation whose chat still works when Codebook's 20 silent minutes pass; fails_when=the end is not timed out, the notice calls it an update or offers a start that would be refused, the record misses the end, or the marker is removed instead of kept as a generation's reservation for the chat that may still publish; no_claim=the chat's later publish (the update's tests); seam=the watch's clock
 test('a VS Code generation whose chat has not published and wrote nothing for 20 minutes ends as timed out, says the chat may still publish, records the end and keeps a generation reservation', async (context) => {
   // Arrange: the watch's clock is the test's, so its 20 minutes pass at once.

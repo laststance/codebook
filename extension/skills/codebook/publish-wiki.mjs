@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { articleTextOf, browserAddressText, codeLeftOutOf, foldersAbove, isCredentialPath, isExcludedPath, isSameProjectRoot, LANGUAGE_TAG, linkedPathOf, loadFigureReader, READ_WITHOUT_WAITING, realPlaceOf, renderWikiPages, ROOT_FOLDER, sourceOfLink } from './render-wiki.mjs';
 import { withAttributeValues } from './render-wiki-diagrams.mjs';
-import { citedFilesOf, citedPathsOfPage, DOCUMENT_EXTENSIONS, DRAFT_FOLDER, draftHashesOf, draftOfWiki, draftRefusalOf, folderNumberOf, indexedKindsOf, openDraftsOf, ownRecordOf, pageOf, pathsWithoutWordsOf, readDraft, RUN_RECORD } from './wiki-draft.mjs';
+import { citedFilesOf, citedPathsOfPage, DOCUMENT_EXTENSIONS, DRAFT_FOLDER, draftHashesOf, draftOfWiki, draftRefusalOf, folderNumberOf, indexedKindsOf, linkOnWayTo, openDraftsOf, ownRecordOf, pageOf, pathsWithoutWordsOf, readDraft, RUN_RECORD } from './wiki-draft.mjs';
 
 const MANIFEST = 'codebook-wiki.json';
 const RECEIPT = 'codebook-publication.json';
@@ -804,19 +804,18 @@ export async function prepareWikiStage({ projectRoot, outputDirectory, stageDire
   const receipt = { schemaVersion: 1, kind: 'candidate', repositoryRoot: root, output, baseline: baselineOf(prior) };
   // Every file of the candidate is written only while the path and the candidate's folders hold; a refusal removes what was written.
   const { written, made } = await writeFilesHeld(candidateFilesOf(stage, receipt, prior, output), requirePathHeld, await folderLookOf(stage), [stage, ...paths.madeFolders]);
-  let scratch;
   try {
     await requireNoJournal(journal, paths.lock, 'prepare again');
     assertBaseline(receipt.baseline, await inspectOutput(output, root, { allowLegacy: adoptExisting }));
     // The scratch folder comes last, once nothing else can refuse the preparation, so a preparation refused by another check makes none.
-    scratch = await scratchFolderFor(root, paths.isOutputInProject, output);
+    const scratch = await scratchFolderFor(root, paths.isOutputInProject, output);
+    const begun = await beginDraft(scratch, { root, output, stage, prior, resumed, listed, system });
+    return { stage, manifest: join(stage, MANIFEST), output, legacyAdopted: Boolean(prior && !prior.receipt), scratch, ...begun, ...openDraftsAnswerOf(others), repository: await repositoryAnswerOf(root, listed, system), planFirst: PLAN_FIRST };
   } catch (error) {
-    // A publish that began, a Wiki that changed after the candidate was written, or a scratch folder that cannot be made as its own refuses it: what the preparation wrote and the folders it made for the candidate are removed, each still its own, so the next preparation into the same folder is not refused for it; nothing in .codebook/scratch is touched.
+    // A publish that began, a Wiki that changed after the candidate was written, a scratch folder that cannot be made as its own, or a draft that cannot be written (a full disk) refuses it: what the preparation wrote and the folders it made for the candidate are removed, each still its own, so the next preparation into the same folder is not refused for it; nothing in .codebook/scratch is touched.
     await removeWritten(written, [...made, stage, ...paths.madeFolders]);
     throw error;
   }
-  const begun = await beginDraft(scratch, { root, output, stage, prior, resumed, listed, system });
-  return { stage, manifest: join(stage, MANIFEST), output, legacyAdopted: Boolean(prior && !prior.receipt), scratch, ...begun, ...openDraftsAnswerOf(others), repository: await repositoryAnswerOf(root, listed, system), planFirst: PLAN_FIRST };
 }
 
 /** Where a draft's drawn pages lie, what each source file was known by when the chat may have read it ({@link markOf}), and the whole lists of an answer that names only their beginnings. */
@@ -1053,17 +1052,18 @@ async function writeBackDraft(draft, prior, { root, output, marks, system }) {
  * @param manifest - The published manifest.
  * @param options.files - The files a draft may read ({@link draftFilesOf}).
  * @param options.marks - What they are known by ({@link sourceMarksOf}).
- * @param options.scratch - Where whole lists are written; without it none is.
+ * @param options.scratch - Where whole lists are written.
+ * @param options.isAsking - Whether only the state is asked, which writes nothing.
  * @param options.withoutWords - The links for whose line no words are known ({@link writeBackDraft}).
  * @returns The added, changed and removed files, each with the pages that cite it, and the links that need words because their file changed.
  */
-async function updateAnswerOf(manifest, { files, marks, scratch, withoutWords, root, system }) {
+async function updateAnswerOf(manifest, { files, marks, scratch, isAsking = false, withoutWords, root, system }) {
   const { changed, removed } = differenceOf(manifest, marks), added = await withoutGenerated(await codeLeftOutOf(manifest, files, root, manifest.indexedKinds), root, system);
   const pagesByPath = pagesByCitedPathOf(manifest), withPages = paths => namedWithPages(Object.fromEntries(paths.map(path => [path, pagesByPath.get(path) ?? []])));
   const moved = new Set([...changed, ...removed]), linksWithoutWords = [...new Set(withoutWords.filter(({ path }) => moved.has(path)).map(({ page, path, line }) => `${page}: ${path}:${line}`))];
   const whole = { added, changed: withPages(changed), removed: withPages(removed), ...(linksWithoutWords.length ? { linksWithoutWords } : {}) };
   const lists = Object.fromEntries(Object.entries(whole).map(([name, list]) => [name, named(list)]));
-  return { ...lists, ...await wholeListsOf(whole, scratch), ...(manifest.language === undefined ? { languageMissing: LANGUAGE_MISSING } : {}) };
+  return { ...lists, ...await wholeListsOf(whole, join(scratch, UPDATE_LISTS), isAsking), ...(manifest.language === undefined ? { languageMissing: LANGUAGE_MISSING } : {}) };
 }
 /** What an update's chat is told of a Wiki that an earlier skill wrote without its language. */
 const LANGUAGE_MISSING = 'This Wiki does not say in which language it is written. Add it to wiki.json, as "language": "ja", so that browsers and screen readers know.';
@@ -1081,11 +1081,13 @@ function pagesByCitedPathOf(manifest) {
   return pagesByPath;
 }
 
-/** Writes the whole lists of an answer that names only their beginnings, where it may write. Called by {@link updateAnswerOf}. @returns The place of the file, or nothing where every list is whole in the answer. */
-async function wholeListsOf(whole, scratch) {
-  if (scratch === undefined || Object.values(whole).every(list => list.length <= MAX_NAMED_PLACES)) return {};
-  await writeFile(join(scratch, UPDATE_LISTS), JSON.stringify(whole, null, 2) + '\n');
-  return { wholeLists: join(scratch, UPDATE_LISTS) };
+/** Gives the whole lists of an answer that names only their beginnings. Called by {@link updateAnswerOf}. @param file - The file they stand in. @param isAsking - Whether only the state is asked: then nothing is written, and a file whose lists are no longer those of now is not named. @returns The place of the file, the lists themselves where the file is outdated, or nothing where every list is whole in the answer. */
+async function wholeListsOf(whole, file, isAsking) {
+  if (Object.values(whole).every(list => list.length <= MAX_NAMED_PLACES)) return {};
+  const text = JSON.stringify(whole, null, 2) + '\n';
+  if (!isAsking) await writeFile(file, text);
+  else if (await readFile(file, 'utf8').catch(() => undefined) !== text) return { wholeLists: whole };
+  return { wholeLists: file };
 }
 
 /**
@@ -1102,19 +1104,17 @@ export async function wikiDraftStatus({ projectRoot, outputDirectory, system = S
   if (paths === undefined) return { output: resolve(outputDirectory), published: false, drafts: [] };
   const { root, output } = paths, published = await publishedManifestOf(output, root), drafts = [];
   for (const state of await openDraftsOf(root, output, published?.sha256 ?? null)) {
-    const { changedSources, ...progress } = await progressAnswerOf(state, root);
-    drafts.push({ draft: state.draft, lastWrite: new Date(state.lastWriteMs).toISOString(), ...progress, ...(changedSources.length ? { changedSources } : {}), ...(published === undefined ? {} : { update: { ...await updateOfDraft(state, published.manifest, { root, output, system }), ...await writtenListsOf(state) } }) });
+    // A draft whose own files are damaged says so, and hides no other one.
+    const { changedSources = [], ...progress } = await progressAnswerOf(state, root).catch(error => ({ written: state.written, notWritten: state.notWritten, problem: error.message }));
+    drafts.push({ draft: state.draft, lastWrite: new Date(state.lastWriteMs).toISOString(), ...progress, ...(changedSources.length ? { changedSources } : {}), ...(published === undefined ? {} : { update: await updateOfDraft(state, published.manifest, { root, output, system }) }) });
   }
   return { output, published: published !== undefined, drafts };
 }
 
-/** Names the whole lists of a preparation where it wrote some; the state itself writes nothing. Called by {@link wikiDraftStatus}. */
-const writtenListsOf = async ({ scratch }) => await lookAt(join(scratch, UPDATE_LISTS)) === undefined ? {} : { wholeLists: join(scratch, UPDATE_LISTS) };
-
 /** Tells again what changed since the Wiki was made from which a draft was begun. Called by {@link wikiDraftStatus}. */
-async function updateOfDraft({ record }, manifest, { root, output, system }) {
+async function updateOfDraft({ record, scratch }, manifest, { root, output, system }) {
   const files = await draftFilesOf(root, await projectFilesOf(root, output, system), manifest), marks = await sourceMarksOf(root, files, indexedPathsOf(manifest));
-  return updateAnswerOf(manifest, { files, marks, withoutWords: record.withoutWords ?? [], root, system });
+  return updateAnswerOf(manifest, { files, marks, scratch, isAsking: true, withoutWords: record.withoutWords ?? [], root, system });
 }
 
 /** Reads the manifest that is published now, as its record keeps it. It looks at no page, so a Wiki whose files somebody changed is read too. Called by {@link wikiDraftStatus} and {@link manifestOfDraft}. @returns The manifest with the hash that a draft names as its baseline, or undefined where no Wiki is published. */
@@ -3021,14 +3021,21 @@ async function readSources(root, paths, { cited, isOpen, readFigureSource }) {
   return { hashes, lines };
 }
 
-/** Tells the revision a draft is made from and which files differ from it. Called by {@link publishWikiDraft}. */
-async function generatedOf(root, system) {
+/** Tells the revision a draft is made from and which files differ from it. Called by {@link manifestOfDraft}. @param indexed - The files of the index, by path. */
+async function generatedOf(root, indexed, system) {
   const git = await gitOnPath(root, system), run = args => system.runWhole(git, ['-C', root, '-c', 'core.fsmonitor=false', ...args], { ...system.environment, GIT_NO_LAZY_FETCH: '1', LC_ALL: 'C' }, GIT_LIST_MAX_BYTES);
   const head = git === undefined ? undefined : await run(['rev-parse', '--verify', 'HEAD']), at = new Date().toISOString();
   if (head === undefined || head.error) return { at, workingTree: 'No Git revision' };
   // Only below the project's own folder: it can be a part of a larger repository.
-  const status = await run(['diff', '--name-only', '--relative', '--no-renames', '-z', 'HEAD', '--', '.']), changed = status.error ? [] : status.stdout.split('\0').filter(Boolean);
-  return { revision: head.stdout.trim(), at, workingTree: status.error ? 'Unknown' : changed.length ? `Changed: ${changed.slice(0, MAX_NAMED_PLACES).join(', ')}${changed.length > MAX_NAMED_PLACES ? ` and ${changed.length - MAX_NAMED_PLACES} more` : ''}` : 'clean' };
+  const changed = await run(['diff', '--name-only', '--relative', '--no-renames', '-z', 'HEAD', '--', '.']), tracked = await run(['ls-files', '-z', '--', '.']);
+  return { revision: head.stdout.trim(), at, workingTree: changed.error || tracked.error ? 'Unknown' : workingTreeOf(changed.stdout.split('\0').filter(Boolean), new Set(tracked.stdout.split('\0')), indexed) };
+}
+
+/** Says how the working tree differs from its revision. A file of the index that Git does not track, or ignores, differs too: the revision alone does not give its text. Called by {@link generatedOf}. @example workingTreeOf(['a.ts'], new Set(['a.ts']), new Map([['a.ts', '…'], ['new.ts', '…']])) // => 'Changed: a.ts, new.ts' */
+function workingTreeOf(changed, tracked, indexed) {
+  const all = [...changed, ...[...indexed.keys()].filter(path => !tracked.has(path))];
+  if (!all.length) return 'clean';
+  return `Changed: ${all.slice(0, MAX_NAMED_PLACES).join(', ')}${all.length > MAX_NAMED_PLACES ? ` and ${all.length - MAX_NAMED_PLACES} more` : ''}`;
 }
 
 /** Takes out of a page what a wrong citation has already been named for, so that the renderer tells what else is wrong with it: links without a line, and figures. Called by {@link publishWikiDraft}. */
@@ -3055,6 +3062,7 @@ export async function publishWikiDraft({ projectRoot, outputDirectory, draftDire
   if (!written.length) throw new Error(draftRefusalOf([...draft.problems, ...(missing.length ? [`No page is written yet. Write ${missing[0]} into ${draftFolder}, from its first <h2> down.`] : [])]));
   await noteReadAgain(scratch, root, readAgain);
   const problems = [...draft.problems, ...languageProblemsOf(draft, run)], { manifest, images, faulty } = await manifestOfDraft(draft, written, { root, output, system, run, problems });
+  await noteNewFiles(scratch, written, manifest);
   // Asked after the files were read for the index: one that is saved in between is noticed here, and one that is saved later by the renderer.
   const changed = namedWithPages(await changedSourcesOf({ scratch, draft: draftFolder }, root));
   if (!renderOnly) problems.push(...await unfinishedPartsOf({ missing, changed, scratch }));
@@ -3101,19 +3109,30 @@ async function draftAt(draftDirectory, root, output) {
 /** Finds the name under which a file is listed: on a disk that takes `Src/A.ts` for `src/a.ts` a chat may write either. Called by {@link noteReadAgain}. */
 const listedNameOf = (path, known) => Object.hasOwn(known, path) ? path : Object.keys(known).find(name => name.toLowerCase() === path.toLowerCase()) ?? path;
 
+/** Notes the text of cited files that came into the project after the preparation, at the first look at a page that cites them, so that a later change of theirs is noticed as well. Called by {@link publishWikiDraft}. */
+async function noteNewFiles(scratch, written, { includedSources }) {
+  const known = await knownMarksOf(scratch), hashes = new Map(includedSources.map(({ path, sha256 }) => [path, sha256]));
+  const added = [...citedFilesOf(written, path => hashes.has(path) && !Object.hasOwn(known, path), sourceOfLink)];
+  if (added.length) await writeMarks(scratch, { ...known, ...Object.fromEntries(added.map(path => [path, hashes.get(path)])) });
+}
+
+/** Writes the list of what the source files are known by. It changes its place whole, so a run that ends in between leaves the one before. Called by {@link noteNewFiles} and {@link noteReadAgain}. */
+async function writeMarks(scratch, known) {
+  const file = join(scratch, SOURCE_MARKS), next = `${file}.next-${randomUUID()}`;
+  await writeFile(next, JSON.stringify(known) + '\n', { flag: 'wx' });
+  await renameRetried(next, file);
+}
+
 /** Notes that the chat read changed files again: their text of now is the one its pages tell of. Called by {@link publishWikiDraft} for `--read-again`. @throws When a named file is none of the project's. */
 async function noteReadAgain(scratch, root, paths) {
   if (!paths.length) return;
-  const file = join(scratch, SOURCE_MARKS), known = await knownMarksOf(scratch);
+  const known = await knownMarksOf(scratch);
   for (const named of paths) {
     const path = listedNameOf(relative(root, resolve(root, named)).split(sep).join('/'), known), mark = await markOf(root, path, HASH.test(known[path]));
     if (mark === undefined) throw new Error(`--read-again ${named} names no file of this project that a Wiki can cite.`);
     known[path] = mark;
   }
-  // The list changes its place whole, so a run that ends in between leaves the one before.
-  const next = `${file}.next-${randomUUID()}`;
-  await writeFile(next, JSON.stringify(known) + '\n', { flag: 'wx' });
-  await renameRetried(next, file);
+  await writeMarks(scratch, known);
 }
 
 /** Reads the files whose text a draft needs and answers how its pages ask for them. Called by {@link manifestOfDraft}. @returns The hash of each file of the index, and the endings by which the index was made. */
@@ -3156,7 +3175,7 @@ async function manifestOfDraft(draft, written, { root, output, system, run, prob
     return [page.path, made.sources.length ? made : { ...made, sources: standInSource }];
   }));
   const standIn = page => ({ path: page.path, section: page.section, title: page.title, ...(page.parent === undefined ? {} : { parent: page.parent }), contentHtml: NOT_WRITTEN, sources: standInSource, outline: [] });
-  const shown = new Set([...drawn.values()].flatMap(imagesShownBy)), images = draft.images.filter(name => shown.has(name)), generated = await generatedOf(root, system);
+  const shown = new Set([...drawn.values()].flatMap(imagesShownBy)), images = draft.images.filter(name => shown.has(name)), generated = await generatedOf(root, hashes, system);
   const manifest = {
     schemaVersion: 1, readerVersion: 2, repositoryRoot: root, generated, ...(draft.language === undefined ? {} : { language: draft.language }),
     includedSources: [...hashes].map(([path, sha256]) => ({ path, sha256 })).sort((one, other) => one.path < other.path ? -1 : 1), indexedKinds: kinds, excludedPaths: draft.excludedPaths,
@@ -3180,12 +3199,22 @@ function imagesShownBy({ path, contentHtml }) {
 /** Fills the candidate of a draft with its manifest and images, and takes away the images of the Wiki before that no page shows any more. Called by {@link publishWikiDraft}. @returns The candidate's folder. @throws When the candidate is gone, as after its publish. */
 async function filledCandidateOf(run, { root, output, draftFolder, manifest, images }) {
   const { stage } = await locations(root, output, run.stage, { refuseScratch: true });
-  const before = await readFile(join(stage, MANIFEST), 'utf8').then(JSON.parse).catch(() => ({}));
+  await requireNoLinkIn(stage, [MANIFEST, ...images]);
+  const before = await readFile(join(stage, MANIFEST), 'utf8').then(JSON.parse).catch(() => ({})), gone = (before.assets ?? []).filter(name => safePath(name) && !images.includes(name));
+  await requireNoLinkIn(stage, gone);
   if (!(await lookAt(stage))?.isDirectory()) throw new Error('This draft was published already, or its candidate was removed. To change the Wiki, run --prepare: it writes the published pages into a new draft.');
-  for (const name of before.assets ?? []) if (safePath(name) && !images.includes(name)) await unlink(join(stage, name)).catch(error => { if (!isMissing(error)) throw error; });
+  for (const name of gone) await unlink(join(stage, name)).catch(error => { if (!isMissing(error)) throw error; });
   await writeFile(join(stage, MANIFEST), JSON.stringify(manifest, null, 2) + '\n');
   for (const name of images) { await mkdir(dirname(join(stage, name)), { recursive: true }); await writeFile(join(stage, name), await readFile(join(draftFolder, name))); }
   return stage;
+}
+
+/** Refuses a candidate in which a link stands where a file is written or removed, before anything is: it would reach a file outside. Called by {@link filledCandidateOf}. */
+async function requireNoLinkIn(stage, names) {
+  for (const name of names) {
+    const link = await linkOnWayTo(stage, name);
+    if (link !== undefined) throw new Error(`${join(stage, link)} is a link, and Codebook writes through none. Remove the link and publish again.`);
+  }
 }
 
 /** Draws the pages of a draft. A link to a place on a page that is not written yet is taken for the page. Called by {@link publishWikiDraft}. */

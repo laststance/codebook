@@ -735,13 +735,16 @@ test('a question whose words match no source routes through the Wiki pages to an
   }
 })
 
-/** Makes a repository of one-line files `// here is <path>`, and a way to ask about it that answers which of them the last request held. Called by the tests of the files a question names. @example await (await repositoryOf(['src/a.ts'])).askedWith('What is a.ts?', []) // => ['src/a.ts'] */
-async function repositoryOf(paths: string[]) {
+/** Makes a repository of files that begin with the line `// here is <path>` (and go on with `moreOf` their path), and a way to ask about it that answers which of them the last request held. Called by the tests of the files a question names. @example await (await repositoryOf(['src/a.ts'])).askedWith('What is a.ts?', []) // => ['src/a.ts'] */
+async function repositoryOf(
+  paths: string[],
+  moreOf: (path: string) => string = () => '',
+) {
   const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-file-name-'))
   const root = await realpath(directory)
   const sources = await Promise.all(
     paths.map(async (path) => {
-      const text = `// here is ${path}\n`
+      const text = `// here is ${path}\n${moreOf(path)}`
       await mkdir(join(root, dirname(path)), { recursive: true })
       await writeFile(join(root, path), text)
       return { path, sha256: createHash('sha256').update(text).digest('hex') }
@@ -806,6 +809,57 @@ test('a question that names a file without its folder is answered with that file
     assert.deepEqual(byFileName, ['gates/north/valve.switch.ts', 'other/3.ts'])
     assert.deepEqual(byPathEnd, ['gates/north/valve.switch.ts', 'other/3.ts'])
     assert.deepEqual(inOtherCase, ['gates/north/valve.switch.ts', 'other/3.ts'])
+  } finally {
+    await removeTestFolder(root)
+  }
+})
+
+// Bug: in a small Wiki no model chooses the files, and the one the question names stood behind a file that only holds its words, so it was the first to be cut when the room was used up.
+test('in a Wiki of a few files the one a question names by its end comes first', async () => {
+  // Arrange
+  const { root, askedWith } = await repositoryOf([
+    'src/retry/reconnect.ts',
+    'src/queue.ts',
+  ])
+  try {
+    // Act
+    const asked = await askedWith(
+      'How does queue.ts handle retry and reconnect?',
+      [],
+    )
+
+    // Assert
+    assert.deepEqual(asked, ['src/queue.ts', 'src/retry/reconnect.ts'])
+  } finally {
+    await removeTestFolder(root)
+  }
+})
+
+// Bug: a question about the file at the root was answered from the other files of its name, in place of those that file uses.
+test('a name that is the whole path of a file brings what that file uses, and not the other files of its name', async () => {
+  // Arrange: the file at the root uses five others.
+  const { root, askedWith } = await repositoryOf(
+    [...OTHER_FILES, 'queue.ts', 'lib/queue.ts', 'src/queue.ts'],
+    (path) =>
+      path === 'queue.ts'
+        ? OTHER_FILES.slice(0, 5)
+            .map((other) => `import './${other.replace('.ts', '')}'\n`)
+            .join('')
+        : '',
+  )
+  try {
+    // Act
+    const asked = await askedWith('What does ./queue.ts do?', [])
+
+    // Assert
+    assert.deepEqual(asked, [
+      'queue.ts',
+      'other/0.ts',
+      'other/1.ts',
+      'other/2.ts',
+      'other/3.ts',
+      'other/4.ts',
+    ])
   } finally {
     await removeTestFolder(root)
   }
