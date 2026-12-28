@@ -5023,6 +5023,35 @@ export class StudyService {
   }
 
   /**
+   * Waits until the history of a run that is over stands whole on the disk.
+   *
+   * Why: the seal begins as the run ends and goes on by itself. A chat that was told `ended` before it was through read a history without its last stop, and a run that did not know yet of the explanation the chat had just saved (seen on a busy computer, 2026-12-28).
+   * Called for the answer of a continuation, and by {@link readResource} for a run and for a history. A run that still goes on, and one without a history, has nothing to wait for; a seal ends within its own bound and never rejects.
+   *
+   * @example await service.settleEndedHistory(record)
+   */
+  async settleEndedHistory(record: StudyRecord): Promise<void> {
+    const statesByProfile = [
+      record.nodeServer,
+      record.nodeScript,
+      record.rustTest,
+      record.rustBin,
+      record.swiftTest,
+      record.bashScript,
+      record.phpTest,
+      record.chromeExtension,
+    ]
+    // A run has one profile, so one of them at most has a history.
+    for (const state of statesByProfile) await state?.history?.whenSealed()
+  }
+
+  /** Waits as {@link StudyService.settleEndedHistory} for the run of a history, where this window holds it. Called before a history is read for a chat. @example await service.settleHistoryOf(studyId) */
+  async settleHistoryOf(studyId: StudyId): Promise<void> {
+    const record = this.recordOfStudyId(studyId)
+    if (record) await this.settleEndedHistory(record)
+  }
+
+  /**
    * Finds the run this window holds for a history's study id.
    * @param studyId - The history's id, `<instance id>_<run id>`.
    * @returns The run's record, or `undefined` for a run another window holds.
@@ -10054,6 +10083,16 @@ export class StudyService {
       startedAtMs,
       signal,
     )
+    return this.answerOfContinuation(record, receipt, next)
+  }
+
+  /** Gives the answer of a continuation once the run did something; an ended run is told with its history whole ({@link StudyService.settleEndedHistory}). */
+  private async answerOfContinuation<Receipt extends object>(
+    record: StudyRecord,
+    receipt: Receipt,
+    next: string | undefined,
+  ) {
+    await this.settleEndedHistory(record)
     return { ...receipt, ...(next && { next }), state: this.state(record) }
   }
 
@@ -10379,7 +10418,7 @@ export class StudyService {
       startedAtMs,
       signal,
     )
-    return { ...receipt, ...(next && { next }), state: this.state(record) }
+    return this.answerOfContinuation(record, receipt, next)
   }
 
   /**
@@ -11192,7 +11231,7 @@ export class StudyService {
       startedAtMs,
       signal,
     )
-    return { ...receipt, ...(next && { next }), state: this.state(record) }
+    return this.answerOfContinuation(record, receipt, next)
   }
 
   /**
@@ -11560,7 +11599,7 @@ export class StudyService {
       startedAtMs,
       signal,
     )
-    return { ...receipt, ...(next && { next }), state: this.state(record) }
+    return this.answerOfContinuation(record, receipt, next)
   }
 
   /**

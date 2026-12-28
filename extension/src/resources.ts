@@ -356,6 +356,8 @@ async function refreshVerdicts(
   service: StudyService,
   record: ReturnType<StudyService['record']>,
 ): Promise<void> {
+  // The verdicts of a history that is still being written are not known yet.
+  await service.settleEndedHistory(record)
   await service.refreshNodeServerVerdicts(record)
   await service.refreshNodeScriptVerdicts(record)
   await service.refreshRustTestVerdicts(record)

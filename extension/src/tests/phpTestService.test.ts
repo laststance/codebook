@@ -16,6 +16,7 @@ import type { StudyRecord, StudyService } from '../service'
 import { describePhpTestViewStatus } from '../utils/describePhpTestViewStatus'
 import { waitForRunNews } from '../utils/waitForRunNews'
 
+import { defer } from './utils/defer'
 import { PHP_CART_HASH } from './utils/fakePhpTestRuntime'
 import { scriptMaterialCiting } from './utils/nodeScriptHistoryFixture'
 import {
@@ -186,6 +187,55 @@ test('a confirmed PHP test run pauses twice with its values, ends with the exit 
   assert.equal(saved.phpTest.learningCoverage, 'saved')
   assert.equal(header.testFile, 'tests/CartTest.php')
   assert.equal(header.question, 'The total of a cart')
+})
+
+// Value: protects=a chat that hears a test ended finds the whole recording: every stop, the end and what it saved; fails_when=the answer of a continuation, a read of the run or a read of its history comes while the last entries and the seal are still being written; no_claim=how long a disk needs, which the seal bounds itself
+test('an ended PHP test run is told, and its history read, only once its recording is whole', async (context) => {
+  // Arrange
+  const { service, start } = await createPhpTestHarness(context)
+  const { run, record, studyId } = await start()
+  run.pauseAt(0)
+  const paused = await readRun(service, record)
+  // The disk takes its time over the seal.
+  const { writer } = record.phpTest!.history!
+  const seal = writer.seal.bind(writer)
+  const disk = defer<void>()
+  const sealing = defer<void>()
+  writer.seal = async (end) => {
+    sealing.resolve()
+    await disk.promise
+    return seal(end)
+  }
+
+  // Act
+  const continued = service.continueToNextState(
+    paused.phpTest.continueArguments,
+  )
+  await waitUntil(() => run.calls.includes('continue:1'), 'the test goes on')
+  run.exit(0)
+  await sealing.promise
+  const reads = [
+    continued,
+    readRun(service, record),
+    readResource(service, `codebook://node-history/${studyId}`),
+  ]
+  const early = await Promise.race([
+    ...reads.map(async (read, index) => {
+      await read
+      return ['continuation', 'run', 'history'][index]
+    }),
+    setTimeout(300, 'none answered'),
+  ])
+  disk.resolve()
+  const { state } = (await continued) as { state: Record<string, any> }
+  const ended = await readRun(service, record)
+
+  // Assert
+  assert.equal(early, 'none answered')
+  assert.equal(state.state, 'ended')
+  // The words of a recording that is whole and explained by nobody yet.
+  assert.equal(state.phpTest.learningCoverage, 'none')
+  assert.equal(ended.phpTest.learningCoverage, 'none')
 })
 
 // Value: protects=the learner's secrets: the history hides with the run's one mask, which can learn a secret after the question; fails_when=the service makes a mask of its own and a secret read later stands in a file; no_claim=which texts the run's mask finds
