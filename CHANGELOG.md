@@ -26,6 +26,7 @@ Cycle 0224, part two ([Issue #511](https://github.com/laststance/codebook/issues
 - In a PHP test run, a breakpoint of yours on the line of a stop no longer takes the first pause from the chat.
 - Codebook types into a field further down the page: it scrolls there first, as it does for a click.
 - On a busy computer a PHP test run no longer ends because the system is slow to say when PHP started.
+- Your chat finds the last stop in every recording: it is told that a run ended once the recording is whole, also on a busy computer.
 - The tab of the recorded source is named `Captured-source`, without the ending of another language.
 - In Cursor, **Codebook: Set Up AI Chat** says what to do when it finds no Node.js.
 
