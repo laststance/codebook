@@ -7,7 +7,8 @@ You get the repository and the pages to check. A page is the article alone; its 
 Go through each page from the first sentence to the last, with its tables, code and figures. Take every statement about the code as a claim that may be wrong, open the source yourself and follow it to its end. The linked line alone does not settle it: most mistakes stand one step further, in the caller, in the branch beside it or in a second file.
 
 - **A command or a sample.** Find the code that reads it and go through it with exactly the words that stand on the page: does this option exist, does each value arrive where the page says, what is written, sent, deleted or needed? What a script is called does not say what it does: read its whole line, and what that starts.
-- **What a function, a setting, a button, a hook or a file does.** Go to every place that uses it. Who calls it, with what, and under which condition? Is it reached at all in the case that the page tells?
+- **What a folder or a file holds.** Open it: it can be empty, unfinished, a copy, or used by nobody.
+- **What a function, a setting, a button or a hook does.** Go to every place that uses it. Who calls it, with what, and under which condition? Is it reached at all in the case that the page tells?
 - **What a comment, a docstring or a README promises.** Pages often repeat such a sentence, and it may have been true years ago or for one case. Look for the place that breaks it: every caller, every other class that does the same job, the mode that somebody can switch on.
 - **A default.** What holds when nobody chooses? Look for every place that sets it: the settings, the start of the program, an installer, a script. Then read which of them wins.
 - **An order.** What runs before what, what waits, what runs again?
