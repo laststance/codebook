@@ -233,13 +233,13 @@ test('a wxt-build stop in an unlisted file is refused with the sources the conte
   })
 })
 
-// protects=a stop that leaves the project folder by name is refused as stop-outside-project before the build is called; fails_when=the build starts for it; no_claim=a stop reaching outside through a link (the maps only list project sources)
-test('a wxt-build stop outside the project is refused before any build', async (context) => {
+// protects=a stop that leaves the repository by name is refused as stop-outside-project before the build is called; fails_when=the build starts for it; no_claim=a stop reaching outside through a link (the maps list sources of the repository only)
+test('a wxt-build stop outside the repository is refused before any build', async (context) => {
   // Arrange
   const built = await builtFixture(context)
   let buildCalls = 0
   const configuration = wxtConfiguration({
-    stops: [{ path: '../elsewhere/a.ts', line: 1, context: 'page' }],
+    stops: [{ path: '../../elsewhere/a.ts', line: 1, context: 'page' }],
   })
   // Act
   const refusal = prepareExtensionSource({
@@ -326,14 +326,14 @@ test('the build phase is announced with the project WXT version before the build
     repositoryRoot: built.repositoryRoot,
     configuration: wxtConfiguration(),
     privateFolder: built.buildFolder,
-    onBuilding: (version) => events.push(`building ${version}`),
+    onBuilding: (buildingWith) => events.push(`building ${buildingWith}`),
     buildExtension: async () => {
       events.push('build')
       return built.buildExtension()
     },
   })
   // Assert
-  assert.deepEqual(events, ['building 0.21.4', 'build'])
+  assert.deepEqual(events, ['building WXT 0.21.4', 'build'])
 })
 
 // protects=a private folder reached through a link still yields stops that resolve, because the build is told the folder's real path and Vite's relative map sources then resolve; fails_when=the sources resolve to a path that does not exist and every stop reads not-listed; no_claim=real WXT or Vite (the spawner writes maps the way Vite spells them for the folder it was told)

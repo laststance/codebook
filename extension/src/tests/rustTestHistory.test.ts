@@ -89,10 +89,10 @@ test('a Rust test run with its target, output, two stops and a passing exit seal
   // Assert
   assert.equal(summary.status, 'complete')
   assert.equal(summary.captureComplete, true)
-  assert.equal(summary.testName, 'tests::closest_match_finds_typo')
-  assert.equal(summary.testFile, 'src/levenshtein.rs')
-  assert.equal(summary.packageName, 'fallow-types')
-  assert.deepEqual(summary.target, { kind: 'lib', name: 'fallow_types' })
+  assert.equal(summary.testName, 'tests::nearest_label_finds_typo')
+  assert.equal(summary.testFile, 'src/near_misses.rs')
+  assert.equal(summary.packageName, 'pantry-types')
+  assert.deepEqual(summary.target, { kind: 'lib', name: 'pantry_types' })
   assert.equal(summary.endKind, 'exited')
   assert.equal(summary.outcome, 'passed')
   assert.equal(summary.exitCode, 0)
@@ -328,7 +328,7 @@ test('an ignored test seals partial through the declared stops it never reached'
   // Arrange
   const script = {
     declaredStops: 2,
-    output: ['test tests::closest_match_finds_typo ... ignored\n'],
+    output: ['test tests::nearest_label_finds_typo ... ignored\n'],
     end: {
       kind: 'exited' as const,
       verdict: {
@@ -410,13 +410,13 @@ test('a token, a private root and a secret-named value reach no file of a Rust h
   // Arrange
   const { repository, learningDirectory } = await openServerRepository(context)
   const script = {
-    question: `Why does closest_match keep ${GITHUB_TOKEN}?`,
+    question: `Why does nearest_label keep ${GITHUB_TOKEN}?`,
     hideRoots: (text: string): string => text.replaceAll('/Users/ada', '~'),
     output: [`token ${GITHUB_TOKEN}\n`, 'reading /Users/ada/work/words.txt\n'],
     stops: [
       {
         index: 0,
-        frameName: 'closest_match at /Users/ada/work',
+        frameName: 'nearest_label at /Users/ada/work',
         facts: [
           {
             path: 'word',
@@ -466,7 +466,7 @@ test('a token, a private root and a secret-named value reach no file of a Rust h
   assert.equal(written.includes('/Users/ada'), false)
   assert.equal(written.includes('hunter2-plain-value'), false)
   assert.equal(
-    files.header.includes('Why does closest_match keep [masked]?'),
+    files.header.includes('Why does nearest_label keep [masked]?'),
     true,
   )
   assert.equal(
@@ -864,7 +864,7 @@ test('the Rust journal refuses a second target, a target after a source, a stop,
     hit: 1,
     generation: 1,
     source: { path: RUST_SOURCE_PATH, hash: SOURCE_HASH, line: 4, column: 9 },
-    frame: { name: 'levenshtein::closest_match' },
+    frame: { name: 'near_misses::nearest_label' },
     facts: {},
     unavailable: [],
     debuggerSnapshot: rustStopSnapshot({ line: 4, path: RUST_SOURCE_PATH }),
@@ -996,12 +996,12 @@ test('learning coverage reads complete once each reached stop and the end are ci
   const complete = await onlyRustSummary(repository)
 
   // Assert
-  assert.equal(partial.learningCoverage, 'partial')
+  assert.equal(partial.learningCoverage, 'saved')
   assert.deepEqual(partial.learningMissing, [
     { type: 'stop', sequence: 4, declaredStopIndex: 1, hit: 1 },
     { type: 'end', sequence: 5 },
   ])
-  assert.equal(complete.learningCoverage, 'complete')
+  assert.equal(complete.learningCoverage, 'saved')
   assert.equal(complete.title, 'Finding the closest match')
 })
 
@@ -1086,15 +1086,15 @@ test('the Rust header masks the question, records the declared stops in order an
   // Assert
   assert.equal(header.question, 'Why does ~/work keep [masked]?')
   assert.equal(header.studyId, `${input.instanceId}_${input.runId}`)
-  assert.equal(header.declaredPackage, 'fallow-types')
+  assert.equal(header.declaredPackage, 'pantry-types')
   assert.equal('declaredTarget' in header, false)
-  assert.equal(header.testName, 'tests::closest_match_finds_typo')
+  assert.equal(header.testName, 'tests::nearest_label_finds_typo')
   assert.deepEqual(header.declaredStops, [
-    { path: 'src/levenshtein.rs', line: 4 },
-    { path: 'src/levenshtein.rs', line: 6 },
+    { path: 'src/near_misses.rs', line: 4 },
+    { path: 'src/near_misses.rs', line: 6 },
   ])
   assert.deepEqual(header.sourceHashes, [
-    { path: 'src/levenshtein.rs', hash: SOURCE_HASH },
+    { path: 'src/near_misses.rs', hash: SOURCE_HASH },
   ])
 })
 
@@ -1180,11 +1180,11 @@ test('a libtest count beyond the safe integers keeps the unverified end with its
     ignored: 0,
     ranCount: null,
     reason:
-      'Expected libtest to report exactly 1 test for "tests::closest_match_finds_typo" (observed 100000000000000000000).',
+      'Expected libtest to report exactly 1 test for "tests::nearest_label_finds_typo" (observed 100000000000000000000).',
   })
   assert.deepEqual(end?.type === 'end' && describeRustTestEndRegion(end), {
     state: 'Result unverified · exit code 0',
-    note: 'Expected libtest to report exactly 1 test for "tests::closest_match_finds_typo" (observed 100000000000000000000).',
+    note: 'Expected libtest to report exactly 1 test for "tests::nearest_label_finds_typo" (observed 100000000000000000000).',
   })
 })
 
@@ -1199,7 +1199,7 @@ test('a declared test name that names a private folder reaches header.json hidde
     createdAtMs: Date.parse('2026-12-13T00:00:00.000Z'),
     configuration: {
       ...rustTestConfiguration(1, RUST_SOURCE_PATH),
-      testName: '/Users/ada/work/tests::closest_match_finds_typo',
+      testName: '/Users/ada/work/tests::nearest_label_finds_typo',
     },
     configurationHash: 'b'.repeat(64),
     repositoryRevision: { revision: 'f0453e69', dirty: false },
@@ -1223,7 +1223,7 @@ test('a declared test name that names a private folder reaches header.json hidde
   // Assert
   assert.equal(
     JSON.parse(stored).testName,
-    '~/work/tests::closest_match_finds_typo',
+    '~/work/tests::nearest_label_finds_typo',
   )
   assert.doesNotMatch(stored, /\/Users\/ada/)
 })
@@ -1292,8 +1292,8 @@ async function sealedAfterFailedWrite(
   const writer = await repository.rustTestHistories.start(header)
   await writer.appendTarget({
     elapsedMs: 0,
-    packageName: 'fallow-types',
-    target: { kind: 'lib', name: 'fallow_types' },
+    packageName: 'pantry-types',
+    target: { kind: 'lib', name: 'pantry_types' },
     toolchain: { cargoVersion: '1.100.0' },
     prettyPrintersLoaded: true,
   })

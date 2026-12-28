@@ -4,7 +4,7 @@ import type { ViteModuleTransformEvidenceCommand } from '../viteLauncherProtocol
 
 import { sendSerializedLauncherRequest } from './serializeLauncherRequests'
 
-/** Result of asking the owned Vite launcher whether a direct plain-JS module's served body is a verified ESM import-specifier rewrite. */
+/** Result of asking the owned Vite launcher whether a direct plain-JS module's served body is changed by Vite's own import analysis alone. */
 type ViteModuleTransformEvidence = {
   verified: boolean
   changedLines?: number[]
@@ -19,9 +19,9 @@ export type ViteImportRewriteVerifier = (
 ) => Promise<ViteModuleTransformEvidence>
 
 /**
- * Asks the owned Vite launcher whether one direct plain-JS module's served text differs from checked-out disk bytes exclusively in `vite:import-analysis` ESM specifier rewrites.
+ * Asks the owned Vite launcher whether one direct plain-JS module's served text differs from checked-out disk bytes in nothing but what Vite's own import analysis wrote.
  *
- * Why it exists: binds the extension's disk source hash and fetched module body hash to the launcher's pre-`vite:import-analysis` observation and Vite's own ESTree AST check, serialized on the launcher's IPC channel ({@link sendSerializedLauncherRequest}). Called by {@link ConfiguredBrowserRun} for `vite-dev` stop sealing.
+ * Why it exists: binds the extension's disk source hash and fetched module body hash to the launcher's pre-`vite:import-analysis` observation, serialized on the launcher's IPC channel ({@link sendSerializedLauncherRequest}). Called by {@link ConfiguredBrowserRun} for `vite-dev` stop sealing.
  *
  * @param app - The started, listening Vite launcher process.
  * @param request - Module URL path, canonical stop file path, disk SHA-256, and served body SHA-256.

@@ -7,6 +7,7 @@ import * as vscode from 'vscode'
 import type { ConfiguredDescriptor } from './configuredStudySchemas'
 import {
   MILLISECONDS_PER_SECOND,
+  LLDB_BUSY_CONTINUE_ACK_TIMEOUT_MS,
   RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS,
   RUST_LLDB_DISARM_ACK_TIMEOUT_MS,
   RUST_LLDB_INSPECTION_TIMEOUT_MS,
@@ -115,6 +116,8 @@ export type RustLldbLaunchInput = {
   ): Promise<LldbStopReading>
   /** Whether a recorded stop also opens its locals' fields and first elements for the replay ({@link openReplayChildren}): a language whose value texts name no fields needs it. */
   opensLocalsForReplay?: boolean
+  /** The library that holds the test and the code under it, for a runner that loads it only once it runs; the breakpoints are placed in it before that ({@link ExpectedLldbLaunch.testBundle}). */
+  testBundle?: ExpectedLldbLaunch['testBundle']
   /** The first statement of the one test whose stops are shown, for a program that runs many tests ({@link LldbTestScope}); absent, every declared stop is armed from the start. */
   testEntry?: LldbTestStart
   /** Rewrites the debugger's text of a value for the editor, the chat and the replay alike. */
@@ -199,6 +202,8 @@ export type RustLldbDebuggerDependencies = {
   launchTimeoutMs?: number
   /** How long `lldb-dap` may take to acknowledge a `continue` ({@link RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS}). */
   continueAckTimeoutMs?: number
+  /** The same while a read of the stop is still unanswered ({@link LLDB_BUSY_CONTINUE_ACK_TIMEOUT_MS}). */
+  busyContinueAckTimeoutMs?: number
   /** How long each read of a reached stop (`stackTrace`, `scopes`, `variables`) may take ({@link RUST_LLDB_INSPECTION_TIMEOUT_MS}). */
   inspectionTimeoutMs?: number
 }
@@ -230,6 +235,10 @@ type ArrivedRustPause = {
 
 /** The adapter's notice of a pause. */
 type PausedNotice = Extract<LldbGateNotice, { kind: 'paused' }>
+
+/** What the refusal of an unbound stop adds for a package's test, whose own lines are mostly such macros: the code there is the macro's, with none of the test's variables. */
+const MACRO_LINE_HINT =
+  ' A line that begins with a macro, such as `#expect(…)`, holds no statement of its own: take the line before it, or a line of the code it calls.'
 
 /** Why a pause on more than one thread at once is the learner's. */
 const SHARED_STOP_REASON =
@@ -584,7 +593,7 @@ function createScopedVariablesReader(options: {
  * @param inspected - The facts read, the required inspections that could not be read, and why no value was read, if the debugger did not answer in time.
  * @param replaySnapshot - The stop's replay snapshot, while a history records the run and one could be built.
  * @returns The capture, its frame name redacted and its time now.
- * @example declaredStopCapture(stop, { id: 1, name: 'closest_match', line: 12, column: 0 }, { facts: [], unavailable: [] }, undefined).source.column // => 1
+ * @example declaredStopCapture(stop, { id: 1, name: 'nearest_label', line: 12, column: 0 }, { facts: [], unavailable: [] }, undefined).source.column // => 1
  */
 function declaredStopCapture(
   stop: CheckedRustStop,
@@ -845,6 +854,9 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   ) => Promise<string | undefined>
   private readonly launchTimeoutMs: number
   private readonly continueAckTimeoutMs: number
+  private readonly busyContinueAckTimeoutMs: number
+  /** How many reads of a stop `lldb-dap` has not answered yet; a `continue` waits behind them ({@link continueBoundMs}). */
+  private unansweredReads = 0
   private readonly inspectionTimeoutMs: number
 
   constructor(
@@ -857,6 +869,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       dependencies.launchTimeoutMs ?? RUST_TEST_LAUNCH_TIMEOUT_MS
     this.continueAckTimeoutMs =
       dependencies.continueAckTimeoutMs ?? RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS
+    this.busyContinueAckTimeoutMs =
+      dependencies.busyContinueAckTimeoutMs ?? LLDB_BUSY_CONTINUE_ACK_TIMEOUT_MS
     this.inspectionTimeoutMs =
       dependencies.inspectionTimeoutMs ?? RUST_LLDB_INSPECTION_TIMEOUT_MS
   }
@@ -889,6 +903,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       initCommands: [...input.initCommands],
       declaredStops: this.bindings.map((binding) => binding.stop),
       ...(testScope ? { testScope } : {}),
+      ...(input.testBundle ? { testBundle: input.testBundle } : {}),
       ...(input.readableValue ? { readableValue: input.readableValue } : {}),
       onGateNotice: (notice) => this.handleGateNotice(notice),
       isCodebookContinueLive: (requestId) =>
@@ -1087,14 +1102,23 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     refusal: string,
   ): Promise<boolean> {
     if (this.terminal) return false
+    const boundMs = this.continueBoundMs()
     let outcome: CodebookContinueOutcome
     try {
-      outcome = await this.requestContinue(claimed, arrived)
+      outcome = await this.requestContinue(claimed, arrived, boundMs)
     } catch (error) {
-      return this.failContinue(error, refusal)
+      return this.failContinue(error, refusal, boundMs)
     }
-    if (outcome === 'failed') return this.failContinue(undefined, refusal)
+    if (outcome === 'failed')
+      return this.failContinue(undefined, refusal, boundMs)
     return outcome !== 'refused'
+  }
+
+  /** How long this `continue` may take: longer while the debugger still works on a read of the stop, which it finishes first. Called by {@link VscodeRustLldbDebugger.sendContinue}. @example this.continueBoundMs() // => 10_000 once every read was answered */
+  private continueBoundMs(): number {
+    return this.unansweredReads > 0
+      ? this.busyContinueAckTimeoutMs
+      : this.continueAckTimeoutMs
   }
 
   /**
@@ -1102,13 +1126,15 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
    * Called by {@link VscodeRustLldbDebugger.sendContinue}.
    * @param claimed - The owned debug session.
    * @param arrived - The pause to resume, as the adapter numbered it.
+   * @param boundMs - How long it may take ({@link VscodeRustLldbDebugger.continueBoundMs}).
    * @returns The outcome.
-   * @throws {@link WaitTimeoutError} when nothing settled it within {@link RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS}; the request is given up then, so the adapter refuses it should it arrive later.
-   * @example await this.requestContinue(claimed, { threadId: 1, generation: 3 }) // => 'resumed'
+   * @throws {@link WaitTimeoutError} when nothing settled it within `boundMs`; the request is given up then, so the adapter refuses it should it arrive later.
+   * @example await this.requestContinue(claimed, { threadId: 1, generation: 3 }, 10_000) // => 'resumed'
    */
   private async requestContinue(
     claimed: ClaimedLldbLaunch,
     arrived: ArrivedRustPause,
+    boundMs: number,
   ): Promise<CodebookContinueOutcome> {
     const requestId = (this.continueRequestCount += 1)
     const settled = new Promise<CodebookContinueOutcome>((resolve) => {
@@ -1131,7 +1157,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         Promise.race([settled, delivered]),
         'Rust debugger continue',
         undefined,
-        this.continueAckTimeoutMs,
+        boundMs,
       )
     } finally {
       this.continueSettlements.delete(requestId)
@@ -1139,11 +1165,15 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   }
 
   /** Fails the run because Codebook's `continue` did not resume the test (refused, or unsettled within its bound), and throws that failure. */
-  private failContinue(error: unknown, refusal: string): never {
+  private failContinue(
+    error: unknown,
+    refusal: string,
+    boundMs: number,
+  ): never {
     const failure = continueFailure(
       error,
       refusal,
-      this.continueAckTimeoutMs,
+      boundMs,
       this.launchInput?.runProfile,
     )
     this.failTerminally(failure)
@@ -1328,7 +1358,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     this.failTerminally(
       new StudyError(
         failureCode,
-        `A declared stop did not bind before the ${subject} started: ${described}. Either the compiled ${program} holds no code on that line, or the stop's breakpoint was removed. The ${subject} did not run. Declare each stop on a line that holds a statement the ${subject} executes.`,
+        `A declared stop did not bind before the ${subject} started: ${described}. Either the compiled ${program} holds no code on that line, or the stop's breakpoint was removed. The ${subject} did not run. Declare each stop on a line that holds a statement the ${subject} executes.${this.launchInput?.testBundle ? MACRO_LINE_HINT : ''}`,
         undefined,
         undefined,
         undefined,
@@ -1951,13 +1981,23 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     signal: AbortSignal,
   ): Promise<RustFrameFacts> {
     const { inspections, line, path } = stop
-    const read = (command: string, args: unknown, description: string) =>
-      awaitResponse(
-        Promise.resolve(claimed.session.customRequest(command, args)),
+    const read = (command: string, args: unknown, description: string) => {
+      const answer = Promise.resolve(
+        claimed.session.customRequest(command, args),
+      )
+      this.unansweredReads += 1
+      const markAnswered = (): void => {
+        this.unansweredReads -= 1
+      }
+      // Counted until the debugger answers, however long Codebook itself waits for it.
+      void answer.then(markAnswered, markAnswered)
+      return awaitResponse(
+        answer,
         description,
         signal,
         this.inspectionTimeoutMs,
       )
+    }
     const answers = new Map<number, DebugProtocol.Variable[]>()
     const scopeReferences = new Set<number>()
     const requestVariables = createScopedVariablesReader({

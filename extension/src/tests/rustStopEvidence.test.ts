@@ -15,9 +15,9 @@ import { rustTestRunHarness } from './utils/rustTestRunHarness'
 import { createRustWorkspace } from './utils/rustWorkspaceFixture'
 
 /** The test binary the debugger launches. */
-const TEST_BINARY = '/repo/target/debug/deps/fallow_types-1a2b3c'
+const TEST_BINARY = '/repo/target/debug/deps/pantry_types-1a2b3c'
 /** The notice of a test binary whose exit the debugger did not confirm before it ended. */
-const TEST_BINARY_NOTICE = `the test binary fallow_types-1a2b3c may still be running: the debugger did not confirm the test's exit; look for ${TEST_BINARY}`
+const TEST_BINARY_NOTICE = `the test binary pantry_types-1a2b3c may still be running: the debugger did not confirm the test's exit; look for ${TEST_BINARY}`
 
 /** The launch Codebook registers for one test, with an owner that records each request it hears. */
 function expectedLaunch(isStopAdmitted: () => boolean) {
@@ -27,7 +27,7 @@ function expectedLaunch(isStopAdmitted: () => boolean) {
     sessionName: 'codebook rust test rust-run-1',
     lldbDapExecutable: '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
     program: TEST_BINARY,
-    args: ['--exact', 'levenshtein::tests::closest_match_finds_typo'],
+    args: ['--exact', 'near_misses::tests::nearest_label_finds_typo'],
     cwd: '/repo/crates/types',
     env: { PATH: '/usr/bin:/bin' },
     adapterEnv: { PATH: '/usr/bin:/bin' },
@@ -234,7 +234,7 @@ test('the run resource names what cleanup can never check with private roots hid
   const view: RustTestView = {
     state: 'stopped',
     testFile: 'src/lib.rs',
-    testName: 'tests::closest_match_finds_typo',
+    testName: 'tests::nearest_label_finds_typo',
     prettyPrintersLoaded: true,
     stops: [{ index: 0, path: 'src/lib.rs', line: 3 }],
     stopsReached: [],

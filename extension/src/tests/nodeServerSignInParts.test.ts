@@ -335,7 +335,7 @@ test('mask values skip pure-digit values and keep letter-and-digit ones', () => 
 test('a carried cookie of letters or digits alone is given for the mask of its run, unless the declaration names it', () => {
   // Arrange
   const values = new CarriedValues({
-    request: { method: 'GET', path: '/dashboard' },
+    request: { method: 'GET', path: '/reception' },
     additionalRequests: [
       { method: 'GET', path: '/cart', carries: { cookies: true } },
     ],
@@ -344,13 +344,13 @@ test('a carried cookie of letters or digits alone is given for the mask of its r
   const learned = values.takeCookies(
     1,
     [
-      'last=dashboard; Path=/',
+      'last=reception; Path=/',
       'theme=system; Path=/',
       'guest=quietriver; Path=/',
       'cart=90417253; Path=/',
       'sid=k3J9xQ2mV8aZ; Path=/',
     ],
-    '/dashboard',
+    '/reception',
   )
   // Assert
   assert.deepEqual(learned, {

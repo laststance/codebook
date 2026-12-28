@@ -57,14 +57,14 @@ test('the shared core returns the packed root, peers and imports and writes no N
   const { fixture, prepare } = setUp({
     name: 'lib',
     version: '2.0.0',
-    peerDependencies: { react: '^18.0.0', 'react-redux': '^9.0.0' },
+    peerDependencies: { react: '^18.0.0', 'react-statebox': '^9.0.0' },
     imports: { '#internal': './dist/internal.js' },
   })
   // Act
   const prepared = await prepare()
   // Assert
   assert.equal(prepared.packedRoot.endsWith(join('node_modules', 'lib')), true)
-  assert.deepEqual(prepared.peers, ['react', 'react-redux'])
+  assert.deepEqual(prepared.peers, ['react', 'react-statebox'])
   assert.deepEqual(prepared.imports, { '#internal': './dist/internal.js' })
   assert.equal(prepared.facts.version, '2.0.0')
   assert.equal(prepared.libraryRoot.endsWith(join('packages', 'lib')), true)

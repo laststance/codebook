@@ -1,21 +1,23 @@
-import { realpathSync } from 'node:fs'
-import { extname } from 'node:path'
+import { readFileSync, realpathSync } from 'node:fs'
+import { basename, extname } from 'node:path'
 
-import {
-  REPOSITORY_SOURCE_LIMIT_BYTES,
-  VITE_OBSERVED_MODULE_LIMIT_BYTES,
-  VITE_OBSERVED_MODULE_LIMIT_COUNT,
-  VITE_RAW_JS_EXTENSIONS,
-} from '../constants'
+import { VITE_RAW_JS_EXTENSIONS } from '../constants'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { ViteModuleTransformEvidenceCommand } from '../viteLauncherProtocol'
 
+import { buildIdentityScriptMap } from './buildIdentityScriptMap'
 import { nonCacheViteQueryPairs } from './stripViteCacheQuery'
-import { verifyImportSpecifierRewrite } from './viteImportRewrite'
+import { linesRewrittenByVite } from './viteImportRewrite'
 
 /** Plugin name registered at `enforce: 'post'` right before Vite's core post-transform tail. */
 const VITE_TRANSFORM_OBSERVER_PLUGIN_NAME =
   'codebook:observe-pre-import-analysis'
+
+/** The name of Codebook's plugin that gives a plain JavaScript file its map under Vite 4. */
+const VITE_PLAIN_JAVASCRIPT_MAP_PLUGIN_NAME = 'codebook:map-plain-javascript'
+
+/** The first Vite major that appends a map to a plain JavaScript file by itself. */
+const VITE_MAPS_PLAIN_JAVASCRIPT_MAJOR = 5
 
 /** Fixed core Vite plugins permitted to follow {@link VITE_TRANSFORM_OBSERVER_PLUGIN_NAME} in `config.plugins`. */
 const VITE_CORE_POST_IMPORT_PLUGINS: ReadonlySet<string> = new Set([
@@ -59,9 +61,7 @@ type ViteObservedServer = {
 /** One cached pre-`vite:import-analysis` observation bound to an exact Vite client module `id`. */
 type ObservedPreImport = {
   realFile: string
-  preCode: string
   preHash: string
-  bytes: number
 }
 
 /** Tells whether a value is a genuine unmodified `RegExp` instance with no custom own `test`/`exec`/`source`/`flags` or symbol overrides. */
@@ -73,6 +73,19 @@ function isPlainRegExp(value: unknown): value is RegExp {
     ownNames.length === 1 &&
     ownNames[0] === 'lastIndex' &&
     Object.getOwnPropertySymbols(value).length === 0
+  )
+}
+
+/**
+ * Tells whether the running Vite serves a plain JavaScript file without a source map, as every Vite 4 does.
+ * @example servesPlainJavaScriptWithoutMap('4.5.14') // => true
+ */
+function servesPlainJavaScriptWithoutMap(
+  viteVersion: string | undefined,
+): boolean {
+  // An unknown version gets no map; the seal then says that there is none.
+  return (
+    Number.parseInt(viteVersion ?? '', 10) < VITE_MAPS_PLAIN_JAVASCRIPT_MAJOR
   )
 }
 
@@ -367,14 +380,14 @@ function isEligibleTransformQuery(
 }
 
 /**
- * Builds the read-only Vite `enforce: 'post'` plugin and verifier that prove a direct plain-JS file's served body came from checked-out source altered exclusively by `vite:import-analysis` ESM specifier rewrites.
+ * Builds the read-only Vite `enforce: 'post'` plugin and verifier that prove a direct plain-JS file's served body came from checked-out source altered by nothing but Vite's own import analysis, and on which lines.
  *
- * Why it exists: external regex checks cannot prove which plugin rewrote a module or whether bare/`#` specifiers matched what Vite resolved. Observing `code` immediately before `vite:import-analysis` inside the owned launcher binds disk hash -> exact module-id pre-import hash -> Vite's own ESTree `this.parse` AST -> `transformResult.code` hash. Called by `viteLauncher.ts` once per server.
+ * Why it exists: the served text alone cannot prove which plugin rewrote a module. Observing `code` immediately before `vite:import-analysis` inside the owned launcher binds disk hash -> exact module-id pre-import hash -> `transformResult.code` hash. Called by `viteLauncher.ts` once per server.
  *
- * @returns The Vite plugin to register in `createServer` and `verifyModuleTransform` for answering `vite-module-transform-evidence` IPC queries.
+ * @returns `pluginsForServer`, which gives the Vite plugins to register in `createServer` once `setViteVersion` was called (`plugin` is the observer alone), and `verifyModuleTransform` for answering `vite-module-transform-evidence` IPC queries.
  * @example
  * const observer = createViteTransformObserver()
- * // Register observer.plugin in Vite inlineConfig.plugins
+ * // Register observer.pluginsForServer() in Vite inlineConfig.plugins
  */
 export function createViteTransformObserver(options?: {
   viteVersion?: string
@@ -382,30 +395,36 @@ export function createViteTransformObserver(options?: {
   let runtimeViteVersion = options?.viteVersion
   let resolvedPlugins: readonly ViteObservedPluginEntry[] | undefined
   let configuredServer: ViteObservedServer | undefined
-  let pluginParse: ((code: string) => unknown) | undefined
-  let totalBytes = 0
+  // Only a hash is kept per module, so every module the server ever transforms stays known: the text itself is the checked-out file, read again when a stop asks for it.
   const observations = new Map<string, ObservedPreImport>()
 
-  /** Inserts one pre-import observation keyed by exact Vite module `id` while bounding total entries and byte retention (FIFO eviction). */
-  const remember = (moduleId: string, entry: ObservedPreImport): void => {
-    const existing = observations.get(moduleId)
-    if (existing) {
-      totalBytes -= existing.bytes
-      observations.delete(moduleId)
-    }
-    while (
-      observations.size > 0 &&
-      (observations.size >= VITE_OBSERVED_MODULE_LIMIT_COUNT ||
-        totalBytes + entry.bytes > VITE_OBSERVED_MODULE_LIMIT_BYTES)
-    ) {
-      const oldestKey = observations.keys().next().value
-      if (oldestKey === undefined) break
-      const oldest = observations.get(oldestKey)
-      observations.delete(oldestKey)
-      totalBytes -= oldest?.bytes ?? 0
-    }
-    observations.set(moduleId, entry)
-    totalBytes += entry.bytes
+  /**
+   * Gives a plain JavaScript file of a Vite 4 application the map Vite 5 and newer append: every place of the served text on itself, under the file's name.
+   * Without it the page's debugger knows the served text only as a script of its own, not as the project's file, as soon as Vite wrote an address into an import. It runs after Vite's import analysis, so the map holds what the page runs.
+   */
+  const plainJavaScriptMapPlugin = {
+    name: VITE_PLAIN_JAVASCRIPT_MAP_PLUGIN_NAME,
+    enforce: 'post' as const,
+    apply: 'serve' as const,
+    transform: {
+      order: 'post' as const,
+      handler(code: string, id: string, options?: { ssr?: boolean }) {
+        // No stop is sealed in a dependency, and its text can be large.
+        if (
+          id.includes('/node_modules/') ||
+          observableClientRawJsPath(id, undefined, options?.ssr) === undefined
+        )
+          return null
+        const map = buildIdentityScriptMap({
+          sourcePath: basename(id.split('?', 1)[0] ?? id),
+          sourceText: code,
+          scriptText: code,
+          startLine: 0,
+          startColumn: 0,
+        })
+        return { code, map }
+      },
+    },
   }
 
   const plugin = {
@@ -420,14 +439,8 @@ export function createViteTransformObserver(options?: {
     configureServer(server: ViteObservedServer): void {
       configuredServer = server
     },
-    buildStart(this: { parse?: (code: string) => unknown }): void {
-      if (typeof this.parse === 'function') pluginParse = this.parse.bind(this)
-    },
     transform(
-      this: {
-        environment?: { name?: string }
-        parse?: (code: string) => unknown
-      },
+      this: { environment?: { name?: string } },
       code: string,
       id: string,
       options?: { ssr?: boolean },
@@ -440,11 +453,7 @@ export function createViteTransformObserver(options?: {
         envName === undefined ? options?.ssr : undefined,
       )
       if (realFile === undefined) return null
-      if (pluginParse === undefined && typeof this.parse === 'function')
-        pluginParse = this.parse.bind(this)
-      const bytes = Buffer.byteLength(code)
-      if (pluginParse !== undefined && bytes <= REPOSITORY_SOURCE_LIMIT_BYTES)
-        remember(id, { realFile, preCode: code, preHash: sha256(code), bytes })
+      observations.set(id, { realFile, preHash: sha256(code) })
       return null
     },
   }
@@ -468,8 +477,7 @@ export function createViteTransformObserver(options?: {
     graph: ViteObservedModuleGraph | undefined,
     command: ViteModuleTransformEvidenceCommand,
   ): { verified: boolean; changedLines?: number[] } => {
-    if (!pluginParse || !isEligibleTransformQuery(command))
-      return { verified: false }
+    if (!isEligibleTransformQuery(command)) return { verified: false }
     const pair = readVerifiedModulePair(
       findMatchingClientModule(
         graph,
@@ -485,7 +493,9 @@ export function createViteTransformObserver(options?: {
     )
     if (
       !isCleanClientPluginList(
-        activeClientPlugins(),
+        activeClientPlugins()?.filter(
+          (entry) => entry !== plainJavaScriptMapPlugin,
+        ),
         plugin,
         candidateIds,
         supportsTransformHookFilters(runtimeViteVersion),
@@ -495,14 +505,13 @@ export function createViteTransformObserver(options?: {
     const observed = observations.get(pair.nodeId)
     if (!observedMatchesCommand(observed, pair.postCode, command))
       return { verified: false }
-    const verified = verifyImportSpecifierRewrite(
-      observed.preCode,
-      pair.postCode,
-      pluginParse,
-    )
-    return verified.ok
-      ? { verified: true, changedLines: verified.changedLines }
-      : { verified: false }
+    const preCode = readFileSync(observed.realFile, 'utf8')
+    // The file was edited after Vite read it.
+    if (sha256(preCode) !== observed.preHash) return { verified: false }
+    const changedLines = linesRewrittenByVite(preCode, pair.postCode)
+    return changedLines === undefined
+      ? { verified: false }
+      : { verified: true, changedLines }
   }
 
   /** Records the loaded Vite module's version (`>= 6.3.0` enables statically verified `transform.filter` hook checks). */
@@ -510,5 +519,16 @@ export function createViteTransformObserver(options?: {
     runtimeViteVersion = version
   }
 
-  return { plugin, setViteVersion, verifyModuleTransform }
+  /** The plugins the server of the recorded Vite version needs, in the order they have to stand; the observer comes last. */
+  const pluginsForServer = () =>
+    servesPlainJavaScriptWithoutMap(runtimeViteVersion)
+      ? [plainJavaScriptMapPlugin, plugin]
+      : [plugin]
+
+  return {
+    plugin,
+    pluginsForServer,
+    setViteVersion,
+    verifyModuleTransform,
+  }
 }

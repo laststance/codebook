@@ -88,7 +88,8 @@ export class FakeSwiftTestRuntime implements SwiftTestRuntime {
   readonly answer = defer<boolean>()
   private clockMs = 0
   private readonly listeners = new Set<() => void>()
-  private current: SwiftTestView = {
+  private current: SwiftTestView & { adapter: 'swiftc-command' } = {
+    adapter: 'swiftc-command',
     state: 'preparing',
     command: 'scripts/unit-tests',
     testFile: 'Tests/main.swift',
@@ -200,7 +201,7 @@ export class FakeSwiftTestRuntime implements SwiftTestRuntime {
     }
   }
 
-  private change(patch: Partial<SwiftTestView>): void {
+  private change(patch: Partial<Omit<SwiftTestView, 'adapter'>>): void {
     this.current = { ...this.current, ...patch }
     for (const listener of [...this.listeners]) listener()
   }

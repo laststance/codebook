@@ -1,4 +1,5 @@
 import { sleepUntilAborted } from './sleepUntilAborted'
+import { wikiRunSilence } from './wikiRunSilence'
 
 /** How a watch for a published Wiki ended; `published` carries the new publish token and what the caller read from the new manifest, `unreadable` the token of a publish whose manifest stayed unreadable, and `reply-ended` says that the chat's reply ended and the look after it found no publish. */
 export type WikiPublishWait<Published> =
@@ -7,7 +8,7 @@ export type WikiPublishWait<Published> =
   | { outcome: 'blocked'; paths: string[] }
   | { outcome: 'reply-ended' }
   | { outcome: 'cancelled' }
-  | { outcome: 'timed-out' }
+  | { outcome: 'timed-out'; wasSilent?: true }
 
 /** What {@link waitForWikiPublish} is given. */
 type WikiPublishWatchOptions<Published> = {
@@ -19,18 +20,19 @@ type WikiPublishWatchOptions<Published> = {
   findBlockingFiles?: () => Promise<string[]>
   replyEnded?: AbortSignal
   signal: AbortSignal
-  timeoutMs: number
+  silenceMs: number
+  readLastWriteMs?: (nowMs: number) => Promise<number>
   pollMs: number
   now?: () => number
   sleep?: (delayMs: number, signal: AbortSignal) => Promise<void>
 }
 
-/** One watch as its looks share it: the options with their defaults resolved, the bound, the stamp of the last complete look (undefined forces the next look), the new publish whose manifest could not be read, with the time that was first seen, and the time since which the publish token could not be read where the start's could. */
+/** One watch as its looks share it: the options with their defaults resolved, how long nothing was written, the stamp of the last complete look (undefined forces the next look), the new publish whose manifest could not be read, with the time that was first seen, and the time since which the publish token could not be read where the start's could. */
 type WikiPublishWatch<Published> = {
   options: WikiPublishWatchOptions<Published>
   now: () => number
   sleep: (delayMs: number, signal: AbortSignal) => Promise<void>
-  deadline: number
+  silence: ReturnType<typeof wikiRunSilence>
   lookedAtStamp: string | undefined
   unreadable: { token: string; sinceMs: number } | undefined
   unreadableTokenSinceMs: number | undefined
@@ -178,7 +180,7 @@ function isTokenUnreadableNow<Published>(
 /**
  * Gives a publish token that cannot be read where the start's could its grace; called by {@link look}.
  *
- * Why: the publisher replaces the site with two renames, and between them no Wiki folder is there, so a token that cannot be read is first a site being replaced. A publisher that failed between its renames leaves no folder for good: after the chat's reply ended, waiting out the 15 minute bound for it would only keep the learner from the run's end, which names the missing Wiki and the request that recovers it ({@link classifyWikiUpdateEnd}).
+ * Why: the publisher replaces the site with two renames, and between them no Wiki folder is there, so a token that cannot be read is first a site being replaced. A publisher that failed between its renames leaves no folder for good: after the chat's reply ended, waiting until the chat was silent for long enough would only keep the learner from the run's end, which names the missing Wiki and the request that recovers it ({@link classifyWikiUpdateEnd}).
  *
  * @param watch - The watch.
  * @returns `incomplete` until the token stayed unreadable for `unreadableGraceMs` since a look first found it so; `nothing` after that, a look that found no new publish, which ends the watch once the reply ended and keeps it going before. Either way the next look is forced, so a token that becomes readable while nothing the stamp names changed is read.
@@ -226,18 +228,22 @@ async function look<Published>(
  * @param watch - The watch.
  * @param found - What the look found.
  * @param isLastLook - Whether the chat's reply had ended before the look began.
- * @returns `reply-ended` after a complete look that followed the reply's end, also one that found the publish token unreadable past its grace ({@link waitForReadableToken}); `timed-out` at the bound; otherwise `wait`. An incomplete look never ends the watch before the bound, also after the reply's end.
+ * @returns `reply-ended` after a complete look that followed the reply's end, also one that found the publish token unreadable past its grace ({@link waitForReadableToken}); `timed-out` once a limit of the run passed; otherwise `wait`. An incomplete look never ends the watch before that, also after the reply's end.
  * @example
- * endOrWait(watch, 'nothing', true) // => { outcome: 'reply-ended' }
+ * await endOrWait(watch, 'nothing', true) // => { outcome: 'reply-ended' }
  */
-function endOrWait<Published>(
+async function endOrWait<Published>(
   watch: WikiPublishWatch<Published>,
   found: 'nothing' | 'incomplete',
   isLastLook: boolean,
-): WikiPublishWait<Published> | 'wait' {
+): Promise<WikiPublishWait<Published> | 'wait'> {
   // A look that could not finish (a manifest still being written, a token unreadable within its grace, a failed probe) is taken again also after the reply ended.
   if (found === 'nothing' && isLastLook) return { outcome: 'reply-ended' }
-  return watch.now() >= watch.deadline ? { outcome: 'timed-out' } : 'wait'
+  const passedLimit = await watch.silence.passedLimit()
+  if (passedLimit === undefined) return 'wait'
+  return passedLimit === 'silence'
+    ? { outcome: 'timed-out', wasSilent: true }
+    : { outcome: 'timed-out' }
 }
 
 /**
@@ -290,9 +296,9 @@ function sleepSignalOf(
 /**
  * Sets a watch up from its options; called once by {@link waitForWikiPublish}.
  * @param options - The watch's options.
- * @returns The watch, with the system clock and the abortable sleep where none is given, and the bound counted from now.
+ * @returns The watch, with the system clock and the abortable sleep where none is given, and its silence counted from now.
  * @example
- * startWatch({ ...options, timeoutMs: 900_000 }).deadline // => now + 900 000
+ * startWatch({ ...options, silenceMs: 1_200_000 }).silence.nextLookMs() // => 2_000
  */
 function startWatch<Published>(
   options: WikiPublishWatchOptions<Published>,
@@ -302,7 +308,11 @@ function startWatch<Published>(
     options,
     now,
     sleep: options.sleep ?? sleepUntilAborted,
-    deadline: now() + options.timeoutMs,
+    silence: wikiRunSilence({
+      silenceMs: options.silenceMs,
+      readLastWriteMs: options.readLastWriteMs,
+      now,
+    }),
     lookedAtStamp: undefined,
     unreadable: undefined,
     unreadableTokenSinceMs: undefined,
@@ -310,7 +320,7 @@ function startWatch<Published>(
 }
 
 /**
- * Watches the owned manifest until the editor agent publishes a new site, the chat's reply ends without one, the learner cancels or the bound passes.
+ * Watches the owned manifest until the editor agent publishes a new site, the chat's reply ends without one, the learner cancels or the chat stands still.
  *
  * Why: a chat that works on the request says nothing to Codebook until its reply ends, so the extension sees the publish itself. The publisher replaces the site atomically and writes a new manifest file each time, so a changed publish token with a readable manifest means a complete new site. A reply that ends is the chat's last word: one more look decides, so a chat that stopped without publishing is not watched for the whole bound.
  * Trigger: the extension starts it right after opening the chat for a VS Code Wiki update; {@link classifyWikiUpdateEnd} turns its outcome into the result the reader shows.
@@ -323,7 +333,8 @@ function startWatch<Published>(
  * @param options.findBlockingFiles - Names learner-owned files that make the publisher refuse the candidate; optional. Its answer counts only when the publish token is still the same after it; a rejection leaves the look incomplete: it is taken again and never ends the watch, also after the chat's reply ended.
  * @param options.replyEnded - Aborts when the chat's reply ended ({@link watchWikiChatReply}); the sleep under way ends, and the look that follows decides. Omitted: the watch ends only by a publish, a refusal, the cancel or the bound.
  * @param options.signal - Aborts the watch (learner cancel, extension shutdown).
- * @param options.timeoutMs - Bound on the whole watch.
+ * @param options.silenceMs - How long nothing may be written before the watch ends ({@link wikiRunSilence}, which also holds the last guard on the whole watch).
+ * @param options.readLastWriteMs - Reads when the chat last wrote a file ({@link lastWikiRunWriteMs}). Omitted: only the start counts.
  * @param options.pollMs - Delay between looks.
  * @param options.now - Clock in milliseconds; tests pass a manual one.
  * @param options.sleep - Delay function; tests pass one that advances the manual clock.
@@ -333,11 +344,11 @@ function startWatch<Published>(
  * - `blocked`: the publisher would refuse the candidate because of those learner-owned files
  * - `reply-ended`: the chat's reply ended, and a complete look that began after that found no publish and no refusal (also a publish token that stayed unreadable for `unreadableGraceMs`)
  * - `cancelled`: the signal aborted first, also while the new manifest was being read
- * - `timed-out`: nothing was published within `timeoutMs`
+ * - `timed-out`: nothing was published and a limit passed; `wasSilent` when nothing was written for `silenceMs`
  *
  * @example
  * ```ts
- * await waitForWikiPublish({ startToken: 'a@1', readToken, readPublished, unreadableGraceMs: 10_000, signal, timeoutMs: 900_000, pollMs: 2_000 })
+ * await waitForWikiPublish({ startToken: 'a@1', readToken, readPublished, unreadableGraceMs: 10_000, signal, silenceMs: 1_200_000, pollMs: 2_000 })
  * // => { outcome: 'published', token: 'b@2', published: { identity: 'a1b2c3d4e5f6+0f9e8d7c', freshness } }
  * ```
  */

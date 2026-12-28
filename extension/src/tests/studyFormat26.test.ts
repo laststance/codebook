@@ -74,7 +74,7 @@ const POST_OBSERVED: PageRequestsFact = {
   requests: [
     {
       method: 'POST',
-      path: '/dashboard/invoices',
+      path: '/reception/bookings',
       type: 'fetch',
       sentAfterMs: 40,
       state: 'unanswered',
@@ -84,7 +84,7 @@ const POST_OBSERVED: PageRequestsFact = {
   settled: true,
   basis: 'observed',
   sentence:
-    "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /dashboard/invoices (40 ms after the input, no answer yet).",
+    "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /reception/bookings (40 ms after the input, no answer yet).",
 }
 
 /** The fact of the browser pause after the server answered: the same POST, answered with a redirect. */
@@ -94,7 +94,7 @@ const POST_ANSWERED: PageRequestsFact = {
   requests: [
     {
       method: 'POST',
-      path: '/dashboard/invoices',
+      path: '/reception/bookings',
       type: 'fetch',
       sentAfterMs: 40,
       state: 'answered',
@@ -105,7 +105,7 @@ const POST_ANSWERED: PageRequestsFact = {
   settled: true,
   basis: 'observed',
   sentence:
-    "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /dashboard/invoices (40 ms after the input, status 303 received).",
+    "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /reception/bookings (40 ms after the input, status 303 received).",
 }
 
 /**
@@ -130,7 +130,7 @@ function pageRequestsStudy(): ConfiguredStudy {
 const POST_OBSERVED_IN_EARLIER_WORDS: PageRequestsFact = {
   ...POST_OBSERVED,
   sentence:
-    'Codebook saw the page send POST /dashboard/invoices after operation 4; no answer had come back when the server paused.',
+    'Codebook saw the page send POST /reception/bookings after operation 4; no answer had come back when the server paused.',
 }
 
 /**
@@ -360,18 +360,18 @@ test('a format 26 study reopened after a window reload keeps each pause’s page
     {
       participant: 'server',
       pageRequestsSentence:
-        "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /dashboard/invoices (40 ms after the input, no answer yet).",
+        "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /reception/bookings (40 ms after the input, no answer yet).",
     },
     {
       participant: 'browser',
       pageRequestsSentence:
-        "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /dashboard/invoices (40 ms after the input, status 303 received).",
+        "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /reception/bookings (40 ms after the input, status 303 received).",
     },
   ])
   assert.deepEqual(recordingMoments, studyMoments)
 })
 
-// Value: protects=the storage contract of the format 26 files this release writes: a study archive and its catalog sidecar that this build's LearningLibrary saved (committed in fixtures/page-requests-study-v26; its three pauses hold an empty observed list, an unanswered POST, and two answered requests with a status and a browser-cache answer on an unconfirmed list) are listed as v26 with a validated checkpoint after a window reload and reopen with each pause's pageRequests fact key for key; fails_when=a later change renames, reorders or adds a required key to the saved observation or its fact (sentAfterMs, answeredBy, settled, …), or tightens a bound, in both the producer and the schema, so every round-trip test still passes while the studies this release saved are refused on reopening or their checkpoint reads failed and asks for Retry storage; why_new=every other format 26 test builds its study from today's typed fixtures, which such a change rewrites together with the schema (Cycle 0167 review: no golden fixture of a format 26 study's bytes); seam=none; no_claim=a live run's capture (the file holds the shared operations study with the operation key op-4 and facts worded by describePageRequests, saved once by this build's LearningLibrary at 2ba05f1cc; captureStudyPageRequests.test.ts and pageRequestsService.test.ts cover the capture), the unavailable form of the fact (not in the file), and the archive's real write time (the sidecar records 1970-01-02T00:00:00Z, which the test gives the copied archive, because a copy cannot keep the time the library wrote it)
+// Value: protects=the storage contract of the format 26 files this release writes: a study archive and its catalog sidecar that this build's LearningLibrary saved (committed in fixtures/page-requests-study-v26; its three pauses hold an empty observed list, an unanswered POST, and two answered requests with a status and a browser-cache answer on an unconfirmed list) are listed as v26 with a validated checkpoint after a window reload and reopen with each pause's pageRequests fact key for key; fails_when=a later change renames, reorders or adds a required key to the saved observation or its fact (sentAfterMs, answeredBy, settled, …), or tightens a bound, in both the producer and the schema, so every round-trip test still passes while the studies this release saved are refused on reopening or their checkpoint reads failed and asks for Retry storage; why_new=every other format 26 test builds its study from today's typed fixtures, which such a change rewrites together with the schema (Cycle 0167 review: no golden fixture of a format 26 study's bytes); seam=none; no_claim=a live run's capture (the file holds the shared operations study with the operation key op-4 and facts worded by describePageRequests, saved once by this build's LearningLibrary at 2ba05f1cc; its sample words and the hashes over them were replaced since, its fields and their order were not; captureStudyPageRequests.test.ts and pageRequestsService.test.ts cover the capture), the unavailable form of the fact (not in the file), and the archive's real write time (the sidecar records 1970-01-02T00:00:00Z, which the test gives the copied archive, because a copy cannot keep the time the library wrote it)
 test('a format 26 study file and sidecar this release saved are listed as v26 with a validated checkpoint and reopen with each pause’s pageRequests fact', async (context) => {
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-format-26-golden-'))
@@ -440,7 +440,7 @@ test('a format 26 study file and sidecar this release saved are listed as v26 wi
           requests: [
             {
               method: 'POST',
-              path: '/dashboard/invoices',
+              path: '/reception/bookings',
               type: 'fetch',
               sentAfterMs: 40,
               state: 'unanswered',
@@ -450,7 +450,7 @@ test('a format 26 study file and sidecar this release saved are listed as v26 wi
           settled: true,
           basis: 'observed',
           sentence:
-            "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /dashboard/invoices (40 ms after the input, no answer yet).",
+            "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /reception/bookings (40 ms after the input, no answer yet).",
         },
       ],
       [
@@ -461,7 +461,7 @@ test('a format 26 study file and sidecar this release saved are listed as v26 wi
           requests: [
             {
               method: 'POST',
-              path: '/dashboard/invoices',
+              path: '/reception/bookings',
               type: 'fetch',
               sentAfterMs: 40,
               state: 'answered',
@@ -469,7 +469,7 @@ test('a format 26 study file and sidecar this release saved are listed as v26 wi
             },
             {
               method: 'GET',
-              path: '/dashboard/invoices',
+              path: '/reception/bookings',
               type: 'fetch',
               sentAfterMs: 95,
               state: 'answered',
@@ -481,7 +481,7 @@ test('a format 26 study file and sidecar this release saved are listed as v26 wi
           settled: false,
           basis: 'observed',
           sentence:
-            "Between operation 4's input and this pause, Codebook observed the page send 2 requests to the application: POST /dashboard/invoices (40 ms after the input, status 303 received); GET /dashboard/invoices (95 ms after the input, status 200 received from the browser's cache). The page's connection did not confirm in time, so this list may be incomplete.",
+            "Between operation 4's input and this pause, Codebook observed the page send 2 requests to the application: POST /reception/bookings (40 ms after the input, status 303 received); GET /reception/bookings (95 ms after the input, status 200 received from the browser's cache). The page's connection did not confirm in time, so this list may be incomplete.",
         },
       ],
     ],
@@ -529,12 +529,12 @@ test('a reopened format 26 study shows the sentence its pause saved, not the one
   // Assert
   assert.deepEqual(serverMoment, {
     pageRequestsSentence:
-      'Codebook saw the page send POST /dashboard/invoices after operation 4; no answer had come back when the server paused.',
+      'Codebook saw the page send POST /reception/bookings after operation 4; no answer had come back when the server paused.',
   })
   // The saved words must differ from today's for the moment to tell them apart; today's wording itself is not pinned here.
   assert.notEqual(
     todaysWords,
-    'Codebook saw the page send POST /dashboard/invoices after operation 4; no answer had come back when the server paused.',
+    'Codebook saw the page send POST /reception/bookings after operation 4; no answer had come back when the server paused.',
   )
 })
 

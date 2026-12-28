@@ -394,7 +394,6 @@ test('an unreadable manifest with a new receipt does not freeze the memory, so a
             run: {
               kind: 'generate',
               startedAtMs: 0,
-              timeoutMs: 3_300_000,
               isAwaitingChat: false,
             },
           })
@@ -548,7 +547,6 @@ const runningFacts = (): ReadyFacts =>
     run: {
       kind: 'generate',
       startedAtMs: 0,
-      timeoutMs: 3_300_000,
       isAwaitingChat: false,
     },
   })
@@ -1431,7 +1429,7 @@ test('the message stays the watching message from the run’s end until the stop
     state: 'running',
     host: 'vscode',
     startedAt: new Date(nowMs - 60_000).toISOString(),
-    timeoutMs: 3_300_000,
+    timeoutMs: 1_200_000,
     candidateStaged: false,
     runKind: 'generate',
     outputDirectory: WATCHED_OUTPUT,
@@ -1551,7 +1549,7 @@ const RUNNING_GENERATION: WikiUpdateStatus = {
   state: 'running',
   host: 'vscode',
   startedAt: new Date(RUN_START_MS).toISOString(),
-  timeoutMs: 3_300_000,
+  timeoutMs: 1_200_000,
   candidateStaged: false,
   runKind: 'generate',
   outputDirectory: WATCHED_OUTPUT,

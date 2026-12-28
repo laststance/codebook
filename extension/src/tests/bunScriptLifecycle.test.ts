@@ -1541,8 +1541,8 @@ test('[P1] external stop during Bun gate arming ends cleanly as stopped without 
   )
 })
 
-// Value: protects=[P2] Bun gate arming pause suspends the 60 s running-time clock so a 30 s arming delay does not steal execution budget after release; fails_when=runningTime counts during gate arming; seam=OwnedNodeScriptRun + manual clock; no_claim=wall-clock timers
-test('[P2] Bun gate pause excludes arming duration from the 60 s running-time execution budget', async () => {
+// Value: protects=[P2] Bun gate arming pause suspends the running-time clock so an arming delay does not steal execution budget after release; fails_when=runningTime counts during gate arming; seam=OwnedNodeScriptRun + manual clock; no_claim=wall-clock timers
+test('[P2] Bun gate pause excludes arming duration from the running-time execution budget', async () => {
   // Arrange
   const armEntered = defer<void>()
   const armRelease = defer<void>()
@@ -1560,18 +1560,18 @@ test('[P2] Bun gate pause excludes arming duration from the 60 s running-time ex
   const preparing = harness.run.prepare()
   await armEntered.promise
 
-  // Act — spend 35 s paused at the Bun entry gate while arming, then release and run 50 s of script execution.
+  // Act — spend 35 s paused at the Bun entry gate while arming, then release and run 290 s of script execution.
   harness.clock.advance(35_000)
   armRelease.resolve()
   await preparing
-  harness.clock.advance(50_000)
+  harness.clock.advance(290_000)
 
-  // Assert — still running at 50 s of post-release execution (35 s gate delay did NOT count against 60 s budget).
+  // Assert — still running at 290 s of post-release execution (35 s gate delay did NOT count against the 300 s budget).
   assert.equal(harness.run.view().state, 'running')
   harness.clock.advance(11_000)
   await waitUntil(
     () => (harness.run.view().end ? true : undefined),
-    'running-time limit at 60 s execution',
+    'running-time limit at 300 s execution',
     2_000,
     AbortSignal.timeout(2_000),
   )

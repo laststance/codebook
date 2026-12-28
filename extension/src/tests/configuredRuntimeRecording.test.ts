@@ -1228,7 +1228,7 @@ test('a run refused during its preparation seals its recording with the refusal,
   service.recordings = store
   context.mock.method(harness.run, 'prepare', async () => {
     throw new Error(
-      'Selected source app/ui/login-form.tsx is not in the client code that the launched page (entryPath "/") loads, and a browser stop can only be armed in that code before input; start the run at the page whose component holds the stop (set entryPath to it) or choose a stop in the launched page\'s own components',
+      'Selected source app/view/login-form.tsx is not in the client code that the launched page (entryPath "/") loads, and a browser stop can only be armed in that code before input; start the run at the page whose component holds the stop (set entryPath to it) or choose a stop in the launched page\'s own components',
     )
   })
   // The start's idempotency key, named by what this run is for (the pre-gate's secrets scan reads a key literal as a credential).
@@ -1255,7 +1255,7 @@ test('a run refused during its preparation seals its recording with the refusal,
     {
       status: 'partial',
       reason:
-        'The run failed: Selected source app/ui/login-form.tsx is not in the client code that the launched page (entryPath "/") loads, and a browser stop can only be armed in that code before input; start the run at the page whose component holds the stop (set entryPath to it) or choose a stop in the launched page\'s own components. Recorded prefix retained.',
+        'The run failed: Selected source app/view/login-form.tsx is not in the client code that the launched page (entryPath "/") loads, and a browser stop can only be armed in that code before input; start the run at the page whose component holds the stop (set entryPath to it) or choose a stop in the launched page\'s own components. Recorded prefix retained.',
     },
   )
 })

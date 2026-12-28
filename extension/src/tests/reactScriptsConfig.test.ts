@@ -30,7 +30,7 @@ function configuration(
       anchorIndex: 0,
     },
     source: {
-      path: 'examples/counter/src/features/counter/Counter.js',
+      path: 'examples/clicker/src/features/clicks/Clicks.js',
       hash: 'a'.repeat(64),
       line: 19,
       column: 5,
@@ -51,7 +51,7 @@ test('a version 3 react-scripts-dev configuration is accepted with packageRoot a
   const spellings = [
     {},
     { packageRoot: '.' },
-    { packageRoot: 'examples/counter' },
+    { packageRoot: 'examples/clicker' },
   ]
   // Act
   const results = spellings.map((extra) =>
@@ -100,7 +100,7 @@ test('a server participant is refused under react-scripts-dev', () => {
       {
         participant: 'server',
         source: {
-          path: 'examples/counter/src/index.js',
+          path: 'examples/clicker/src/index.js',
           hash: 'b'.repeat(64),
           line: 3,
           column: 1,

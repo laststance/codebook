@@ -100,7 +100,7 @@ type BunRunSteps = {
   /** The adapter refuses the final continuation, as js-debug answers "Unable to resume" when the inspector does not answer the resume: the test process ended meanwhile (`process-ended`, with {@link BunRunSteps.exitCodeAtEnd}), still runs (`process-runs`), or still runs until the run's release ends it with SIGTERM, as the learner's Stop does while the run waits for the process's exit (`process-ends-at-stop`): that wait holds until then, and {@link bunRunHarness}'s `exitWaitBegun` settles once it began. */
   finalContinueRefused?:
     'process-ended' | 'process-runs' | 'process-ends-at-stop'
-  /** Replaces the 45 s per-phase budget, so a deadline is reached quickly. */
+  /** Replaces the time of one debugger step and of the test's own running, so an end by time is reached quickly. */
   budgetMs?: number
   /** Replaces the active bound of one answer of the test process (20 s), so that bound is reached quickly. */
   answerBoundMs?: number
@@ -1565,6 +1565,8 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
         ...constants,
         NODE_TEST_ATTACH_TIMEOUT_MS:
           steps.budgetMs ?? constants.NODE_TEST_ATTACH_TIMEOUT_MS,
+        PROGRAM_RUNNING_TIMEOUT_MS:
+          steps.budgetMs ?? constants.PROGRAM_RUNNING_TIMEOUT_MS,
         ACTIVE_TIMEOUT_MS: steps.answerBoundMs ?? constants.ACTIVE_TIMEOUT_MS,
         BUN_TEST_WINDOW_READ_TIMEOUT_MS:
           steps.windowReadBoundMs ?? constants.BUN_TEST_WINDOW_READ_TIMEOUT_MS,
@@ -2528,7 +2530,7 @@ test('a read of a Bun test’s hold that the running test never answers ends the
   assert.equal(harness.calls.includes('arm'), false)
 })
 
-// Value: protects=the hold's own budget: a Bun test that keeps running without ever reaching the test bootstrap's hold (its file never finishes loading) ends the run once it has run for that budget, before any stop is armed or the hold is released; fails_when=the hold's wait counts no running time (its budget check is dropped, or compares a clock reading that stands still), so a test stuck while its file loads holds the run until its overall deadline or a learner's stop; why_new=Cycle 0156 /gstack-ship Step 7 coverage audit: the hold tests show that a learner's pause does not count against the budget and that an unanswered read ends at its own bound, but none lets a running test reach the budget itself; seam=none; no_claim=the budget's production length (NODE_TEST_ATTACH_TIMEOUT_MS, 45 s) and what makes a real Bun test file's load hang
+// Value: protects=the hold's own budget: a Bun test that keeps running without ever reaching the test bootstrap's hold (its file never finishes loading) ends the run once it has run for that budget, before any stop is armed or the hold is released; fails_when=the hold's wait counts no running time (its budget check is dropped, or compares a clock reading that stands still), so a test stuck while its file loads holds the run until its overall deadline or a learner's stop; why_new=Cycle 0156 /gstack-ship Step 7 coverage audit: the hold tests show that a learner's pause does not count against the budget and that an unanswered read ends at its own bound, but none lets a running test reach the budget itself; seam=none; no_claim=the budget's production length and what makes a real Bun test file's load hang
 test('a Bun test whose file never finishes loading ends the run at the hold’s budget, before any stop is armed', async (t) => {
   // Arrange
   const harness = await bunRunHarness(t, {
@@ -2543,7 +2545,10 @@ test('a Bun test whose file never finishes loading ends the run at the hold’s 
   await harness.run.stop()
 
   // Assert
-  assert.equal(messageOf(failure), 'Timed out waiting for the Bun test hold')
+  assert.equal(
+    messageOf(failure),
+    'The test file did not finish loading within 1 seconds, its pauses left out.',
+  )
   assert.equal(harness.calls.includes('arm'), false)
   assert.equal(harness.calls.includes('release'), false)
 })

@@ -44,6 +44,7 @@ import {
 } from './constants'
 import type { CdpSessionId, RunId, StopNumber } from './domainTypes'
 import { StudyError } from './errors'
+import { REFUSED_OPERATION_CODES } from './extensionOperation'
 import type { ExtensionSource } from './extensionSource'
 import type { resolveChromeExtensionRun } from './resolveChromeExtensionRun'
 import type {
@@ -70,6 +71,7 @@ import {
   describeChromeExtensionViewStatus,
 } from './utils/describeChromeExtensionStatus'
 import type { ExtensionObservedRawRead } from './utils/maskExtensionObservedRead'
+import { projectBuildAllowanceMs } from './utils/projectBuildAllowanceMs'
 import type { StorageOwnerIdentity } from './utils/readRecordedOwner'
 import type { PreparedTextState } from './utils/redactPreparedTexts'
 import { redactSecretText } from './utils/redactSecretText'
@@ -83,7 +85,7 @@ import { withoutFragment } from './utils/withoutFragment'
 
 /** What the run's own timings default to; a test names shorter ones. */
 export type ChromeExtensionRunTimings = {
-  /** The whole run's limit; {@link REPOSITORY_RUN_TIMEOUT_MS}. */
+  /** The whole run's limit without the time of a build; {@link REPOSITORY_RUN_TIMEOUT_MS}. */
   runMs?: number
   /** The limit from the start to `ready`; {@link REPOSITORY_SETUP_TIMEOUT_MS}. */
   setupMs?: number
@@ -98,7 +100,7 @@ export type ChromeExtensionRunDependencies = {
   clock: RunClock
   resolveRun: typeof resolveChromeExtensionRun
   /**
-   * Prepares the source of a `wxt-build` run, which builds the project into a private folder (the run's `building` phase). Absent for a product without the adapter; an unpacked run never calls it.
+   * Prepares the source of a run whose adapter builds the extension (the run's `building` phase). Absent for a product that cannot build; an unpacked run never calls it.
    * Rejects with the build's own typed error after removing what it made; the folder of a prepared source is removed by `dispose`.
    */
   prepareSource?(input: {
@@ -106,8 +108,8 @@ export type ChromeExtensionRunDependencies = {
     configuration: ChromeExtensionConfiguration
     /** Ends the build; the build then settles with the stop error, or with the tracked-file refusal when it changed a file. */
     signal: AbortSignal
-    /** Tells the WXT version resolved from the project just before the build starts. */
-    onBuilding(wxtVersion: string | undefined): void
+    /** Tells what builds, just before the build starts. */
+    onBuilding(buildingWith: string): void
   }): Promise<{ source: ExtensionSource; dispose(): Promise<void> }>
   launchBrowser(
     options: OwnedBrowserLaunchOptions,
@@ -118,7 +120,7 @@ export type ChromeExtensionRunDependencies = {
   ): Promise<ContentScriptHostServer>
   createDebugger(input: ExtensionDebuggerInput): ChromeExtensionDebugger
   createExecutor(input: ExtensionExecutorInput): ChromeExtensionActionExecutor
-  /** Makes the check of ER20 for one resolved run: refuses with `SOURCE_CHANGED` while the disk or an open editor document differs from the pinned bytes. */
+  /** Makes the source check of one resolved run: refuses with `SOURCE_CHANGED` while the disk or an open editor document differs from the pinned bytes. */
   createSourceCheck(run: ResolvedExtensionRun): () => void | Promise<void>
   /** Tells once when the learner (or the editor) ended the run's root debug session; returns the unsubscribe. */
   watchDebugSessionEnd(runId: RunId, listener: () => void): { dispose(): void }
@@ -155,7 +157,7 @@ type HandledResources = {
   hostServer: ContentScriptHostServer | undefined
 }
 
-/** The sentence of each preparation phase for the viewport's "Preparing" body (DR4). */
+/** The sentence of each preparation phase for the viewport's "Preparing" body. */
 const PREPARING_SENTENCE: Record<ExtensionPreparationPhase, string> = {
   launching: 'Starting the test browser',
   installing: 'Installing the extension',
@@ -165,10 +167,21 @@ const PREPARING_SENTENCE: Record<ExtensionPreparationPhase, string> = {
   arming: 'Setting stops',
 }
 
+/**
+ * What built the extension, without how long the build took: the time is the live run's fact, and a saved history names only what built. Called when {@link OwnedChromeExtensionRun} begins its history.
+ * @param build - The build of this run.
+ * @returns The tool with its version, or the folder and script of the project's own build.
+ * @example builtWith({ tool: 'wxt', version: '0.21.4', durationMs: 900 }) // => { tool: 'wxt', version: '0.21.4' }
+ */
+function builtWith({ durationMs: _durationMs, ...facts }: ExtensionBuildFacts) {
+  return facts
+}
+
 /** The click errors that refuse one call and leave the run `ready` (nothing was consumed). */
 const REFUSED_CLICK_CODES: readonly string[] = [
   'SELECTOR_NOT_FOUND',
   'SERVICE_WORKER_NOT_ATTACHED',
+  ...REFUSED_OPERATION_CODES,
 ]
 
 /** Turns anything thrown into the run's typed error. */
@@ -183,7 +196,7 @@ function asStudyError(error: unknown): StudyError {
 }
 
 /**
- * The lifecycle of one chrome-extension run (Cycle 0061 pt2): resolves and checks the declaration, launches the owned Chrome, attaches the editor's debugger, arms the stops, performs one declared click per call, observes the result and cleans up through one path.
+ * The lifecycle of one chrome-extension run: resolves and checks the declaration, launches the owned Chrome, attaches the editor's debugger, arms the stops, performs one declared click per call, observes the result and cleans up through one path.
  * Created by {@link createOwnedChromeExtensionRun}; the service drives it through {@link ChromeExtensionRuntime} and reads {@link OwnedChromeExtensionRun.view}.
  */
 class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
@@ -252,17 +265,17 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   private outputsDropped = 0
   private ending: RunEnding | undefined
   private endingPromise: Promise<void> | undefined
-  /** The pending stop of a run that was building; a later stop in that phase returns it instead of arming a second bound (D16). */
+  /** The pending stop of a run that was building; a later stop in that phase returns it instead of arming a second bound. */
   private buildStopPromise: Promise<void> | undefined
   private stepsPromise: Promise<void> | undefined
   private cancelRunTimer: (() => void) | undefined
   private cancelSetupTimer: (() => void) | undefined
-  /** Ends the `wxt-build` build only; a stop during `building` uses it before the run commits its ending (D16). */
+  /** Ends the build only; a stop during `building` uses it before the run commits its ending. */
   private readonly buildAbort = new AbortController()
   /** Settles, never rejecting, with the build's typed failure or `undefined` once the build step ended; set while the run builds. */
   private buildSettled: Promise<StudyError | undefined> | undefined
-  /** The WXT version the build step reported just before it started. */
-  private buildingVersion: string | undefined
+  /** What the build step said it builds with, just before it started. */
+  private buildingWith: string | undefined
   /** What the build made, once built. */
   private buildFacts: ExtensionBuildFacts | undefined
   /** Removes the build folder; set once the source is prepared. */
@@ -293,8 +306,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       this.resolved?.stops.length ?? this.input.configuration.stops.length
     return {
       phase: this.derivedPhase(pauses.length > 0),
-      ...(this.stage === 'building' && this.buildingVersion !== undefined
-        ? { buildingVersion: this.buildingVersion }
+      ...(this.stage === 'building' && this.buildingWith !== undefined
+        ? { buildingWith: this.buildingWith }
         : {}),
       ...(this.buildFacts === undefined ? {} : { build: this.buildFacts }),
       ...this.extensionView(),
@@ -357,7 +370,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     }
   }
 
-  /** `true` only for a completed run whose observation was read (DXR7). */
+  /** `true` only for a completed run whose observation was read. */
   private isClaimable(): boolean {
     return (
       this.stage === 'completed' &&
@@ -427,7 +440,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
 
   // ------------------------------------------------------------------ journal
 
-  /** Journals one event and, for the extension's console output, keeps the line for the view (C3). */
+  /** Journals one event and, for the extension's console output, keeps the line for the view. */
   private readonly record = (type: string, detail?: unknown): void => {
     if (
       type === 'chrome-extension.output' &&
@@ -484,7 +497,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     this.changed()
   }
 
-  /** Shows `Preparing the extension · step k of N` for a preparation phase (DR4). */
+  /** Shows `Preparing the extension · step k of N` for a preparation phase. */
   private showPreparing(name: string): void {
     if (this.viewport === undefined || this.surfaceAttached) return
     const steps: string[] = [
@@ -535,7 +548,9 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   /** Arms the whole-run limit and the limit up to `ready`. */
   private armDeadlines(): void {
     const { clock } = this.input.dependencies
-    const runMs = this.timings.runMs ?? REPOSITORY_RUN_TIMEOUT_MS
+    const runMs =
+      (this.timings.runMs ?? REPOSITORY_RUN_TIMEOUT_MS) +
+      projectBuildAllowanceMs(this.input.configuration)
     this.cancelRunTimer = clock.set(
       () =>
         this.fail(
@@ -546,8 +561,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         ),
       runMs,
     )
-    // A `wxt-build` run arms the preparation bound after its build, so a slow build never ends as a preparation failure (D11).
-    if (this.input.configuration.adapter !== 'wxt-build')
+    // A run that builds arms the preparation bound after its build, so a slow build never ends as a preparation failure.
+    if (this.input.configuration.adapter === 'chrome-mv3-unpacked')
       this.armSetupDeadline()
   }
 
@@ -566,7 +581,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     )
   }
 
-  /** Throws the accepted ending's error once a stop, the deadline or a failure was accepted, so no further step starts (CR14). */
+  /** Throws the accepted ending's error once a stop, the deadline or a failure was accepted, so no further step starts. */
   private assertAccepting(): void {
     if (this.ending === undefined) return
     throw (
@@ -577,25 +592,25 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   }
 
   /**
-   * Builds the project of a `wxt-build` run in the `building` phase, before the preparation bound is armed; an unpacked run builds nothing.
+   * Builds the extension of a run whose adapter builds, in the `building` phase, before the preparation bound is armed; an unpacked run builds nothing.
    * @returns The prepared source, or `undefined` for an unpacked run, whose resolver prepares its own.
    * @throws The build's typed refusal, or `RUNTIME_FAILED` when the product has no build step.
    */
   private async buildSource(): Promise<ExtensionSource | undefined> {
     const { dependencies, workspace, configuration } = this.input
-    if (configuration.adapter !== 'wxt-build') return undefined
+    if (configuration.adapter === 'chrome-mv3-unpacked') return undefined
     if (dependencies.prepareSource === undefined)
       throw new StudyError(
         'RUNTIME_FAILED',
-        'This product cannot build a wxt-build extension.',
+        'This product cannot build an extension.',
       )
     this.enterPhase('building')
     const building = dependencies.prepareSource({
       repositoryRoot: workspace,
       configuration,
       signal: AbortSignal.any([this.abort.signal, this.buildAbort.signal]),
-      onBuilding: (wxtVersion) => {
-        this.buildingVersion = wxtVersion
+      onBuilding: (buildingWith) => {
+        this.buildingWith = buildingWith
         this.changed()
       },
     })
@@ -729,7 +744,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     await this.becomeReady(resolved, browser)
   }
 
-  /** Attaches the content-script surface, waits for initial `document_idle` so startup messages complete, records the initial loader id, and stops any startup-woken worker before `js-debug` attaches `manifest.json` (TZ3). */
+  /** Attaches the content-script surface, waits for initial `document_idle` so startup messages complete, records the initial loader id, and stops any startup-woken worker before `js-debug` attaches `manifest.json`. */
   private async prepareContentScriptBeforeAttach(
     browser: OwnedExtensionBrowser,
     needsWorkerHost: boolean,
@@ -795,12 +810,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         chromeVersion: this.input.chromeVersion ?? 'unknown',
         ...(resolved.build === undefined
           ? {}
-          : {
-              build: {
-                tool: resolved.build.tool,
-                version: resolved.build.version,
-              },
-            }),
+          : { build: builtWith(resolved.build) }),
       })
       if (this.history) this.historyPauses = pauses
     } catch {
@@ -830,7 +840,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     )
   }
 
-  /** Creates the Application view; a view the editor refuses (its layout guard, for example a foreign preview tab where the pane would go) leaves the run without one and says why, in the view and the journal (DR6). */
+  /** Creates the Application view; a view the editor refuses (its layout guard, for example a foreign preview tab where the pane would go) leaves the run without one and says why, in the view and the journal. */
   private async openViewport(): Promise<ChromeExtensionViewport | undefined> {
     try {
       return await this.input.createViewport?.(
@@ -845,7 +855,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   }
 
   /**
-   * Records why the run goes on without its Application view (DR6): in {@link ChromeExtensionView.viewUnavailable} and the journal.
+   * Records why the run goes on without its Application view: in {@link ChromeExtensionView.viewUnavailable} and the journal.
    * Called when the editor refuses to create the view, and when the created view cannot show the surface (a learner's tab opened in its group).
    * @param error - The editor's refusal; its text can name the learner's files, so it is masked and root-hidden like every journaled text.
    */
@@ -872,6 +882,9 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       run: resolved,
       port: browser.port,
       surfaceTargetId: browser.surfaceTargetId,
+      ...(browser.waitingSurfaceUrl === undefined
+        ? {}
+        : { waitingSurfaceUrl: browser.waitingSurfaceUrl }),
       ...(browser.workerHostTargetId === undefined
         ? {}
         : { workerHostTargetId: browser.workerHostTargetId }),
@@ -907,7 +920,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         ),
       ),
     )
-    // The launch closed the extension's own copies of the surface page before it stopped the workers; the run discloses both, in that order (N62-2, CR10).
+    // The launch closed the extension's own copies of the surface page before it stopped the workers; the run discloses both, in that order.
     if (browser.closedDuplicateSurfacePages > 0)
       debug.recordIntervention('close-duplicate-surface-page')
     const stoppedWorkersInLaunch =
@@ -920,12 +933,35 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       debug.recordIntervention('stop-all-workers')
     await debug.attach(this.abort.signal)
     this.assertAccepting()
+    if (browser.waitingSurfaceUrl !== undefined) {
+      await this.openWaitingSurface(resolved, browser)
+      debug.recordIntervention('open-surface-under-debugger')
+    }
     if (resolved.stops.some((stop) => stop.context === 'service-worker')) {
       await debug.waitForWorker(this.abort.signal)
       this.assertAccepting()
     }
     await debug.armStops(this.abort.signal)
     this.assertAccepting()
+  }
+
+  /**
+   * Opens the surface in the tab the debugger attached to.
+   * Called for a page that starts its worker again as soon as the worker stops: here the worker starts as a child of the debugger's session, so its stops hold too.
+   */
+  private async openWaitingSurface(
+    resolved: ResolvedExtensionRun,
+    browser: OwnedExtensionBrowser,
+  ): Promise<void> {
+    const sessionId = await browser.attachSurface()
+    this.surfaceSessionId = sessionId
+    this.assertAccepting()
+    await browser.cdp.request(
+      'Page.navigate',
+      { url: resolved.surfaceUrl },
+      sessionId,
+    )
+    await this.waitInitialDocumentComplete(browser, sessionId)
   }
 
   /** `ready`: the surface's session, the executor, the baseline read and the debugger's ready mark. */
@@ -941,7 +977,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     try {
       await this.viewport?.attachSurface(browser.cdp, sessionId)
     } catch (error) {
-      // A view that cannot show the surface leaves the run without one, as a refused view does (DR6).
+      // A view that cannot show the surface leaves the run without one, as a refused view does.
       this.reportViewUnavailable(error)
       this.safely(() => this.viewport?.close())
       this.viewport = undefined
@@ -1027,7 +1063,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     const deadlineAt = performance.now() + boundMs
     let completed = false
     while (this.canPollInitialDocument(deadlineAt)) {
-      if (await isCommittedDocumentComplete(browser.cdp, sessionId)) {
+      if (await isCommittedDocumentComplete(browser, sessionId)) {
         completed = true
         break
       }
@@ -1037,7 +1073,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     if (!completed) {
       throw new StudyError(
         'RUNTIME_FAILED',
-        'The content script host page did not finish loading before setup completed.',
+        "The run's page did not finish loading before setup completed.",
       )
     }
     // Give default MV3 `run_at: "document_idle"` content scripts one post-load idle/paint turn before `beforeRead`.
@@ -1096,7 +1132,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     return url.startsWith(`chrome-extension://${resolved.extensionId}/`)
   }
 
-  /** Listens for the surface target closing or leaving its expected origin/document, and for a required worker helper closing or navigating away (SR26, ER26). */
+  /** Listens for the surface target closing or leaving its expected origin/document, and for a required worker helper closing or navigating away. */
   private watchSurface(
     resolved: ResolvedExtensionRun,
     browser: OwnedExtensionBrowser,
@@ -1193,7 +1229,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     )
   }
 
-  /** The surface is gone before the observation completed: journal it, read what can still be read, fail the run (SR26). */
+  /** The surface is gone before the observation completed: journal it, read what can still be read, fail the run. */
   private async onSurfaceLost(resolved: ResolvedExtensionRun): Promise<void> {
     if (this.ending !== undefined || this.surfaceGone) return
     this.surfaceGone = true
@@ -1502,7 +1538,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     }
   }
 
-  /** Pins the surface's frame of a declared pause under its phase text (DR3); a paused page may not answer the capture, then the live frame stays. */
+  /** Pins the surface's frame of a declared pause under its phase text; a paused page may not answer the capture, then the live frame stays. */
   private async pinPause(
     generation: number,
     stopIndex: StopNumber | undefined,
@@ -1585,7 +1621,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     return this.answerOf(receipt)
   }
 
-  /** The refusals that consume nothing and say why a click cannot start now (SR2, SR12). */
+  /** The refusals that consume nothing and say why a click cannot start now. */
   private assertCanClick(): ResolvedExtensionRun {
     const { resolved, debug, executor } = this
     const isAlive = this.stage === 'ready' || this.stage === 'observing'
@@ -1650,7 +1686,10 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     this.record('chrome-extension.click', {
       clickIndex: click.index,
       kind: click.kind,
-      ...(click.kind === 'reload' ? {} : { selector: click.selector }),
+      // A reload has no element, and a press may go to whatever holds the focus.
+      ...('selector' in click && click.selector !== undefined
+        ? { selector: click.selector }
+        : {}),
     })
     return executor.run(click)
   }
@@ -1675,7 +1714,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     return this.runFailure ?? failure
   }
 
-  /** Follows the work of a click that was still going when its call answered (`paused` or `running`): a failure ends the run, the last one leads into the observation (SR23). */
+  /** Follows the work of a click that was still going when its call answered (`paused` or `running`): a failure ends the run, the last one leads into the observation. */
   private followClickWork(
     receipt: ExtensionClickReceipt,
     isLastClick: boolean,
@@ -1734,7 +1773,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
 
   // ------------------------------------------------------------------ observation
 
-  /** Reads the result after the last click and ends the run (CR9, SR23). */
+  /** Reads the result after the last click and ends the run. */
   private async observe(): Promise<void> {
     const { reader, debug } = this
     if (reader === undefined || debug === undefined || this.surfaceGone) return
@@ -1823,7 +1862,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   }
 
   /**
-   * Stops a run that is still building (D16): ends the build's tree, waits for its tracked-file comparison within the stop bound, then commits the build failure when the comparison flagged a changed or unverified file, and today's stop error otherwise.
+   * Stops a run that is still building: ends the build's tree, waits for its tracked-file comparison within the stop bound, then commits the build failure when the comparison flagged a changed or unverified file, and today's stop error otherwise.
    * Called by {@link OwnedChromeExtensionRun.stop} in the `building` phase.
    */
   private async stopDuringBuild(): Promise<void> {
@@ -1856,7 +1895,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     })
   }
 
-  /** Accepts an ending once: no further step starts, and the one cleanup runs (CR14). */
+  /** Accepts an ending once: no further step starts, and the one cleanup runs. */
   private endRun(ending: RunEnding): Promise<void> {
     if (this.endingPromise !== undefined) return this.endingPromise
     this.ending = ending
@@ -1883,7 +1922,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     return this.endingPromise
   }
 
-  /** The one cleanup path: viewport result, then debugger, executor and browser in that order, then the lease (acceptance 5, ER18). */
+  /** The one cleanup path: viewport result, then debugger, executor and browser in that order, then the lease. */
   private async cleanup(ending: RunEnding): Promise<void> {
     this.cancelRunTimer?.()
     this.cancelSetupTimer?.()
@@ -2088,7 +2127,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     })
   }
 
-  /** Hands the last frame and the result line to the viewport (DR4, DR5, DR10, ER22). */
+  /** Hands the last frame and the result line to the viewport. */
   private showEnding(ending: RunEnding): void {
     const viewport = this.viewport
     if (viewport === undefined) return
@@ -2121,7 +2160,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     })
   }
 
-  /** The hidden text after the frame: the observation before and after once known (DR8). */
+  /** The hidden text after the frame: the observation before and after once known. */
   private accessibleDetail(): string {
     const read = (
       value: ChromeExtensionObserved['before'] | undefined,
@@ -2159,7 +2198,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
 }
 
 /**
- * Creates a chrome-extension run for the service (Cycle 0061 pt2).
+ * Creates a chrome-extension run for the service.
  * Called by the environment's `createChromeExtensionRun` hook; the service then calls `prepare`, `click`, `continue` and `stop` and reads `view`.
  * @param input - The run id, configuration, acknowledgement, journal, workspace, dependencies and optional Application view.
  * @returns A {@link ChromeExtensionRuntime} that has not started anything yet.
@@ -2208,16 +2247,17 @@ function samePauseSnapshot(
   )
 }
 
-/** True when the surface session has finished loading a committed non-blank document. */
+/** True when the surface session has finished loading the surface's document, and not a blank one or the page the tab waited at. */
 async function isCommittedDocumentComplete(
-  cdp: OwnedExtensionBrowser['cdp'],
+  browser: OwnedExtensionBrowser,
   sessionId: CdpSessionId,
 ): Promise<boolean> {
-  const docState = await readDocumentReadyState(cdp, sessionId)
+  const docState = await readDocumentReadyState(browser.cdp, sessionId)
   return (
     docState !== undefined &&
     docState.readyState === 'complete' &&
-    !isInitialBlankUrl(docState.href)
+    !isInitialBlankUrl(docState.href) &&
+    docState.href !== browser.waitingSurfaceUrl
   )
 }
 

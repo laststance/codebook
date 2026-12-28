@@ -1729,7 +1729,7 @@ export async function nativeParticipantsHarness(
      * Pauses the page in one of its own scripts that no declared stop owns, then reports the adapter's `stopped` naming a breakpoint of the page's own (adapter id 999), as a pause nobody declared arrives.
      * @param scriptUrl - The address the page announces for the paused script.
      * @param place - The zero-based generated line and column of the pause.
-     * @example harness.pauseBrowserInOwnScript('webpack-internal:///(app-pages-browser)/./app/ui/search.tsx', 4, 2)
+     * @example harness.pauseBrowserInOwnScript('webpack-internal:///(app-pages-browser)/./app/view/search.tsx', 4, 2)
      */
     pauseBrowserInOwnScript(
       scriptUrl: string,

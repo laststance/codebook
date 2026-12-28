@@ -59,7 +59,7 @@ test('an unreadable route before the entry document commits pauses unconfirmed',
   assert.deepEqual(journaled(harness, 'breakpoint.unattributed-resumed'), [])
 })
 
-// Value: protects=D18 harness: a hit whose own route is unreadable takes the unreadable-route path although the default route is /dashboard; fails_when=the hit reads as /dashboard and is published entry-load; no_claim=a real work store
+// Value: protects=D18 harness: a hit whose own route is unreadable takes the unreadable-route path although the default route is /reception; fails_when=the hit reads as /reception and is published entry-load; no_claim=a real work store
 test('a hit with an unreadable route takes the unreadable-route path while the default route is the entry route', async (context) => {
   // Arrange
   const harness = await entryRenderHarness(context)
@@ -80,12 +80,12 @@ test('classifying many hits leaves the abort listeners of the run flat', async (
   await armedEntry(harness)
   const { signal } = (harness.run as unknown as { abort: AbortController })
     .abort
-  harness.server!.hit({ route: '/dashboard/invoices' })
+  harness.server!.hit({ route: '/reception/bookings' })
   await resumesReceived(harness, 1)
   const before = getEventListeners(signal, 'abort').length
   // Act
   for (let hit = 2; hit <= 12; hit++) {
-    harness.server!.hit({ route: '/dashboard/invoices' })
+    harness.server!.hit({ route: '/reception/bookings' })
     await resumesReceived(harness, hit)
   }
   // Assert
@@ -105,11 +105,11 @@ test('an app paths manifest missing at the first hit is read again at a later hi
   const manifest = join(workspace, '.next/dev/server/app-paths-manifest.json')
   const content = await readFile(manifest, 'utf8')
   await rm(manifest)
-  harness.server!.hit({ route: '/dashboard/invoices' })
+  harness.server!.hit({ route: '/reception/bookings' })
   await resumesReceived(harness, 1)
   // Act
   await writeFile(manifest, content)
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   const pause = await publishedPause(harness)
   // Assert
   assert.equal(pause.attribution, 'entry-load')
@@ -137,8 +137,8 @@ async function twoStopRun(context: TestContext) {
     {
       participant: 'server',
       serverSeal: 'rsc',
-      serverRuntime: { route: '/dashboard/invoices' },
-      entryPath: '/dashboard/invoices',
+      serverRuntime: { route: '/reception/bookings' },
+      entryPath: '/reception/bookings',
       documentReadyState: 'loading',
       mappings: 'AAAA;AACA;AACA',
       fixture: {

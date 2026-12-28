@@ -20,7 +20,7 @@ const WHOLE_HELP_SUFFIX = '/all'
 
 /** Says which values of a start page's example are replaced; {@link HelpStartPage.exampleChanges} says what else changes for another runner. */
 const EXAMPLE_USE =
-  'Replace each value in <…>, and the paths, lines, names, selectors and inspections, which are only examples. Keep profile, version and every mode.'
+  'Replace each value in <…>, and the paths, lines, names, ports, selectors and inspections, which are only examples. Keep profile, version and every mode.'
 
 /** Ends {@link EXAMPLE_USE} on the page of a profile whose runs all take the example's adapter. */
 const ONE_ADAPTER = 'Keep the adapter too.'

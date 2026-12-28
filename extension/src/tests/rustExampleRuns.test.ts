@@ -37,7 +37,7 @@ const example = (
   'required-features': requiredFeatures,
 })
 
-/** The repository in which `fallow-types` has the examples `show` and `gated`, and no binary; `more` changes other packages. */
+/** The repository in which `pantry-types` has the examples `show` and `gated`, and no binary; `more` changes other packages. */
 async function repositoryWithExamples(
   context: Parameters<typeof createRustWorkspace>[0],
   more: (
@@ -47,7 +47,7 @@ async function repositoryWithExamples(
   const workspace = await createRustWorkspace(context)
   const { file } = workspace
   return addVendoredWorkspace(workspace, {
-    'fallow-types': {
+    'pantry-types': {
       targets: [
         example('show', file(EXAMPLE)),
         example('gated', file(EXAMPLE), ['serialize']),
@@ -118,7 +118,7 @@ function refusalOf(failure: unknown) {
   return { message: failure.message, details: failure.details ?? {} }
 }
 
-// protects=`cargo run --example`, the way oxc shows its crates; fails_when=an example is no target of a run, or it is built as a binary
+// protects=`cargo run --example`, the way a library crate shows its use; fails_when=an example is no target of a run, or it is built as a binary
 test('a declared example is planned and selected by its own Cargo flag', async (context) => {
   // Arrange
   const repository = await repositoryWithExamples(context)
@@ -135,7 +135,7 @@ test('a declared example is planned and selected by its own Cargo flag', async (
   })
   assert.deepEqual(cargoBinSelectionArgs(plan, 'linux').slice(0, 4), [
     '--package',
-    'fallow-types',
+    'pantry-types',
     '--example',
     'show',
   ])
@@ -147,18 +147,18 @@ test('a run that names no example is refused with the examples it could name', a
   const repository = await repositoryWithExamples(context)
 
   // Act
-  const { failure } = await planIn(repository, { package: 'fallow-types' })
+  const { failure } = await planIn(repository, { package: 'pantry-types' })
 
   // Assert
   const { message, details } = refusalOf(failure)
   assert.equal(
     message,
-    'Package "fallow-types" declares no binary targets. Declare `example` to run one of its examples.',
+    'Package "pantry-types" declares no binary targets. Declare `example` to run one of its examples.',
   )
   assert.deepEqual(details.candidates, [
-    { package: 'fallow-types', example: 'show' },
+    { package: 'pantry-types', example: 'show' },
     {
-      package: 'fallow-types',
+      package: 'pantry-types',
       example: 'gated',
       requiredFeatures: ['serialize'],
     },
@@ -169,13 +169,13 @@ test('a run that names no example is refused with the examples it could name', a
 test('an example two packages have is refused until package is declared', async (context) => {
   // Arrange
   const repository = await repositoryWithExamples(context, (file) => ({
-    'fallow-cli': { targets: [example('show', file(EXAMPLE))] },
+    'pantry-cli': { targets: [example('show', file(EXAMPLE))] },
   }))
 
   // Act
   const ambiguous = await planIn(repository, { example: 'show' })
   const declared = await planIn(repository, {
-    package: 'fallow-types',
+    package: 'pantry-types',
     example: 'show',
   })
 
@@ -187,10 +187,10 @@ test('an example two packages have is refused until package is declared', async 
   )
   assert.equal(details.reason, 'bin-ambiguous')
   assert.deepEqual(details.candidates, [
-    { package: 'fallow-types', example: 'show' },
-    { package: 'fallow-cli', example: 'show' },
+    { package: 'pantry-types', example: 'show' },
+    { package: 'pantry-cli', example: 'show' },
   ])
-  assert.equal(declared.plan?.packageName, 'fallow-types')
+  assert.equal(declared.plan?.packageName, 'pantry-types')
 })
 
 // protects=an unknown example is answered with the ones there are, and one built as a library, which cannot run, is none; fails_when=a `crate-type` example is offered
@@ -265,7 +265,7 @@ test('a declaration with both bin and example is refused', () => {
     version: 1,
     adapter: 'cargo-bin',
     book: { bookId: 'b', revision: 1, nodeId: 'n', anchorIndex: 0 },
-    bin: 'fallow',
+    bin: 'pantry',
     example: 'show',
     source: { path: EXAMPLE, hash: 'a'.repeat(64), line: 2, column: 5 },
     inspections: [{ path: 'x', mode: 'value', required: true }],

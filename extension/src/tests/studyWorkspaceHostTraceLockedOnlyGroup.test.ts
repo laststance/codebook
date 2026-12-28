@@ -38,7 +38,7 @@ const HARNESS_CAPTURED_NAME = 'Captured-overview.mts'
  * @param takeCapturedName - The captured source tab of the take's Study when it is another file than the harness study's ({@link HARNESS_CAPTURED_NAME}): only that file name changes, in the tab's label and its document's name alike. `undefined` keeps the take's.
  * @returns The window from the take's `open-study` mark to its end.
  * @example openStudyWindow('vscode-replay-reload-chat-open-vscode-1.148.0.jsonl')
- * @example openStudyWindow('cursor-replay-reload-chat-closed-cursor-3.32.25.jsonl', 'Captured-actions.ts')
+ * @example openStudyWindow('cursor-replay-reload-chat-closed-cursor-3.32.25.jsonl', 'Captured-orders.ts')
  */
 function openStudyWindow(
   fileName: string,
@@ -155,8 +155,8 @@ const VIEW_CHAT_TAKES = [
     host: 'VS Code 1.149.0 with the chat open',
     appName: 'Visual Studio Code',
     fileName: 'vscode-replay-reload-empty-chat-open-vscode-1.149.0.jsonl',
-    // The take's Study was a study of the learner's `app/ui/customers/table.tsx`, and its replay showed no learner file.
-    capturedName: 'Captured-table.tsx',
+    // The take's Study was a study of the learner's `app/components/orders/receipt.tsx`, and its replay showed no learner file.
+    capturedName: 'Captured-receipt.tsx',
     layout: { orientation: 1, groups: [{ size: 342 }, { size: 343 }] },
     columns: [1, 2],
     groupCount: 2,
@@ -175,8 +175,8 @@ const VIEW_CHAT_TAKES = [
     host: 'VS Code 1.149.0 with the chat closed',
     appName: 'Visual Studio Code',
     fileName: 'vscode-replay-reload-empty-chat-closed-vscode-1.149.0.jsonl',
-    // The take's Study was a study of the learner's `app/ui/customers/table.tsx`, and its replay showed no learner file.
-    capturedName: 'Captured-table.tsx',
+    // The take's Study was a study of the learner's `app/components/orders/receipt.tsx`, and its replay showed no learner file.
+    capturedName: 'Captured-receipt.tsx',
     layout: { orientation: 1, groups: [{ size: 342 }, { size: 343 }] },
     columns: [1, 2],
     groupCount: 2,
@@ -316,8 +316,8 @@ for (const take of LEARNER_FILES_TAKES)
   // Value: protects=the Study arranges itself in VS Code 1.149.0 in a window reloaded while a replay was open, where the reload restored the learner's files in the recorded source's group: the entry closes the Application's empty locked group, opens the Application in front of the learner's files, and leaves no group locked; fails_when=the start state differs from the take's, the entry is refused, a learner's file leaves its group or its place, the Application is not the front tab of the top group, a group is locked at the end, the layout, the active group or a front tab the entry left differs from the take's, or the groups or tabs at the end differ from the take's; no_claim=the editor's own placement of a webview, which the native checks of Issue 398 cover, and the order in which VS Code restores the learner's files
   test(`Open Study Workspace in a window that was left with a replay open and the learner's files restored below it ends as the take of ${take.host} did`, async () => {
     // Arrange
-    // The take's Study was a study of the learner's `app/ui/customers/table.tsx`.
-    const window = openStudyWindow(take.fileName, 'Captured-table.tsx')
+    // The take's Study was a study of the learner's `app/components/orders/receipt.tsx`.
+    const window = openStudyWindow(take.fileName, 'Captured-receipt.tsx')
     const harness = await harnessForWindow(window)
     const replay = harness.hostOrder!
     const layout = { orientation: 1, groups: [{ size: 342 }, { size: 343 }] }
@@ -325,20 +325,20 @@ for (const take of LEARNER_FILES_TAKES)
       assert.equal(harness.editor.env.appName, 'Visual Studio Code')
       harness.useNativeLayout(layout)
       leaveEarlierWindowsGroups(harness, layout, [1, 2], 2)
-      // VS Code 1.149.0 restored the learner's five files in the recorded source's group, `table.tsx` in front and `utils.ts` as a preview.
+      // VS Code 1.149.0 restored the learner's five files in the recorded source's group, `receipt.tsx` in front and `prices.ts` as a preview.
       const saved = { isPreview: false, isDirty: false }
-      harness.openAnnouncedTextTab('app/lib/data.ts', 2, saved)
-      harness.openAnnouncedTextTab('app/lib/utils.ts', 2, {
+      harness.openAnnouncedTextTab('app/server/stock.ts', 2, saved)
+      harness.openAnnouncedTextTab('app/server/prices.ts', 2, {
         isPreview: true,
         isDirty: false,
       })
-      harness.openAnnouncedTextTab('app/dashboard/customers/page.tsx', 2, saved)
+      harness.openAnnouncedTextTab('app/shop/products/page.tsx', 2, saved)
       const tableTab = harness.openAnnouncedTextTab(
-        'app/ui/customers/table.tsx',
+        'app/components/orders/receipt.tsx',
         2,
         saved,
       )
-      harness.openAnnouncedTextTab('app/dashboard/invoices/page.tsx', 2, saved)
+      harness.openAnnouncedTextTab('app/shop/orders/page.tsx', 2, saved)
       const learnersGroup = harness.groups.find(
         (group) => group.viewColumn === 2,
       )
@@ -372,10 +372,10 @@ for (const take of LEARNER_FILES_TAKES)
       assert.deepEqual(arrangedGroups, [
         {
           tabs: [
-            'text:data.ts',
-            'text:utils.ts',
+            'text:stock.ts',
+            'text:prices.ts',
             'text:page.tsx',
-            'text:table.tsx',
+            'text:receipt.tsx',
             'application',
             'text:page.tsx',
           ],
@@ -517,10 +517,10 @@ test('Open Study Workspace in a window that was left with a replay open ends as 
 // Value: protects=the Study arranges itself in Cursor 3.32.25, through its Cursor branches, with the Agent chat closed, in a window reloaded while a replay was open, where the reload put the learner's file back in the source's group and the entry opens the Application in front of it; fails_when=the start state differs from the take's, the entry is refused, the learner's file leaves the Application's group, the layout, the active group or a front tab the entry left differs from the take's, or the groups or tabs at the end differ from the take's; no_claim=the editor's own placement of a webview, which the native checks of Issue 398 cover
 test('Open Study Workspace in a window that was left with a replay open ends as the take of Cursor 3.32.25 with the Agent chat closed did', async () => {
   // Arrange
-  // The take's Study was a study of the learner's `app/lib/actions.ts`.
+  // The take's Study was a study of the learner's `app/server/orders.ts`.
   const window = openStudyWindow(
     'cursor-replay-reload-chat-closed-cursor-3.32.25.jsonl',
-    'Captured-actions.ts',
+    'Captured-orders.ts',
   )
   const harness = await harnessForWindow(window)
   const replay = harness.hostOrder!
@@ -532,7 +532,7 @@ test('Open Study Workspace in a window that was left with a replay open ends as 
     leaveEarlierWindowsGroups(harness, layout, [1, 2], 2)
     agentPart.closeChatTab()
     // Cursor 3.32.25 restored the learner's saved file in the source's group, which Cursor 3.32.24 left empty.
-    harness.openAnnouncedTextTab('actions.ts', 2, {
+    harness.openAnnouncedTextTab('orders.ts', 2, {
       isPreview: false,
       isDirty: false,
     })
@@ -561,7 +561,7 @@ test('Open Study Workspace in a window that was left with a replay open ends as 
     // The learner's file stays behind the Application in the group the entry kept; the fourth group is the Agent part's, empty with the chat closed.
     assert.deepEqual(arrangedGroups, [
       {
-        tabs: ['text:actions.ts', 'application'],
+        tabs: ['text:orders.ts', 'application'],
         frontTab: 'application',
         isActive: false,
       },
@@ -587,10 +587,10 @@ test('Open Study Workspace in a window that was left with a replay open ends as 
 // Value: protects=the Study arranges itself in Cursor 3.32.25, through its Cursor branches, beside the open Agent chat, in a window reloaded while a replay was open, where the reload put the learner's file back in the source's group and the entry opens the Application in front of it; fails_when=the start state differs from the take's, the entry is refused, the learner's file leaves the Application's group, the layout, the active group or a front tab the entry left differs from the take's, or the main editor's groups at the end differ from the take's; no_claim=the Agent part's own tabs, which the role normalization folds into one chat tab, and the editor's own placement of a webview, which the native checks of Issue 398 cover
 test('Open Study Workspace in a window that was left with a replay open ends as the take of Cursor 3.32.25 with the Agent chat open did', async () => {
   // Arrange
-  // The take's Study was a study of the learner's `app/lib/actions.ts`.
+  // The take's Study was a study of the learner's `app/server/orders.ts`.
   const window = openStudyWindow(
     'cursor-replay-reload-chat-open-cursor-3.32.25.jsonl',
-    'Captured-actions.ts',
+    'Captured-orders.ts',
   )
   const harness = await harnessForWindow(window)
   const replay = harness.hostOrder!
@@ -601,7 +601,7 @@ test('Open Study Workspace in a window that was left with a replay open ends as 
     harness.addSeparateEditorPart()
     leaveEarlierWindowsGroups(harness, layout, [1, 2], 2)
     // Cursor 3.32.25 restored the learner's saved file in the source's group, which held the keyboard when the command ran; the Agent chat stayed open beside it.
-    harness.openAnnouncedTextTab('actions.ts', 2, {
+    harness.openAnnouncedTextTab('orders.ts', 2, {
       isPreview: false,
       isDirty: false,
     })
@@ -625,7 +625,7 @@ test('Open Study Workspace in a window that was left with a replay open ends as 
     // Assert: the main editor's three groups; the fourth is the Agent part's.
     assert.deepEqual(arrangedGroups.slice(0, 3), [
       {
-        tabs: ['text:actions.ts', 'application'],
+        tabs: ['text:orders.ts', 'application'],
         frontTab: 'application',
         isActive: false,
       },

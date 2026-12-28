@@ -11,32 +11,29 @@ import {
 import { compareNextRouterMatches } from './compareNextRouterMatches'
 import { findNextPagesSource } from './findNextPagesSource'
 import { findNextRouteFolder } from './findNextRouteFolder'
-import { nextAppPageSourceKindOf } from './nextAppPageSourceKindOf'
+import { hasNextAppPageSource } from './hasNextAppPageSource'
 import { nextManifestError, parseNextManifest } from './parseNextManifest'
 import { readRepositoryBuildText } from './readRepositoryBuildText'
-import { resolveNextClientManifest } from './resolveNextClientManifest'
 import {
+  ownAppPagesOf,
+  resolveNextClientManifest,
+} from './resolveNextClientManifest'
+import { rootNextPackage, type ResolvedNextPackage } from './resolveNextPackage'
+import {
+  compiledPagesOf,
   resolveNextPagesRoute,
   type NextPagesRoute,
   type NextPagesRouteResolution,
 } from './resolveNextPagesRoute'
 
-const ROUTES_MANIFEST = '.next/dev/routes-manifest.json'
-const APP_PATHS_MANIFEST = '.next/dev/server/app-paths-manifest.json'
-const PAGES_MANIFEST = '.next/dev/server/pages-manifest.json'
+/** The App and Pages route manifests, in the development build's folder. */
+const APP_PATHS_MANIFEST = 'server/app-paths-manifest.json'
+const PAGES_MANIFEST = 'server/pages-manifest.json'
 
 const routeManifestSchema = z.record(z.string(), z.string())
-// Only the two settings a run refuses are read; redirects and rewrites are never parsed or quoted.
-const routesManifestSchema = z.object({
-  basePath: z.string().optional(),
-  i18n: z.unknown().optional(),
-})
 
-/** The `routes-manifest.json` settings a Pages run cannot serve: a non-empty `basePath`, and `i18n` when it is set. */
-export type NextRouteSettings = { basePath?: string; i18n?: true }
-
-/** What {@link readNextRouteManifests} found for the entry path, with the settings it read. */
-export type NextRouteManifests = { settings: NextRouteSettings } & (
+/** What {@link readNextRouteManifests} found for the entry path. */
+export type NextRouteManifests =
   | { kind: 'app'; route: ReturnType<typeof resolveNextClientManifest> }
   | ({ kind: 'pages' } & NextPagesRoute)
   | {
@@ -46,31 +43,27 @@ export type NextRouteManifests = { settings: NextRouteSettings } & (
       /** The Pages manifest value of the route, e.g. `pages/index.js`, so the conflict can ask whether the Pages source still exists. */
       pagesCompiledPath: string
     }
-  | {
-      /** The more specific App route serves the entry path, but its source has another extension than Next's defaults (a custom `pageExtensions`, which Codebook does not read), so the Pages run refuses it with `NEXT_ROUTE_NOT_FOUND`. */
-      kind: 'appCustomExtension'
-      appKey: string
-    }
   | { kind: 'unresolved'; manifests: { pages: boolean; app: boolean } }
-)
 
 /** What {@link contestedWinnerOf} decided for an entry path both route manifests match. */
-type ContestedWinner = 'app' | 'pages' | 'equal' | 'appCustomExtension'
+type ContestedWinner = 'app' | 'pages' | 'equal'
 
 /**
  * Reads one manifest's text for {@link readNextRouteManifests}.
  * @returns The text, or `undefined` when the file does not exist (yet).
  */
-export type NextManifestTextReader = (
+type NextManifestTextReader = (
   path: string,
   limitBytes: number,
   signal?: AbortSignal,
 ) => Promise<string | undefined>
 
 /** What {@link readNextRouteManifests} needs; `now`, `sleep` and `readText` are seams that default to the real clock, timer and bounded workspace reader. */
-export type NextRouteManifestsRequest = {
-  /** The package root (the Next project root; the repository root for a root app). */
+type NextRouteManifestsRequest = {
+  /** The package root of a root app. Read only through {@link NextRouteManifestsRequest.nextPackage} when that is given. */
   workspace: string
+  /** The Next app the run resolved: its package root, build folder and page extensions. Absent for a root app with Next's defaults. */
+  nextPackage?: ResolvedNextPackage
   /** The configured entry path the readiness GET asked for. */
   entryPath: string
   signal?: AbortSignal
@@ -87,7 +80,6 @@ type ManifestRead<Value> =
 
 /** What one round of the poll read, with the entry path resolved in each router's manifest. */
 type ManifestRound = {
-  settings: ManifestRead<NextRouteSettings>
   app: ManifestRead<Record<string, string>>
   pages: ManifestRead<Record<string, string>>
   appRoute?: ReturnType<typeof resolveNextClientManifest>
@@ -96,13 +88,13 @@ type ManifestRound = {
 
 /**
  * Reads Next's route manifests after the readiness GET of the entry path and says which router serves it, waiting for a cold compile to write them.
- * Called by the Next run between the readiness GET and sealing, so the run takes the App path, the Pages path or a refusal. It reads `.next/dev/routes-manifest.json` (settings), `.next/dev/server/app-paths-manifest.json` (absent in a project without App routes) and `.next/dev/server/pages-manifest.json`, again every {@link NEXT_MANIFEST_POLL_INTERVAL_MS} until the entry path resolves or {@link NEXT_MANIFEST_POLL_MS} passes. In a project with both an App and a Pages folder it waits until both manifests are readable, then judges a conflict once, at the end.
+ * Called by the Next run between the readiness GET and sealing, so the run takes the App path, the Pages path or a refusal. It reads `server/app-paths-manifest.json` (absent in a project without App routes) and `server/pages-manifest.json` of the development build, again every {@link NEXT_MANIFEST_POLL_INTERVAL_MS} until the entry path resolves or {@link NEXT_MANIFEST_POLL_MS} passes. In a project with both an App and a Pages folder it waits until both manifests are readable, then judges a conflict once, at the end.
  * @param request - The workspace, entry path, abort signal and test seams.
- * @returns The settings, and `app`, `pages`, `conflict`, `appCustomExtension` (a more specific App route whose source has a custom extension) or `unresolved` (with which manifests were readable).
+ * @returns `app`, `pages`, `conflict` or `unresolved` (with which manifests were readable).
  * @throws {@link nextManifestError} when a manifest is still unreadable or unparsable when the poll ends; the abort reason when the signal aborts.
  * @example
  * await readNextRouteManifests({ workspace: '/repo', entryPath: '/' })
- * // => { settings: {}, kind: 'pages', route: '/', compiledPath: 'pages/index.js' }
+ * // => { kind: 'pages', route: '/', compiledPath: 'pages/index.js' }
  */
 export async function readNextRouteManifests(
   request: NextRouteManifestsRequest,
@@ -112,18 +104,19 @@ export async function readNextRouteManifests(
     request.sleep ??
     ((milliseconds: number, signal?: AbortSignal) =>
       delay(milliseconds, undefined, { signal }))
-  const readText =
-    request.readText ?? workspaceManifestReader(request.workspace)
+  const nextPackage = request.nextPackage ?? rootNextPackage(request.workspace)
+  const { packageRoot, buildFolder } = nextPackage
+  const readText = request.readText ?? workspaceManifestReader(packageRoot)
   const routers = {
-    app: (await findNextRouteFolder(request.workspace, 'app')) !== undefined,
-    pages:
-      (await findNextRouteFolder(request.workspace, 'pages')) !== undefined,
+    app: (await findNextRouteFolder(packageRoot, 'app')) !== undefined,
+    pages: (await findNextRouteFolder(packageRoot, 'pages')) !== undefined,
   }
   const deadline = now() + NEXT_MANIFEST_POLL_MS
   for (;;) {
     request.signal?.throwIfAborted()
     const round = await readManifestRound(
       readText,
+      buildFolder,
       request.entryPath,
       request.signal,
     )
@@ -134,7 +127,7 @@ export async function readNextRouteManifests(
         await contestedWinnerOf(
           round,
           request.entryPath,
-          request.workspace,
+          nextPackage,
           request.signal,
         ),
       )
@@ -164,51 +157,76 @@ function workspaceManifestReader(workspace: string): NextManifestTextReader {
 }
 
 /**
- * Reads the three manifests once and resolves the entry path in the App and Pages ones; one round of {@link readNextRouteManifests}.
+ * Reads the two manifests once and resolves the entry path in the App and Pages ones; one round of {@link readNextRouteManifests}.
  * @param readText - The manifest reader.
+ * @param buildFolder - The development build's folder.
  * @param entryPath - The configured entry path.
  * @param signal - Aborts the reads.
  * @returns What the round read and resolved.
  * @example
- * (await readManifestRound(readText, '/', signal)).pagesRoute // => { kind: 'matched', route: '/', compiledPath: 'pages/index.js' }
+ * (await readManifestRound(readText, '.next/dev', '/', signal)).pagesRoute // => { kind: 'matched', route: '/', compiledPath: 'pages/index.js' }
  */
 async function readManifestRound(
   readText: NextManifestTextReader,
+  buildFolder: string,
   entryPath: string,
   signal?: AbortSignal,
 ): Promise<ManifestRound> {
-  const settings = await readManifest(
+  const app = await readManifest(
       readText,
-      ROUTES_MANIFEST,
-      routesManifestSchema,
-      signal,
-    ),
-    app = await readManifest(
-      readText,
-      APP_PATHS_MANIFEST,
+      `${buildFolder}/${APP_PATHS_MANIFEST}`,
       routeManifestSchema,
       signal,
     ),
     pages = await readManifest(
       readText,
-      PAGES_MANIFEST,
+      `${buildFolder}/${PAGES_MANIFEST}`,
       routeManifestSchema,
       signal,
     )
-  return {
-    settings:
-      settings.state === 'read'
-        ? { state: 'read', value: settingsOf(settings.value) }
-        : settings,
-    app,
-    pages,
-    appRoute:
+  const appRoute =
       app.state === 'read' ? appRouteOf(app.value, entryPath) : undefined,
-    pagesRoute:
+    pagesRoute: NextPagesRouteResolution =
       pages.state === 'read'
         ? resolveNextPagesRoute(pages.value, entryPath)
-        : { kind: 'unmatched' },
+        : { kind: 'unmatched' }
+  return {
+    app,
+    pages,
+    // A route that matches the path is the page; only a path that no route matches was answered by another one.
+    ...(appRoute || pagesRoute.kind === 'matched'
+      ? { appRoute, pagesRoute }
+      : onlyCompiledPageOf(
+          app.state === 'read' ? app.value : {},
+          pages.state === 'read' ? pages.value : {},
+        )),
   }
+}
+
+/**
+ * Finds the page that answered an entry path no route matches: the only page of both routers that Next compiled so far ({@link servedNextPageOf} says why that is the one).
+ * Called by {@link readManifestRound}.
+ * @param appRoutes - The App paths manifest; empty when there is none.
+ * @param pagesRoutes - The Pages manifest; empty when there is none.
+ * @returns The page in its router's form; neither when no page or more than one is compiled.
+ * @example
+ * onlyCompiledPageOf({}, { '/_app': 'pages/_app.js', '/[locale]': 'pages/[locale].js' }).pagesRoute // => { kind: 'matched', route: '/[locale]', compiledPath: 'pages/[locale].js' }
+ */
+function onlyCompiledPageOf(
+  appRoutes: Record<string, string>,
+  pagesRoutes: Record<string, string>,
+): Pick<ManifestRound, 'appRoute' | 'pagesRoute'> {
+  const appPages = ownAppPagesOf(appRoutes),
+    // An API route answers the page's own request and is no page.
+    pages = compiledPagesOf(pagesRoutes).filter(
+      ({ route }) => !route.startsWith('/api/'),
+    )
+  if (appPages.length + pages.length !== 1)
+    return { pagesRoute: { kind: 'unmatched' } }
+  const [page] = pages
+  return page
+    ? { pagesRoute: { kind: 'matched', ...page } }
+    : { appRoute: appPages[0], pagesRoute: { kind: 'unmatched' } }
 }
 
 /**
@@ -254,31 +272,12 @@ async function readManifest<Schema extends z.ZodType>(
 }
 
 /**
- * Keeps the two settings a Pages run refuses from the routes manifest; called by {@link readManifestRound}.
- * @param manifest - The parsed routes manifest fields.
- * @returns `basePath` when it is a non-empty string, `i18n: true` when it is set (not `null`).
- * @example
- * settingsOf({ basePath: '', i18n: null })          // => {}
- * settingsOf({ basePath: '/docs', i18n: { locales: ['en'] } }) // => { basePath: '/docs', i18n: true }
- */
-function settingsOf(
-  manifest: z.infer<typeof routesManifestSchema>,
-): NextRouteSettings {
-  return {
-    ...(manifest.basePath ? { basePath: manifest.basePath } : {}),
-    ...(manifest.i18n === undefined || manifest.i18n === null
-      ? {}
-      : { i18n: true }),
-  }
-}
-
-/**
  * Resolves the entry path among the App routes with the App matcher, which chooses the route Next serves by segment precedence and whose refusal of no unique page means no App route; called by {@link readManifestRound}.
  * @param routes - The parsed App paths manifest.
  * @param entryPath - The configured entry path.
  * @returns The App route, or `undefined` when none matches uniquely.
  * @example
- * appRouteOf({ '/page': 'app/page.js' }, '/') // => { key: '/page', path: '.next/dev/server/app/page_client-reference-manifest.js' }
+ * appRouteOf({ '/page': 'app/page.js' }, '/') // => { key: '/page', path: 'server/app/page_client-reference-manifest.js' }
  */
 function appRouteOf(
   routes: Record<string, string>,
@@ -292,7 +291,7 @@ function appRouteOf(
 }
 
 /**
- * Says whether the poll may stop after a round: every manifest read without failure, the routes manifest present, the entry path resolved, and, in a project with both routers, both route manifests readable. Called by {@link readNextRouteManifests}.
+ * Says whether the poll may stop after a round: every manifest read without failure, the entry path resolved, and, in a project with both routers, both route manifests readable. Called by {@link readNextRouteManifests}.
  * @param round - What the round read.
  * @param routers - Which router folders the project has.
  * @returns Whether the round settles the answer.
@@ -303,9 +302,8 @@ function isSettledRound(
   round: ManifestRound,
   routers: { app: boolean; pages: boolean },
 ): boolean {
-  const reads = [round.settings, round.app, round.pages]
-  if (reads.some((read) => read.state === 'failed')) return false
-  if (round.settings.state !== 'read') return false
+  if (round.app.state === 'failed' || round.pages.state === 'failed')
+    return false
   if (!round.appRoute && round.pagesRoute.kind !== 'matched') return false
   // With both routers a stale listing in the other manifest decides a conflict, so both must be read first.
   return (
@@ -317,34 +315,32 @@ function isSettledRound(
 /**
  * Throws the first manifest failure the last round of the poll still has, so a failed read ends the poll before the router contest looks up any source file; called by {@link readNextRouteManifests} before {@link contestedWinnerOf}.
  * @param round - The last round.
- * @throws The first failed read's error ({@link nextManifestError}), in the order routes, App, Pages.
+ * @throws The first failed read's error ({@link nextManifestError}), the App one before the Pages one.
  * @example
- * throwFailedRead(round) // throws 'Next route manifest .next/dev/routes-manifest.json could not be read: it is not valid JSON' when that read failed
+ * throwFailedRead(round) // throws 'Next route manifest .next/dev/server/pages-manifest.json could not be read: it is not valid JSON' when that read failed
  */
 function throwFailedRead(round: ManifestRound): void {
-  for (const read of [round.settings, round.app, round.pages])
+  for (const read of [round.app, round.pages])
     if (read.state === 'failed') throw read.error
 }
 
 /**
- * Decides which router serves an entry path both route manifests match, for {@link classifyRound}: the more specific route as Next decides ({@link compareNextRouterMatches}), but only while its source still exists, so a stale listing left in `.next/dev` stays a conflict whose refusal names it as stale. A source with another extension (a custom `pageExtensions`) is no stale listing: the route wins and the Pages run refuses it for that extension. Called by {@link readNextRouteManifests} once {@link throwFailedRead} found every read whole.
+ * Decides which router serves an entry path both route manifests match, for {@link classifyRound}: the more specific route as Next decides ({@link compareNextRouterMatches}), but only while its source still exists, so a stale listing left in the build folder stays a conflict whose refusal names it as stale.
  * @param round - The last round.
  * @param entryPath - The configured entry path.
- * @param workspace - The package root, where the winning source is looked up.
+ * @param nextPackage - The Next app, where the winning source is looked up.
  * @param signal - Ends the source lookups with the abort reason when the run is cancelled.
  * @returns
  * - `undefined` when at most one router matches
- * - `'app'` or `'pages'` for the more specific route whose source exists; `'pages'` also when that source has another extension
- * - `'appCustomExtension'` for a more specific App route whose source has another extension
- * - `'equal'` for an equally specific pair, or a more specific route without any file of its source's stem (gone)
+ * - `'app'` or `'pages'` for the more specific route whose source exists
+ * - `'equal'` for an equally specific pair, or a more specific route whose source is gone
  * @example
- * await contestedWinnerOf(round, '/about', '/repo') // => 'app' for app/about/page.tsx beside pages/[...slug].tsx
- * await contestedWinnerOf(round, '/about', '/repo') // => 'appCustomExtension' for app/about/page.mdx beside pages/[...slug].tsx
+ * await contestedWinnerOf(round, '/about', nextPackage) // => 'app' for app/about/page.tsx beside pages/[...slug].tsx
  */
 async function contestedWinnerOf(
   round: ManifestRound,
   entryPath: string,
-  workspace: string,
+  nextPackage: ResolvedNextPackage,
   signal?: AbortSignal,
 ): Promise<ContestedWinner | undefined> {
   const { appRoute, pagesRoute } = round
@@ -354,65 +350,57 @@ async function contestedWinnerOf(
     pagesRoute.route,
     entryPath,
   )
-  if (winner === 'app') {
-    const source = await nextAppPageSourceKindOf(
-      workspace,
+  const { packageRoot, pageExtensions } = nextPackage
+  if (winner === 'app')
+    return (await hasNextAppPageSource(
+      packageRoot,
       appRoute.key,
       signal,
-    )
-    if (source === 'otherExtension') return 'appCustomExtension'
-    return source === 'found' ? 'app' : 'equal'
-  }
+      pageExtensions,
+    ))
+      ? 'app'
+      : 'equal'
   if (winner === 'pages') {
     const lookup = await findNextPagesSource(
-      workspace,
+      packageRoot,
       pagesRoute.compiledPath,
       signal,
+      pageExtensions,
     )
-    // A source with another extension wins too: the Pages run refuses it for its custom pageExtensions.
-    return lookup.kind === 'missing' && !lookup.otherExtension
-      ? 'equal'
-      : 'pages'
+    return lookup.kind === 'found' ? 'pages' : 'equal'
   }
   return winner
 }
 
 /**
  * Turns the last round of the poll, every read of it whole ({@link throwFailedRead}), into the answer, judging a conflict once, here; called by {@link readNextRouteManifests}.
- * When both routers match, the route {@link contestedWinnerOf} names serves the entry path; an equally specific pair, or a winner whose source is gone, is a conflict; a more specific App route whose source has another extension is `appCustomExtension`.
+ * When both routers match, the route {@link contestedWinnerOf} names serves the entry path; an equally specific pair, or a winner whose source is gone, is a conflict.
  * @param round - The last round.
  * @param winner - What {@link contestedWinnerOf} decided for a path both routers match.
- * @returns The settings and what the manifests say about the entry path.
+ * @returns What the manifests say about the entry path.
  * @example
- * classifyRound(round, 'equal') // => { settings: {}, kind: 'conflict', appKey: '/page', pagesRoute: '/', pagesCompiledPath: 'pages/index.js' } when both list `/`
+ * classifyRound(round, 'equal') // => { kind: 'conflict', appKey: '/page', pagesRoute: '/', pagesCompiledPath: 'pages/index.js' } when both list `/`
  */
 function classifyRound(
   round: ManifestRound,
   winner: ContestedWinner | undefined,
 ): NextRouteManifests {
-  const settings = round.settings.state === 'read' ? round.settings.value : {}
   const { appRoute, pagesRoute } = round
-  if (appRoute && winner === 'appCustomExtension')
-    return { settings, kind: 'appCustomExtension', appKey: appRoute.key }
   if (appRoute && pagesRoute.kind === 'matched' && winner === 'equal')
     return {
-      settings,
       kind: 'conflict',
       appKey: appRoute.key,
       pagesRoute: pagesRoute.route,
       pagesCompiledPath: pagesRoute.compiledPath,
     }
-  if (appRoute && winner !== 'pages')
-    return { settings, kind: 'app', route: appRoute }
+  if (appRoute && winner !== 'pages') return { kind: 'app', route: appRoute }
   if (pagesRoute.kind === 'matched')
     return {
-      settings,
       kind: 'pages',
       route: pagesRoute.route,
       compiledPath: pagesRoute.compiledPath,
     }
   return {
-    settings,
     kind: 'unresolved',
     manifests: {
       pages: round.pages.state === 'read',

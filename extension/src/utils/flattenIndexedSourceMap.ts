@@ -942,13 +942,13 @@ function appendSectionTables(
  * Called by {@link parseServedMap} in `readSingleServedBundle.ts` only when `profile.allowIndexedMap === true`.
  *
  * @param raw - Parsed JSON object containing a top-level `sections` property.
- * @param limits - Active adapter source-map size limits (`EXPO_WEB_SOURCE_MAP_LIMITS`).
+ * @param limits - The size limits the flattened map keeps to ({@link DEFAULT_SOURCE_MAP_LIMITS}).
  * @param refusals - Adapter refusal factories (`mapLimit` and `mapUnreadable`).
  * @returns Equivalent flat version 3 source map validated against all limits (including serialized byte size).
  * @throws The adapter's `mapLimit` refusal when aggregate input scanning, flattened output size, or serialized byte length exceeds `limits`; `mapUnreadable` for malformed, overlapping, nested, external, or unmapped indexed maps.
  * @example
  * ```ts
- * const flat = flattenIndexedSourceMap(parsedIndexedMap, EXPO_WEB_SOURCE_MAP_LIMITS, profile.refusals)
+ * const flat = flattenIndexedSourceMap(parsedIndexedMap, DEFAULT_SOURCE_MAP_LIMITS, profile.refusals)
  * ```
  */
 export function flattenIndexedSourceMap(

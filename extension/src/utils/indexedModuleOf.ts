@@ -50,18 +50,6 @@ interface NormalizedLocalJsModule {
 const isDirectoryOnlySpecifier = (specifier: string): boolean =>
   specifier === '.' || specifier === '..' || specifier.endsWith('/')
 
-/** Normalizes an `@/` root-alias import specifier into a repository-relative module path, rejecting empty, leading-slash (`@//...`), or escaping paths. Called by {@link resolveLocalJsModulePath}. */
-function normalizeAliasImportPath(specifier: string): string | undefined {
-  const normalized = posix.normalize(specifier.slice(2)).replace(/\/+$/, '')
-  const invalid =
-    !normalized ||
-    normalized === '.' ||
-    normalized === '..' ||
-    normalized.startsWith('/') ||
-    normalized.startsWith('../')
-  return invalid ? undefined : normalized
-}
-
 /** Tells whether a stripped specifier is a local relative path (`.`, `..`, `./…`, `../…`). Called by {@link resolveLocalJsModulePath}. */
 const isRelativeImportSpecifier = (specifier: string): boolean =>
   specifier === '.' ||
@@ -70,7 +58,7 @@ const isRelativeImportSpecifier = (specifier: string): boolean =>
   specifier.startsWith('../')
 
 /**
- * Normalizes one local JS/TS/SFC import specifier (relative `.`, `..`, `./`, `../`, or `@/`, stripping `?query`/`#hash` suffixes) into a repository-relative module path without trailing slashes (`""` for the repository root directory) and records directory-only intent for `.`, `..`, and trailing `/`.
+ * Normalizes one local JS/TS/SFC import specifier (relative `.`, `..`, `./` or `../`, stripping `?query`/`#hash` suffixes) into a repository-relative module path without trailing slashes (`""` for the repository root directory) and records directory-only intent for `.`, `..`, and trailing `/`.
  * Called by {@link indexedModuleOf}.
  */
 function resolveLocalJsModulePath(
@@ -79,10 +67,6 @@ function resolveLocalJsModulePath(
 ): NormalizedLocalJsModule | undefined {
   const specifier = rawSpecifier.replace(/[?#].*$/, '')
   const directoryOnly = isDirectoryOnlySpecifier(specifier)
-  if (specifier.startsWith('@/')) {
-    const modulePath = normalizeAliasImportPath(specifier)
-    return modulePath === undefined ? undefined : { modulePath, directoryOnly }
-  }
   if (!isRelativeImportSpecifier(specifier)) return undefined
   const joined = posix
     .normalize(posix.join(posix.dirname(sourcePath), specifier))
@@ -148,17 +132,16 @@ function resolveLocalJsCandidate<Source>(
 }
 
 /**
- * Finds the indexed file an import of a JavaScript or TypeScript source leads to, by a relative path or from the root (`@/`).
+ * Finds the indexed file an import of a JavaScript or TypeScript source leads to by a relative path.
  *
- * Why it is a file of its own: the answers to a Wiki question and the figures of a Wiki page follow the same imports.
- * Called by `answerDeepWikiQuestion.ts` for the sources a named file uses, and by {@link followedImport}.
+ * Called by {@link followedImport}, which finds the paths of other forms.
  *
  * @param sourcePath - The file the import stands in.
  * @param specifier - What it imports, as written.
  * @param indexed - The indexed files by their paths.
  * @returns The file as the index holds it, or `undefined` for a package and for a file outside the index.
  * @example
- * indexedModuleOf('app/ui/table.tsx', '../lib/data', new Map([['app/lib/data.ts', source]])) // => source
+ * indexedModuleOf('app/components/table.tsx', '../../lib/orders', new Map([['lib/orders.ts', source]])) // => source
  */
 export function indexedModuleOf<Source>(
   sourcePath: string,

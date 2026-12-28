@@ -426,7 +426,7 @@ test('a failed sign-in with no request owes an explanation that cites the sign-i
     coverage: 'none',
     missing: [{ type: 'sign-in', sequence }],
   })
-  assert.deepEqual(cited, { coverage: 'complete', missing: [] })
+  assert.deepEqual(cited, { coverage: 'saved', missing: [] })
 })
 
 // protects=a signed-in run that ended before any request also owes the sign-in citation; fails_when=it reads complete with nothing owed; no_claim=why the run ended

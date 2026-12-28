@@ -84,7 +84,7 @@ export function spendOnAcceptedPagesSource<Result>(
     bytesBefore = cache.readBytes
   return spendNextPagesDiscovery(
     cache,
-    nextPackage.packageRoot,
+    nextPackage,
     request.signal,
     async (step) =>
       seal({

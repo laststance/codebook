@@ -4,6 +4,8 @@ import { join } from 'node:path'
 
 import { StudyError } from '../errors'
 
+import { parseJsonText } from './parseJsonText'
+
 /** One parsed `manifest.content_scripts` entry (Manifest V3). */
 export interface ExtensionContentScriptEntry {
   matches: readonly string[]
@@ -19,8 +21,9 @@ export interface ExtensionContentScriptEntry {
 
 /** What a run needs from an extension's manifest.json. */
 export interface ExtensionManifest {
+  /** The name Chrome shows: a name that points to a translation is read in the extension's own default language. */
   name: string
-  /** The manifest's `version`; `unknown` when it is missing or not text (Chrome refuses such an extension, so a run never reaches it). */
+  /** The manifest's `version`. */
   version: string
   permissions: readonly string[]
   hostPermissions: readonly string[]
@@ -30,7 +33,7 @@ export interface ExtensionManifest {
   optionalHostPermissions: readonly string[]
   /** `content_scripts`, in manifest order (CSS-only entries are kept so their `matches` still participate in permission checks). */
   contentScripts: readonly ExtensionContentScriptEntry[]
-  /** `action.default_popup`, relative to the extension root without a leading `./` or `/`. */
+  /** `action.default_popup` as an address relative to the extension root, without a leading `./` or `/`; it may carry a query and a fragment ({@link splitExtensionPageAddress}). */
   popupPath?: string
   /** `background.service_worker`, relative to the extension root. */
   workerPath?: string
@@ -121,11 +124,57 @@ function validatedKey(key: unknown): string | undefined {
 }
 
 /**
+ * Reads the messages of an extension's default language, for {@link readShownName}.
+ * @param extensionRoot - The extension root's canonical path.
+ * @param locale - The manifest's `default_locale`, as it stands there.
+ * @returns The messages by name; none for a language or a file that cannot be read.
+ * @example await readMessages('/repo/ext', 'en') // => { appName: { message: 'Reading list' } }
+ */
+async function readMessages(
+  extensionRoot: string,
+  locale: unknown,
+): Promise<Record<string, unknown>> {
+  // The locale names a folder, so only the form Chrome knows is read.
+  if (typeof locale !== 'string' || !/^\w+$/.test(locale)) return {}
+  const messages = await readFile(
+    join(extensionRoot, '_locales', locale, 'messages.json'),
+    'utf8',
+  ).then(parseJsonText, () => undefined)
+  return isRecord(messages) ? messages : {}
+}
+
+/**
+ * Reads the name a translated extension shows, so the learner reads "Reading list" and not `__MSG_appName__`.
+ * Called by {@link readExtensionManifest}; like Chrome, it finds a message whatever the case of its name.
+ * @param extensionRoot - The extension root's canonical path.
+ * @param manifest - The parsed manifest.
+ * @param name - Its `name`.
+ * @returns The message of the manifest's `default_locale`, or the name as it stands when it points to none.
+ * @example
+ * await readShownName('/repo/ext', { default_locale: 'en' }, '__MSG_appName__') // => 'Reading list'
+ */
+async function readShownName(
+  extensionRoot: string,
+  manifest: Record<string, unknown>,
+  name: string,
+): Promise<string> {
+  const wanted = /^__MSG_([\w@]+)__$/.exec(name)?.[1]?.toLowerCase()
+  if (wanted === undefined) return name
+  const messages = await readMessages(extensionRoot, manifest.default_locale)
+  const entry = Object.entries(messages).find(
+    ([key]) => key.toLowerCase() === wanted,
+  )?.[1]
+  return isRecord(entry) && typeof entry.message === 'string'
+    ? entry.message
+    : name
+}
+
+/**
  * Reads and checks an extension root's manifest.json before a run launches anything, and extracts what the run needs.
  * Called by {@link resolveChromeExtensionRun} after the tree walk; checks that the file reads as JSON, is Manifest V3 and carries a valid `key` when present.
  * @param extensionRoot - The extension root's canonical path.
  * @returns The manifest fields the run uses, with the SHA-256 of the file's bytes.
- * @throws `MANIFEST_UNREADABLE` for a missing, malformed or non-object manifest or an invalid key; `MANIFEST_NOT_V3` for another `manifest_version`.
+ * @throws `MANIFEST_UNREADABLE` for a missing, malformed or non-object manifest, one without a name or a version, or an invalid key; `MANIFEST_NOT_V3` for another `manifest_version`.
  * @example
  * await readExtensionManifest('/repo/ext') // => { name: 'My Ext', permissions: ['storage'], popupPath: 'popup/popup.html', workerType: 'classic', … }
  */
@@ -154,12 +203,19 @@ export async function readExtensionManifest(
     )
   if (typeof manifest.name !== 'string')
     throw new StudyError('MANIFEST_UNREADABLE', MANIFEST_UNREADABLE_MESSAGE)
+  const { version } = manifest
+  if (typeof version !== 'string' || version === '')
+    throw new StudyError(
+      'MANIFEST_UNREADABLE',
+      'The manifest.json names no version, and Chrome loads no extension without one.',
+      undefined,
+      'Give manifest.json a "version". When a build writes the manifest, find where it takes the version from (a field of package.json, a variable of the build script). Recovery: fix, then one new start. Nothing was launched. See codebook://help/chrome-extension#MANIFEST_UNREADABLE.',
+    )
   const action = isRecord(manifest.action) ? manifest.action : {}
   const background = isRecord(manifest.background) ? manifest.background : {}
   return {
-    name: manifest.name,
-    version:
-      typeof manifest.version === 'string' ? manifest.version : 'unknown',
+    name: await readShownName(extensionRoot, manifest, manifest.name),
+    version,
     permissions: stringList(manifest.permissions),
     hostPermissions: stringList(manifest.host_permissions),
     optionalPermissions: stringList(manifest.optional_permissions),

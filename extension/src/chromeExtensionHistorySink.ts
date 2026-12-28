@@ -3,6 +3,7 @@ import type {
   ExtensionStopContext,
   ExtensionSurfaceKind,
 } from './chromeExtensionContracts'
+import type { ExtensionHistoryHeader } from './chromeExtensionHistorySchemas'
 import type { OneBasedLine, StopNumber } from './domainTypes'
 import type { ChromeExtensionObserved } from './runtime'
 import type { ViewportRecordingObserver } from './runtimeSupport/browserViewport'
@@ -71,6 +72,6 @@ export type ExtensionHistoryIdentity = {
   }[]
   /** The Chrome that runs the extension, as `--version` reports it. */
   chromeVersion: string
-  /** What a `wxt-build` run built; popup/page headers write format 2 and content-script headers write format 3. Absent for an unpacked run. */
-  build?: { tool: 'wxt'; version: string }
+  /** What built the extension; absent for an unpacked run. */
+  build?: ExtensionHistoryHeader['build']
 }

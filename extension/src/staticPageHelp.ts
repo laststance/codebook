@@ -1,11 +1,13 @@
 import {
-  MILLISECONDS_PER_SECOND,
-  LIBRARY_BUILD_TIMEOUT_MS,
+  BYTES_PER_MIB,
+  PACKAGE_CDNS,
   REPOSITORY_OPERATION_ACTION,
+  STATIC_PAGE_LIBRARY_READ_LIMIT_BYTES,
   STATIC_PAGE_MINIMUM_API,
-  STATIC_PAGE_REFERENCES_MAX,
-  STATIC_PAGE_SCRIPT_READS_MAX,
+  STATIC_PAGE_SCRIPTS_LIMIT_BYTES,
+  EXPLAIN_A_STOP,
 } from './constants'
+import { LIBRARY_BUILD_HELP } from './libraryBuildHelp'
 import { packageRootAnchor } from './nextHelp'
 import { PAGE_REQUESTS_FORMAT_CLAUSE } from './pageRequestsHelp'
 import {
@@ -46,6 +48,9 @@ export const STATIC_PAGE_LIBRARY_CONFIGURATION = {
   },
 } as const
 
+/** The CDNs whose addresses the library route knows, as a chat reads them. */
+const CDN_HOSTS = [...new Set(PACKAGE_CDNS.map(({ host }) => host))].join(', ')
+
 /** The side effects of a refusal raised once the server ran: the owned server was stopped and no input was sent. */
 const SERVER_STOPPED = 'The owned server was stopped and no input was sent.'
 
@@ -54,11 +59,13 @@ const STATIC_PAGE_REFUSAL_REASONS = {
   STATIC_PAGE_UNSUPPORTED: {
     'no-entry-page':
       'The page folder has no entry file (details.entry: index.html for the entry path "/", else the .html file the entry path names). Set packageRoot to the folder that holds the page and entryPath to its .html file, or tell the learner the folder is not a plain page. Nothing started.',
-    'needs-bundler': `The entry page names a <script src> or <link href> file that does not exist in the page folder (details.kind missing-file), or an inline or same-origin module script imports a bare specifier only a bundler resolves (details.kind bare-import); details.reference is the first offender, found within ${STATIC_PAGE_REFERENCES_MAX} references and one level of same-origin imports. Tell the learner the page needs a bundler and this version cannot serve it; never edit the project or run its bundler. Nothing started.`,
+    'no-script':
+      'The page (details.entry) loads no script, so there is no code of it to pause in. Set entryPath to a page that loads one, or tell the learner. Nothing started.',
+    'needs-bundler': `The entry page names a <script src> or <link href> file that does not exist in the page folder (details.kind missing-file), or an inline or same-origin module script imports a bare specifier only a bundler resolves (details.kind bare-import); details.reference is the first offender; the page's inline scripts and the script files it names are read, not the files that these import. Tell the learner the page needs a bundler and this version cannot serve it; never edit the project or run its bundler. Nothing started.`,
     'entry-unreadable':
       'The entry page cannot be read (details.problem: over the byte limit, not a regular file or not UTF-8 text). Tell the learner; never edit the project. Nothing started.',
     'not-a-static-page':
-      'The declared packageRoot is an app that another adapter serves (details.adapter). Start again with that adapter for the folder, or choose a folder that holds a plain page. Nothing started.',
+      "The declared packageRoot is an app that another adapter serves (details.adapter): start again with that adapter for the folder. Or the page is the template that an application's build fills with its scripts (details.templateOf names the tool): run the application itself, or tell the learner that no adapter runs it. Nothing started.",
   },
   STATIC_PAGE_SERVER_FAILED: {
     'listen-failed':
@@ -73,15 +80,15 @@ const STATIC_PAGE_REFUSAL_REASONS = {
     'not-in-page-script': `The stop line (details.file, details.line) lies outside every inline <script> of the entry page, so no JavaScript runs there. Move the stop to a line inside an inline script or to a same-origin .js file the page loads, or tell the learner the stop cannot be sealed. ${SERVER_STOPPED}`,
     'ambiguous-source': `The served maps name the stop file more than once (details.file), so the copy the page runs is unknown. Tell the learner; never edit the project. ${SERVER_STOPPED}`,
     'unmapped-line': `No mapped position of the served script lies on the stop line or within its citation (details.file, details.line, details.citationEndLine). Move the stop to a line the page runs. ${SERVER_STOPPED}`,
-    'map-limit': `A served script or source map exceeds a reading limit (details.limit, details.limitValue; at most ${STATIC_PAGE_SCRIPT_READS_MAX} scripts are read). Tell the learner the page is too large for this version to seal; never edit the project. ${SERVER_STOPPED}`,
+    'map-limit': `A served script or source map exceeds a reading limit (details.limit, details.limitValue). Tell the learner the page is too large for this version to seal; never edit the project. ${SERVER_STOPPED}`,
     'map-unreadable': `A served script or the packed library's map cannot be read in the form this version reads (details.problem). Tell the learner; never edit the project. ${SERVER_STOPPED}`,
     'library-build-stale': `A stop lies in the library's checked-out source and the file differs from its packed copy, so the library was edited after the build. Tell the learner the file changed after the build and start the run again so it builds the current source; never run the build yourself. Codebook built and packed the library; ${SERVER_STOPPED}`,
-    'library-not-in-build': `The packed build the page loads, with its source map, does not contain the stop file: the page does not import that file, or the library files it imports from the CDN do not reach it. Tell the learner, or choose a stop on a line the page's code runs; do not start another run with the same stop. ${SERVER_STOPPED}`,
+    'library-not-in-build': `The packed build the page loads, with its source map, does not contain the stop file: the page does not import that file, or the library files it imports from the CDN do not reach it. details.notLookedAt, when present, names what the search left out, so the file may still be loaded from there. Tell the learner, or choose a stop on a line the page's code runs; do not start another run with the same stop. ${SERVER_STOPPED}`,
     'library-build-unmapped': `The packed build's source map names the stop file without its source text (details.cause no-sources-content) or with text that differs from the checked-out file (details.cause content-differs), so the stop cannot be sealed. Tell the learner the cause, or offer a stop in the page's own files. ${SERVER_STOPPED}`,
   },
   REPOSITORY_BROWSER_LIBRARY_REFUSED: {
     'library-path-absent':
-      'The page asked for a path of the declared library (details.path, details.library) that the packed build does not hold, or one that leaves the packed folder, so the run would not load the checked-out library and was ended before any stop was sealed. Tell the learner, then either declare the library folder whose build produces that file or start again once without library, saying the page then runs its published copy; never run the build yourself. Codebook built and packed the library; the owned server and browser were stopped and no input was sent (details.sideEffects is partial).',
+      'The page asked for a part of the declared library (details.path, details.library) that the packed build cannot give it (details.cause), so the run would not load the checked-out library and was ended before any stop was sealed. Tell the learner, then either declare the library folder whose build produces that file or start again once without library, saying the page then runs its published copy; never run the build yourself. Codebook built and packed the library; the owned server and browser were stopped and no input was sent (details.sideEffects is partial).',
   },
 } as const satisfies Record<
   (typeof STATIC_PAGE_REFUSAL_CODES)[number],
@@ -91,7 +98,7 @@ const STATIC_PAGE_REFUSAL_REASONS = {
 /**
  * Builds the `library` key of `staticPageQuickStart`: what declaring `library.packageRoot` under `static-page` does to a page's CDN import, what the build writes, the refusals and one complete sample.
  *
- * Why it exists: a plain page inside a library repository usually imports the library from unpkg or jsDelivr, so the page runs the published release, not the source the learner reads; a chat needs the route and its disclosure before it declares a run. Called by {@link staticPageHelp}.
+ * Why it exists: a plain page inside a library repository usually imports the library from a CDN, so the page runs the published release, not the source the learner reads; a chat needs the route and its disclosure before it declares a run. Called by {@link staticPageHelp}.
  * @returns The JSON-serializable section.
  * @example
  * staticPageLibraryHelp().sample.library.packageRoot // => 'packages/lib'
@@ -100,16 +107,15 @@ function staticPageLibraryHelp() {
   return {
     anchor: packageRootAnchor('staticPageLibrary'),
     minimumApi: STATIC_PAGE_MINIMUM_API,
-    whenToUse:
-      "The page imports the repository's own library from https://unpkg.com/<name>@<version>/<path> or https://cdn.jsdelivr.net/npm/<name>@<version>/<path> and the question is about the library's checked-out source. Declare library.packageRoot (the library package's folder, relative to the repository root; \".\" when the library is the root).",
+    whenToUse: `The page takes the repository's own library from a CDN (${CDN_HOSTS}) and the question is about the library's checked-out source. The address may name a version and a file, or the package alone. Declare library.packageRoot (the library package's folder, relative to the repository root; "." when the library is the root).`,
     whatRuns: [
       "The learner's editor confirmation comes first and names the build and pack, because the build runs the project's own build scripts (the Build and run consent of the pack route). A declined confirmation starts nothing.",
-      "The repository's package manager runs the library's own build script in library.packageRoot, then packs the library into the run's private folder with lifecycle scripts off.",
-      "Through the run's browser, a request for either CDN URL of the declared package (the query dropped, any version) is answered with the packed build's file at that path, with the build's source map inline (a map the build already carries inline is read and renamed the same way; a malformed one leaves the file without a map) so a stop in the library's checked-out source pauses there. A stop in a minified build reads each declared inspection by its source name through the build's source map names (when a name maps to one variable of the paused frame's scopes; otherwise it stays unavailable). Other remote URLs load as they are.",
-      `The build and pack together are bounded at ${LIBRARY_BUILD_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s. Codebook never installs packages.`,
+      LIBRARY_BUILD_HELP.build,
+      "Through the run's browser, a request for the declared package at one of these CDNs, whatever version it names, is answered with the packed build's file: the file the address names, else the one the package's own package.json gives for it (exports, module, main, unpkg or jsdelivr). It is served with the build's source map inline (a map the build already carries inline is read and renamed the same way; a malformed one leaves the file without a map) so a stop in the library's checked-out source pauses there. A stop in a minified build reads each declared inspection by its source name through the build's source map names (when a name maps to one variable of the paused frame's scopes; otherwise it stays unavailable). Other remote URLs load as they are.",
+      LIBRARY_BUILD_HELP.limit,
     ],
     refusals: {
-      'library-path-absent': `A path the packed build lacks ends the run with REPOSITORY_BROWSER_LIBRARY_REFUSED (library-path-absent): ${staticPageHelpAnchor('REPOSITORY_BROWSER_LIBRARY_REFUSED')}. details.cause is absent (the packed build lacks the path), too-large (a file over 32 MiB) or unreadable (a directory or a read error).`,
+      'library-path-absent': `A path the packed build lacks ends the run with REPOSITORY_BROWSER_LIBRARY_REFUSED (library-path-absent): ${staticPageHelpAnchor('REPOSITORY_BROWSER_LIBRARY_REFUSED')}. details.cause is absent (the packed build lacks the path), too-large (a file over 32 MiB), unreadable (a directory or a read error), imports-by-name (the built file imports another package by a name that the page's import map does not give an address for; a CDN rewrites such an import) or integrity (the page pins the published file with an integrity attribute, so the browser would refuse the packed one).`,
       'library-build-stale': `${staticPageHelpAnchor('STATIC_PAGE_SEAL_FAILED')} (library-build-stale)`,
       'library-not-in-build': `${staticPageHelpAnchor('STATIC_PAGE_SEAL_FAILED')} (library-not-in-build, for example a page reached only through a nested import of the library)`,
       'library-build-unmapped': `${staticPageHelpAnchor('STATIC_PAGE_SEAL_FAILED')} (library-build-unmapped)`,
@@ -135,10 +141,10 @@ export function staticPageHelp() {
     staticPageQuickStart: {
       anchor: packageRootAnchor('static-page-quick-start'),
       minimumApi: STATIC_PAGE_MINIMUM_API,
-      summary: `For a plain HTML page at the repository root or in a folder of it (status lists pages at the root, in examples/* and in apps/*; a packageRoot declared elsewhere is judged when the run starts), which Codebook serves as written from its own loopback static server (no build step): configure adapter "static-page" in a version 3 configuration and use the same tools in the same order as for a Vite app. Use it only when profiles[].prerequisites.adapters["static-page"].ready is true in codebook_status; it needs API ${STATIC_PAGE_MINIMUM_API} or later (compare the number after the dot as a whole number), and on an older Codebook you tell the learner to update it and do not run the page by another route. The configuration is version 3 with adapter "static-page"; packageRoot is the folder of a page below the root (the packageRoot of the packages entry; omit it or use "." for a page at the root); entryPath is "/" for the folder's index.html, or the path of another .html file in that folder. A browser stop pauses in the page's inline scripts and in same-origin .js files the page loads.`,
+      summary: `For a plain HTML page at the repository root or in a folder of it (status lists the folders of the .html pages Git tracks, nearest to the root first), which Codebook serves as written from its own loopback static server (no build step): configure adapter "static-page" in a version 3 configuration and use the same tools in the same order as for a Vite app. Use it when profiles[].prerequisites.adapters["static-page"].ready is true in codebook_status, or for a page in a folder it does not list: declare that folder, and the start judges it. It needs API ${STATIC_PAGE_MINIMUM_API} or later (compare the number after the dot as a whole number), and on an older Codebook you tell the learner to update it and do not run the page by another route. The configuration is version 3 with adapter "static-page"; packageRoot is the folder of a page below the root (the packageRoot of the packages entry; omit it or use "." for a page at the root); entryPath is "/" for the folder's index.html, or the path of another .html file in that folder. A browser stop pauses in the page's inline scripts and in same-origin .js files the page loads.`,
       status: {
         packages:
-          'profiles[].prerequisites.adapters["static-page"].packages (pages at the root, in examples/* and in apps/*): { packageRoot, ready, missing[], entry }; missing lists no-entry-page, needs-bundler or entry-unreadable. packagesTruncated is true when the list is incomplete; packagesTruncatedReason says why.',
+          'profiles[].prerequisites.adapters["static-page"].packages (the pages below the root, at any depth): { packageRoot, ready, missing[], entry, notChecked[] }; entry is the page of that folder: its index.html, else its first whole page, which entryPath then names (/slider.html for slider.html); missing lists no-entry-page, no-script, needs-bundler or entry-unreadable; notChecked, when present, names scripts of the page that were too large to read or could not be read, so one of them may still need a bundler: say so when the page then does not work. packagesTruncated is true when the list is incomplete; packagesTruncatedReason and a sentence in notes say why.',
       },
       configurationNested: STATIC_PAGE_NESTED_CONFIGURATION,
       example:
@@ -146,9 +152,9 @@ export function staticPageHelp() {
       callOrder: [
         'codebook_status: confirm the static-page readiness (ready, or the packages entry) and copy instanceId.',
         'codebook_sources, then codebook_source: read the file the stop is in; copy its path, full SHA-256 and the line and column from numberedText.',
-        'codebook_publish_book: publish a source-only article whose node cites that file.',
+        'codebook_publish_book: publish an article whose node cites that file (one short sentence of text is enough).',
         'codebook_start: profile repository-browser, the configuration above with the copied values and a stable key.',
-        `Poll the run resource until it reads ready, paused or an error; read its nextActions (it offers ${REPOSITORY_OPERATION_ACTION} while an operation is left) and send codebook_action ${REPOSITORY_OPERATION_ACTION} once per declared operation, each with a new stable key; at each pause explain the values, then codebook_continue with the current continueArguments.`,
+        `Poll the run resource until it reads ready, paused or an error; read its nextActions (it offers ${REPOSITORY_OPERATION_ACTION} while an operation is left) and send codebook_action ${REPOSITORY_OPERATION_ACTION} once per declared operation, each with a new stable key; at each pause ${EXPLAIN_A_STOP}. Then codebook_continue with the current continueArguments.`,
       ],
       refusals: Object.fromEntries(
         STATIC_PAGE_REFUSAL_CODES.map((code) => [
@@ -170,9 +176,9 @@ export function staticPageHelp() {
         "A relative reference resolves against the page's <base href>, like a browser: its directory is the folder the reference starts from, and a remote base makes every non-absolute reference remote.",
         'Only a <link> whose rel contains stylesheet or modulepreload, or preload with as="script" or as="style", is judged; icon, manifest, canonical and preconnect links are ignored.',
         'A bare specifier that equals a key of the entry page\'s <script type="importmap"> (imports or any scopes entry), or starts with a key that ends in /, is not judged; a malformed import map is ignored. A malformed percent-encoding in a reference counts as a missing file.',
-        "A page that names more than 16 same-origin scripts is listed not ready with needs-bundler (details.kind scripts-not-all-judged, details.reference the first script past the 16 read), because the bare imports of later scripts are not judged; a page whose same-origin script cannot be read within the 1 MiB size limit is listed not ready the same way, naming that script, and so is a page whose same-origin script is named after its first 64 script and link references. An import('lib') inside a comment or a string is not an import.",
+        `Up to ${STATIC_PAGE_SCRIPTS_LIMIT_BYTES / BYTES_PER_MIB} MiB of the page's own scripts are read to see whether one needs a bundler. A script past that is named in notChecked and the page can start. An import('lib') inside a comment or a string is not an import.`,
         'The static server answers 403 to a request whose Host is not its own 127.0.0.1:<port> or localhost:<port>, and never serves a file or folder whose name starts with a dot (.git, .env), also behind a backslash or through a link.',
-        'With library, the CDN imports to redirect are found in the entry page (inline scripts, <script src> values and import map targets) and in the same-origin .js files the run reads one level deep; from each packed file the run follows relative imports inside the packed folder, at most 3 levels and 16 files, so code-split chunks are covered.',
+        `With library, the file that holds a stop is searched from the CDN addresses that the entry page and the script files it names hold, along the relative imports inside the packed library, so code-split chunks are covered. The search reads up to ${STATIC_PAGE_LIBRARY_READ_LIMIT_BYTES / BYTES_PER_MIB} MiB; a refusal says what it did not look at.`,
         'Browser stops only: participant "server" is refused with static-page.',
       ],
       studies: `A static-page run is saved as study format 23 (.study.v23.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}, with its retained configuration; a run that declares library keeps its library facts in that format. An older Codebook lists a format 23 study as saved by a newer Codebook; update Codebook to open it. It replays from recorded evidence after the server has stopped.`,

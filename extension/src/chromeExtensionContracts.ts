@@ -20,59 +20,75 @@ export type ExtensionStopContext = 'page' | 'service-worker' | 'content-script'
 /** The surface a chrome-extension run opens: the manifest's action popup, one extension page, or a local loopback host page for content scripts. */
 export type ExtensionSurfaceKind = 'popup' | 'page' | 'content-script'
 
-/** The kind of one declared chrome-extension action: a pointer click, double click, or (on a `content-script` surface) a host-page reload. */
-export type ExtensionActionKind = 'click' | 'dblclick' | 'reload'
+/** The kinds of a declared chrome-extension action, as the configuration and the click event name them: a pointer click, a double click, the page run's `text`, `choose` and `press`, or (on a `content-script` surface) a host-page reload. */
+export const EXTENSION_ACTION_KINDS = [
+  'click',
+  'dblclick',
+  'text',
+  'choose',
+  'press',
+  'reload',
+] as const
+
+/** One of {@link EXTENSION_ACTION_KINDS}. */
+export type ExtensionActionKind = (typeof EXTENSION_ACTION_KINDS)[number]
 
 /**
- * One declared stop after the pre-launch checks, with the source identity pinned at `starting` (ER20).
+ * One declared stop after the pre-launch checks, with the source identity pinned at `starting`.
  * Produced by the configuration resolver; consumed by the debugger, which arms it in the session of its context.
  */
 export interface ResolvedExtensionStop {
-  /** 1-based position among the declared stops (SR25). */
+  /** 1-based position among the declared stops. */
   index: StopNumber
-  /** Path relative to the extension root, forward slashes; for a `wxt-build` run the source's path relative to the repository, which is what the history names. */
+  /** Path relative to the extension root, forward slashes; for a built extension the source's path relative to the repository, which is what the history names. */
   path: string
-  /** Canonical absolute path inside the repository (for `wxt-build`, the project source the map lists). */
+  /** Canonical absolute path inside the repository (for a built extension, the source the map lists). */
   absolutePath: string
   /** 1-based line. */
   line: OneBasedLine
   context: ExtensionStopContext
   /** SHA-256 of the file's bytes when the run started. */
   sha256: string
-  /** Only a `wxt-build` stop: the text the build's source map embedded, which equals the file on disk. */
+  /** Only a stop of a built extension: the text the build's source map embedded, which equals the file on disk. */
   executedText?: string
+  /** Only when the build's map counts the source from its bundler's folder and not from the map (`webpack://app/./src/a.ts`, or `src/a.ts` beside a map in `dist/`): that name, which the debugger is told to read as {@link ResolvedExtensionStop.absolutePath}. */
+  mapSource?: string
 }
 
-/** What a `wxt-build` run built: the tool, the version it resolved from the project and how long the build took. */
-export interface ExtensionBuildFacts {
-  tool: 'wxt'
-  version: string
-  durationMs: number
+/** What built the extension of a run: the project's own WXT with the version resolved from it, or the project's own script with the folder it wrote (no `script` for a folder loaded as an earlier build left it), and how long the build took. */
+export type ExtensionBuildFacts =
+  | { tool: 'wxt'; version: string; durationMs: number }
+  | { tool: 'project'; folder: string; script?: string; durationMs: number }
+
+/** What every declared action carries, whatever its kind. */
+type ResolvedExtensionActionCommon = {
+  /** 1-based position among the declared actions. */
+  index: number
+  title: string
+  /** How a JavaScript dialog the step opens is answered; absent means an opened dialog fails the run (`DIALOG_UNDECLARED`). */
+  dialog?: 'accept' | 'dismiss'
 }
 
-/** One declared action after validation (DR2, CR8, TZ11): a pointer click/double click with a selector and optional inputs, or a `reload` on a `content-script` surface. */
+/** An action a page run has too ({@link prepareOperation} performs both): one text, one option of a select, or one key. */
+export type ResolvedExtensionOperation = ResolvedExtensionActionCommon & {
+  /** Empty: only a pointer click takes inputs; kept as an array so consumers reading `inputs` need no branch. */
+  inputs: readonly []
+} & (
+    | { kind: 'text'; selector: string; text: string }
+    | { kind: 'choose'; selector: string; value: string }
+    | { kind: 'press'; key: string; selector?: string }
+  )
+
+/** One declared action after validation: a pointer click or double click with a selector and optional inputs, one of the page run's operations, or a `reload` on a `content-script` surface. */
 export type ResolvedExtensionClick =
-  | {
-      /** 1-based position among the declared actions. */
-      index: number
-      title: string
+  | (ResolvedExtensionActionCommon & {
       selector: string
       kind: 'click' | 'dblclick'
-      /** How a JavaScript dialog the step opens is answered; absent means an opened dialog fails the run (`DIALOG_UNDECLARED`). */
-      dialog?: 'accept' | 'dismiss'
       /** Text inserted into the surface just before this click, in order. */
       inputs: readonly { selector: string; text: string }[]
-    }
-  | {
-      /** 1-based position among the declared actions. */
-      index: number
-      title: string
-      kind: 'reload'
-      /** How a JavaScript dialog the step opens is answered; absent means an opened dialog fails the run (`DIALOG_UNDECLARED`). */
-      dialog?: 'accept' | 'dismiss'
-      /** Empty for reload; kept as an array so consumers reading `inputs` need no branch. */
-      inputs: readonly []
-    }
+    })
+  | ResolvedExtensionOperation
+  | (ResolvedExtensionActionCommon & { kind: 'reload'; inputs: readonly [] })
 
 /** What a `content-script` surface serves on loopback before an ephemeral port is bound. */
 export type ResolvedExtensionHostPage =
@@ -93,20 +109,30 @@ export type ResolvedExtensionHostPage =
       pageRoot: string
       /** Canonical absolute path of the pinned HTML file inside the repository. */
       absolutePath: string
-      /** Exact pinned bytes served verbatim at `pathname` so symlink/alias basenames cannot diverge from ER20 pinned hashes. */
+      /** Exact pinned bytes served verbatim at `pathname` so symlink/alias basenames cannot diverge from the pinned hashes. */
       bytes: Buffer
       /** Optional exact-port predicate re-verified once the OS binds an ephemeral port. */
       matchesBoundUrl?: (url: URL) => boolean
     }
 
-/** One node of the seeded bookmark tree (written under "Other bookmarks"). */
+/** One `chrome.*` call of a run's seed, made in the extension's own page before the surface opens. */
+export interface ExtensionSeedCall {
+  /** The dotted name as the extension's code writes it, such as `chrome.tabs.create`. */
+  method: string
+  /** The call's arguments; `{ "$call": n, "field": "id" }` anywhere in them stands for the answer of the n-th call (1-based) or for that field of it. */
+  arguments: readonly unknown[]
+  /** The configuration field the call comes from, named when Chrome refuses it. */
+  from: string
+}
+
+/** One node of the seeded bookmark tree (created under "Other bookmarks"). */
 export interface ExtensionSeedBookmark {
   title: string
   url?: string
   children?: readonly ExtensionSeedBookmark[]
 }
 
-/** What the run observes after its last click (CR9). */
+/** What the run observes after its last click. */
 export type ExtensionObservation =
   | { kind: 'text'; selector: string }
   | { kind: 'storage'; key: string }
@@ -117,10 +143,12 @@ export type ExtensionObservation =
  * Built by the configuration resolver from a parsed configuration and the repository; nothing here is read again from the configuration later.
  */
 export interface ResolvedExtensionRun {
-  /** Canonical absolute extension root (realpath), the exact string passed to `Extensions.loadUnpacked` (SR28); for `wxt-build` the build's load root. */
+  /** Canonical absolute extension root (realpath), the exact string passed to `Extensions.loadUnpacked`; for a built extension the build's load root. */
   root: string
   /** The adapter's build facts; absent for an unpacked extension. */
   build?: ExtensionBuildFacts
+  /** Where the debugger finds the sources a bundler names by a url of its own (`webpack://…`): js-debug's `sourceMapPathOverrides`; absent when the maps name files. */
+  sourceMapPathOverrides?: Readonly<Record<string, string>>
   /** The id Chrome must answer for the root (path rule or manifest key). */
   extensionId: string
   manifestName: string
@@ -129,7 +157,7 @@ export interface ResolvedExtensionRun {
   permissions: readonly string[]
   hostPermissions: readonly string[]
   surface: { kind: ExtensionSurfaceKind; path: string }
-  /** `chrome-extension://<id>/<surface path>`, or `http://<127.0.0.1|localhost>:<port><pathname>` for a `content-script` surface once its host server binds. */
+  /** `chrome-extension://<id>/<surface path>` with the query and fragment the manifest or the configuration names, or `http://<127.0.0.1|localhost>:<port><pathname>` for a `content-script` surface once its host server binds. */
   surfaceUrl: string
   /** Loopback host page descriptor for a `content-script` surface; absent for `popup` and `page`. */
   hostPage?: ResolvedExtensionHostPage
@@ -137,12 +165,10 @@ export interface ResolvedExtensionRun {
   workerPath?: string
   stops: readonly ResolvedExtensionStop[]
   clicks: readonly ResolvedExtensionClick[]
-  seed: {
-    bookmarks: readonly ExtensionSeedBookmark[]
-    storage: Readonly<Record<string, unknown>>
-  }
+  /** Every call of the seed in order: the bookmark tree, the storage, then the declared calls ({@link extensionSeedCalls}). */
+  seed: readonly ExtensionSeedCall[]
   observe: ExtensionObservation
-  /** SHA-256 per pinned file (manifest, surface HTML or custom host page, every stop file), keyed by absolute path (ER20). */
+  /** SHA-256 per pinned file (manifest, surface HTML or custom host page, every stop file), keyed by absolute path. */
   pinnedHashes: Readonly<Record<string, string>>
 }
 
@@ -164,7 +190,7 @@ export type ResolvedExtensionDeclaration = Omit<
   hostCandidates?: readonly ResolvedExtensionHostCandidate[]
 }
 
-/** A borrowed or temporary flat CDP session on an extension-origin page, used for TZ2 storage reads on non-extension surfaces. */
+/** A borrowed or temporary flat CDP session on an extension-origin page, used for storage reads on non-extension surfaces. */
 export interface ExtensionStorageSessionLease {
   sessionId: CdpSessionId
   /** Releases the lease (closing a temporary target by its own target id, or leaving a persistent worker helper open). */
@@ -205,7 +231,7 @@ export interface WorkerStart {
 }
 
 /**
- * The browser a chrome-extension run owns once the surface is open and every worker is stopped, ready for the js-debug attach (TZ1–TZ4).
+ * The browser a chrome-extension run owns once the surface is open and every worker is stopped, ready for the js-debug attach.
  * Produced by the owned-browser launch; consumed by the debugger (attach port, surface identity) and the executor (CDP input).
  */
 export interface OwnedExtensionBrowser {
@@ -215,9 +241,13 @@ export interface OwnedExtensionBrowser {
   cdp: FlatCdpConnection
   /** Target id of the open surface (popup, extension page, or loopback content-script host page). */
   surfaceTargetId: string
+  /**
+   * The empty page of the extension at which the surface's tab waits, when the surface page itself starts the worker again and again: the debugger attaches there, and the run then opens the surface in the same tab. Absent when the surface is open already.
+   */
+  waitingSurfaceUrl?: string
   /** Target id of the hidden extension-origin `manifest.json` helper tab opened when a `content-script` surface also declares `service-worker` stops. */
   workerHostTargetId?: string
-  /** How many other pages at the surface url the launch closed after it opened the surface (the extension's own copies, for example an install handler's tab); the run lists a close as the `close-duplicate-surface-page` intervention. */
+  /** How many pages of the extension's own (for example an install handler's tab) the launch closed: copies of the surface, and a page in the tab a popup opens from; the run lists a close as the `close-duplicate-surface-page` intervention. */
   closedDuplicateSurfacePages: number
   /** How many times the launch actually stopped extension service workers (`ServiceWorker.stopAllWorkers`); used by the run to disclose `stop-all-workers` truthfully. */
   stoppedWorkersCount?: number
@@ -244,7 +274,7 @@ export interface OwnedExtensionBrowser {
    */
   attachSurface(): Promise<string>
   /**
-   * Acquires an extension-origin CDP session for TZ2 `Extensions.getStorageItems`: reuses the persistent worker helper target when open, or opens a temporary `chrome-extension://<id>/manifest.json` target closed by its own target id on release.
+   * Acquires an extension-origin CDP session for `Extensions.getStorageItems`: reuses the persistent worker helper target when open, or opens a temporary `chrome-extension://<id>/manifest.json` target closed by its own target id on release.
    * @param timeoutMs - Overall budget for acquiring the session.
    */
   acquireExtensionStorageSession?(
@@ -256,12 +286,12 @@ export interface OwnedExtensionBrowser {
   onLost(listener: () => void): () => void
   /**
    * Ends the browser and removes the profile; the run releases the debugger (the debugger's `release`) and calls `browserClosing` before it calls this, so the debugger never sees the browser vanish under an open pause.
-   * Reports what could not be confirmed instead of throwing (ER18).
+   * Reports what could not be confirmed instead of throwing.
    */
   close(): Promise<{ profileLeft: boolean; exitConfirmed: boolean }>
 }
 
-/** One captured stop, ready for the run resource and the later save cycle (CR11). */
+/** One captured stop, ready for the run resource and the later save cycle. */
 export interface CapturedExtensionStop {
   stopIndex: StopNumber
   /** The declared stop's file, relative to the extension root, so an explanation cites where it paused without guessing. */
@@ -282,18 +312,18 @@ export interface CapturedExtensionStop {
 export type ExtensionPreparationPhase =
   'launching' | 'installing' | 'opening' | 'attaching' | 'waking' | 'arming'
 
-/** Reports that a preparation phase started, with the milliseconds on a monotonic clock since the preparation began; the run lifecycle journals it as `chrome-extension.phase` (CR15). */
+/** Reports that a preparation phase started, with the milliseconds on a monotonic clock since the preparation began; the run lifecycle journals it as `chrome-extension.phase`. */
 export type ExtensionPhaseReporter = (
   name: ExtensionPreparationPhase,
   elapsedMs: number,
 ) => void
 
-/** The surface identity and declared clicks the Application view's header and hidden text name (DR1, DR8). */
+/** The surface identity and declared clicks the Application view's header and hidden text name. */
 export type ExtensionViewportIdentity = {
   /** The manifest's `name`. */
   manifestName: string
   surface: { kind: ExtensionSurfaceKind; path: string }
-  /** The declared click titles, in order (DR8's hidden text). */
+  /** The declared click titles, in order for the hidden text. */
   clickTitles: readonly string[]
   /** The declared stops' files as canonical absolute paths: the only files the Application group's lease moves out when the editor opens them in front of the view. */
   stopFiles: readonly string[]
@@ -306,35 +336,35 @@ export type ExtensionRecordingState =
   | { kind: 'not-recorded'; reason: string }
 
 /**
- * The Application view of one chrome-extension run (DR1–DR8, DR13, ER22), implemented over the leased Application panel ({@link StudyPresentation.createChromeExtensionViewport}).
+ * The Application view of one chrome-extension run, implemented over the leased Application panel ({@link StudyPresentation.createChromeExtensionViewport}).
  * The run drives it in order: identity, preparing steps, the surface's screencast, phase texts and pinned pause frames, then exactly one of `surfaceLost` / `end`; `close` at every ending releases the lease without closing the kept view of an ended run.
  */
 export interface ChromeExtensionViewport {
-  /** Writes the header: `codebook · <name> · Extension popup` (or `Extension page <path>`), then the provenance line `Operated by chat · Test profile · seeded data` with the recording state after it (DR1, C1, C2). */
+  /** Writes the header: `codebook · <name> · Extension popup` (or `Extension page <path>`), then the provenance line `Operated by chat · Test profile · seeded data` with the recording state after it. */
   setIdentity(identity: ExtensionViewportIdentity): void
-  /** Words the recording state at the end of the provenance line: `Recording for replay`, `Recording partial · <code>` or `Not recorded · <reason>` (D16). */
+  /** Words the recording state at the end of the provenance line: `Recording for replay`, `Recording partial · <code>` or `Not recorded · <reason>`. */
   setRecording(state: ExtensionRecordingState): void
-  /** Before the first frame: `Preparing the extension · step <k> of <N>: <sentence>` (DR4). */
+  /** Before the first frame: `Preparing the extension · step <k> of <N>: <sentence>`. */
   showPreparing(step: number, steps: number, sentence: string): void
   /**
-   * Starts the screencast of the surface target on its flat session (SR6): a popup at its own CSS size with no device-metrics override, scrolled when the pane is smaller (DR7); a page with the existing 720 × 640 metrics and fit.
+   * Starts the screencast of the surface target on its flat session: a popup at its own CSS size with no device-metrics override, scrolled when the pane is smaller; a page with the existing 720 × 640 metrics and fit.
    * @param cdp - The run's browser-level connection.
    * @param sessionId - The surface's flat session ({@link OwnedExtensionBrowser.attachSurface}).
    */
   attachSurface(cdp: FlatCdpConnection, sessionId: CdpSessionId): Promise<void>
-  /** The phase text of the header's status element (the C4 table), announced politely on a change only (DR8). */
+  /** The phase text of the header's status element, announced politely on a change only. */
   setPhase(text: string): void
-  /** The hidden accessible text after the frame: the current context and the observation before and after once known (DR8). */
+  /** The hidden accessible text after the frame: the current context and the observation before and after once known. */
   setAccessibleDetail(detail: string): void
-  /** Pins the surface's frame of a pause with its phase text, `Paused at stop <n> of <m> · <page|service worker>` (DR3); resolves once it was painted. */
+  /** Pins the surface's frame of a pause with its phase text, `Paused at stop <n> of <m> · <page|service worker>`; resolves once it was painted. */
   pinPause(pngBase64: string, phaseText: string): Promise<void>
   /** Lets the live frames show again after a pinned pause. */
   resumeLive(): void
-  /** A failure before the surface opened: its refusal sentence and the DR10 next-step line (DR4). */
+  /** A failure before the surface opened: its refusal sentence and the next-step line. */
   showFailure(sentence: string, nextStep: string): void
-  /** The surface closed or left the extension: the last frame stays dimmed with `Popup closed` or `Page closed` (DR4). */
+  /** The surface closed or left the extension: the last frame stays dimmed with `Popup closed` or `Page closed`. */
   surfaceLost(): void
-  /** The run ended: the last captured frame stays with `Run ended · last captured view <hh:mm:ss>` and the result line, without taking the keyboard, until the next run's view replaces it or the learner closes the tab (ER22). */
+  /** The run ended: the last captured frame stays with `Run ended · last captured view <hh:mm:ss>` and the result line, without taking the keyboard, until the next run's view replaces it or the learner closes the tab. */
   end(resultLine: string): void
   /** Stops the screencast and releases the lease; the kept view of an ended run stays. Idempotent. */
   close(): void
@@ -343,9 +373,11 @@ export interface ChromeExtensionViewport {
 /**
  * Creates the Application view of a chrome-extension run, before its launch (the lease must exist before the first frame).
  * @param observer - When the run records a history, the observer that receives the surface's frames; the view only offers frames to it and never waits for it.
+ * @param onWindowAwaited - Told when the view starts and ends its wait for the editor window to come to the front.
  */
 export type ChromeExtensionViewportFactory = (
   runId: RunId,
   signal?: AbortSignal,
   observer?: ViewportRecordingObserver,
+  onWindowAwaited?: (isAwaited: boolean) => void,
 ) => Promise<ChromeExtensionViewport>

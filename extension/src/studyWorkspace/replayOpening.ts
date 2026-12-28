@@ -1010,7 +1010,7 @@ export class ReplayOpening {
    * @param tab - A tab of the refused group.
    * @param tabName - The name the refusal gave ({@link editorTabName}).
    * @returns `true` for a preview tab of that name.
-   * @example this.isNamedPreview(tab, 'login-form.tsx') // => true
+   * @example this.isNamedPreview(tab, 'sign-in-form.tsx') // => true
    */
   private isNamedPreview(tab: vscode.Tab, tabName: string): boolean {
     return tab.isPreview && this.host.editorTabName(tab) === tabName

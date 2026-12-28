@@ -8,7 +8,7 @@ import { createOperationsStudy } from './utils/createOperationsStudy'
 /** A request the page sent and the application answered, as a pause's `pageRequests` fact lists it. */
 const ANSWERED = {
   method: 'POST',
-  path: '/dashboard/invoices',
+  path: '/reception/bookings',
   type: 'fetch',
   sentAfterMs: 418,
   state: 'answered',
@@ -57,7 +57,7 @@ test('a saved observation keeps a pageRequests fact of either shape key for key'
       ...listed([
         {
           method: 'GET',
-          path: '/dashboard/invoices',
+          path: '/reception/bookings',
           type: 'document',
           sentAfterMs: 0,
           state: 'unanswered',
@@ -65,7 +65,7 @@ test('a saved observation keeps a pageRequests fact of either shape key for key'
         { ...ANSWERED, answeredBy: 'browser-cache' },
         {
           method: 'DELETE',
-          path: '/api/invoices/7',
+          path: '/api/bookings/7',
           type: 'xhr',
           sentAfterMs: 940,
           state: 'failed',

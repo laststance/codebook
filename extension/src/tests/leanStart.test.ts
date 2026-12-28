@@ -231,7 +231,11 @@ function filledExample(value: unknown): unknown {
     return Object.fromEntries(
       Object.entries(value).map(([name, member]) => [
         name,
-        name === 'revision' ? 1 : filledExample(member),
+        name === 'revision'
+          ? 1
+          : name === 'port'
+            ? 4310
+            : filledExample(member),
       ]),
     )
   if (typeof value !== 'string' || !value.startsWith('<')) return value
@@ -315,12 +319,18 @@ test('the example of a start page says what to change for each other runner, and
       says: 'adapter "wxt-build"',
       change: { adapter: 'wxt-build' },
     },
+    {
+      profile: 'php-test',
+      says: 'adapter "pest"',
+      change: { adapter: 'pest', testName: 'adds two prices' },
+    },
   ]
   const schemas: Record<string, z.ZodType> = {
     'node-test': nodeTestConfigSchema,
     'node-server': nodeServerConfigSchema,
     'node-script': nodeScriptConfigSchema,
     'chrome-extension': chromeExtensionConfigSchema,
+    'php-test': phpTestConfigSchema,
   }
   for (const { profile, says, change } of otherRunners) {
     // Act
@@ -426,7 +436,7 @@ test('every anchor of a help answers the entry that carries it, and an unknown s
     {
       code: 'NOT_FOUND',
       message:
-        'codebook://help/swift-test has no section "configuration". It has: apiVersion, sinceApi, profile, adapter, configurationSchema, summary, prerequisites, command, test, confirmation, stops, walkthrough, save, configurationExample, limits, anchors.',
+        'codebook://help/swift-test has no section "configuration". It has: apiVersion, sinceApi, profile, adapters, configurationSchema, summary, prerequisites, package, command, test, confirmation, stops, walkthrough, save, configurationExample, commandExample, limits, anchors.',
     },
   )
 })
@@ -440,7 +450,7 @@ async function crowdedStatus(service: Service) {
       `Tool ${index} is missing: install it from its own site, put its folder on the PATH of the editor, restart the editor so that it reads the new PATH, and then read the status of Codebook again.`,
   )
   const packages = Array.from({ length: 40 }, (_, index) => ({
-    packageRoot: `examples/react/a-long-example-name-${index}`,
+    packageRoot: `examples/starter/a-long-example-name-${index}`,
     ready: true,
     missing: [],
   }))

@@ -16,7 +16,7 @@ import { type FileIdentity, readFileIdentity } from './readFileIdentity'
  * @param profile - Owning Rust run profile (`'rust-test'` by default, or `'rust-bin'`) so refusals carry the profile's own failure code and wording.
  * @returns The identity of the checked binary.
  * @throws `RUST_TEST_FAILED` or `RUST_BIN_FAILED` (`reason: 'binary-changed'`) when the bytes differ, or when the identity could not be read or changed while the binary was hashed.
- * @example const identity = await verifyRustBinaryForLaunch('/repo/target/debug/deps/fallow_core-1a2b3c', built.executableSha256)
+ * @example const identity = await verifyRustBinaryForLaunch('/repo/target/debug/deps/pantry_core-1a2b3c', built.executableSha256)
  */
 export async function verifyRustBinaryForLaunch(
   executable: string,

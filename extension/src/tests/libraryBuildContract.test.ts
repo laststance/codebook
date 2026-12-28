@@ -3,7 +3,6 @@ import { test } from 'node:test'
 
 import {
   LIBRARY_BUILD_FAILED_REASONS,
-  LIBRARY_BUILD_TIMEOUT_MS,
   LIBRARY_BUILD_UNSUPPORTED_REASONS,
   LIBRARY_PACK_ERROR_STEPS,
 } from '../constants'
@@ -72,12 +71,6 @@ test('refuses a library with an extra member, no package root or a path that lea
   )
 })
 
-// protects=the API version is 1.63 and the library build budget is 180 seconds; fails_when=either constant drifts from the plan; no_claim=that a build finishes in the budget (native check)
-test('gives a library build 180 seconds', () => {
-  // Arrange / Act / Assert
-  assert.equal(LIBRARY_BUILD_TIMEOUT_MS, 180_000)
-})
-
 // protects=each library refusal and failure reason has its own recovery sentence and the reason lists are exactly the planned ones; fails_when=a reason is added or removed without its recovery or a recovery is lost; no_claim=that the runtime raises each reason (lane B)
 test('words one recovery per library refusal and failure reason', () => {
   // Arrange
@@ -118,7 +111,6 @@ test('words one recovery per library refusal and failure reason', () => {
     assert.ok(unsupported.includes(`${reason}: `), reason)
   for (const reason of LIBRARY_BUILD_FAILED_REASONS)
     assert.ok(failed.includes(`${reason}: `), reason)
-  assert.match(failed, /stopped after 180 seconds/)
 })
 
 // protects=the node-script help lists both library codes with an anchor, their reasons and their recovery; fails_when=an agent cannot find the codes in the help; no_claim=the help's library section (a later lane)

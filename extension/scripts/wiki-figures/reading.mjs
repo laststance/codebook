@@ -1,15 +1,15 @@
-/** The files the figures of this family cite. The schedule, the sign-in, the invoice and the numbers are those of the working examples on the pinned Explainer Pattern page, so a press here can be compared with what it does there; the bell is invented. */
+/** The files the figures of this family cite. The schedule and the numbers follow rules that everybody can look up, cron's and JSON's; the bell, the letters and the parcels are invented. */
 const READING_SOURCES = {
   'reading/schedule.yml': "on:\n  schedule:\n    - cron: '30 9 * * 1-5'\n",
-  'reading/actions.ts': [
-    'export async function authenticate(state, formData) {',
+  'reading/letters.ts': [
+    'export async function sendLetter(post, letter) {',
     '  try {',
-    "    await signIn('credentials', Object.fromEntries(formData))",
+    '    await post.take(letter.to, letter.text)',
     '  } catch (error) {',
-    "    if (error instanceof AuthError && error.type === 'CredentialsSignin') {",
-    "      return 'CredentialsSignin'",
+    "    if (error instanceof PostError && error.reason === 'NoSuchAddress') {",
+    "      return 'NoSuchAddress'",
     '    }',
-    '    audit(error)',
+    '    writeDown(error)',
     '    throw error',
     '  }',
     '}',
@@ -41,17 +41,17 @@ const READING_SOURCES = {
     '',
   ].join('\n'),
   'reading/definitions.ts': [
-    'export type LatestInvoice = {',
+    'export type ListedParcel = {',
     '  id: string',
     '  name: string',
-    '  by: Customer',
-    '  amount: string',
+    '  to: Visitor',
+    '  weight: string',
     '}',
-    "export type LatestInvoiceRaw = Omit<LatestInvoice, 'amount'> & {",
-    '  amount: number',
+    "export type StoredParcel = Omit<ListedParcel, 'weight'> & {",
+    '  weight: number',
     '}',
-    'type Customer = { email: string; city: City }',
-    'type City = { code: string }',
+    'type Visitor = { phone: string; room: Room }',
+    'type Room = { door: string }',
     '',
   ].join('\n'),
   'reading/number.ts':
@@ -83,19 +83,19 @@ const READING_RECORDS = [
     ],
   },
   {
-    id: 'sign-in',
+    id: 'letter',
     kind: 'pseudocode',
-    title: 'What authenticate does',
-    point: 'Only a wrong password comes back as a word.',
-    code: { path: 'reading/actions.ts', line: 2, endLine: 10 },
+    title: 'What sendLetter does',
+    point: 'Only a wrong address comes back as a word.',
+    code: { path: 'reading/letters.ts', line: 2, endLine: 10 },
     steps: [
-      { line: 2, endLine: 3, has: 'try {', text: 'Try to sign in.' },
+      { line: 2, endLine: 3, has: 'try {', text: 'Try to hand it over.' },
       { line: 4, has: 'catch (error)', text: 'When that fails:' },
       {
         line: 5,
         endLine: 6,
-        has: "error.type === 'CredentialsSignin'",
-        text: 'a wrong password goes back to the page,',
+        has: "error.reason === 'NoSuchAddress'",
+        text: 'a wrong address goes back to the page,',
       },
       { line: 9, has: 'throw error', text: 'and everything else goes on up.' },
     ],
@@ -130,9 +130,9 @@ const READING_RECORDS = [
     id: 'raw',
     kind: 'type-expansion',
     title: 'What the database gives',
-    point: 'The amount is a number.',
+    point: 'The weight is a number.',
     declarations: [
-      { path: 'reading/definitions.ts', line: 7, has: 'type LatestInvoiceRaw' },
+      { path: 'reading/definitions.ts', line: 7, has: 'type StoredParcel' },
     ],
   },
   {
@@ -295,8 +295,8 @@ async function checkReading(page, options, { record, openWiki, motionOf }) {
       page.locator(inFigure('type-expansion', '[data-press]:visible'), {
         hasText: new RegExp(`^${name}$`),
       })
-    await nameOf('Customer').click()
-    await nameOf('City').click()
+    await nameOf('Visitor').click()
+    await nameOf('Room').click()
     const types = await shownIn('type-expansion', '.xr-type-name')
     // A wrong and a right answer.
     const choice = (text) =>
@@ -374,9 +374,9 @@ async function checkReading(page, options, { record, openWiki, motionOf }) {
         doesThePressedOneComeBack:
           afterPointing.join('|') === 'Monday to Friday|1-5',
         doesAStepLightItsLines:
-          step.length === 1 && step[0].includes("return 'CredentialsSignin'"),
+          step.length === 1 && step[0].includes("return 'NoSuchAddress'"),
         isTheLeftOutLineNamed:
-          leftOut.length === 1 && leftOut[0] === 'Left out audit(error)',
+          leftOut.length === 1 && leftOut[0] === 'Left out writeDown(error)',
         doTheStepsStandAlone:
           onlySteps.steps.length === 4 &&
           onlySteps.code.length === 1 &&
@@ -391,8 +391,8 @@ async function checkReading(page, options, { record, openWiki, motionOf }) {
         isEveryTypeClosedAtFirst: typesAtRest.length === 0,
         doTypesOpenInTypes:
           types.length === 3 &&
-          types[1].startsWith('Customer') &&
-          types[2].startsWith('City'),
+          types[1].startsWith('Visitor') &&
+          types[2].startsWith('Room'),
         doesAWrongAnswerSayWhy:
           wrong.said ===
             'No, that is “Open the door”: It does “Open the door”.' &&
@@ -516,7 +516,7 @@ async function checkReading(page, options, { record, openWiki, motionOf }) {
           putOut.said === 'Nothing is lit.' && putOut.focused === 'nine',
         doesAKeyPressAStep:
           step.said === 'Step 1: lines 2 to 3.' &&
-          step.focused.endsWith('Try to sign in.'),
+          step.focused.endsWith('Try to hand it over.'),
         doesAKeyOpenADetail:
           detail.said === 'the quiet hours is open.' &&
           detail.isExpanded === 'true' &&
@@ -525,7 +525,7 @@ async function checkReading(page, options, { record, openWiki, motionOf }) {
           level.said === 'Main calls: 7 of 16 lines.' &&
           level.focused === 'Main calls' &&
           levelLines === BELL_LEVELS['Main calls'],
-        doesAKeyOpenAType: type.said === 'LatestInvoice is open.',
+        doesAKeyOpenAType: type.said === 'ListedParcel is open.',
         doesAKeyAnswer:
           answer.said === 'Right: It does “Close up”.' &&
           answer.focused === 'closeUp()',
@@ -600,7 +600,7 @@ async function checkReading(page, options, { record, openWiki, motionOf }) {
         hasEveryStepItsLines: shown.steps.length === 5,
         isEveryDetailOpen: shown.details.length === 2,
         areTheNamesShown: shown.lines === BELL_LEVELS.Names,
-        // The type of the customer stands in two fields and is printed once.
+        // The type of the visitor stands in two fields and is printed once.
         isEveryTypeOpenOnce: shown.types.length === 4,
         isEveryExampleFilledIn: shown.whys.length === 6,
         isEverySampleAnswered:

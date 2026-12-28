@@ -183,16 +183,15 @@ export class ChromeExtensionLearningSave extends ProfileLearningSave<
     if (!service || record.profile !== this.kind.profile) return undefined
     const studyId = `${service.instanceId}_${record.id}`
     if (this.isRemoved(studyId)) return undefined
+    const status = this.statusOf(record, studyId)
     return {
-      ...describeExtensionStatus(
-        runText,
-        this.statusOf(record, studyId),
-        this.kind.words,
-      ),
-      ...this.commandOf(
-        studyId,
-        this.currentState(studyId, this.revisionOf(record)),
-      ),
+      ...describeExtensionStatus(runText, status, this.kind.words),
+      // A click would only be refused where nothing was recorded.
+      ...(status.kind !== 'nothing-recorded' &&
+        this.commandOf(
+          studyId,
+          this.currentState(studyId, this.revisionOf(record)),
+        )),
     }
   }
 
@@ -352,6 +351,7 @@ export class ChromeExtensionLearningSave extends ProfileLearningSave<
       }
     if (history.status === 'failed')
       return { kind: 'failed', cause: history.failure ?? 'The history failed.' }
+    if (this.endedWithNothing(record)) return { kind: 'nothing-recorded' }
     const progress = this.progressOf({
       studyId,
       revision: this.revisionOf(record),
@@ -360,6 +360,22 @@ export class ChromeExtensionLearningSave extends ProfileLearningSave<
     })
     if (progress) return progress
     return { kind: 'recording', ...this.kind.stopCounts(record) }
+  }
+
+  /**
+   * Says whether a run has ended and its recording holds neither a pause nor the outcome: its sealed history was empty, so no summary of it exists.
+   * Called by {@link statusOf}, so the item does not offer what {@link readSaved} would refuse.
+   * @param record - The run.
+   * @returns `false` while the run lives and for a history whose summary could be read, or that recorded something although its summary could not.
+   */
+  private endedWithNothing(record: StudyRecord): boolean {
+    const history = this.kind.stateOf(record)?.history
+    return (
+      history?.status === 'sealed' &&
+      history.sealed?.summary === undefined &&
+      this.kind.stopCounts(record).reached === 0 &&
+      !this.kind.outcomeRecorded(record)
+    )
   }
 
   /** The material revision of the run's sealed summary (refreshed by a save and a run resource read). */

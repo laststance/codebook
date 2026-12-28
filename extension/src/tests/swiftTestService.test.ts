@@ -130,7 +130,7 @@ test('a confirmed Swift test run pauses twice, ends with exit code 1 as a result
     testLines: ['ok P2 a discount cuts the price'],
   })
   assert.deepEqual(ended.swiftTest.captureMissing, [])
-  assert.equal(saved.swiftTest.learningCoverage, 'complete')
+  assert.equal(saved.swiftTest.learningCoverage, 'saved')
   assert.equal(header.command, 'scripts/unit-tests')
   assert.equal(header.testName, 'P2')
   assert.deepEqual(header.declaredStops, [

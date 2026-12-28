@@ -8,8 +8,8 @@ import {
 
 const BUILT: LibraryObservationInput = {
   package: '@acme/widgets',
-  version: '2.14.0',
-  revision: '7114787aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  version: '2.6.0',
+  revision: '5e1f00daaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
   dirty: false,
   packageManager: 'pnpm',
   observation: 'complete',
@@ -24,7 +24,7 @@ test('words the correspondence only when the packed copy loaded alone and the ob
   // Assert
   assert.equal(
     sentence,
-    'Ran on the checked-out @acme/widgets 2.14.0 built from 7114787 (packed by pnpm)',
+    'Ran on the checked-out @acme/widgets 2.6.0 built from 5e1f00d (packed by pnpm)',
   )
 })
 
@@ -72,11 +72,11 @@ test('names the other copy that was loaded and never claims correspondence', () 
   // Assert
   assert.equal(
     both,
-    'Built @acme/widgets 2.14.0 from 7114787 (uncommitted changes), but the script also loaded another copy at /repo/node_modules/@acme/widgets/index.js.',
+    'Built @acme/widgets 2.6.0 from 5e1f00d (uncommitted changes), but the script also loaded another copy at /repo/node_modules/@acme/widgets/index.js.',
   )
   assert.equal(
     onlyOther,
-    'Built @acme/widgets 2.14.0 from 7114787 (uncommitted changes), but the page did not load it; it loaded another copy at /repo/node_modules/@acme/widgets/index.js.',
+    'Built @acme/widgets 2.6.0 from 5e1f00d (uncommitted changes), but the page did not load it; it loaded another copy at /repo/node_modules/@acme/widgets/index.js.',
   )
 })
 
@@ -90,9 +90,9 @@ test('says built but not loaded when a complete observation found nothing of the
   // Assert
   assert.equal(
     script,
-    'Built @acme/widgets 2.14.0, but not loaded by this script.',
+    'Built @acme/widgets 2.6.0, but not loaded by this script.',
   )
-  assert.equal(page, 'Built @acme/widgets 2.14.0, but not served to this page.')
+  assert.equal(page, 'Built @acme/widgets 2.6.0, but not served to this page.')
 })
 
 // protects=reachedThrough appends the declared relation to the correspondence sentence only, and the count adds "and N more"; fails_when=the suffix is missing, appears on a non-claim sentence, or the extra count is not stated; no_claim=an observed importer
@@ -115,14 +115,14 @@ test('appends the declared dependencies to the correspondence sentence only', ()
   // Assert
   assert.equal(
     listed,
-    'Ran on the checked-out @acme/widgets 2.14.0 built from 7114787 (packed by pnpm), declared by @acme/a, @acme/b in this Example',
+    'Ran on the checked-out @acme/widgets 2.6.0 built from 5e1f00d (packed by pnpm), which this Example reaches through @acme/a, @acme/b',
   )
   assert.equal(
     withMore,
-    'Ran on the checked-out @acme/widgets 2.14.0 built from 7114787 (packed by pnpm), declared by @acme/a and 3 more in this Example',
+    'Ran on the checked-out @acme/widgets 2.6.0 built from 5e1f00d (packed by pnpm), which this Example reaches through @acme/a and 3 more',
   )
   assert.equal(
     notLoaded,
-    'Built @acme/widgets 2.14.0, but not served to this page.',
+    'Built @acme/widgets 2.6.0, but not served to this page.',
   )
 })

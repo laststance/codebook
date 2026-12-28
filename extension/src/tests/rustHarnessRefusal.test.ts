@@ -58,7 +58,7 @@ async function planWith(
   return { plan, failure, cargo }
 }
 
-/** The fixture's integration test `api` of `fallow-core` as the declared test, its stop on the `assert_eq!` line. */
+/** The fixture's integration test `api` of `pantry-core` as the declared test, its stop on the `assert_eq!` line. */
 function coreApiTest(workspace: RustWorkspace): Partial<RustTestConfiguration> {
   return {
     testFile: 'crates/core/tests/api.rs',
@@ -74,13 +74,13 @@ function coreApiTest(workspace: RustWorkspace): Partial<RustTestConfiguration> {
   }
 }
 
-/** Cargo's answers for a build of the `api` integration test: one test artifact of `fallow-core`'s `api`, and a list that holds `api_works`. */
+/** Cargo's answers for a build of the `api` integration test: one test artifact of `pantry-core`'s `api`, and a list that holds `api_works`. */
 function coreApiScripts(workspace: RustWorkspace): RustCommandScripts {
   return {
     build: (control): void => {
       control.stdout(
         artifactLine({
-          packageId: workspace.packageIds['fallow-core'] ?? '',
+          packageId: workspace.packageIds['pantry-core'] ?? '',
           name: 'api',
           kind: 'test',
           srcPath: workspace.file('crates/core/tests/api.rs'),
@@ -103,7 +103,7 @@ test('an integration test whose [[test]] entry sets harness = false is refused b
   const workspace = await createRustWorkspace(context)
   await writeFile(
     workspace.file('crates/core/Cargo.toml'),
-    '[package]\nname = "fallow-core"\n\n[[test]]\nname = "api"\nharness = false\n',
+    '[package]\nname = "pantry-core"\n\n[[test]]\nname = "api"\nharness = false\n',
   )
   const harness = rustTestRunHarness(workspace, {
     configuration: coreApiTest(workspace),
@@ -119,13 +119,13 @@ test('an integration test whose [[test]] entry sets harness = false is refused b
   assert.deepEqual(failure.details, {
     reason: 'harness-false',
     sideEffects: 'none',
-    package: 'fallow-core',
+    package: 'pantry-core',
     target: { kind: 'test', name: 'api' },
     path: 'crates/core/Cargo.toml',
   })
   assert.equal(
     failure.message,
-    'The target "api" (test) of package "fallow-core" sets `harness = false` in "crates/core/Cargo.toml": it runs its own `main` instead of libtest, so Codebook cannot run one test of it or pause in it by name. Nothing of the target was built or run.',
+    'The target "api" (test) of package "pantry-core" sets `harness = false` in "crates/core/Cargo.toml": it runs its own `main` instead of libtest, so Codebook cannot run one test of it or pause in it by name. Nothing of the target was built or run.',
   )
   assert.deepEqual(harness.cargo.requests.map(rustCommandKind), ['metadata'])
   assert.equal(harness.debug.input, undefined)
@@ -137,7 +137,7 @@ test('a normal integration test beside a [[bench]] entry with harness = false is
   const workspace = await createRustWorkspace(context)
   await writeFile(
     workspace.file('crates/core/Cargo.toml'),
-    '[package]\nname = "fallow-core"\n\n[[bench]]\nname = "api"\nharness = false\n',
+    '[package]\nname = "pantry-core"\n\n[[bench]]\nname = "api"\nharness = false\n',
   )
   const harness = rustTestRunHarness(workspace, {
     configuration: coreApiTest(workspace),
@@ -165,7 +165,7 @@ test('[lib] harness = false refuses the library unit tests before any build', as
   const workspace = await createRustWorkspace(context)
   await writeFile(
     workspace.file('crates/types/Cargo.toml'),
-    '[package]\nname = "fallow-types"\n\n[lib]\nharness = false\n',
+    '[package]\nname = "pantry-types"\n\n[lib]\nharness = false\n',
   )
   const harness = rustTestRunHarness(workspace)
 
@@ -177,7 +177,7 @@ test('[lib] harness = false refuses the library unit tests before any build', as
   assert.equal(failure.details?.reason, 'harness-false')
   assert.deepEqual(failure.details?.target, {
     kind: 'lib',
-    name: 'fallow_types',
+    name: 'pantry_types',
   })
   assert.deepEqual(harness.cargo.requests.map(rustCommandKind), ['metadata'])
 })
@@ -188,7 +188,7 @@ test('a [[bin]] entry with harness = false refuses the binary unit tests', async
   const workspace = await createRustWorkspace(context)
   await writeFile(
     workspace.file('crates/core/Cargo.toml'),
-    '[package]\nname = "fallow-core"\n\n[[bin]]\nname = "fallow"\npath = "src/main.rs"\nharness = false\n',
+    '[package]\nname = "pantry-core"\n\n[[bin]]\nname = "pantry"\npath = "src/main.rs"\nharness = false\n',
   )
   const configuration = rustConfiguration(workspace, {
     testFile: 'crates/core/src/main.rs',
@@ -209,7 +209,7 @@ test('a [[bin]] entry with harness = false refuses the binary unit tests', async
   assert.equal(plan, undefined)
   assert.ok(failure instanceof StudyError, String(failure))
   assert.equal(failure.details?.reason, 'harness-false')
-  assert.deepEqual(failure.details?.target, { kind: 'bin', name: 'fallow' })
+  assert.deepEqual(failure.details?.target, { kind: 'bin', name: 'pantry' })
   assert.deepEqual(cargo.requests.map(rustCommandKind), ['metadata'])
 })
 
@@ -226,7 +226,7 @@ for (const entry of [
     const workspace = await createRustWorkspace(context)
     await writeFile(
       workspace.file('crates/core/Cargo.toml'),
-      `[package]\nname = "fallow-core"\n\n${entry.lines}`,
+      `[package]\nname = "pantry-core"\n\n${entry.lines}`,
     )
     const configuration = rustConfiguration(workspace, coreApiTest(workspace))
 
@@ -248,7 +248,7 @@ test('a test target Cargo discovered by itself is planned as before beside anoth
   const workspace = await createRustWorkspace(context)
   await writeFile(
     workspace.file('crates/core/Cargo.toml'),
-    '[package]\nname = "fallow-core"\n\n[[test]]\nname = "smoke"\npath = "tests/smoke.rs"\nharness = false\n',
+    '[package]\nname = "pantry-core"\n\n[[test]]\nname = "smoke"\npath = "tests/smoke.rs"\nharness = false\n',
   )
   const configuration = rustConfiguration(workspace, coreApiTest(workspace))
 
@@ -266,7 +266,7 @@ test('an entry that gives only path is matched by its path', async (context) => 
   const workspace = await createRustWorkspace(context)
   await writeFile(
     workspace.file('crates/core/Cargo.toml'),
-    '[package]\nname = "fallow-core"\n\n[[test]]\npath = "./tests/../tests/api.rs"\nharness = false\n',
+    '[package]\nname = "pantry-core"\n\n[[test]]\npath = "./tests/../tests/api.rs"\nharness = false\n',
   )
   const configuration = rustConfiguration(workspace, coreApiTest(workspace))
 
@@ -292,14 +292,14 @@ const MANIFESTS_WITHOUT_ANSWER: Array<{
     write: (manifestPath): Promise<void> =>
       writeFile(
         manifestPath,
-        `[package]\nname = "fallow-types"\n\n[lib]\nharness = false\n#${'x'.repeat(RUST_TEST_MANIFEST_MAX_BYTES)}\n`,
+        `[package]\nname = "pantry-types"\n\n[lib]\nharness = false\n#${'x'.repeat(RUST_TEST_MANIFEST_MAX_BYTES)}\n`,
       ),
     words: 'is larger than 1,048,576 bytes or changed while Codebook read it',
   },
   {
     label: 'that does not parse',
     write: (manifestPath): Promise<void> =>
-      writeFile(manifestPath, '[package\nname = "fallow-types"\n'),
+      writeFile(manifestPath, '[package\nname = "pantry-types"\n'),
     words: 'does not parse as a Cargo manifest',
   },
   {
@@ -307,7 +307,7 @@ const MANIFESTS_WITHOUT_ANSWER: Array<{
     write: (manifestPath): Promise<void> =>
       writeFile(
         manifestPath,
-        '[package]\nname = "fallow-types"\n\n[lib]\nharness = "no"\n',
+        '[package]\nname = "pantry-types"\n\n[lib]\nharness = "no"\n',
       ),
     words: 'does not parse as a Cargo manifest',
   },
@@ -340,13 +340,13 @@ for (const manifest of MANIFESTS_WITHOUT_ANSWER)
     assert.equal(failure.details?.path, 'crates/types/Cargo.toml')
     assert.equal(
       failure.message,
-      `The package manifest "crates/types/Cargo.toml" ${manifest.words}, so Codebook cannot tell whether the target "fallow_types" (lib) runs libtest or its own \`main\`; finding out would mean running that unknown \`main\`. Nothing of the target was built or run.`,
+      `The package manifest "crates/types/Cargo.toml" ${manifest.words}, so Codebook cannot tell whether the target "pantry_types" (lib) runs libtest or its own \`main\`; finding out would mean running that unknown \`main\`. Nothing of the target was built or run.`,
     )
     assert.deepEqual(harness.cargo.requests.map(rustCommandKind), ['metadata'])
   })
 
 /** The fixture library's manifest as written when the run starts: no `[lib]` table, so the library keeps libtest. */
-const TYPES_MANIFEST = '[package]\nname = "fallow-types"\n'
+const TYPES_MANIFEST = '[package]\nname = "pantry-types"\n'
 
 // protects=a manifest that turns `harness = false` after planning, while `cargo test --no-run` builds the target, refuses the run right after the build (before compiling the environment recorder, before the environment capture's Cargo run, and before `--list` or launch), saying that the target was built and nothing of it ran; fails_when=the builder skips re-reading the manifest right after the build and starts the environment capture or lists the binary; no_claim=real Cargo (that it builds the custom `main` when the edit lands before Cargo reads the manifest)
 test('a manifest that sets harness = false during the build is refused before the environment capture or listing', async (context) => {
@@ -361,8 +361,8 @@ test('a manifest that sets harness = false during the build is refused before th
         )
         control.stdout(
           artifactLine({
-            packageId: workspace.packageIds['fallow-types'] ?? '',
-            name: 'fallow_types',
+            packageId: workspace.packageIds['pantry-types'] ?? '',
+            name: 'pantry_types',
             kind: 'lib',
             srcPath: workspace.file('crates/types/src/lib.rs'),
             executable: workspace.binary,
@@ -383,13 +383,13 @@ test('a manifest that sets harness = false during the build is refused before th
   assert.deepEqual(failure.details, {
     reason: 'harness-false',
     sideEffects: 'partial',
-    package: 'fallow-types',
-    target: { kind: 'lib', name: 'fallow_types' },
+    package: 'pantry-types',
+    target: { kind: 'lib', name: 'pantry_types' },
     path: 'crates/types/Cargo.toml',
   })
   assert.equal(
     failure.message,
-    'The target "fallow_types" (lib) of package "fallow-types" sets `harness = false` in "crates/types/Cargo.toml": it runs its own `main` instead of libtest, so Codebook cannot run one test of it or pause in it by name. The target was built; nothing of it was run.',
+    'The target "pantry_types" (lib) of package "pantry-types" sets `harness = false` in "crates/types/Cargo.toml": it runs its own `main` instead of libtest, so Codebook cannot run one test of it or pause in it by name. The target was built; nothing of it was run.',
   )
   assert.deepEqual(harness.cargo.requests.map(rustCommandKind), [
     'metadata',
@@ -443,13 +443,13 @@ test('a manifest that sets harness = false after planning is refused before the 
   assert.deepEqual(failure.details, {
     reason: 'harness-false',
     sideEffects: 'partial',
-    package: 'fallow-types',
-    target: { kind: 'lib', name: 'fallow_types' },
+    package: 'pantry-types',
+    target: { kind: 'lib', name: 'pantry_types' },
     path: 'crates/types/Cargo.toml',
   })
   assert.equal(
     failure.message,
-    'The target "fallow_types" (lib) of package "fallow-types" sets `harness = false` in "crates/types/Cargo.toml": it runs its own `main` instead of libtest, so Codebook cannot run one test of it or pause in it by name. The target was built; nothing of it was run.',
+    'The target "pantry_types" (lib) of package "pantry-types" sets `harness = false` in "crates/types/Cargo.toml": it runs its own `main` instead of libtest, so Codebook cannot run one test of it or pause in it by name. The target was built; nothing of it was run.',
   )
   assert.deepEqual(harness.cargo.requests.map(rustCommandKind), [
     'metadata',
@@ -468,7 +468,7 @@ test('a manifest that stops parsing after planning is refused before the built b
     scripts: editDuringCapture(workspace, () =>
       writeFile(
         workspace.file('crates/types/Cargo.toml'),
-        '[package\nname = "fallow-types"\n',
+        '[package\nname = "pantry-types"\n',
       ),
     ),
   })
@@ -484,7 +484,7 @@ test('a manifest that stops parsing after planning is refused before the built b
   assert.equal(failure.details?.path, 'crates/types/Cargo.toml')
   assert.equal(
     failure.message,
-    'The package manifest "crates/types/Cargo.toml" does not parse as a Cargo manifest, so Codebook cannot tell whether the target "fallow_types" (lib) runs libtest or its own `main`; finding out would mean running that unknown `main`. The target was built; nothing of it was run.',
+    'The package manifest "crates/types/Cargo.toml" does not parse as a Cargo manifest, so Codebook cannot tell whether the target "pantry_types" (lib) runs libtest or its own `main`; finding out would mean running that unknown `main`. The target was built; nothing of it was run.',
   )
   assert.deepEqual(harness.cargo.requests.map(rustCommandKind), [
     'metadata',

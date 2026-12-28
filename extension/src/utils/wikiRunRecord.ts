@@ -28,17 +28,27 @@ function endSummary(ended: EndedWikiRun): string {
     case 'already-current':
       return 'nothing to update: the Wiki matches the source'
     case 'cancelled':
-      // One verb per host, as the notices and the view say it: Codebook stops watching a VS Code chat and cancels a Cursor agent.
-      return ended.host === 'cursor'
-        ? 'cancelled by the learner or the closing window'
-        : 'stopped watching by the learner or the closing window'
     case 'timed-out':
-      return 'stopped at its bound'
+      return stopSummary(ended)
     case 'conflict':
       return `stopped by files the publisher will not overwrite (${ended.cause})`
     default:
       return failureSummary(ended)
   }
+}
+
+/** Says who or what stopped a run; called by {@link endSummary}. @example stopSummary({ state: 'timed-out', wasSilent: true, … }) // => 'stopped because nothing was written' */
+function stopSummary(
+  stopped: Extract<EndedWikiRun, { state: 'cancelled' | 'timed-out' }>,
+): string {
+  if (stopped.state === 'timed-out')
+    return stopped.wasSilent
+      ? 'stopped because nothing was written'
+      : 'stopped at its bound'
+  // One verb per host, as the notices and the view say it: Codebook stops watching a VS Code chat and cancels a Cursor agent.
+  return stopped.host === 'cursor'
+    ? 'cancelled by the learner or the closing window'
+    : 'stopped watching by the learner or the closing window'
 }
 
 /**

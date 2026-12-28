@@ -240,7 +240,7 @@ export class PauseKeyboard {
   /**
    * Names the document of the active text editor; read by {@link PresentationGuards.judgeKeyboardAtPauseBegin} and {@link holdsDebuggersFileOfPause}, which compare it across a pause.
    * @returns The document's URI as a string, `undefined` while no text editor is active.
-   * @example this.activeTextDocumentUri() // => 'file:///work/app/lib/actions.ts'
+   * @example this.activeTextDocumentUri() // => 'file:///work/app/actions.ts'
    */
   activeTextDocumentUri(): string | undefined {
     return vscode.window.activeTextEditor?.document.uri.toString()

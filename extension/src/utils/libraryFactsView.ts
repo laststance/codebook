@@ -7,7 +7,7 @@ import type { LibraryRunView } from '../nodeScriptRuntimeTypes'
  * Why it exists: the node-script run and the bundler library routes state the same facts. Called by {@link OwnedNodeScriptRun} and {@link LibraryRoute.view}.
  * @param facts - The facts the shared build core returned.
  * @returns The view fields for a prepared library; `reachedThrough` and `reachedThroughCount` only for a transitive Example.
- * @example libraryFactsView(facts).version // => '2.14.0'
+ * @example libraryFactsView(facts).version // => '1.2.0'
  */
 export function libraryFactsView(
   facts: LibraryPackageFacts,

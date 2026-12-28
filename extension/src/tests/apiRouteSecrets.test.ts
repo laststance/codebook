@@ -39,7 +39,7 @@ const TREE: Record<number, DapVariable[]> = {
     },
   ],
   2: [
-    stringVariable('url', '/api/data?clear=1'),
+    stringVariable('url', '/api/items?page=2'),
     stringVariable('method', 'GET'),
     {
       name: 'headers',
@@ -106,15 +106,15 @@ test('a saved API-route pause masks the Cookie and Authorization values of the r
   const captured = await captureReplayDebugSnapshot({
     stack: {
       stackFrames: [
-        { id: 0, name: '__WEBPACK_DEFAULT_EXPORT__', line: 17, column: 1 },
+        { id: 0, name: '__WEBPACK_DEFAULT_EXPORT__', line: 12, column: 1 },
       ],
       totalFrames: 1,
     },
     verifiedSource: {
-      name: 'src/pages/api/data.ts',
+      name: 'src/pages/api/items.ts',
       text: 'x',
       hash: 'a'.repeat(64),
-      line: 17,
+      line: 12,
     },
     assertCurrent() {},
     request,

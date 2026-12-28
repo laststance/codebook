@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { setTimeout } from 'node:timers/promises'
 
 import {
+  EXPLAIN_STOP_BEFORE_CONTINUING,
   NODE_SERVER_STOP_DEADLINE_MS,
   ONE_TIME_RUN_HISTORY_START_BOUND_MS,
 } from '../constants'
@@ -168,10 +169,7 @@ test('a confirmed PHP test run pauses twice with its values, ends with the exit 
     ],
     [0, 'App\\Cart->add', '"one tea"', 'CartTest', '8.5.13', 'phpunit'],
   )
-  assert.equal(
-    paused.phpTest.beforeContinuing,
-    'The learner is looking at this stop now. First write in the chat what it shows: the line, its values, and what they mean for their question. Then send continueArguments.',
-  )
+  assert.equal(paused.phpTest.beforeContinuing, EXPLAIN_STOP_BEFORE_CONTINUING)
   assert.equal('next' in atSecond && atSecond.next, 'paused')
   assert.ok(stale instanceof StudyError)
   assert.equal(stale.code, 'STALE_PAUSE')
@@ -185,7 +183,7 @@ test('a confirmed PHP test run pauses twice with its values, ends with the exit 
   assert.deepEqual(ended.phpTest.result, { exitCode: 1, expectedExitCode: 0 })
   assert.deepEqual(ended.phpTest.captureMissing, [])
   assert.deepEqual(ended.nextActions, ['stop', 'save-node-learning'])
-  assert.equal(saved.phpTest.learningCoverage, 'complete')
+  assert.equal(saved.phpTest.learningCoverage, 'saved')
   assert.equal(header.testFile, 'tests/CartTest.php')
   assert.equal(header.question, 'The total of a cart')
 })
@@ -444,7 +442,7 @@ test('a PHP test declaration that is wrong is refused before anything starts, wi
   assert.equal(refused.code, 'INVALID_CONFIGURATION')
   assert.equal(
     refused.message,
-    'configuration.testName: Use the name of the test method alone, such as `testTotal`, without its class or a data set. See codebook://help/php-test.',
+    'configuration.testName: Use the name of the test method alone, such as `testTotal`, without its class or a data set. A test written with `it()` or `test()` needs `adapter: "pest"`. See codebook://help/php-test.',
   )
 })
 
@@ -504,6 +502,10 @@ test('codebook_status offers PHP tests with the versions of PHP and Xdebug, and 
   ])
   assert.equal(offered?.helpUri, 'codebook://help/php-test')
   assert.equal(offered?.adapter, 'phpunit')
+  assert.deepEqual(offered && 'adapters' in offered && offered.adapters, [
+    'phpunit',
+    'pest',
+  ])
   assert.deepEqual(
     { ...offered?.prerequisites, repositoryChecks: undefined },
     {

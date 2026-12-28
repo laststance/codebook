@@ -64,6 +64,7 @@ test('a PHP with Xdebug in its extension folder is found with the folders it rea
       version: '3.5.3',
     },
     scanPath: '/etc/php/conf.d',
+    reportsDeprecations: true,
     readingSettings: { short_open_tag: '1' },
   })
 })

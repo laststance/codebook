@@ -29,8 +29,8 @@ type StopScope = {
  *
  * @example
  * const recorded = new RecordedStopVariables()
- * recorded.add([{ name: 'usage', value: '"dw"', type: 'text' }])
- * recorded.list // => [{ name: 'usage', value: '"dw"', type: 'text', children: [] }]
+ * recorded.add([{ name: 'usage', value: '"deploy"', type: 'text' }])
+ * recorded.list // => [{ name: 'usage', value: '"deploy"', type: 'text', children: [] }]
  */
 export class RecordedStopVariables {
   readonly list: ReplayDebugSnapshot['variables'] = []

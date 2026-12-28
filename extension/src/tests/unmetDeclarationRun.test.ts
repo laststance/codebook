@@ -46,7 +46,7 @@ async function continueStop(
   await run.continue('browser', run.view().snapshots.at(-1)!.pause)
 }
 
-// Value: protects=the learner's one run (Solid's todos, 2026-12-25): a required value that only the app's own code can give, a reactive proxy's length, no longer ends the run at its pause; the other facts stand, the reason is named and the result is still observed, as partial; fails_when=the run ends at the stop, the value is given as read, the reason is missing, or the outcome reads demonstrated; no_claim=V8's refusal of a real proxy, which proxyInspection.test.ts observes
+// Value: protects=the learner's one run: a required value that only the app's own code can give, a reactive proxy's length, no longer ends the run at its pause; the other facts stand, the reason is named and the result is still observed, as partial; fails_when=the run ends at the stop, the value is given as read, the reason is missing, or the outcome reads demonstrated; no_claim=V8's refusal of a real proxy, which proxyInspection.test.ts observes
 test('a stop whose required value cannot be read stays paused, names the value and lets the run reach its result as partial', async (context) => {
   // Arrange: reading nextTheme is refused as a possible side effect, as a store's get trap is.
   const { run } = await configuredRuntimeHarness(context, undefined, [], {
@@ -169,7 +169,7 @@ test('an operation whose after does not hold while the page is still paused ends
   assert.equal(harness.inputsSeen(), 1)
 })
 
-// Value: protects=the answer to "how is the list rebuilt?" when the framework reuses its rows (Solid's todos, 2026-12-25): a last stop that is not reached is a finding, and the final screen and the after conditions are still observed; fails_when=the run ends as failed or stopped, the after is not checked, no after image is taken, the stop is missing from stopsNotReached, or the text says the line cannot run; no_claim=a real page that reuses its rows: the harness page answers the click without a pause
+// Value: protects=the answer to "how is the list rebuilt?" when the framework reuses its rows: a last stop that is not reached is a finding, and the final screen and the after conditions are still observed; fails_when=the run ends as failed or stopped, the after is not checked, no after image is taken, the stop is missing from stopsNotReached, or the text says the line cannot run; no_claim=a real page that reuses its rows: the harness page answers the click without a pause
 test('a declared stop the last operation does not reach is listed as not reached, and the run still observes its result', async (context) => {
   // Arrange
   const { run, advance, suppressInputPause } = await configuredRuntimeHarness(
@@ -389,8 +389,8 @@ test('a server stop that cannot be placed leaves the stops beside it armed befor
     {
       participant: 'server',
       serverSeal: 'rsc',
-      serverRuntime: { route: '/dashboard/invoices' },
-      entryPath: '/dashboard/invoices',
+      serverRuntime: { route: '/reception/bookings' },
+      entryPath: '/reception/bookings',
       mappings: 'AAAA;AACA;AACA',
       fixture: {
         source:

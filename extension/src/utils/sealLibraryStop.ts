@@ -19,10 +19,7 @@ import type {
   NextPagesChunkModules,
   NextPagesDiscoveryCache,
 } from './createNextPagesDiscoveryCache'
-import {
-  AmbiguousEvaluatedModuleError,
-  selectEvaluatedModule,
-} from './extractDevelopmentModule'
+import { AmbiguousEvaluatedModuleError } from './extractDevelopmentModule'
 import { readNextChunkModules } from './readNextChunkModules'
 import {
   readEntryChunk,
@@ -31,6 +28,7 @@ import {
 import { compileOfRoute } from './readPagesServerBundle'
 import type { ResolvedNextPackage } from './resolveNextPackage'
 import type { NextPagesRoute } from './resolveNextPagesRoute'
+import { selectNextModule } from './selectNextModule'
 import { AmbiguousBundleError, singleBundleOf } from './singleBundleOf'
 import {
   spendNextPagesDiscovery,
@@ -75,7 +73,7 @@ type LibraryChunkSet = {
  * @throws `NEXT_STOP_NOT_SEALED` (`library-not-in-build`) when not exactly one candidate is in the chunk set, two chunks carry differing copies of it, or the module's inline map keeps no entry for the built file; `RUNTIME_FAILED` (`library-build-changed`) when the module's built text differs from the frozen one; `RUNTIME_FAILED` with the Pages details for any other failure; the run's abort unchanged.
  * @example
  * await sealLibraryStop({ nextPackage, library, route: '/', layer: 'pages-dir-browser', cache })
- * // => { bundle: { scriptUrl: 'webpack-internal:///(pages-dir-browser)/../../packages/lib/build/modern/core.js', … }, libraryBuiltPath: 'packages/lib/build/modern/core.js', discovery: { … } }
+ * // => { bundle: { scriptUrl: 'webpack-internal:///(pages-dir-browser)/../../packages/lib/dist/esm/core.js', … }, libraryBuiltPath: 'packages/lib/dist/esm/core.js', discovery: { … } }
  */
 export async function sealLibraryStop(
   request: LibraryStopSealRequest,
@@ -159,7 +157,7 @@ function chunkSetOf(
  * @param deadline - The discovery step's deadline.
  * @returns The module, or `undefined` when no chunk carries it.
  * @throws `Ambiguous application source chunk` when chunks carry differing copies ({@link singleBundleOf}).
- * @example moduleOfFlavour(files, request, 'packages/lib/build/modern/core.js', step.deadline)
+ * @example moduleOfFlavour(files, request, 'packages/lib/dist/esm/core.js', step.deadline)
  */
 function moduleOfFlavour(
   files: readonly NextPagesChunkModules[],
@@ -168,9 +166,9 @@ function moduleOfFlavour(
   deadline: number,
 ): BundleSource | undefined {
   const { frozen, packageRootRelative, realRoot } = request.library
-  const scriptUrl = `webpack-internal:///(${request.layer})/${frozen.runtimePath(builtPath, packageRootRelative)}`
+  const modulePath = frozen.runtimePath(builtPath, packageRootRelative)
   const copies = files.flatMap((file) => {
-    const bundle = selectEvaluatedModule(
+    const bundle = selectNextModule(
       file.moduleTexts,
       {
         sourcePath: join(realRoot, builtPath),
@@ -178,7 +176,7 @@ function moduleOfFlavour(
         chunkPath: file.chunkPath,
         chunkHash: file.chunkHash,
       },
-      scriptUrl,
+      { layer: request.layer, modulePath },
       deadline,
     )
     return bundle ? [bundle] : []
@@ -194,7 +192,7 @@ function moduleOfFlavour(
  * @param deadline - The discovery step's deadline.
  * @returns The flavours the chunk set carries, each with its module.
  * @throws `NEXT_STOP_NOT_SEALED` (`library-not-in-build`) naming all frozen flavours when chunks carry differing copies of a module; any other failure unchanged.
- * @example presentFlavours(files, request, ['packages/lib/build/modern/core.js'], step.deadline)
+ * @example presentFlavours(files, request, ['packages/lib/dist/esm/core.js'], step.deadline)
  */
 function presentFlavours(
   files: readonly NextPagesChunkModules[],
@@ -216,7 +214,7 @@ function presentFlavours(
   return present
 }
 
-/** Builds the `library-not-in-build` refusal of a request's stop. @example throw notInBuildOf(request, ['packages/lib/build/modern/core.js']) */
+/** Builds the `library-not-in-build` refusal of a request's stop. @example throw notInBuildOf(request, ['packages/lib/dist/esm/core.js']) */
 function notInBuildOf(
   request: LibraryStopSealRequest,
   candidates: readonly string[],
@@ -241,7 +239,7 @@ async function sealWithin(
   const frozenPaths = frozen.candidates.map((candidate) => candidate.builtPath)
   return spendNextPagesDiscovery(
     request.cache,
-    request.nextPackage.packageRoot,
+    request.nextPackage,
     request.signal,
     async (step) => {
       const { files, manifestHash } = await chunkSetOf(step, request)
@@ -283,7 +281,7 @@ async function sealWithin(
   )
 }
 
-/** Tells whether a module search found several copies of one module: differing chunk copies ({@link singleBundleOf}) or one chunk holding the address twice ({@link selectEvaluatedModule}). @example isAmbiguousCopies(new AmbiguousBundleError()) // true */
+/** Tells whether a module search found several copies of one module: differing chunk copies ({@link singleBundleOf}) or one chunk holding the address twice ({@link selectNextModule}). @example isAmbiguousCopies(new AmbiguousBundleError()) // true */
 function isAmbiguousCopies(error: unknown): boolean {
   return (
     error instanceof AmbiguousBundleError ||

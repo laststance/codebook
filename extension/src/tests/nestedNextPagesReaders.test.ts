@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test'
 import { StudyError } from '../errors'
 import { findNextPagesSource } from '../utils/findNextPagesSource'
 import { findNextRouteFolder } from '../utils/findNextRouteFolder'
-import { nextAppPageSourceKindOf } from '../utils/nextAppPageSourceKindOf'
+import { hasNextAppPageSource } from '../utils/hasNextAppPageSource'
 import { readNextRouteManifests } from '../utils/readNextRouteManifests'
 import { readNextRouterKind } from '../utils/readNextRouterKind'
 import {
@@ -21,9 +21,6 @@ import { removeTestFolder } from './utils/removeTestFolder'
 
 /** The nested Next app of every case, below the repository root. */
 const PACKAGE = 'examples/app'
-
-/** A readable routes manifest with no basePath or i18n, so the poll ends at once. */
-const ROUTES_TEXT = '{"version":3,"basePath":"","redirects":[],"rewrites":{}}'
 
 /**
  * Writes a stand-in file, creating its folders.
@@ -52,7 +49,6 @@ async function repositoryWithDecoyRoot(context: TestContext) {
     '.next/dev/server/pages-manifest.json',
     '{"/":"pages/decoy.js"}',
   )
-  await put(root, '.next/dev/routes-manifest.json', ROUTES_TEXT)
   // The real app: only src/pages, listing "/" as pages/index.js.
   const packageRoot = join(root, PACKAGE)
   await put(packageRoot, 'src/pages/index.tsx')
@@ -62,7 +58,6 @@ async function repositoryWithDecoyRoot(context: TestContext) {
     '.next/dev/server/pages-manifest.json',
     '{"/":"pages/index.js"}',
   )
-  await put(packageRoot, '.next/dev/routes-manifest.json', ROUTES_TEXT)
   return { root, packageRoot }
 }
 
@@ -98,7 +93,6 @@ test('a nested package resolves the entry route and its page source from its own
   const source = await findNextPagesSource(packageRoot, 'pages/index.js')
   // Assert
   assert.deepEqual(manifests, {
-    settings: {},
     kind: 'pages',
     route: '/',
     compiledPath: 'pages/index.js',
@@ -115,9 +109,9 @@ test('the App page source lookup of a nested package ignores the repository root
   // Arrange
   const { packageRoot } = await repositoryWithDecoyRoot(context)
   // Act
-  const kind = await nextAppPageSourceKindOf(packageRoot, '/page')
+  const hasSource = await hasNextAppPageSource(packageRoot, '/page')
   // Assert
-  assert.equal(kind, 'gone')
+  assert.equal(hasSource, false)
 })
 
 // protects=a refusal that names a nested page folder or API route names the repository-relative path; fails_when=the package-relative src/pages/api/hello.ts is printed as if it were the repository's; no_claim=the other refusal texts

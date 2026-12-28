@@ -219,7 +219,7 @@ function assertMetadataExited(end: RustCommandEnd): void {
  * Runs `cargo metadata --no-deps --format-version 1` in the folder of the run's Cargo and parses its JSON.
  * @returns The parsed metadata.
  * @throws `RUST_TEST_BUILD_FAILED` (`cancelled`; `timeout` with `stage: 'metadata'`, {@link metadataTimeout}) or `RUST_TEST_SOURCE_REFUSED` (`metadata-failed`, naming Cargo's last stderr line).
- * @example (await readCargoMetadata('/repo', 'cargo', signal, deps)).workspace_members // => ['path+file:///repo/crates/types#fallow-types@0.1.0']
+ * @example (await readCargoMetadata('/repo', 'cargo', signal, deps)).workspace_members // => ['path+file:///repo/crates/types#pantry-types@0.1.0']
  */
 async function readCargoMetadata(
   cargoRoot: string,
@@ -502,7 +502,7 @@ const HARNESS_CHECK_OUTCOMES: Record<
  * @param plan - The canonical workspace (for the manifest's name in the sentence), the package's name and manifest, and the selected target.
  * @param moment - When the check runs; it decides what the refusal says ran ({@link HARNESS_CHECK_OUTCOMES}).
  * @throws `RUST_TEST_SOURCE_REFUSED` with `harness-false`, or `manifest-unreadable` when the manifest could not be read, is over {@link RUST_TEST_MANIFEST_MAX_BYTES} or does not parse; both name the package, the target and the manifest (`details.path`, repository-relative), and `details.sideEffects` is `none` before the build and `partial` after it.
- * @example await assertTargetRunsLibtest({ workspace: '/repo', packageName: 'fallow-core', manifestPath: '/repo/crates/core/Cargo.toml', target: { kind: 'test', name: 'bench_main', srcRealPath } }, 'before-build') // throws 'The target "bench_main" (test) of package "fallow-core" sets `harness = false` in "crates/core/Cargo.toml": …'
+ * @example await assertTargetRunsLibtest({ workspace: '/repo', packageName: 'pantry-core', manifestPath: '/repo/crates/core/Cargo.toml', target: { kind: 'test', name: 'bench_main', srcRealPath } }, 'before-build') // throws 'The target "bench_main" (test) of package "pantry-core" sets `harness = false` in "crates/core/Cargo.toml": …'
  */
 export async function assertTargetRunsLibtest(
   plan: Pick<
@@ -539,7 +539,7 @@ export async function assertTargetRunsLibtest(
 /**
  * Resolves a validated `rust-test` configuration against the trusted repository's Cargo workspace metadata and verifies every `.rs` source file and SHA-256 hash before compiling anything.
  *
- * Why it exists: Cargo workspaces such as `fallow` and `oxc` hold dozens of crates with identically named targets; pinning `packageId`, `target.kind`, `target.name`, and canonical `.rs` realpaths before compilation guarantees deterministic artifact selection and prevents symlink or flag escapes.
+ * Why it exists: a Cargo workspace can hold dozens of crates whose targets have one name; pinning `packageId`, `target.kind`, `target.name`, and canonical `.rs` realpaths before compilation guarantees deterministic artifact selection and prevents symlink or flag escapes.
  * Called by {@link OwnedRustTestRun} during preparation after workspace trust is confirmed.
  *
  * @param workspace - Opened repository root.

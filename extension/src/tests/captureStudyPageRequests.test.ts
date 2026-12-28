@@ -19,7 +19,7 @@ const SAVABLE_FACT: PageRequestsFact = {
   requests: [
     {
       method: 'GET',
-      path: '/dashboard/invoices',
+      path: '/reception/bookings',
       type: 'fetch',
       sentAfterMs: 12,
       state: 'unanswered',
@@ -29,15 +29,15 @@ const SAVABLE_FACT: PageRequestsFact = {
   settled: true,
   basis: 'observed',
   sentence:
-    "Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: GET /dashboard/invoices (12 ms after the input, no answer yet).",
+    "Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: GET /reception/bookings (12 ms after the input, no answer yet).",
 }
 
 /** A fact the saved schema refuses: its path lost the leading "/" to a mask, as the log kept it before Cycle 0167's fix. */
 const UNSAVABLE_FACT: PageRequestsFact = {
   ...SAVABLE_FACT,
-  requests: [{ ...SAVABLE_FACT.requests[0]!, path: '[masked]/invoices' }],
+  requests: [{ ...SAVABLE_FACT.requests[0]!, path: '[masked]/bookings' }],
   sentence:
-    "Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: GET [masked]/invoices (12 ms after the input, no answer yet).",
+    "Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: GET [masked]/bookings (12 ms after the input, no answer yet).",
 }
 
 /**
@@ -72,7 +72,7 @@ async function runWithTwoPauses(
       before: configuration.action.before,
       after: configuration.action.after,
       operations: [
-        { kind: 'click', title: 'Create Invoice', selector: '#submit' },
+        { kind: 'click', title: 'Create Booking', selector: '#submit' },
       ],
       inspections: configuration.inspections,
       // A second browser stop at the same place, so the run's two pauses are two observations of the study.

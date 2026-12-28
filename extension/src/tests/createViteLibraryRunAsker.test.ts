@@ -12,11 +12,11 @@ const QUESTION = {
   runId: '1234567890abcdef',
   package: '@acme/widgets',
   packageRoot: 'packages/widgets',
-  packageManager: 'pnpm',
+  buildCommand: 'pnpm run build in packages/widgets',
   examplePackageRoot: 'examples/widgets-vite',
 }
 
-// protects=the dialog names the library, the package manager, the build folder, the Example and the run, and says the build runs the project's own scripts; fails_when=the learner is not told what builds before it builds; no_claim=the editor's rendering of the modal
+// protects=the dialog names the library, the command that builds it, the Example and the run, and says the build runs the project's own scripts; fails_when=the learner is not told what builds before it builds; no_claim=the editor's rendering of the modal
 test('the dialog names the build and pack and the Example it starts', async () => {
   // Arrange
   const shown: { message: string; detail: string; items: string[] }[] = []
@@ -37,6 +37,30 @@ test('the dialog names the build and pack and the Example it starts', async () =
   assert.match(shown[0]?.detail ?? '', /run 12345678\./)
   assert.match(shown[0]?.detail ?? '', /runs the project's own build scripts/)
   assert.deepEqual(shown[0]?.items, ['Build and run'])
+})
+
+// Value: protects=a library that is packed as it is asks for no build; fails_when=the learner is told that scripts of the project run although none does; no_claim=the editor's rendering of the modal
+test('the dialog of a library without a build names the pack alone', async () => {
+  // Arrange
+  const details: string[] = []
+  const ask = createViteLibraryRunAsker(
+    async (_message, detail) => {
+      details.push(detail)
+      return BUILD_AND_RUN_LABEL
+    },
+    () => undefined,
+  )
+  // Act
+  await ask(
+    { ...QUESTION, buildCommand: undefined },
+    new AbortController().signal,
+  )
+  // Assert
+  assert.match(
+    details[0] ?? '',
+    /pack @acme\/widgets from the files in packages\/widgets/,
+  )
+  assert.doesNotMatch(details[0] ?? '', /build scripts/)
 })
 
 // protects=Cancel and a dismissal answer false; fails_when=anything but Build and run starts the build; no_claim=none beyond protects

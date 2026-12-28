@@ -38,8 +38,8 @@ async function nextWithin<Value>(next: Promise<Value>): Promise<Value> {
  * @param message - The request.
  * @param cancellationToken - Ends the request when the question is stopped.
  * @param onText - Takes the whole text so far, each time more of it came.
- * @returns The whole text.
- * @throws When the model fails, stays silent after it began, or writes more than {@link WIKI_ANSWER_LIMIT_CHARS} characters.
+ * @returns The whole text; of one longer than {@link WIKI_ANSWER_LIMIT_CHARS} characters only the beginning, which is longer than that by what came last.
+ * @throws When the model fails or stays silent after it began.
  * @example await requestEditorModelText(model, LanguageModelChatMessage.User('Question: …'), token, (text) => show(text))
  */
 export async function requestEditorModelText(
@@ -57,9 +57,12 @@ export async function requestEditorModelText(
     chunk = await nextWithin(chunks.next())
   ) {
     text += chunk.value
-    if (text.length > WIKI_ANSWER_LIMIT_CHARS)
-      throw new Error('The Wiki model response exceeded its limit.')
     onText(text)
+    // The rest is not waited for; what came is shown, and says that it was cut.
+    if (text.length > WIKI_ANSWER_LIMIT_CHARS) {
+      void chunks.return?.()
+      break
+    }
   }
   return text
 }

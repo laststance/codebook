@@ -63,7 +63,9 @@ import {
   type WikiUpdateStatusAnswer,
 } from './utils/installWikiUpdateStatus'
 import { isAddedWikiSource } from './utils/isAddedWikiSource'
+import { isAnyWeighedByGit } from './utils/isAnyWeighedByGit'
 import { isInsideFolder } from './utils/isInsideFolder'
+import { isSameProjectRoot } from './utils/isSameProjectRoot'
 import { isWikiSourceCandidate } from './utils/isWikiSourceCandidate'
 import { labelQuestionField } from './utils/labelQuestionField'
 import { openWithoutFollowing } from './utils/openWithoutFollowing'
@@ -78,6 +80,7 @@ import {
   wikiPageRefusalHtml,
   type WikiPageRefusalReason,
 } from './utils/wikiPageRefusalHtml'
+import { wikiSourceExtensionsOf } from './utils/wikiSourceExtensionsOf'
 import { wikiSourceKindOf } from './utils/wikiSourceKindOf'
 import type { WikiUpdateStatus } from './utils/wikiUpdateRun'
 import {
@@ -196,7 +199,7 @@ export async function readDeepWikiManifest(
     !('schemaVersion' in manifest) ||
     manifest.schemaVersion !== 1 ||
     !('repositoryRoot' in manifest) ||
-    manifest.repositoryRoot !== projectRoot ||
+    !isSameProjectRoot(manifest.repositoryRoot, projectRoot) ||
     !('pages' in manifest) ||
     !Array.isArray(manifest.pages) ||
     !('assets' in manifest) ||
@@ -285,16 +288,23 @@ export async function startDeepWikiReader(
   readUpdateStatusSequence?: () => number,
   conversation: WikiConversation = createWikiConversation(),
 ): Promise<DeepWikiReader> {
-  /** What the manifest last read says the Wiki covers: its indexed paths and its exclusions. A reported file change is weighed against them. */
-  let coveredSource: { indexedPaths: Set<string>; excludedPaths: string[] } = {
+  /** What the manifest last read says the Wiki covers: its indexed paths, the extensions that make a new file its source, and its exclusions. A reported file change is weighed against them. */
+  let coveredSource: {
+    indexedPaths: Set<string>
+    sourceExtensions: ReadonlySet<string>
+    excludedPaths: string[]
+  } = {
     indexedPaths: new Set(),
+    sourceExtensions: new Set(),
     excludedPaths: [],
   }
   /** Reads the manifest for a request and keeps what it says the Wiki covers. @throws When the manifest is missing or does not identify this project's Wiki. */
   const readManifest = async (): ReturnType<typeof readDeepWikiManifest> => {
     const manifest = await readDeepWikiManifest(outputDirectory, projectRoot)
+    const indexedPaths = new Set(manifest.sources.map((source) => source.path))
     coveredSource = {
-      indexedPaths: new Set(manifest.sources.map((source) => source.path)),
+      indexedPaths,
+      sourceExtensions: wikiSourceExtensionsOf(indexedPaths),
       excludedPaths: manifest.excludedPaths,
     }
     return manifest
@@ -314,6 +324,7 @@ export async function startDeepWikiReader(
         projectPath,
         relative(projectRoot, outputDirectory).split(sep).join('/'),
         coveredSource.excludedPaths,
+        coveredSource.sourceExtensions,
       ))
   await readManifest()
   const canonicalOutput = await realpath(outputDirectory)
@@ -327,6 +338,33 @@ export async function startDeepWikiReader(
       sourceChangeTimer = undefined
       sourceChangeStamp += 1
     }, WIKI_SOURCE_CHANGE_DEBOUNCE_MS).unref()
+  }
+  /** The changed files the Wiki does not index that wait for the next question to Git, and the question that will take them. */
+  const changedOutsideIndex = new Set<string>()
+  let ignoreQuestion: Promise<void> | undefined
+  /**
+   * Raises the source-change stamp for a changed file the Wiki does not index, unless Git ignores it: a build writes hundreds of such files at once, and each stamp starts a check that hashes every indexed source.
+   * Called by {@link DeepWikiReader.noteSourceChange}. One question to Git runs at a time and takes every file that changed meanwhile.
+   * @param projectPath - The file relative to the project.
+   * @returns Resolves once Git was asked about the file.
+   * @example await weighAddedFile('src/new.ts') // the stamp rises at the end of the burst
+   */
+  const weighAddedFile = async (projectPath: string): Promise<void> => {
+    // The burst that runs raises the stamp anyway.
+    if (sourceChangeTimer) return
+    changedOutsideIndex.add(projectPath)
+    ignoreQuestion ??= (async () => {
+      // The editor reports a batch of changes in one turn; they share the first question.
+      await Promise.resolve()
+      while (changedOutsideIndex.size > 0) {
+        const paths = [...changedOutsideIndex]
+        changedOutsideIndex.clear()
+        if (await isAnyWeighedByGit(projectRoot, paths)) armSourceChange()
+      }
+    })().finally(() => {
+      ignoreQuestion = undefined
+    })
+    return ignoreQuestion
   }
   const token = randomBytes(24).toString('hex')
   const prefix = `/w/${token}/`
@@ -833,11 +871,15 @@ export async function startDeepWikiReader(
         const projectPath = relative(projectRoot, path).split(sep).join('/')
         // Only a file the freshness check weighs can change the label: an indexed source, or a file of the project it would count as added.
         if (!isWeighedByFreshness(projectPath)) return
-        if (
-          coveredSource.indexedPaths.has(projectPath) ||
-          wikiSourceKindOf(projectPath) === 'source'
-        ) {
+        if (coveredSource.indexedPaths.has(projectPath)) {
           armSourceChange()
+          return
+        }
+        if (
+          wikiSourceKindOf(projectPath, coveredSource.sourceExtensions) ===
+          'source'
+        ) {
+          await weighAddedFile(projectPath)
           return
         }
         // Noted before the looks below, which wait: an inspection in flight may have read the file already and end meanwhile.
@@ -847,6 +889,7 @@ export async function startDeepWikiReader(
           projectRoot,
           projectPath,
           coveredSource.excludedPaths,
+          coveredSource.sourceExtensions,
         )
         // One that made the Wiki outdated may be a script no longer, and one that is gone may have been one.
         if (
@@ -854,7 +897,7 @@ export async function startDeepWikiReader(
           pathsCountedAsAdded.has(projectPath) ||
           (await isMissingFile(path))
         )
-          armSourceChange()
+          await weighAddedFile(projectPath)
       },
       close: (): Promise<void> => {
         clearTimeout(sourceChangeTimer)

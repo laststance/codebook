@@ -33,10 +33,10 @@ import { isLiteral, quotedPartsOf } from './valueText'
 export const placeYourBetsSchema = z.strictObject({
   ...commonFields,
   kind: z.literal('place-your-bets'),
-  question: plainText(TEXT_LIMITS.point),
+  question: plainText(TEXT_LIMITS.text),
   stop: stopSequence,
   fact: factPath,
-  guesses: z.array(plainText(TEXT_LIMITS.label)).min(1).max(4),
+  guesses: z.array(plainText(TEXT_LIMITS.name)).min(1),
 })
 type PlaceYourBetsRecord = z.infer<typeof placeYourBetsSchema>
 /** A Place Your Bets figure with its recorded answer. */

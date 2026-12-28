@@ -89,12 +89,12 @@ const SIGN_IN_FIELD_TEXT = `expected a non-empty string of at most ${NODE_SERVER
  * Why: an authenticated route answers 401 before its handler runs; the learner types the password into the editor's masked box, so it is never in the configuration or the chat. Each refusal names its field path and never quotes the refused value.
  * Parsed as the optional `signIn` of {@link nodeServerConfigSchema}.
  * @example
- * signInSchema.parse({ path: '/api/auth/sign-in/email', fields: { email: 'learner@example.test' }, secretField: 'password', secret: 'ask-learner' })
+ * signInSchema.parse({ path: '/login', fields: { email: 'learner@example.test' }, secretField: 'password', secret: 'ask-learner' })
  */
 const signInSchema = z
   .strictObject({
     path: serverPathSchema.describe(
-      'The sign-in route, from the server root (for example "/api/auth/sign-in/email"); always sent as POST with content-type application/json.',
+      'The sign-in route, from the server root (for example "/login"); always sent as POST with content-type application/json.',
     ),
     fields: z
       .record(

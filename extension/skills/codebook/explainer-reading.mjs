@@ -6,11 +6,16 @@
  * Listed in `explainer-families.mjs`.
  */
 import { comparedWith } from './explainer-expressions.mjs';
-import { checkCitation, checkRange, CITED_FIELDS, CODE_LIMITS, codeOf, drawnEnd, element, elementWith, excerptOf, holdsParts, identifier, INFERRED_FIELD, isCounted, lineNumber, listForm, listOf, markOf, objectOf, optional, pageScriptOf, placeLink, reasoningOf, shownLinesOf, squeezed, TEXT_LIMITS, textOf, toButton, wrappable } from './explainer-kit.mjs';
+import { ANY_NUMBER, checkCitation, checkRange, CITED_FIELDS, CODE_LIMITS, codeOf, drawnEnd, element, elementWith, excerptOf, holdsParts, identifier, INFERRED_FIELD, isCounted, lineNumber, listForm, listOf, markOf, objectOf, optional, pageScriptOf, placeLink, reasoningOf, shownLinesOf, squeezed, TEXT_LIMITS, textOf, toButton, wrappable } from './explainer-kit.mjs';
 import { indexedOf, manifestsOf } from './explainer-structure.mjs';
 
-/** Bounds of the records of this family: texts in characters, code in lines, lists in items. */
-const READ_LIMITS = { told: 500, words: 60, gloss: 300, linked: 20, steps: 60, levels: 400, sentence: 120, rows: 150, depth: 4, type: 240, lookUps: 5_000, grammar: 240, sample: 120, nodes: 80, work: 20_000, endless: 1_000_000 };
+/**
+ * Bounds of this family. Its texts have those of every figure ({@link TEXT_LIMITS}).
+ * - `rows`, `depth`, `type`, `lookUps`: what a Type Expansion opens, how deep types stand in each other, the characters shown of a written type, and the names looked up. Types can name each other without an end; what is not opened stays a name.
+ * - `grammar`, `sample`, `nodes`: the characters of a rule and of a text to try, and the parts of all rules, for which one figure has room.
+ * - `work`, `endless`: the steps one try of a text may take, so that no grammar stops the page, and the number that stands for “any number of times”.
+ */
+const READ_LIMITS = { rows: 150, depth: 4, type: 240, lookUps: 5_000, grammar: 240, sample: 120, nodes: 80, work: 20_000, endless: 1_000_000 };
 /** Draws an element of this family: the ones every figure has, a field to type in and the tracks of a Railroad Diagram. */
 const draw = elementWith(['g', 'input', 'label', 'path', 'rect', 'svg', 'text'], [
   'aria-pressed', 'autocomplete', 'd', 'data-answer', 'data-blank', 'data-from', 'data-gap', 'data-level', 'data-lit-by', 'data-only', 'data-option', 'data-reason', 'data-right', 'data-rules', 'data-says', 'data-text', 'data-verdict', 'data-way',
@@ -19,7 +24,7 @@ const draw = elementWith(['g', 'input', 'label', 'path', 'rect', 'svg', 'text'],
 /** The fields of the piece of code a figure shows. */
 const SHOWN_CODE = objectOf({ path: textOf(TEXT_LIMITS.path), line: lineNumber, endLine: lineNumber });
 
-/** Checks the piece of code a figure shows, and answers its file. Called by the kinds that show one. @returns The file's lines, or undefined when it cannot be shown. @example checkShownCode({ path: 'a.ts', line: 1, endLine: 9 }, 20, read, report) */
+/** Checks the piece of code a figure shows, and answers its file. Called by the kinds that show one. @param most - The most lines, for a figure that shows all of them at once; the others fold what the reader did not ask for. @returns The file's lines, or undefined when it cannot be shown. @example checkShownCode({ path: 'a.ts', line: 1, endLine: 9 }, ANY_NUMBER, read, report) */
 function checkShownCode(code, most, read, report) {
   const source = read.sourceOf(code.path);
   if (!source) return void report.add('code.path', `“${excerptOf(code.path)}” is no file of the source index (includedSources).`);
@@ -85,7 +90,7 @@ function pieceIn(lines, { line, has, nth }) {
 }
 /** Checks what the fields of a Linked Highlighting say together. Called once every field has its form. @example checkLinkedHighlighting(record, read, report) */
 function checkLinkedHighlighting(record, read, report) {
-  const source = checkShownCode(record.code, READ_LIMITS.linked, read, report);
+  const source = checkShownCode(record.code, CODE_LIMITS.shown, read, report);
   checkWords(record.text, record.links, 'links', report);
   if (!source) return;
   const lines = linkedLinesOf(record, source);
@@ -126,7 +131,7 @@ function drawLinkedHighlighting(record, read) {
 const lastLineOf = ({ line, endLine = line }) => endLine;
 /** Checks what the fields of Pseudocode say together: every step cites lines of its own, in the order of the code. Called once every field has its form. @example checkPseudocode(record, read, report) */
 function checkPseudocode({ code, steps }, read, report) {
-  if (!checkShownCode(code, READ_LIMITS.steps, read, report)) return;
+  if (!checkShownCode(code, ANY_NUMBER, read, report)) return;
   steps.forEach((step, index) => {
     const place = `steps[${index}]`, before = steps[index - 1];
     checkCitation({ ...step, path: code.path }, place, read, report);
@@ -185,7 +190,7 @@ function checkDetailsOnDemand({ text, details }, read, report) {
   checkWords(text, details, 'details', report);
   details.forEach((detail, index) => {
     const place = `details[${index}]`, source = checkCitation(detail, place, read, report);
-    if (source && detail.endLine !== undefined) checkRange(detail, place, { lineCount: source.shown.length, most: CODE_LIMITS.step }, report);
+    if (source && detail.endLine !== undefined) checkRange(detail, place, { lineCount: source.shown.length, most: CODE_LIMITS.lit }, report);
   });
 }
 /** Draws Details on Demand: the text with its words marked, and below it what each of them opens. Called for its records. @example drawDetailsOnDemand(record, read) */
@@ -209,11 +214,11 @@ const LEVEL_NAMES = ['Names', 'Main calls', 'All code'];
 const namesWithin = ({ line, endLine }, source) => source.levels().names.filter(number => number >= line && number <= endLine);
 /** Checks what the fields of a Variable Level of Detail say together: Codebook finds names in the code, and every sentence stands at one of them. Called once every field has its form. @example checkVariableLevel(record, read, report) */
 function checkVariableLevel({ code, parts }, read, report) {
-  const source = checkShownCode(code, READ_LIMITS.levels, read, report);
+  const source = checkShownCode(code, ANY_NUMBER, read, report);
   if (!source) return;
   if (!source.levels().isRead) return report.add('code.path', `Codebook cannot read ${code.path}: its syntax has a mistake. Take another file, or numbered-callouts for a part of it.`);
   const names = namesWithin(code, source), known = new Set();
-  if (names.length < 2) return report.add('code', `holds ${names.length ? 'only one name' : 'no name'} that Codebook reads there, so fewer details would show nothing. Show several functions, or take pseudocode or numbered-callouts for a single one.`);
+  if (!names.length) return report.add('code', 'begins no function and no type that Codebook reads there, so its level “Names” would be empty. Show the lines where one begins, or take pseudocode or numbered-callouts.');
   parts.forEach((part, index) => {
     const place = `parts[${index}]`;
     if (!checkCitation({ ...part, path: code.path }, place, read, report)) return;
@@ -523,7 +528,7 @@ function typeTreeOf(declarations, read) {
   }
   return root;
 }
-/** Lists every opened type of a tree. Called by {@link checkTypeExpansion}. @example nodesOf(root).map(({ name }) => name) // => ['Invoice', 'Row'] */
+/** Lists every opened type of a tree. Called by {@link checkTypeExpansion}. @example nodesOf(root).map(({ name }) => name) // => ['Voyage', 'Berth'] */
 const nodesOf = node => [node, ...[node.written, ...node.rows].filter(Boolean).flatMap(({ openers }) => openers.flatMap(opener => nodesOf(opener.node)))];
 /** Finds the declarations behind the names of written types, each with the name. Called by {@link checkRootFields} and {@link isOnTheWay}. @example declaredBehind([{ text: 'Row', names }], find) // => [{ name: 'Row', found: { path: 'a.ts', type, isCited: true } }] */
 const declaredBehind = (types, find) => types.flatMap(({ names }) => names).flatMap(({ name, scope }) => {
@@ -541,14 +546,19 @@ function isOnTheWay(cited, nodes, find) {
   const isCited = ({ path, name }) => path === cited.path && name === cited.name;
   return nodes.some(node => isCited(node) || node.through.some(isCited) || declaredBehind(node.rest, find).some(({ found: { path, type } }) => isCited({ path, name: type.name })));
 }
+/** Says why a cited line opens no type: this figure does not read the language, the file cannot be read, or another line begins the type. Called by {@link checkDeclarations}. @param types - What the file declares (`SourceTypes` of `src/utils/writtenType.ts`). @example undeclaredWords('a.ts', { isKnownLanguage: true, isRead: true, lines: [3] }) // => 'begins no type that Codebook reads; in a.ts they begin on lines 3.' */
+function undeclaredWords(path, { isKnownLanguage, isRead, lines }) {
+  const reads = 'interface, type, class and enum in TypeScript, struct and enum in Rust, struct, class, actor and enum in Swift, and struct and interface in Go';
+  if (!isKnownLanguage) return `is not read: this figure does not know the language of ${path}, whatever the line declares. It reads ${reads}. Take another kind of figure, such as numbered-callouts.`;
+  if (!isRead) return `Codebook cannot read ${path}: its syntax has a mistake. Take another declaration, or another kind of figure.`;
+  return lines.length ? `begins no type that Codebook reads; in ${path} they begin on lines ${lines.slice(0, 20).join(', ')}.` : `${path} declares no type that Codebook reads. It reads ${reads}.`;
+}
 /** Checks that each cited line begins a type Codebook reads. Called by {@link checkTypeExpansion}. */
 function checkDeclarations(declarations, read, report) {
   declarations.forEach((cited, index) => {
     const place = `declarations[${index}]`, source = checkCitation(cited, place, read, report);
     if (!source || source.types().at(cited.line)) return;
-    const { lines, isRead } = source.types();
-    const none = isRead ? `${cited.path} declares no type that Codebook reads. It reads interface, type, class and enum in TypeScript, struct and enum in Rust, struct, class, actor and enum in Swift, and struct and interface in Go.` : `Codebook cannot read ${cited.path}: its syntax has a mistake. Take another declaration, or another kind of figure.`;
-    report.add(`${place}.line`, lines.length ? `begins no type that Codebook reads; in ${cited.path} they begin on lines ${lines.slice(0, 20).join(', ')}.` : none);
+    report.add(`${place}.line`, undeclaredWords(cited.path, source.types()));
   });
 }
 /** Checks what the fields of a Type Expansion say together: the first declaration opens into something, every other one is met on the way, and every note stands at a field. Called once every field has its form. @example checkTypeExpansion(record, read, report) */
@@ -558,7 +568,6 @@ function checkTypeExpansion({ declarations, notes = [] }, read, report) {
   const root = typeTreeOf(declarations, read), nodes = nodesOf(root), names = new Set(nodes.map(({ name }) => name)), find = typeFinderOf(declarations, read);
   checkRootFields(root, find, report);
   if (report.problems.length) return;
-  if (nodes.length === 1 && root.rows.length + root.functions.length < 2) report.add('declarations[0]', `“${root.name}” opens into nothing more than its line; say it in a sentence.`);
   declarations.forEach(({ path, line }, index) => {
     const { name } = read.sourceOf(path).types().at(line);
     if (!isOnTheWay({ path, name }, nodes, find)) report.add(`declarations[${index}]`, `no field on the way from “${root.name}” leads to this “${name}”, so nobody can open it; take it out.`);
@@ -1010,6 +1019,8 @@ function expressionsMeantBy(piece, found, line) {
 function expressionsAt({ path, line, has }, read) {
   const source = read.sourceOf(path), all = source.expressions()?.filter(one => one.line === line), shown = squeezed(source.shown[line - 1]);
   if (!all) return { why: `Codebook cannot read ${path}: its syntax has a mistake.` };
+  // A file of another language has no syntax here, and may well hold an expression.
+  if (!source.syntax()) return { why: `Codebook reads regular expressions of JavaScript and TypeScript only, so it does not compare the tracks with ${path}:${line}.` };
   if (!all.length) return { why: `Codebook finds no regular expression on ${path}:${line} to compare the tracks with.` };
   const found = expressionsMeantBy(has, all, source.raw[line - 1]);
   // What it takes could tell what the line hides.
@@ -1413,7 +1424,7 @@ const pageLines = () => [
 const READING_STYLES = `
 .wiki-article .codebook-explainer .xr-told{margin:.4rem 0 .8rem;font-size:1.05rem;line-height:1.9}.xr-word{border-bottom:2px dotted var(--link);border-radius:2px;padding:.05rem .1rem;-webkit-box-decoration-break:clone;box-decoration-break:clone}[data-live] :is(.xr-word,.xr-piece){cursor:pointer}[data-live] .xr-word:hover{background:var(--panel-2)}
 .codebook-explainer [role=button]:focus-visible{outline:2px solid var(--link);outline-offset:2px}.xr-word[aria-expanded=true]{border-bottom-style:solid;background:var(--lit)}
-.xr-piece{border-bottom:1px dotted var(--muted)}.codebook-explainer :is(.xr-word,.xr-piece).xp-lit{border-bottom:2px solid var(--link);background:color-mix(in srgb,var(--link) 26%,transparent)}.wiki-article .codebook-explainer .xr-linked-why{font-size:.8rem}.xr-linked-why .xp-why{display:inline}
+.xr-piece{border-bottom:1px dotted var(--muted)}.codebook-explainer :is(.xr-word,.xr-piece).xp-lit{border-bottom:2px solid var(--link);background:color-mix(in srgb,var(--link) 26%,transparent)}.xr-linked-why .xp-why{display:inline}
 .xr-steps .xr-beside{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:0 1rem;align-items:start;padding:.35rem 0;border-top:1px solid var(--border)}.codebook-explainer .xr-beside .xp-code{margin:0;padding:.1rem 0}.xr-beside .xp-line{padding-left:2.7rem}.xr-beside .xp-line::before{width:2rem}.xr-beside .xr-saying{margin:0}.codebook-explainer .xr-beside.xp-lit{box-shadow:inset 3px 0 var(--link)}
 .xr-saying{padding-left:.5rem}.xr-in-1{padding-left:1.6rem}.xr-in-2{padding-left:2.7rem}.xr-in-3{padding-left:3.8rem}.xr-in-4{padding-left:4.9rem}[data-live] .xr-saying .xp-press{cursor:pointer}.wiki-article .codebook-explainer .xr-left-out>p{font-size:.8rem;font-style:italic;color:var(--muted)}.xr-left-out .xp-line{color:var(--muted)}.codebook-explainer .xr-saying .xp-press.xp-lit{background:none}.xr-beside.xp-lit .xp-mark{background:var(--link);color:var(--bg)}
 .xr-only .xr-beside:not(.xp-lit) .xp-code,.xr-only .xr-left-out{display:none}
@@ -1449,33 +1460,33 @@ const LINE_OF_CODE = { line: lineNumber, has: textOf(TEXT_LIMITS.piece) };
 /** The kinds of this family by their name on the Explainer Pattern page. */
 const READING_KINDS = new Map([
   ['linked-highlighting', {
-    fields: { text: textOf(READ_LIMITS.told), code: SHOWN_CODE, links: listOf(2, 8, { words: textOf(READ_LIMITS.words), pieces: listOf(1, 4, { ...LINE_OF_CODE, nth: optional(ordinal) }), ...INFERRED_FIELD }) },
-    check: checkLinkedHighlighting, draw: withEnd(drawLinkedHighlighting), explanationOf: ({ text }) => [text],
+    fields: { text: textOf(TEXT_LIMITS.text), code: SHOWN_CODE, links: listOf(1, ANY_NUMBER, { words: textOf(TEXT_LIMITS.text), pieces: listOf(1, ANY_NUMBER, { ...LINE_OF_CODE, nth: optional(ordinal) }), ...INFERRED_FIELD }) },
+    check: checkLinkedHighlighting, draw: withEnd(drawLinkedHighlighting),
   }],
   ['pseudocode', {
-    fields: { code: SHOWN_CODE, steps: listOf(2, 12, { ...LINE_OF_CODE, endLine: optional(lineNumber), text: textOf(READ_LIMITS.sentence), ...INFERRED_FIELD }) },
-    check: checkPseudocode, draw: withEnd(drawPseudocode), explanationOf: ({ steps }) => steps.map(({ text }) => text),
+    fields: { code: SHOWN_CODE, steps: listOf(1, ANY_NUMBER, { ...LINE_OF_CODE, endLine: optional(lineNumber), text: textOf(TEXT_LIMITS.text), ...INFERRED_FIELD }) },
+    check: checkPseudocode, draw: withEnd(drawPseudocode),
   }],
   ['details-on-demand', {
-    fields: { text: textOf(READ_LIMITS.told), details: listOf(2, 8, { words: textOf(READ_LIMITS.words), ...CITED_FIELDS, endLine: optional(lineNumber), text: optional(textOf(READ_LIMITS.gloss)), ...INFERRED_FIELD }) },
-    check: checkDetailsOnDemand, draw: withEnd(drawDetailsOnDemand), explanationOf: ({ text, details }) => [text, ...details.map(detail => detail.text)],
+    fields: { text: textOf(TEXT_LIMITS.text), details: listOf(1, ANY_NUMBER, { words: textOf(TEXT_LIMITS.text), ...CITED_FIELDS, endLine: optional(lineNumber), text: optional(textOf(TEXT_LIMITS.text)), ...INFERRED_FIELD }) },
+    check: checkDetailsOnDemand, draw: withEnd(drawDetailsOnDemand),
   }],
   ['variable-level-of-detail', {
-    fields: { code: SHOWN_CODE, parts: listOf(1, 20, { ...LINE_OF_CODE, text: textOf(READ_LIMITS.sentence), ...INFERRED_FIELD }) },
-    check: checkVariableLevel, draw: withEnd(drawVariableLevel), explanationOf: ({ parts }) => parts.map(({ text }) => text),
+    fields: { code: SHOWN_CODE, parts: listOf(1, ANY_NUMBER, { ...LINE_OF_CODE, text: textOf(TEXT_LIMITS.text), ...INFERRED_FIELD }) },
+    check: checkVariableLevel, draw: withEnd(drawVariableLevel),
   }],
   ['type-expansion', {
-    fields: { declarations: listOf(1, 8, CITED_FIELDS), notes: optional(listOf(1, 8, { type: textOf(READ_LIMITS.words), field: textOf(READ_LIMITS.words), text: textOf(TEXT_LIMITS.note), ...INFERRED_FIELD })) },
-    check: checkTypeExpansion, draw: withEnd(drawTypeExpansion), filesOf: filesOfTypes, explanationOf: ({ notes = [] }) => notes.map(({ text }) => text),
+    fields: { declarations: listOf(1, ANY_NUMBER, CITED_FIELDS), notes: optional(listOf(1, ANY_NUMBER, { type: textOf(TEXT_LIMITS.name), field: textOf(TEXT_LIMITS.name), text: textOf(TEXT_LIMITS.text), ...INFERRED_FIELD })) },
+    check: checkTypeExpansion, draw: withEnd(drawTypeExpansion), filesOf: filesOfTypes,
   }],
   ['faded-worked-example', {
-    fields: { steps: listForm(2, 5, textOf(READ_LIMITS.words)), examples: listOf(2, 4, { title: textOf(READ_LIMITS.words), lines: listOf(2, 5, { ...CITED_FIELDS, why: textOf(TEXT_LIMITS.note), ...INFERRED_FIELD }) }) },
-    check: checkFadedExample, draw: withEnd(drawFadedExample), explanationOf: ({ steps, examples }) => [...steps, ...examples.flatMap(({ lines }) => lines.map(({ why }) => why))],
+    fields: { steps: listForm(1, ANY_NUMBER, textOf(TEXT_LIMITS.text)), examples: listOf(2, ANY_NUMBER, { title: textOf(TEXT_LIMITS.title), lines: listOf(1, ANY_NUMBER, { ...CITED_FIELDS, why: textOf(TEXT_LIMITS.text), ...INFERRED_FIELD }) }) },
+    check: checkFadedExample, draw: withEnd(drawFadedExample),
   }],
   ['railroad-diagram', {
-    fields: { rules: listOf(1, 8, { name: identifier, is: textOf(READ_LIMITS.grammar), ...CITED_FIELDS, text: optional(textOf(READ_LIMITS.sentence)), ...INFERRED_FIELD }), samples: listOf(2, 6, { text: sampleText, fits: yesOrNo }) },
+    fields: { rules: listOf(1, ANY_NUMBER, { name: identifier, is: textOf(READ_LIMITS.grammar), ...CITED_FIELDS, text: optional(textOf(TEXT_LIMITS.text)), ...INFERRED_FIELD }), samples: listOf(2, ANY_NUMBER, { text: sampleText, fits: yesOrNo }) },
     wordsOf: ({ rules }) => rules.flatMap(({ is }) => joinedTextsIn(readGrammar(is))).join('\n'),
-    check: checkRailroad, draw: withEnd(drawRailroad), explanationOf: ({ rules }) => rules.map(({ text }) => text),
+    check: checkRailroad, draw: withEnd(drawRailroad),
   }],
 ]);
 /** The family as `explainer-families.mjs` lists it. */

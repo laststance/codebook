@@ -18,7 +18,7 @@ const NODE_MODULES_SEGMENT = 'node_modules'
  * @throws The signal's abort reason when `signal` is already aborted.
  * @returns The library with the declared folder and its real path; the name is the declared folder until the route knows the package name. `undefined` when the file is not in the library's own source.
  * @example
- * await detectPackedLibraryStop('/repo', 'packages/toolkit', 'packages/toolkit/src/createSlice.ts') // => { name: 'packages/toolkit', folder: 'packages/toolkit', realFolder: '/repo/packages/toolkit' }
+ * await detectPackedLibraryStop('/repo', 'packages/widgets', 'packages/widgets/src/list.ts') // => { name: 'packages/widgets', folder: 'packages/widgets', realFolder: '/repo/packages/widgets' }
  */
 export async function detectPackedLibraryStop(
   repositoryRoot: string,

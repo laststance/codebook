@@ -10,19 +10,19 @@ import { configuredDomExpression } from '../utils/configuredDomExpression'
 import { configuredRuntimeHarness } from './utils/configuredRuntimeHarness'
 import { fakePageContext, type FakePageElement } from './utils/fakePageContext'
 
-/** The page of the development target's invoices route before the search: the heading and the search box without a value attribute. */
+/** A page with a list before the search: the heading and the search box without a value attribute. */
 const PAGE_BEFORE_SEARCH: FakePageElement[] = [
-  { selector: 'h1', textContent: 'Invoices' },
-  { selector: 'input[placeholder="Search invoices..."]', textContent: '' },
+  { selector: 'h1', textContent: 'Products' },
+  { selector: 'input[name="search"]', textContent: '' },
 ]
 
-/** The same route after the search "paid": the search box's value attribute carries the term. */
+/** The same route after the search "tea": the search box's value attribute carries the term. */
 const PAGE_AFTER_SEARCH: FakePageElement[] = [
-  { selector: 'h1', textContent: 'Invoices' },
+  { selector: 'h1', textContent: 'Products' },
   {
-    selector: 'input[placeholder="Search invoices..."]',
+    selector: 'input[name="search"]',
     textContent: '',
-    attributes: { value: 'paid' },
+    attributes: { value: 'tea' },
   },
 ]
 
@@ -47,7 +47,7 @@ function holdsOn(elements: FakePageElement[]): boolean {
   return answer.ready
 }
 
-// Value: protects=the help's search quick start run as written: Codebook's guard (the run-level after conditions must not hold before the last operation) lets operation 1 through, the re-render hit pauses as a server render observed after operation 1, and after the continue the run completes; fails_when=the quick start's after already holds on the page before the search (the h1 "Invoices" condition), so the operation is refused with INPUT_NOT_ACCEPTED and the run never reaches the pause; no_claim=a real Next dev server or the target's real markup (stand-in page)
+// Value: protects=the help's search quick start run as written: Codebook's guard (the run-level after conditions must not hold before the last operation) lets operation 1 through, the re-render hit pauses as a server render observed after operation 1, and after the continue the run completes; fails_when=the quick start's after already holds on the page before the search (an h1 condition), so the operation is refused with INPUT_NOT_ACCEPTED and the run never reaches the pause; no_claim=a real Next dev server or an application's real markup (stand-in page)
 test('the search quick start sends its operation and pauses the re-render after operation 1, then completes', async (context) => {
   // Arrange
   const harness = await configuredRuntimeHarness(
@@ -57,8 +57,8 @@ test('the search quick start sends its operation and pauses the re-render after 
     {
       participant: 'server',
       serverSeal: 'rsc',
-      serverRuntime: { route: '/dashboard/invoices' },
-      entryPath: '/dashboard/invoices',
+      serverRuntime: { route: '/products' },
+      entryPath: '/products',
       before: [...SERVER_RENDER_SEARCH_CONFIGURATION.before],
       after: [...SERVER_RENDER_SEARCH_CONFIGURATION.after],
       operations: {
@@ -76,7 +76,7 @@ test('the search quick start sends its operation and pauses the re-render after 
     () => harness.inputsSeen() === 1,
     'the search input reached the page',
   )
-  harness.server!.hit({ route: '/dashboard/invoices' })
+  harness.server!.hit({ route: '/products' })
   const pause = await waitUntil(
     () => harness.run.view().participants.server?.snapshot,
     'the published server pause',
@@ -96,7 +96,7 @@ test('the search quick start sends its operation and pauses the re-render after 
   assert.equal(harness.run.view().status, 'completed')
 })
 
-// Value: protects=the quick start's run-level after is a condition only the searched page satisfies; fails_when=it holds on the page before the search (an h1 "Invoices" condition does) or no longer holds after it; no_claim=the target's real pagination markup (a stand-in page)
+// Value: protects=the quick start's run-level after is a condition only the searched page satisfies; fails_when=it holds on the page before the search (a condition on a heading that both pages have does) or no longer holds after it; no_claim=the target's real pagination markup (a stand-in page)
 test('the search quick start run-level after does not hold before the search and holds after it', () => {
   // Arrange: the pages before and after the search
   // Act

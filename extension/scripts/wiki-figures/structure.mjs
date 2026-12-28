@@ -102,7 +102,7 @@ async function checkStructure(page, options, { record, openWiki, motionOf }) {
           opened.rows.join() === 'Shelf,findBooks,query,pool.query,toBook',
         doesTheTreeBeginWithItsFirstProp:
           first.tree.panel ===
-            'word: Page gives it to Filter on line 9, to Shelf on line 11.' &&
+            'topic: Page gives it to Filter on line 9, to Shelf on line 11.' &&
           first.tree.lit.length === 3,
         isThePropFollowed:
           followed.panel === 'book: Shelf gives it to Cover on line 9.' &&
@@ -166,7 +166,7 @@ async function checkStructure(page, options, { record, openWiki, motionOf }) {
     await page.keyboard.press('Enter')
     const folded = await stateOf('annotated-file-tree')
     await figureOf('ui-to-code-map')
-      .getByRole('button', { name: 'Search field' })
+      .getByRole('button', { name: 'List of topics' })
       .focus()
     await page.keyboard.press('Space')
     const chosen = await stateOf('ui-to-code-map')
@@ -186,9 +186,9 @@ async function checkStructure(page, options, { record, openWiki, motionOf }) {
           buttonsIn('semantic-zoom') === 4,
         doesEnterFold: folded.rows.join() === 'reading-room/',
         doesSpaceChoose: chosen.panel.startsWith(
-          'Search field is drawn by Filter',
+          'List of topics is drawn by Filter',
         ),
-        isTheFocusKept: chosen.focused === 'Search field',
+        isTheFocusKept: chosen.focused === 'List of topics',
       },
     )
   }

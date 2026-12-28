@@ -20,7 +20,7 @@ function projectOf(files: Record<string, string[]>): FigureProject {
   }
 }
 
-// Value: protects=the reader of a Component Tree in a Next.js app, where a page imports a component under another name than its file declares; fails_when=the other name is not known, or a component of the same file that is not the default takes it; why_new=Cycle 0211 (seen in nextjs-dashboard); seam=invented files
+// Value: protects=the reader of a Component Tree in a Next.js app, where a page imports a component under another name than its file declares; fails_when=the other name is not known, or a component of the same file that is not the default takes it; seam=invented files
 test('a source finds what another file declares under the name it imports it by', () => {
   // Arrange
   const project = projectOf({
@@ -33,7 +33,7 @@ test('a source finds what another file declares under the name it imports it by'
     ],
     'app/table.tsx': [
       'export function Row() {}',
-      'export default async function InvoicesTable() {}',
+      'export default async function BookingsTable() {}',
     ],
   })
   const page = project.sourceOf('app/page.tsx')!
@@ -48,7 +48,7 @@ test('a source finds what another file declares under the name it imports it by'
   }
 
   // Act / Assert
-  assert.deepEqual(usedAs('InvoicesTable', 2), ['Table'])
+  assert.deepEqual(usedAs('BookingsTable', 2), ['Table'])
   assert.deepEqual(usedAs('Row', 1), ['Line'])
   assert.deepEqual(usedAs('Suspense'), ['Suspense', 'react'])
   assert.deepEqual(usedAs('Missing'), [])

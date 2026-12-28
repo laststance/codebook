@@ -266,14 +266,14 @@ test('a run with an entry-render stop and an operation without a stop is saved a
   const run = await serviceHostedEntryRun(context, {
     savedSession: { admission: 'saved' },
     entryAnswer: { status: 307, location: '/login' },
-    navigationLandings: ['/dashboard', '/dashboard'],
+    navigationLandings: ['/reception', '/reception'],
     documentReadyState: 'complete',
     loadingFromNavigation: 2,
     operations: {
       operations: [
         {
           kind: 'click',
-          title: 'Create Invoice',
+          title: 'Create Booking',
           selector: 'button[type=submit]',
         },
       ],
@@ -291,7 +291,7 @@ test('a run with an entry-render stop and an operation without a stop is saved a
     () => harness.navigations.length >= 2,
     'the entry navigation started',
   )
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   await waitUntil(() => state().state === 'paused-server', 'the entry pause')
   harness.setDocumentReadyState('complete')
   await service.continue(state().participants.server!.continueArguments!)

@@ -64,7 +64,7 @@ test('live browser reservation splits left via newGroupLeft and stop-file fallba
   await harness.reader.attach(harness.service)
   readerSeams(harness).stopOwnTimer()
   harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-  harness.focusMutableDraft('invoice-form.tsx', 1)
+  harness.focusMutableDraft('stock-form.tsx', 1)
   try {
     // Act: start live Application viewport
     await harness.reader.presentation.createViewport(
@@ -86,7 +86,7 @@ test('live browser reservation splits left via newGroupLeft and stop-file fallba
     assert.equal(harness.panelColumn('codebook.scopedBrowser'), 1)
     assert.equal(harness.groups.length, 2)
     assert.equal(
-      harness.groups[1]!.tabs.some((tab) => tab.label === 'invoice-form.tsx'),
+      harness.groups[1]!.tabs.some((tab) => tab.label === 'stock-form.tsx'),
       true,
     )
     assert.equal(Reflect.get(Object(harness.editorLayout()), 'orientation'), 0)
@@ -334,7 +334,7 @@ test("a Study opened while a run's output terminal is opening waits for it and s
   await harness.reader.attach(harness.service)
   readerSeams(harness).stopOwnTimer()
   harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-  harness.focusMutableDraft('actions.ts', 1)
+  harness.focusMutableDraft('orders.ts', 1)
   await harness.reader.presentation.createViewport(
     'earlier-run',
     () => {},
@@ -395,7 +395,7 @@ test("a Study opened while a run's output terminal is opening waits for it and s
   }
 })
 
-// protects=a test run started from an open Study gets a fourth column, the stopped source opens in the Application's group and the Study asks for a layout the learner never touched (native check of Cycle 0192, desktop-walkthrough's Mirror test).
+// protects=a test run started from an open Study gets a fourth column, the stopped source opens in the Application's group and the Study asks for a layout the learner never touched.
 for (const host of ['Visual Studio Code', 'Cursor'])
   test(`in ${host} a run's output terminal takes the Application's place in an open Study and keeps its three columns`, async () => {
     // Arrange: the Study shows its Application in the learner's own first group.
@@ -405,7 +405,7 @@ for (const host of ['Visual Studio Code', 'Cursor'])
     await harness.reader.attach(harness.service)
     readerSeams(harness).stopOwnTimer()
     harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-    harness.focusMutableDraft('actions.ts', 1)
+    harness.focusMutableDraft('orders.ts', 1)
     let terminal: RunOutputTerminal | undefined
     const columns = (): string[][] =>
       harness.groups.map((group) => group.tabs.map((tab) => tab.label))
@@ -438,7 +438,7 @@ for (const host of ['Visual Studio Code', 'Cursor'])
       // Assert
       assert.deepEqual(columnsOfTheRun, [
         ['codebook · Application', 'Codebook · Test output 12345678'],
-        ['article-source.ts', 'actions.ts', 'Captured-overview.mts'],
+        ['article-source.ts', 'orders.ts', 'Captured-overview.mts'],
         ['codebook · Study'],
       ])
       // The debugger opens a stop's file in the group used last: the source column, not the Study's.
@@ -446,7 +446,7 @@ for (const host of ['Visual Studio Code', 'Cursor'])
       assert.equal(isConfirmed, true)
       assert.deepEqual(columns(), [
         ['codebook · Application'],
-        ['article-source.ts', 'actions.ts', 'Captured-overview.mts'],
+        ['article-source.ts', 'orders.ts', 'Captured-overview.mts'],
         ['codebook · Study'],
       ])
     } finally {
@@ -463,7 +463,7 @@ test('a run beside a Study whose source stands in a floating window does not foc
   await harness.reader.attach(harness.service)
   readerSeams(harness).stopOwnTimer()
   harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-  harness.focusMutableDraft('actions.ts', 1)
+  harness.focusMutableDraft('orders.ts', 1)
   let terminal: RunOutputTerminal | undefined
   try {
     await harness.reader.open()
@@ -517,8 +517,8 @@ test("a run beside a Study that uses the learner's own two groups leaves those c
     orientation: 0,
     groups: [{ size: 550 }, { size: 550 }],
   })
-  harness.focusMutableDraft('actions.ts', 1)
-  harness.focusMutableDraft('schema.ts', 2)
+  harness.focusMutableDraft('orders.ts', 1)
+  harness.focusMutableDraft('columns.ts', 2)
   let terminal: RunOutputTerminal | undefined
   const columns = (): string[][] =>
     harness.groups.map((group) => group.tabs.map((tab) => tab.label))
@@ -570,7 +570,7 @@ for (const reusesApplication of [true, false])
     readerSeams(harness).stopOwnTimer()
     harness.replaceGroupObjectsOnTabChanges()
     harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-    harness.focusMutableDraft('actions.ts', 1)
+    harness.focusMutableDraft('orders.ts', 1)
     let terminal: RunOutputTerminal | undefined
     try {
       if (reusesApplication)
@@ -669,7 +669,7 @@ test('prepareOutputTerminalPlace opens terminal in unlocked left column, returns
   harness.useHostAppName('Cursor')
   harness.replaceGroupObjectsOnTabChanges()
   harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-  harness.focusMutableDraft('actions.ts', 1)
+  harness.focusMutableDraft('orders.ts', 1)
   const chat = harness.addSeparateEditorPart()
   chat.focusTab()
   try {
@@ -687,14 +687,14 @@ test('prepareOutputTerminalPlace opens terminal in unlocked left column, returns
     await terminal.ready(new AbortController().signal)
     await placement.finalizeAfterOpen()
 
-    // Assert: opened in unlocked column 1 (not redirected), column 1 locked afterwards, actions.ts in column 2, focusSecondEditorGroup ran, and keyboard focus returned to Cursor chat
+    // Assert: opened in unlocked column 1 (not redirected), column 1 locked afterwards, orders.ts in column 2, focusSecondEditorGroup ran, and keyboard focus returned to Cursor chat
     assert.equal(placement.viewColumn, 1)
     assert.equal(harness.createdTerminals.length, 1)
     assert.equal(harness.createdTerminals[0]!.lockedAtOpen, false)
     assert.equal(harness.createdTerminals[0]!.openedInColumn, 1)
     assert.equal(harness.groups[0]!.locked, true)
     assert.equal(
-      harness.groups[1]!.tabs.some((tab) => tab.label === 'actions.ts'),
+      harness.groups[1]!.tabs.some((tab) => tab.label === 'orders.ts'),
       true,
     )
     assert.equal(
@@ -703,14 +703,14 @@ test('prepareOutputTerminalPlace opens terminal in unlocked left column, returns
     )
     assert.equal(chat.focused(), true)
 
-    // Act: dispose terminal and release -> empty owned group 1 retires cleanly, leaving actions.ts in group 1
+    // Act: dispose terminal and release -> empty owned group 1 retires cleanly, leaving orders.ts in group 1
     terminal.dispose()
     await placement.release()
 
-    // Assert: owned empty terminal group retired cleanly without stealing Cursor chat focus, leaving actions.ts in column 1 beside the separate chat part
+    // Assert: owned empty terminal group retired cleanly without stealing Cursor chat focus, leaving orders.ts in column 1 beside the separate chat part
     assert.equal(harness.groups.length, 2)
     assert.equal(
-      harness.groups[0]!.tabs.some((tab) => tab.label === 'actions.ts'),
+      harness.groups[0]!.tabs.some((tab) => tab.label === 'orders.ts'),
       true,
     )
     assert.equal(chat.focused(), true)
@@ -723,7 +723,7 @@ test('prepareOutputTerminalPlace opens terminal in unlocked left column, returns
   await preserveHarness.reader.attach(preserveHarness.service)
   readerSeams(preserveHarness).stopOwnTimer()
   preserveHarness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-  preserveHarness.focusMutableDraft('actions.ts', 1)
+  preserveHarness.focusMutableDraft('orders.ts', 1)
   try {
     const placement =
       await preserveHarness.reader.presentation.prepareOutputTerminalPlace!()
@@ -759,7 +759,7 @@ test('prepareOutputTerminalPlace opens terminal in unlocked left column, returns
   await reuseHarness.reader.attach(reuseHarness.service)
   readerSeams(reuseHarness).stopOwnTimer()
   reuseHarness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-  reuseHarness.focusMutableDraft('actions.ts', 1)
+  reuseHarness.focusMutableDraft('orders.ts', 1)
   try {
     await reuseHarness.reader.presentation.createViewport(
       'existing-app',
@@ -880,7 +880,7 @@ test('an empty vertical applicationGroupMarker leftover from 0.2.168.0 still ret
   }
 })
 
-// Value: protects=verified Cursor 3.34.8 and Devin 1.141.2 host-event traces for side-by-side `newGroupLeft` + two-phase unlocked editor terminal placement with chat both open and closed, plus real `HostOrderInterposer` window replay driving `prepareOutputTerminalPlace` + `RunOutputTerminal` + `finalizeAfterOpen`; fails_when=any trace drops `new-group-left`/`create-terminal-in-editor`/`lock-left-group` order, loses `actions.ts` in column 2, or fails window replay in Cursor or Devin event order; no_claim=VS Code host traces not yet recorded
+// Value: protects=verified Cursor 3.34.8 and Devin 1.141.2 host-event traces for side-by-side `newGroupLeft` + two-phase unlocked editor terminal placement with chat both open and closed, plus real `HostOrderInterposer` window replay driving `prepareOutputTerminalPlace` + `RunOutputTerminal` + `finalizeAfterOpen`; fails_when=any trace drops `new-group-left`/`create-terminal-in-editor`/`lock-left-group` order, loses `orders.ts` in column 2, or fails window replay in Cursor or Devin event order; no_claim=VS Code host traces not yet recorded
 test('committed Cursor 3.34.8 and Devin 1.141.2 side-by-side host traces confirm newGroupLeft and two-phase terminal placement in column 1 and replay cleanly', async () => {
   const fixtures = [
     {
@@ -906,7 +906,7 @@ test('committed Cursor 3.34.8 and Devin 1.141.2 side-by-side host traces confirm
   ] as const
 
   for (const fixture of fixtures) {
-    // Arrange & Act: verify trace structure, ordered marks, 2-column horizontal split, and column 1 terminal beside column 2 actions.ts
+    // Arrange & Act: verify trace structure, ordered marks, 2-column horizontal split, and column 1 terminal beside column 2 orders.ts
     const trace = readHostTrace(fixture.file)
     const markLabels = trace.marks.map((mark) => mark.label)
     const newGroupLeftIdx = markLabels.indexOf('new-group-left')
@@ -947,8 +947,8 @@ test('committed Cursor 3.34.8 and Devin 1.141.2 side-by-side host traces confirm
     )
     assert.deepEqual(
       labelsBeforeLock(2),
-      [{ label: 'actions.ts', kind: 'text' }],
-      `${fixture.file}: actions.ts in column 2 before the lock`,
+      [{ label: 'orders.ts', kind: 'text' }],
+      `${fixture.file}: orders.ts in column 2 before the lock`,
     )
   }
 
@@ -993,9 +993,9 @@ test('committed Cursor 3.34.8 and Devin 1.141.2 side-by-side host traces confirm
         harness.addSeparateEditorPart()
         harness.leaveEmptyGroup(2)
       }
-      // Both Cursor 3.34.8 and Devin 1.141.2 keep reporting actions.ts as activeTextEditor across newGroupLeft until the terminal opens in column 1.
+      // Both Cursor 3.34.8 and Devin 1.141.2 keep reporting orders.ts as activeTextEditor across newGroupLeft until the terminal opens in column 1.
       harness.keepTextEditorReportAfterNewGroup()
-      harness.focusMutableDraft('actions.ts', 1)
+      harness.focusMutableDraft('orders.ts', 1)
       replay.bypass(false)
       const options = {
         dropTabLabels: ['article-source.ts', 'codebook · Repository Wiki'],
@@ -1043,7 +1043,7 @@ test('committed Cursor 3.34.8 and Devin 1.141.2 side-by-side host traces confirm
       assert.equal(harness.createdTerminals[0]!.openedInColumn, 1)
       assert.equal(harness.groups[0]!.locked, true)
       assert.equal(
-        harness.groups[1]!.tabs.some((tab) => tab.label === 'actions.ts'),
+        harness.groups[1]!.tabs.some((tab) => tab.label === 'orders.ts'),
         true,
       )
       terminal.dispose()
@@ -1054,7 +1054,7 @@ test('committed Cursor 3.34.8 and Devin 1.141.2 side-by-side host traces confirm
         `${replayFixture.file}: empty owned terminal group must retire cleanly even after Cursor wrapper replacements`,
       )
       assert.equal(
-        harness.groups[0]!.tabs.some((tab) => tab.label === 'actions.ts'),
+        harness.groups[0]!.tabs.some((tab) => tab.label === 'orders.ts'),
         true,
       )
     } finally {
@@ -1069,7 +1069,7 @@ test("a closed Application pane's column is not taken for a run's output, and a 
   await closedAppHarness.reader.attach(closedAppHarness.service)
   readerSeams(closedAppHarness).stopOwnTimer()
   closedAppHarness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-  closedAppHarness.focusMutableDraft('actions.ts', 1)
+  closedAppHarness.focusMutableDraft('orders.ts', 1)
   try {
     await closedAppHarness.reader.presentation.createViewport(
       'will-close',
@@ -1150,7 +1150,7 @@ test("Study opened in Live while a run's output terminal stands in column 1 take
   await adoptHarness.reader.attach(adoptHarness.service)
   readerSeams(adoptHarness).stopOwnTimer()
   adoptHarness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-  adoptHarness.focusMutableDraft('actions.ts', 1)
+  adoptHarness.focusMutableDraft('orders.ts', 1)
   try {
     adoptHarness.service.start({
       instanceId: adoptHarness.service.instanceId,
@@ -1178,11 +1178,11 @@ test("Study opened in Live while a run's output terminal stands in column 1 take
     // Act: trigger Study live open while script terminal owns Column 1
     await adoptHarness.reader.open()
 
-    // Assert: Column 1 adopted (2 columns = [App+Terminal, actions.ts], not 3 columns displacing terminal to Column 2), actions.ts stayed in Column 2
+    // Assert: Column 1 adopted (2 columns = [App+Terminal, orders.ts], not 3 columns displacing terminal to Column 2), orders.ts stayed in Column 2
     assert.equal(adoptHarness.groups.length, 2)
     assert.equal(adoptHarness.panelColumn('codebook.scopedBrowser'), 1)
     assert.equal(
-      adoptHarness.groups[1]!.tabs.some((tab) => tab.label === 'actions.ts'),
+      adoptHarness.groups[1]!.tabs.some((tab) => tab.label === 'orders.ts'),
       true,
     )
     // Stopping the script disposes only its terminal and keeps the adopted Application group locked
@@ -1202,7 +1202,7 @@ test("a run's output column that is the only column left is unlocked when the ru
   await soleHarness.reader.attach(soleHarness.service)
   readerSeams(soleHarness).stopOwnTimer()
   soleHarness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-  soleHarness.focusMutableDraft('actions.ts', 1)
+  soleHarness.focusMutableDraft('orders.ts', 1)
   try {
     const placement =
       await soleHarness.reader.presentation.prepareOutputTerminalPlace!()
@@ -1298,7 +1298,7 @@ test('a refused Restore keeps the layout the learner made by hand', async () => 
     })
     rollbackHarness.groups.splice(1)
     rollbackHarness.activateEditorGroup(1)
-    rollbackHarness.focusMutableDraft('actions.ts', 1)
+    rollbackHarness.focusMutableDraft('orders.ts', 1)
     await rollbackHarness.reader.openRecording(rollbackHarness.studyId)
     await rollbackHarness.controller.settle()
     const manualVertical = {
@@ -1358,16 +1358,16 @@ test('a refused Restore keeps the layout the learner made by hand', async () => 
   }
 })
 
-// Value: protects=Cursor non-page output-terminal placement reusing an open Application column when Cursor's separate Agent chat part holds keyboard focus while `tabGroups.activeTabGroup` still names Column 1 (Cursor N62 quirk, also after 3-col Overview -> Return leaves stale `applicationGroup.count`); fails_when=`focusTabGroupByIdentity` skips `workbench.action.focusFirstEditorGroup` because `activeTabGroup === group` or `prepareReusedOutputTerminalGroup` mistakes the chat part for a main column, causing `lockEditorGroup` to lock the chat part twice and reject with "Native focus changed before the output terminal group could be locked."; why_new=Cycle 0173 Native QA Check 3 Attempt 1 in real Cursor 3.34.8 on reduxjs/redux; seam=wraps `harness.editor.commands.executeCommand` to route active-group lock/unlock to Cursor's separate chat part while `chatPartFocused` stays true until `focusFirstEditorGroup` transfers focus to Column 1; no_claim=Devin or VS Code multi-window drag timing
+// Value: protects=Cursor non-page output-terminal placement reusing an open Application column when Cursor's separate Agent chat part holds keyboard focus while `tabGroups.activeTabGroup` still names Column 1 (Cursor N62 quirk, also after 3-col Overview -> Return leaves stale `applicationGroup.count`); fails_when=`focusTabGroupByIdentity` skips `workbench.action.focusFirstEditorGroup` because `activeTabGroup === group` or `prepareReusedOutputTerminalGroup` mistakes the chat part for a main column, causing `lockEditorGroup` to lock the chat part twice and reject with "Native focus changed before the output terminal group could be locked."; why_new=Cursor 3.34.8 refused the terminal this way in a real run; seam=wraps `harness.editor.commands.executeCommand` to route active-group lock/unlock to Cursor's separate chat part while `chatPartFocused` stays true until `focusFirstEditorGroup` transfers focus to Column 1; no_claim=Devin or VS Code multi-window drag timing
 test('Cursor reused output-terminal placement forces focus onto Column 1 when separate Agent chat holds keyboard focus behind activeTabGroup === Column 1', async () => {
-  // Arrange: Cursor with 2 main groups (Application locked in Column 1, actions.ts in Column 2) + separate Agent chat part in Column 3, and stale applicationGroup.count === 3 after Overview -> Return.
+  // Arrange: Cursor with 2 main groups (Application locked in Column 1, orders.ts in Column 2) + separate Agent chat part in Column 3, and stale applicationGroup.count === 3 after Overview -> Return.
   const harness = await workspaceHarness(false)
   await harness.reader.attach(harness.service)
   readerSeams(harness).stopOwnTimer()
   harness.useHostAppName('Cursor')
   harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
   const chat = harness.addSeparateEditorPart()
-  harness.focusMutableDraft('actions.ts', 1)
+  harness.focusMutableDraft('orders.ts', 1)
   const originalExecuteCommand = harness.editor.commands.executeCommand
   try {
     await harness.reader.presentation.createViewport(
@@ -1472,7 +1472,7 @@ test('StudyWorkspace adopts Column 1 output-terminal group beside focused Cursor
       harness.leavePaneFocusUnreportedBesideChat()
       harness.redirectShowsBesideChatToLastActiveGroup()
       harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-      harness.focusMutableDraft('actions.ts', 1)
+      harness.focusMutableDraft('orders.ts', 1)
       const chat = harness.addSeparateEditorPart()
       chat.focusTab()
       try {
@@ -1490,7 +1490,7 @@ test('StudyWorkspace adopts Column 1 output-terminal group beside focused Cursor
         await terminal.ready(new AbortController().signal)
         await placement.finalizeAfterOpen(undefined, terminalName)
 
-        // Preconditions: 3 groups ([Col 1 terminal, Col 2 actions.ts, Col 3 chat]), Cursor Agent chat focused, actions.ts marked preview
+        // Preconditions: 3 groups ([Col 1 terminal, Col 2 orders.ts, Col 3 chat]), Cursor Agent chat focused, orders.ts marked preview
         assert.equal(harness.groups.length, 3)
         assert.equal(harness.groups[0]!.locked, true)
         assert.equal(chat.focused(), true)
@@ -1506,12 +1506,12 @@ test('StudyWorkspace adopts Column 1 output-terminal group beside focused Cursor
           'normal',
         )
 
-        // Assert: adopted Column 1 (still 3 groups: [App+Terminal, actions.ts, chat]), actions.ts preserved in Column 2 with preview flag intact, keyboard returned to Cursor Agent chat
+        // Assert: adopted Column 1 (still 3 groups: [App+Terminal, orders.ts, chat]), orders.ts preserved in Column 2 with preview flag intact, keyboard returned to Cursor Agent chat
         assert.equal(harness.groups.length, 3)
         assert.equal(harness.panelColumn('codebook.scopedBrowser'), 1)
         assert.equal(harness.groups[0]!.locked, true)
         assert.equal(
-          harness.groups[1]!.tabs.some((tab) => tab.label === 'actions.ts'),
+          harness.groups[1]!.tabs.some((tab) => tab.label === 'orders.ts'),
           true,
         )
         assert.equal(harness.groups[1]!.activeTab?.isPreview, true)
@@ -1540,7 +1540,7 @@ test('StudyWorkspace adopts Column 1 output-terminal group beside focused Cursor
       n62Harness.replaceGroupObjectsOnTabChanges()
       n62Harness.leavePaneFocusUnreportedBesideChat()
       n62Harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-      n62Harness.focusMutableDraft('actions.ts', 1)
+      n62Harness.focusMutableDraft('orders.ts', 1)
       const n62Chat = n62Harness.addSeparateEditorPart()
       n62Chat.focusTab()
       try {
@@ -1577,7 +1577,7 @@ test('StudyWorkspace adopts Column 1 output-terminal group beside focused Cursor
         assert.equal(n62Harness.panelColumn('codebook.scopedBrowser'), 1)
         assert.equal(n62Harness.groups[0]!.locked, true)
         assert.equal(
-          n62Harness.groups[1]!.tabs.some((tab) => tab.label === 'actions.ts'),
+          n62Harness.groups[1]!.tabs.some((tab) => tab.label === 'orders.ts'),
           true,
         )
         assert.equal(n62Chat.focused(), true)
@@ -1604,7 +1604,7 @@ test('StudyWorkspace adopts Column 1 output-terminal group beside focused Cursor
         orientation: 0,
         groups: [{ size: 1100 }],
       })
-      reusedHarness.focusMutableDraft('actions.ts', 1)
+      reusedHarness.focusMutableDraft('orders.ts', 1)
       const reusedChat = reusedHarness.addSeparateEditorPart()
       reusedChat.focusTab()
       try {
@@ -1645,13 +1645,13 @@ test('StudyWorkspace adopts Column 1 output-terminal group beside focused Cursor
           'normal',
         )
 
-        // Assert: Column 1 stays reused and locked, Column 2 keeps actions.ts, keyboard returns to Agent chat
+        // Assert: Column 1 stays reused and locked, Column 2 keeps orders.ts, keyboard returns to Agent chat
         assert.equal(reusedHarness.groups.length, 3)
         assert.equal(reusedHarness.panelColumn('codebook.scopedBrowser'), 1)
         assert.equal(reusedHarness.groups[0]!.locked, true)
         assert.equal(
           reusedHarness.groups[1]!.tabs.some(
-            (tab) => tab.label === 'actions.ts',
+            (tab) => tab.label === 'orders.ts',
           ),
           true,
         )
@@ -1678,7 +1678,7 @@ test('StudyWorkspace adopts Column 1 output-terminal group beside focused Cursor
         orientation: 0,
         groups: [{ size: 1100 }],
       })
-      ignoredHarness.focusMutableDraft('actions.ts', 1)
+      ignoredHarness.focusMutableDraft('orders.ts', 1)
       const ignoredChat = ignoredHarness.addSeparateEditorPart()
       ignoredChat.focusTab()
       const originalExecuteCommand =
@@ -1746,7 +1746,7 @@ test('StudyWorkspace adopts Column 1 output-terminal group beside focused Cursor
       editHarness.useHostAppName('Cursor')
       editHarness.leavePaneFocusUnreportedBesideChat()
       editHarness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-      editHarness.focusMutableDraft('actions.ts', 1)
+      editHarness.focusMutableDraft('orders.ts', 1)
       const editChat = editHarness.addSeparateEditorPart()
       editChat.focusTab()
       const originalExecuteCommand = editHarness.editor.commands.executeCommand
@@ -1824,7 +1824,7 @@ test('StudyWorkspace adopts Column 1 output-terminal group beside focused Cursor
         orientation: 0,
         groups: [{ size: 1100 }],
       })
-      soleChatHarness.focusMutableDraft('actions.ts', 1)
+      soleChatHarness.focusMutableDraft('orders.ts', 1)
       const soleChat = soleChatHarness.addSeparateEditorPart()
       soleChat.focusTab()
       try {
@@ -1882,7 +1882,7 @@ test('StudyWorkspace adopts Column 1 output-terminal group beside focused Cursor
         orientation: 0,
         groups: [{ size: 1100 }],
       })
-      floatingHarness.focusMutableDraft('actions.ts', 1)
+      floatingHarness.focusMutableDraft('orders.ts', 1)
       try {
         const placement =
           await floatingHarness.reader.presentation
@@ -1946,7 +1946,7 @@ test('StudyWorkspace adopts Column 1 output-terminal group beside focused Cursor
         orientation: 0,
         groups: [{ size: 1100 }],
       })
-      emptyFloatHarness.focusMutableDraft('actions.ts', 1)
+      emptyFloatHarness.focusMutableDraft('orders.ts', 1)
       const originalExecuteCommand =
         emptyFloatHarness.editor.commands.executeCommand
       let terminal: RunOutputTerminal | undefined
@@ -2035,7 +2035,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
       await harness.reader.attach(harness.service)
       readerSeams(harness).stopOwnTimer()
       harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-      harness.focusMutableDraft('actions.ts', 1)
+      harness.focusMutableDraft('orders.ts', 1)
       const originalExecuteCommand = harness.editor.commands.executeCommand
       let releaseLayoutRead: (() => void) | undefined
       const blockerAbort = new AbortController()
@@ -2098,7 +2098,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
         assert.equal(releaseDone, true)
         assert.equal(harness.groups.length, 1)
         assert.equal(
-          harness.groups[0]!.tabs.some((tab) => tab.label === 'actions.ts'),
+          harness.groups[0]!.tabs.some((tab) => tab.label === 'orders.ts'),
           true,
         )
       } finally {
@@ -2120,7 +2120,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
       await harness.reader.attach(harness.service)
       readerSeams(harness).stopOwnTimer()
       harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-      harness.focusMutableDraft('actions.ts', 1)
+      harness.focusMutableDraft('orders.ts', 1)
       const originalExecuteCommand = harness.editor.commands.executeCommand
       let releaseLayoutRead: (() => void) | undefined
       let terminal: RunOutputTerminal | undefined
@@ -2185,7 +2185,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
         assert.equal(harness.groups[0]!.locked, true)
         assert.equal(harness.panelColumn('codebook.scopedBrowser'), 1)
         assert.equal(
-          harness.groups[1]!.tabs.some((tab) => tab.label === 'actions.ts'),
+          harness.groups[1]!.tabs.some((tab) => tab.label === 'orders.ts'),
           true,
         )
       } finally {
@@ -2205,7 +2205,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
       await harness.reader.attach(harness.service)
       readerSeams(harness).stopOwnTimer()
       harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-      harness.focusMutableDraft('actions.ts', 1)
+      harness.focusMutableDraft('orders.ts', 1)
       const originalExecuteCommand = harness.editor.commands.executeCommand
       let releaseLayoutRead: (() => void) | undefined
       const blockerAbort = new AbortController()
@@ -2290,7 +2290,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
       await harness.reader.attach(harness.service)
       readerSeams(harness).stopOwnTimer()
       harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-      harness.focusMutableDraft('actions.ts', 1)
+      harness.focusMutableDraft('orders.ts', 1)
       const originalExecuteCommand = harness.editor.commands.executeCommand
       let releaseLayoutRead: (() => void) | undefined
       const blockerAbort = new AbortController()
@@ -2349,7 +2349,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
 
         assert.equal(harness.groups.length, 1)
         assert.equal(
-          harness.groups[0]!.tabs.some((tab) => tab.label === 'actions.ts'),
+          harness.groups[0]!.tabs.some((tab) => tab.label === 'orders.ts'),
           true,
         )
       } finally {
@@ -2374,7 +2374,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
       await harness.reader.attach(harness.service)
       readerSeams(harness).stopOwnTimer()
       harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-      harness.focusMutableDraft('actions.ts', 1)
+      harness.focusMutableDraft('orders.ts', 1)
       let terminal: RunOutputTerminal | undefined
       try {
         const placement =
@@ -2420,7 +2420,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
       await harness.reader.attach(harness.service)
       readerSeams(harness).stopOwnTimer()
       harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-      harness.focusMutableDraft('actions.ts', 1)
+      harness.focusMutableDraft('orders.ts', 1)
       const originalExecuteCommand = harness.editor.commands.executeCommand
       let releaseLayoutRead: (() => void) | undefined
       const blockerAbort = new AbortController()
@@ -2481,7 +2481,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
       harness.replaceGroupObjectsOnTabChanges()
       harness.leavePaneFocusUnreportedBesideChat()
       harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-      harness.focusMutableDraft('actions.ts', 1)
+      harness.focusMutableDraft('orders.ts', 1)
       const chat = harness.addSeparateEditorPart()
       chat.focusTab()
       let terminal2: RunOutputTerminal | undefined
@@ -2557,7 +2557,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
         orientation: 0,
         groups: [{ size: 1100 }],
       })
-      floatChatHarness.focusMutableDraft('actions.ts', 1)
+      floatChatHarness.focusMutableDraft('orders.ts', 1)
       const originalExecuteCommand =
         floatChatHarness.editor.commands.executeCommand
       let terminal: RunOutputTerminal | undefined
@@ -2635,7 +2635,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
       await harness.reader.attach(harness.service)
       readerSeams(harness).stopOwnTimer()
       harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-      harness.focusMutableDraft('actions.ts', 1)
+      harness.focusMutableDraft('orders.ts', 1)
       let terminal: RunOutputTerminal | undefined
       try {
         const placement =
@@ -2682,7 +2682,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
       floatHarness.replaceGroupObjectsOnTabChanges()
       floatHarness.leavePaneFocusUnreportedBesideChat()
       floatHarness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-      floatHarness.focusMutableDraft('actions.ts', 1)
+      floatHarness.focusMutableDraft('orders.ts', 1)
       const chatA = floatHarness.addSeparateEditorPart()
       chatA.focusTab()
       const origCmdA = floatHarness.editor.commands.executeCommand
@@ -2807,7 +2807,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
         const col2 = wrapHarness.groups.find((group) => group.viewColumn === 2)
         assert.ok(col2)
         assert.equal(col2.tabs.length, 0)
-        wrapHarness.focusMutableDraft('actions.ts', 2)
+        wrapHarness.focusMutableDraft('orders.ts', 2)
         chatB.focusTab()
 
         // Act (Case B): Study opens Application adopting Column 1 beside Column 2 stop file
@@ -2841,7 +2841,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
       harness.replaceGroupObjectsOnTabChanges()
       harness.leavePaneFocusUnreportedBesideChat()
       harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-      harness.focusMutableDraft('actions.ts', 1)
+      harness.focusMutableDraft('orders.ts', 1)
       const chat = harness.addSeparateEditorPart()
       chat.focusTab()
       const origCmd = harness.editor.commands.executeCommand
@@ -2951,7 +2951,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
       await harnessA.reader.attach(harnessA.service)
       readerSeams(harnessA).stopOwnTimer()
       harnessA.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-      harnessA.focusMutableDraft('actions.ts', 1)
+      harnessA.focusMutableDraft('orders.ts', 1)
       let termA: RunOutputTerminal | undefined
       try {
         const placementA =
@@ -2990,7 +2990,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
       harnessB.replaceGroupObjectsOnTabChanges()
       harnessB.leavePaneFocusUnreportedBesideChat()
       harnessB.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-      harnessB.focusMutableDraft('actions.ts', 1)
+      harnessB.focusMutableDraft('orders.ts', 1)
       const chatB = harnessB.addSeparateEditorPart()
       chatB.focusTab()
       const origCmdB = harnessB.editor.commands.executeCommand
@@ -3070,7 +3070,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
   await t.test(
     'does not steal focus back to Cursor chat when learner switches to a non-text tab after a Column-2 output-terminal borrow, and returns focus to chat when StudyWorkspace.open() refuses after borrowing Column 2',
     async () => {
-      // Arrange (Case A): Cursor with Col 1 owned output terminal, Col 2 actions.ts, Col 3 Agent chat focused; learner switches to non-text editor terminal in Col 2 while activeTextEditor lingers
+      // Arrange (Case A): Cursor with Col 1 owned output terminal, Col 2 orders.ts, Col 3 Agent chat focused; learner switches to non-text editor terminal in Col 2 while activeTextEditor lingers
       const harnessA = await workspaceHarness(false, true)
       harnessA.acknowledgeContext()
       await harnessA.reader.attach(harnessA.service)
@@ -3079,7 +3079,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
       harnessA.replaceGroupObjectsOnTabChanges()
       harnessA.leavePaneFocusUnreportedBesideChat()
       harnessA.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-      harnessA.focusMutableDraft('actions.ts', 1)
+      harnessA.focusMutableDraft('orders.ts', 1)
       const chatA = harnessA.addSeparateEditorPart()
       chatA.focusTab()
       const origCmdA = harnessA.editor.commands.executeCommand
@@ -3140,7 +3140,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
       harnessB.useHostAppName('Cursor')
       harnessB.leavePaneFocusUnreportedBesideChat()
       harnessB.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-      harnessB.focusMutableDraft('actions.ts', 1)
+      harnessB.focusMutableDraft('orders.ts', 1)
       const chatB = harnessB.addSeparateEditorPart()
       chatB.focusTab()
       const origCmdB = harnessB.editor.commands.executeCommand
@@ -3153,7 +3153,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
         )
         // Move captured source into floating window at Column 3 (closing Column 2) and make getEditorLayout report 1 group when floating window is focused
         await harnessB.editor.window.tabGroups.close(harnessB.groups[1]!, true)
-        harnessB.addFloatingEditorWindow(['actions.ts'])
+        harnessB.addFloatingEditorWindow(['orders.ts'])
         chatB.focusTab()
         harnessB.editor.commands.executeCommand = async (...args) => {
           if (args[0] === 'vscode.getEditorLayout')
@@ -3183,7 +3183,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
       harnessC.replaceGroupObjectsOnTabChanges()
       harnessC.leavePaneFocusUnreportedBesideChat()
       harnessC.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-      harnessC.focusMutableDraft('actions.ts', 1)
+      harnessC.focusMutableDraft('orders.ts', 1)
       const chatC = harnessC.addSeparateEditorPart()
       chatC.focusTab()
       const origCmdC = harnessC.editor.commands.executeCommand
@@ -3247,7 +3247,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
       harnessD.replaceGroupObjectsOnTabChanges()
       harnessD.leavePaneFocusUnreportedBesideChat()
       harnessD.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-      harnessD.focusMutableDraft('actions.ts', 1)
+      harnessD.focusMutableDraft('orders.ts', 1)
       const chatD = harnessD.addSeparateEditorPart()
       chatD.focusTab()
       let termD: RunOutputTerminal | undefined
@@ -3266,7 +3266,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
         await termD.ready(new AbortController().signal)
         await placementD.finalizeAfterOpen(undefined, nameD)
         harnessD.addFloatingEditorWindow(['notes.ts'])
-        // Keep contiguous view columns [1 (terminal), 2 (actions.ts), 3 (Agent chat), 4 (floating notes.ts)] because `nativeGroup(4, true)` shifts separateEditorPart past a gap at 3.
+        // Keep contiguous view columns [1 (terminal), 2 (orders.ts), 3 (Agent chat), 4 (floating notes.ts)] because `nativeGroup(4, true)` shifts separateEditorPart past a gap at 3.
         const chatGroupD = harnessD.groups.find((group) =>
           group.tabs.some((tab) => tab.label.includes('Agent')),
         )!
@@ -3296,7 +3296,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
       await harnessE.reader.attach(harnessE.service)
       readerSeams(harnessE).stopOwnTimer()
       harnessE.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-      harnessE.focusMutableDraft('actions.ts', 1)
+      harnessE.focusMutableDraft('orders.ts', 1)
       let termE: RunOutputTerminal | undefined
       try {
         const placementE =
@@ -3337,7 +3337,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
   await t.test(
     'finalizes and adopts a freshly allocated Cursor Column 1 output terminal auto-locked by workbench.editor.autoLockGroups while rejecting unreported locks when terminalEditor auto-lock is disabled',
     async () => {
-      // Arrange (Case 1): Cursor 3.34.8 multi-group layout (actions.ts + Agent chat, no Study open) where workbench.editor.autoLockGroups auto-locks the single terminalEditor tab in Column 1 on open, making workbench.action.lockEditorGroup a no-op with reported: false while activeTextEditor is undefined
+      // Arrange (Case 1): Cursor 3.34.8 multi-group layout (orders.ts + Agent chat, no Study open) where workbench.editor.autoLockGroups auto-locks the single terminalEditor tab in Column 1 on open, making workbench.action.lockEditorGroup a no-op with reported: false while activeTextEditor is undefined
       const autoHarness = await workspaceHarness(false)
       await autoHarness.reader.attach(autoHarness.service)
       readerSeams(autoHarness).stopOwnTimer()
@@ -3345,7 +3345,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
       autoHarness.replaceGroupObjectsOnTabChanges()
       autoHarness.leavePaneFocusUnreportedBesideChat()
       autoHarness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-      autoHarness.focusMutableDraft('actions.ts', 1)
+      autoHarness.focusMutableDraft('orders.ts', 1)
       const autoChat = autoHarness.addSeparateEditorPart()
       autoChat.focusTab()
       let autoTerm: RunOutputTerminal | undefined
@@ -3372,7 +3372,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
         )
         await placement.finalizeAfterOpen(undefined, terminalName)
 
-        // Assert: finalizeAfterOpen accepted the auto-locked Column 1 without throwing, kept actions.ts in Column 2, and returned focus to Agent chat
+        // Assert: finalizeAfterOpen accepted the auto-locked Column 1 without throwing, kept orders.ts in Column 2, and returned focus to Agent chat
         assert.equal(
           autoHarness.groups.find((group) => group.viewColumn === 1)?.locked,
           true,
@@ -3380,7 +3380,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
         assert.equal(
           autoHarness.groups
             .find((group) => group.viewColumn === 2)
-            ?.tabs.some((tab) => tab.label === 'actions.ts'),
+            ?.tabs.some((tab) => tab.label === 'orders.ts'),
           true,
         )
         assert.equal(autoChat.focused(), true)
@@ -3467,7 +3467,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
         orientation: 0,
         groups: [{ size: 1100 }],
       })
-      const soleDraft = topologyShiftHarness.focusMutableDraft('actions.ts', 1)
+      const soleDraft = topologyShiftHarness.focusMutableDraft('orders.ts', 1)
       topologyShiftHarness.closeEmptiedGroupAtInsertion()
       for (const tab of topologyShiftHarness.groups.flatMap((group) => [
         ...group.tabs,
@@ -3546,7 +3546,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
           orientation: 0,
           groups: [{ size: 1100 }],
         })
-        disabledHarness.focusMutableDraft('actions.ts', 1)
+        disabledHarness.focusMutableDraft('orders.ts', 1)
         const disabledChat = disabledHarness.addSeparateEditorPart()
         disabledChat.focusTab()
         const origGetConfig = disabledHarness.editor.workspace.getConfiguration
@@ -3607,7 +3607,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
         }
       }
 
-      // Arrange (Case 3): Attempt 1 misdirects lockEditorGroup onto unlocked Column 2 (actions.ts) while Column 1 was auto-locked; after rollback unlocks Column 2, activeTabGroup returns to Column 1 (staleChatName === true on Attempt 2), exercising isRetryOutputTerminalLockConfirmed's auto-lock branch cleanly
+      // Arrange (Case 3): Attempt 1 misdirects lockEditorGroup onto unlocked Column 2 (orders.ts) while Column 1 was auto-locked; after rollback unlocks Column 2, activeTabGroup returns to Column 1 (staleChatName === true on Attempt 2), exercising isRetryOutputTerminalLockConfirmed's auto-lock branch cleanly
       const retryHarness = await workspaceHarness(false)
       await retryHarness.reader.attach(retryHarness.service)
       readerSeams(retryHarness).stopOwnTimer()
@@ -3615,7 +3615,7 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
       retryHarness.replaceGroupObjectsOnTabChanges()
       retryHarness.leavePaneFocusUnreportedBesideChat()
       retryHarness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
-      retryHarness.focusMutableDraft('actions.ts', 1)
+      retryHarness.focusMutableDraft('orders.ts', 1)
       const retryChat = retryHarness.addSeparateEditorPart()
       retryChat.focusTab()
       const origRetryCmd = retryHarness.editor.commands.executeCommand

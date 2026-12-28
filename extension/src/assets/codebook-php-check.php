@@ -1,7 +1,7 @@
 <?php
 /*
  * What Codebook asks the learner's PHP before a test may run: what it is, what the PHPUnit configuration sets,
- * what a test file declares, and which PHPUnit `./phpunit` wants. It reads files and runs nothing of them.
+ * what a test file declares, and which PHPUnit a script of the project starts. It reads files and runs nothing of them.
  * Started by askPhpCheck.ts as `php codebook-php-check.php <question> [<file> ...]`; the answer is one line of JSON
  * behind a marker, because an extension of the learner's may print a line of its own first.
  * The syntax is that of old PHP versions on purpose: a PHP that is too old for a run still has to say so.
@@ -13,7 +13,7 @@ function codebook_answer($question, $files)
         case 'installation':
             return codebook_installation();
         case 'settings':
-            return codebook_settings($files);
+            return codebook_settings(array_slice($files, 1), $files[0]);
         case 'test-file':
         case 'phpunit-script':
             // No answer says that PHP could not read the file.
@@ -22,7 +22,7 @@ function codebook_answer($question, $files)
                 return null;
             }
 
-            return 'test-file' === $question ? codebook_test_file($text) : codebook_phpunit_script($text, $files[0]);
+            return 'test-file' === $question ? codebook_test_file($text, $files[0]) : codebook_phpunit_script($text, $files[0]);
     }
 
     return null;
@@ -53,6 +53,7 @@ function codebook_installation()
         'scanPath' => $canTellScanPath ? codebook_scan_path() : '',
         'canTellScanPath' => $canTellScanPath,
         'disabledFunctions' => (string) ini_get('disable_functions'),
+        'reportsDeprecations' => 0 !== (error_reporting() & E_DEPRECATED),
         'readingSettings' => (object) $reading,
     );
 }
@@ -85,10 +86,11 @@ function codebook_named_files($extension)
 
 // ---------------------------------------------------------------- settings
 
-function codebook_settings($files)
+function codebook_settings($files, $testFile)
 {
     libxml_use_internal_errors(true);
     $settings = array();
+    $holding = array();
     foreach ($files as $file) {
         $document = new DOMDocument();
         $text = @file_get_contents($file);
@@ -112,9 +114,75 @@ function codebook_settings($files)
                 $settings[] = $setting;
             }
         }
+        if (codebook_holds($document, dirname($file), $testFile)) {
+            $holding[] = $file;
+        }
     }
 
-    return array('settings' => $settings);
+    return array('settings' => $settings, 'holding' => $holding);
+}
+
+/* Whether a test suite of a configuration holds a test's file, by PHPUnit's own rules; a configuration without suites holds every file. */
+function codebook_holds($document, $folder, $testFile)
+{
+    $suites = $document->getElementsByTagName('testsuite');
+    foreach ($suites as $suite) {
+        $isTaken = array('directory' => false, 'file' => false, 'exclude' => false);
+        foreach ($suite->childNodes as $element) {
+            if (isset($isTaken[$element->localName]) && codebook_takes($element, $folder, realpath($testFile))) {
+                $isTaken[$element->localName] = true;
+            }
+        }
+        // PHPUnit leaves files out of its directories alone: one that a <file> names runs all the same.
+        if ($isTaken['file'] || ($isTaken['directory'] && !$isTaken['exclude'])) {
+            return true;
+        }
+    }
+
+    return 0 === $suites->length;
+}
+
+/* Whether an element of a suite takes a file: for the PHP that runs, by its name in a <directory>, and by its place. */
+function codebook_takes($element, $folder, $file)
+{
+    $version = $element->getAttribute('phpVersion');
+    if ('' !== $version && !version_compare(PHP_VERSION, $version, $element->getAttribute('phpVersionOperator') ?: '>=')) {
+        return false;
+    }
+    if ('directory' === $element->localName) {
+        $name = basename($file);
+        $prefix = $element->getAttribute('prefix');
+        $suffix = $element->hasAttribute('suffix') ? $element->getAttribute('suffix') : 'Test.php';
+        if (substr($name, 0, strlen($prefix)) !== $prefix || substr($name, strlen($name) - strlen($suffix)) !== $suffix) {
+            return false;
+        }
+    }
+    $path = trim($element->textContent);
+
+    // PHPUnit passes an empty element over.
+    return '' !== $path && codebook_is_below($file, '/' === $path[0] ? $path : $folder.'/'.$path);
+}
+
+/* Whether a file is what a suite names, or lies below it. PHPUnit takes a pattern of folders there, as in packages/x*, and two stars for any number of folders. */
+function codebook_is_below($file, $path)
+{
+    $at = strpos($path, '**');
+    if (false !== $at) {
+        $before = substr($path, 0, $at);
+        $behind = ltrim(substr($path, $at + 2), '/');
+
+        // No folder for the two stars, or one more, as long as the file lies below it.
+        return codebook_is_below($file, $before.$behind)
+            || (codebook_is_below($file, $before.'*') && codebook_is_below($file, $before.'*/**'.'/'.$behind));
+    }
+    foreach (glob($path, GLOB_ONLYDIR) ?: array($path) as $place) {
+        $real = realpath($place);
+        if (false !== $real && 0 === strpos($file.'/', $real.'/')) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 /* The elements of <php> that have a name; without a file, each says which file it was included from. */
@@ -161,7 +229,7 @@ function codebook_brace($word)
     return ('{' === $word[1] && 0 === $word[0]) || T_CURLY_OPEN === $word[0] || T_DOLLAR_OPEN_CURLY_BRACES === $word[0] ? 1 : 0;
 }
 
-function codebook_test_file($text)
+function codebook_test_file($text, $file)
 {
     try {
         $words = codebook_words($text, TOKEN_PARSE);
@@ -170,10 +238,13 @@ function codebook_test_file($text)
     }
     $scope = array('namespace' => '', 'imports' => array());
     $classes = array();
-    $isPest = false;
     $class = null;
     $depth = 0;
+    $outside = array();
     foreach (array_slice($words, 0, -4) as $at => $word) {
+        if (null === $class) {
+            $outside[] = $word;
+        }
         $next = $words[$at + 1];
         $before = $at > 0 ? $words[$at - 1] : array(0, '');
         $depth += codebook_brace($word);
@@ -193,19 +264,54 @@ function codebook_test_file($text)
             $scope['imports'] = codebook_imports($words, $at + 1) + $scope['imports'];
         } elseif (T_CLASS === $word[0] && T_STRING === $next[0] && T_DOUBLE_COLON !== $before[0]) {
             $class = codebook_class_head($words, $at, $scope, $depth);
-        } elseif (codebook_is_pest_call($before, $word, $next)) {
-            $isPest = true;
         }
     }
 
-    return array('classes' => $classes, 'hasPestTests' => $isPest);
+    return array('classes' => $classes, 'pestTests' => codebook_pest_tests(array_merge($outside, array_slice($words, -4)), $file));
 }
 
-function codebook_is_pest_call($before, $word, $next)
+/*
+ * The tests a file declares with Pest's functions, in its order, from its words outside of classes: the title as the file
+ * writes it, or null when the program puts it together, and the titles of the `describe` blocks around it. What stands in
+ * the brackets of any other call is no declaration of the file: the body of a test, a hook, the rows of a dataset.
+ */
+function codebook_pest_tests($words, $file)
 {
-    return T_STRING === $word[0] && '(' === $next[1]
-        && in_array($word[1], array('it', 'test', 'describe', 'arch', 'uses', 'pest'), true)
+    $tests = array();
+    // One entry for each open bracket: the title of a block in an array of its own, or false.
+    $open = array();
+    foreach (array_slice($words, 0, -4) as $at => $word) {
+        if (0 !== $word[0]) {
+            continue;
+        }
+        if (')' === $word[1]) {
+            array_pop($open);
+        } elseif ('(' === $word[1]) {
+            $function = codebook_called_function($words, $at);
+            // `test()` without a title is the running test itself.
+            if (in_array($function, array('it', 'test', 'todo', 'arch'), true) && ')' !== $words[$at + 1][1] && !in_array(false, $open, true)) {
+                $tests[] = array(
+                    'title' => codebook_text_at($words, $at + 1, $file),
+                    'isIt' => 'it' === $function,
+                    'blocks' => $open ? array_merge(...$open) : array(),
+                );
+            }
+            $open[] = 'describe' === $function ? array(codebook_text_at($words, $at + 1, $file)) : false;
+        }
+    }
+
+    return $tests;
+}
+
+/* The function whose call opens the bracket at a place; null for a method, a new object, a declaration and a bracket of another kind. */
+function codebook_called_function($words, $at)
+{
+    $name = $at > 0 ? $words[$at - 1] : array(0, '');
+    $before = $at > 1 ? $words[$at - 2] : array(0, '');
+    $isCall = in_array($name[0], array(T_STRING, T_NAME_FULLY_QUALIFIED), true)
         && !in_array($before[0], array(T_FUNCTION, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON, T_NEW), true);
+
+    return $isCall ? ltrim($name[1], '\\') : null;
 }
 
 /* The class that begins at a word `class`: its name, whether it is abstract, and what it extends. */
@@ -284,22 +390,26 @@ function codebook_full_name($word, $scope)
 // ---------------------------------------------------------------- phpunit-script
 
 /*
- * What a project's `./phpunit` sets for Symfony's simple-phpunit before it starts that one. Only what can be told for certain
- * from its text counts: a literal `putenv` that always runs, or runs when the same variable is not set.
+ * Which file a project's own script loads PHPUnit from, and what it sets for Symfony's simple-phpunit before. Only what can be
+ * told for certain from its text counts: a literal `putenv` that always runs, or runs when the same variable is not set.
  */
 function codebook_phpunit_script($text, $file)
 {
-    $words = codebook_words($text);
+    $words = codebook_with_folders(codebook_words($text), $file);
     $values = array();
     $included = array();
     $blocks = array();
+    $closed = false;
     foreach (array_slice($words, 0, -4) as $at => $word) {
         $name = strtolower(ltrim($word[1], '\\'));
         if (in_array($word[0], array(T_ENDIF, T_ENDFOREACH, T_ENDFOR, T_ENDWHILE, T_ENDSWITCH, T_GOTO, T_EVAL), true)) {
             return array('unknown' => 'its text has a "'.$name.'", which Codebook does not follow');
         }
         if (0 !== codebook_brace($word)) {
-            $blocks = codebook_blocks($blocks, $words, $at);
+            $blocks = codebook_blocks($blocks, $words, $at, $file, $closed);
+        } elseif (array_intersect(array('not', 'skipped'), array_filter($blocks))) {
+            // What stands in a block that does not run says nothing.
+            continue;
         } elseif (in_array($word[0], array(T_REQUIRE, T_REQUIRE_ONCE, T_INCLUDE, T_INCLUDE_ONCE), true)) {
             $included[] = codebook_text_at($words, $at + 1, $file);
         } elseif ('putenv' === $name && '(' === $words[$at + 1][1]) {
@@ -312,10 +422,38 @@ function codebook_phpunit_script($text, $file)
         }
     }
     if (1 !== count($included) || null === $included[0]) {
-        return array('unknown' => 'it loads other files than simple-phpunit');
+        return array('unknown' => 'it loads other files than PHPUnit');
     }
 
     return array('values' => (object) $values, 'included' => $included[0]);
+}
+
+/* The words of a script with one text for each folder it names: `__DIR__`, `dirname(__DIR__)`, `dirname(__DIR__, 2)`. */
+function codebook_with_folders($words, $file)
+{
+    $read = array();
+    foreach ($words as $word) {
+        if (T_DIR === $word[0]) {
+            $word = codebook_text_word(dirname((string) realpath($file)));
+        } elseif ('DIRECTORY_SEPARATOR' === ltrim($word[1], '\\')) {
+            $word = codebook_text_word(DIRECTORY_SEPARATOR);
+        }
+        $read[] = $word;
+        $tail = implode(' ', array_map(function ($part) { return T_CONSTANT_ENCAPSED_STRING === $part[0] ? '""' : ltrim($part[1], '\\'); }, array_slice($read, -6)));
+        if (preg_match('/(?:^| )(dirname \( ""(?: , (\d+))? \))$/', $tail, $found)) {
+            $length = count(explode(' ', $found[1]));
+            $folder = substr($read[count($read) - $length + 2][1], 1, -1);
+            array_splice($read, -$length, $length, array(codebook_text_word(dirname($folder, isset($found[2]) ? max(1, (int) $found[2]) : 1))));
+        }
+    }
+
+    return $read;
+}
+
+/* A text as the word it would be in a file. */
+function codebook_text_word($text)
+{
+    return array(T_CONSTANT_ENCAPSED_STRING, "'".$text."'");
 }
 
 /* Whether a text of the script names one of the settings that choose the installation, or another configuration of PHPUnit. */
@@ -333,20 +471,54 @@ function codebook_is_read($words, $at)
     return '(' === $words[$at - 1][1] && ('putenv' === $call || ('getenv' === $call && ')' === $words[$at + 1][1]));
 }
 
-/* The conditions of the open blocks after a brace: the variable a block asks for with `if (!getenv('NAME'))`, or false. */
-function codebook_blocks($blocks, $words, $at)
+/*
+ * The open blocks after a brace, each as 'runs', 'not' (its condition does not hold), 'skipped' (an earlier branch ran), the
+ * variable it asks for with `if (!getenv('NAME'))`, or false for any other; `closed` keeps the one that ended last, for its `else`.
+ */
+function codebook_blocks($blocks, $words, $at, $file, &$closed)
 {
     if (-1 === codebook_brace($words[$at])) {
-        return array_slice($blocks, 0, -1);
+        $closed = array_pop($blocks);
+
+        return $blocks;
     }
-    $head = '';
-    for ($behind = $at - 1; $behind >= 0 && !in_array($words[$behind][1], array(';', '{', '}'), true); --$behind) {
-        $head = $words[$behind][1].$head;
+    for ($begin = $at; $begin > 0 && !in_array($words[$begin - 1][1], array(';', '{', '}'), true); --$begin);
+    $head = array_slice($words, $begin, $at - $begin);
+    $isElse = array() !== $head && in_array($head[0][0], array(T_ELSE, T_ELSEIF), true);
+    if ($isElse && 'not' !== $closed) {
+        // What follows a branch that ran is skipped, and what follows one Codebook cannot judge cannot be judged either.
+        $blocks[] = in_array($closed, array('runs', 'skipped'), true) ? 'skipped' : false;
+    } else {
+        $blocks[] = $isElse && T_ELSE === $head[0][0] && 1 === count($head) ? 'runs' : codebook_condition($head, $file);
     }
-    $isAsked = preg_match('/^if\((?:!\\\\?getenv\([\'"](\w+)[\'"]\)|false===\\\\?getenv\([\'"](\w+)[\'"]\))\)$/i', $head, $found);
-    $blocks[] = $isAsked ? $found[count($found) - 1] : false;
 
     return $blocks;
+}
+
+/* What is known of the condition before a block: a file that is there or not, the version of this PHP, a variable that is asked for. */
+function codebook_condition($head, $file)
+{
+    $begin = array() !== $head && T_ELSE === $head[0][0] ? 1 : 0;
+    if (!isset($head[$begin + 1]) || !in_array($head[$begin][0], array(T_IF, T_ELSEIF), true)) {
+        return false;
+    }
+    // Without the brackets of the `if` itself.
+    $words = array_slice($head, $begin + 2, -1);
+    $text = implode('', array_map(function ($word) { return ltrim($word[1], '\\'); }, $words));
+    if (0 === $begin && preg_match('/^(?:!|false===)getenv\([\'"](\w+)[\'"]\)$/i', $text, $found)) {
+        return $found[1];
+    }
+    if (preg_match('/^PHP_VERSION_ID(>=|<)(\d+)$/', $text, $found)) {
+        return ('<' === $found[1]) === (PHP_VERSION_ID < (int) $found[2]) ? 'runs' : 'not';
+    }
+    $isNegated = isset($words[0]) && '!' === $words[0][1];
+    $isOneCall = 1 === count(array_filter($words, function ($word) { return '(' === $word[1]; })) && ')' === $words[count($words) - 1][1];
+    if (!$isOneCall || !preg_match('/^!?(?:is_file|file_exists)\(/i', $text)) {
+        return false;
+    }
+    $path = codebook_text_at($words, $isNegated ? 3 : 2, $file);
+
+    return null === $path ? false : (file_exists($path) !== $isNegated ? 'runs' : 'not');
 }
 
 /* Takes one `putenv` over into the values; gives the sentence why it cannot. */
@@ -361,12 +533,13 @@ function codebook_note_putenv(&$values, $words, $at, $blocks, $file)
     if (!codebook_names_setting(array(T_STRING, $name))) {
         return null;
     }
-    $isAlways = array() === array_filter($blocks, function ($asked) use ($name) { return $asked !== $name; });
+    $asked = array_filter($blocks, function ($block) { return 'runs' !== $block; });
+    $isAlways = array() === array_filter($asked, function ($variable) use ($name) { return $variable !== $name; });
     if (null === $text || !$isAlways || !in_array($at > 0 ? $words[$at - 1][1] : ';', array(';', '{', '}'), true)) {
         return 'it sets '.$name.' in a way Codebook does not follow';
     }
     // The environment of a run names none of them, so a block that asks for one runs until the script itself has set it.
-    if (array() === $blocks || empty($values[$name])) {
+    if (array() === $asked || empty($values[$name])) {
         $values[$name] = substr($text, strlen($name) + 1);
     }
 
@@ -381,15 +554,30 @@ function codebook_text_at($words, $at, $file)
     for ($at += $isInBrackets ? 1 : 0; ; $at += 2) {
         if (T_DIR === $words[$at][0]) {
             $text .= dirname((string) realpath($file));
-        } elseif (T_CONSTANT_ENCAPSED_STRING === $words[$at][0] && 0 === preg_match('/[\\\\$]/', $words[$at][1])) {
-            $text .= substr($words[$at][1], 1, -1);
+        } elseif (null !== $literal = codebook_literal($words[$at])) {
+            $text .= $literal;
         } else {
             return null;
         }
         if ('.' !== $words[$at + 1][1]) {
-            return in_array($words[$at + 1][1], array(';', ')'), true) ? $text : null;
+            return in_array($words[$at + 1][1], array(';', ')', ','), true) ? $text : null;
         }
     }
+}
+
+/* What a text without a variable in it stands for; null for another word, and for a character that is written as a number. */
+function codebook_literal($word)
+{
+    if (T_CONSTANT_ENCAPSED_STRING !== $word[0] || !in_array($word[1][0], array('"', "'"), true)) {
+        return null;
+    }
+    $text = substr($word[1], 1, -1);
+    if ("'" === $word[1][0]) {
+        return strtr($text, array('\\\\' => '\\', "\\'" => "'"));
+    }
+    $written = array('\\\\' => '\\', '\\"' => '"', '\\$' => '$', '\\n' => "\n", '\\t' => "\t", '\\r' => "\r", '\\v' => "\v", '\\e' => "\e", '\\f' => "\f");
+
+    return preg_match('/^(?:[^\\\\]|\\\\[^0-7xu])*$/', $text) ? strtr($text, $written) : null;
 }
 
 $answer = codebook_answer(isset($argv[1]) ? $argv[1] : '', array_slice($argv, 2));

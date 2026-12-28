@@ -3,16 +3,18 @@ import { lstat, open, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
-  NEXT_PAGES_SOURCE_EXTENSIONS,
+  NEXT_DEFAULT_PAGE_EXTENSIONS,
   SIGN_IN_PATH_CANDIDATES,
   SIGN_IN_PATH_SCAN_FILE_BYTES,
-  SIGN_IN_PATH_SCAN_FILE_LIMIT,
 } from '../constants'
 import type { DevelopmentServerAdapterName } from '../developmentServerAdapter'
 
 import { findNextRouteFolder } from './findNextRouteFolder'
 import { isFolderOfItsOwn } from './isFolderOfItsOwn'
 import { isUnlinkedRegularFile } from './isUnlinkedRegularFile'
+
+/** What the search for an app's sign-in paths found, and whether its time was over before it had read everything. */
+type SignInPathSearch = { paths: string[]; isCut: boolean }
 
 /** The source file kinds a Vite sign-in path scan reads. */
 const VITE_SOURCE_PATTERN = /\.(?:tsx?|jsx?|vue|svelte)$/
@@ -22,7 +24,7 @@ async function hasSourceWithExtension(
   packageRoot: string,
   base: string,
 ): Promise<boolean> {
-  for (const extension of NEXT_PAGES_SOURCE_EXTENSIONS)
+  for (const extension of NEXT_DEFAULT_PAGE_EXTENSIONS)
     if (
       // Discovery only orders the offered paths, so an unreadable folder hides its route instead of failing the setup command.
       await isUnlinkedRegularFile(packageRoot, `${base}.${extension}`).catch(
@@ -109,30 +111,23 @@ async function ownFolderEntries(
   return readdir(path, { withFileTypes: true }).catch(() => [])
 }
 
-/** Walks `src/` breadth-first without following any link, not even a `src` that is one, up to the file limit; skips `node_modules` and dot folders. */
-async function viteSourceFiles(
+/** Walks `src/` breadth-first without following any link, not even a `src` that is one, until the signal ends it; skips `node_modules` and dot folders. */
+async function* viteSourceFiles(
   packageRoot: string,
   signal: AbortSignal,
-): Promise<string[]> {
-  const files: string[] = []
+): AsyncGenerator<string> {
   const queue = ['src']
-  while (queue.length > 0 && files.length < SIGN_IN_PATH_SCAN_FILE_LIMIT) {
-    signal.throwIfAborted()
+  while (queue.length > 0 && !signal.aborted) {
     const folder = queue.shift() ?? ''
     for (const entry of await ownFolderEntries(packageRoot, folder)) {
       const relative = `${folder}/${entry.name}`
       if (entry.isDirectory()) {
         if (entry.name !== 'node_modules' && !entry.name.startsWith('.'))
           queue.push(relative)
-      } else if (
-        entry.isFile() &&
-        VITE_SOURCE_PATTERN.test(entry.name) &&
-        files.length < SIGN_IN_PATH_SCAN_FILE_LIMIT
-      )
-        files.push(relative)
+      } else if (entry.isFile() && VITE_SOURCE_PATTERN.test(entry.name))
+        yield relative
     }
   }
-  return files
 }
 
 /** Reads at most the byte limit of a regular, unlinked file as text; empty when it cannot be read. */
@@ -154,15 +149,15 @@ async function boundedText(
   }
 }
 
-/** Finds the candidates a Vite app's `src/` names as a quoted literal, in candidate order. */
+/** Finds the candidates a Vite app's `src/` names as a quoted literal, in candidate order, and whether every file was read. */
 async function discoverViteSignInPaths(
   packageRoot: string,
   signal: AbortSignal,
-): Promise<string[]> {
+): Promise<SignInPathSearch> {
   const remaining = new Set<string>(SIGN_IN_PATH_CANDIDATES)
   const found = new Set<string>()
-  for (const relative of await viteSourceFiles(packageRoot, signal)) {
-    signal.throwIfAborted()
+  for await (const relative of viteSourceFiles(packageRoot, signal)) {
+    if (signal.aborted) break
     const text = await boundedText(packageRoot, relative)
     for (const candidate of remaining)
       if (
@@ -174,26 +169,29 @@ async function discoverViteSignInPaths(
         remaining.delete(candidate)
       }
   }
-  return SIGN_IN_PATH_CANDIDATES.filter((candidate) => found.has(candidate))
+  return {
+    paths: SIGN_IN_PATH_CANDIDATES.filter((candidate) => found.has(candidate)),
+    isCut: signal.aborted,
+  }
 }
 
 /**
  * Finds which of the usual sign-in paths the app at the package root has, so the setup offers the app's own route first.
  * Called by the Set Up Saved Session command before it asks where the app signs in (DX-14).
- * Next: a page file at the path in the App Router (directly or under one top-level route group) or the Pages Router; links are never followed. Vite has no route files, so a bounded scan of `src/` looks for the path as a quoted literal; a `src` that is a link (or any folder below it that leads elsewhere) is not read. A folder or file that cannot be read counts as having no route, so discovery never fails the setup.
+ * Next: a page file at the path in the App Router (directly or under one top-level route group) or the Pages Router; links are never followed. Vite has no route files, so a scan of `src/` looks for the path as a quoted literal until the signal ends it; a `src` that is a link (or any folder below it that leads elsewhere) is not read. A folder or file that cannot be read counts as having no route, so discovery never fails the setup.
  * @param packageRoot - The root of the app whose routes are read: the package root (D11). Saved-session setup runs for the root app, so its caller passes the repository root, which is the package root of a root run; a package below the root has no saved session in this version.
  * @param adapter - The repository's development server adapter.
- * @param signal - Ends the scan.
- * @returns The paths found, in the order of {@link SIGN_IN_PATH_CANDIDATES}; empty when none is.
+ * @param signal - Ends the scan, which then answers with what it has found.
+ * @returns The paths found, in the order of {@link SIGN_IN_PATH_CANDIDATES}, and whether the scan ended before it had read every file.
  * @example
- * await discoverSignInPaths('/repo', 'next-dev-webpack', signal) // => ['/login', '/sign-in'] with app/login/page.tsx and app/(auth)/sign-in/page.tsx
+ * await discoverSignInPaths('/repo', 'next-dev-webpack', signal) // => { paths: ['/login', '/sign-in'], isCut: false } with app/login/page.tsx and app/(auth)/sign-in/page.tsx
  */
 export async function discoverSignInPaths(
   packageRoot: string,
   adapter: DevelopmentServerAdapterName,
   signal: AbortSignal,
-): Promise<string[]> {
+): Promise<SignInPathSearch> {
   return adapter === 'vite-dev'
     ? discoverViteSignInPaths(packageRoot, signal)
-    : discoverNextSignInPaths(packageRoot)
+    : { paths: await discoverNextSignInPaths(packageRoot), isCut: false }
 }

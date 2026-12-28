@@ -262,8 +262,8 @@ test('Variable Level of Detail begins with the names and their sentences, and ho
   assert.match(html, /<span data-count>3 of 20 lines<\/span>/)
 })
 
-// Protects: the chat that writes the sentences. Fails when a sentence stands at a line that is no name, where the first level does not show it, or a single function is offered in three levels.
-test('Variable Level of Detail names the lines a sentence can stand at, and refuses code with a single name', async () => {
+// Protects: the chat that writes the sentences, and the reader of one long function. Fails when a sentence stands at a line that is no name, where the first level does not show it, or when code with a single name is refused.
+test('Variable Level of Detail names the lines a sentence can stand at, and refuses only code without any name', async () => {
   // Act
   const elsewhere = refusalsOf(
     await drawn({
@@ -275,8 +275,17 @@ test('Variable Level of Detail names the lines a sentence can stand at, and refu
       ],
     }),
   )
-  const single = refusalsOf(
-    await drawn(withValueAt(DOCK_LEVELS, 'code.endLine', 13)),
+  const single = await drawn({
+    ...DOCK_LEVELS,
+    code: { ...DOCK_LEVELS.code, endLine: 13 },
+    parts: DOCK_LEVELS.parts.slice(0, 1),
+  })
+  const nameless = refusalsOf(
+    await drawn({
+      ...DOCK_LEVELS,
+      code: { ...DOCK_LEVELS.code, line: 4, endLine: 13 },
+      parts: [{ line: 12, has: 'return berth', text: 'Says which berth.' }],
+    }),
   )
 
   // Assert
@@ -284,8 +293,9 @@ test('Variable Level of Detail names the lines a sentence can stand at, and refu
     'parts[0].line: begins no function and no type that Codebook reads. In the shown code they begin on lines 3, 15, 20.',
     'parts[2].line: line 15 has a sentence already.',
   ])
-  assert.deepEqual(single, [
-    'code: holds only one name that Codebook reads there, so fewer details would show nothing. Show several functions, or take pseudocode or numbered-callouts for a single one.',
+  assert.match(single, /^<figure class="codebook-explainer"/)
+  assert.deepEqual(nameless, [
+    'code: begins no function and no type that Codebook reads there, so its level “Names” would be empty. Show the lines where one begins, or take pseudocode or numbered-callouts.',
   ])
 })
 
@@ -548,7 +558,7 @@ test('Type Expansion shows every field beside a line that is hidden, and hides o
     [
       'interface Login {',
       "  password: 'low-entropy'; name: string",
-      '  token: 1234',
+      '  token: 123456',
       '}',
     ],
     1,
@@ -628,7 +638,7 @@ test('Type Expansion opens no type that only has the name of another one', async
   const definitions = [
     'export interface User { id: string; hash: string }',
     'export interface Event { sku: string }',
-    'export interface Invoice { total: number; by: User }',
+    'export interface Booking { total: number; by: User }',
   ]
 
   // Act
@@ -636,27 +646,27 @@ test('Type Expansion opens no type that only has the name of another one', async
     {
       'src/visit.ts': [
         "import type { User } from 'next-auth'",
-        "import type { Invoice } from './definitions'",
-        "export type Visit = Omit<User, 'id'> & { user: User; last: Invoice }",
+        "import type { Booking } from './definitions'",
+        "export type Visit = Omit<User, 'id'> & { user: User; last: Booking }",
       ],
       'src/definitions.ts': definitions,
     },
     [
       { path: 'src/visit.ts', line: 3, has: 'type Visit' },
-      { path: 'src/definitions.ts', line: 3, has: 'interface Invoice' },
+      { path: 'src/definitions.ts', line: 3, has: 'interface Booking' },
     ],
   )
   const ofBrowser = await openedFrom(
     {
       'src/view.ts': [
-        "import type { Invoice } from './definitions'",
-        'export interface View { press: (event: Event) => void; of: Invoice }',
+        "import type { Booking } from './definitions'",
+        'export interface View { press: (event: Event) => void; of: Booking }',
       ],
       'src/definitions.ts': definitions,
     },
     [
       { path: 'src/view.ts', line: 2, has: 'interface View' },
-      { path: 'src/definitions.ts', line: 3, has: 'interface Invoice' },
+      { path: 'src/definitions.ts', line: 3, has: 'interface Booking' },
     ],
   )
   const ofItsOwnParameter = await rowsOfType(
@@ -671,21 +681,21 @@ test('Type Expansion opens no type that only has the name of another one', async
   // Assert
   assert.deepEqual(ofLibrary, {
     rows: [
-      "= Omit<User, 'id'> & { user: User; last: Invoice }",
+      "= Omit<User, 'id'> & { user: User; last: Booking }",
       'user: User',
-      'last: Invoice',
+      'last: Booking',
       "and what Omit<User, 'id'> has, which this figure does not read",
     ],
     opened: [
-      'Invoice src/definitions.ts:3',
+      'Booking src/definitions.ts:3',
       'User src/definitions.ts:1',
-      'Invoice src/definitions.ts:3',
+      'Booking src/definitions.ts:3',
       'User src/definitions.ts:1',
     ],
   })
   assert.deepEqual(ofBrowser, {
-    rows: ['press: (event: Event) => void', 'of: Invoice'],
-    opened: ['Invoice src/definitions.ts:3', 'User src/definitions.ts:1'],
+    rows: ['press: (event: Event) => void', 'of: Booking'],
+    opened: ['Booking src/definitions.ts:3', 'User src/definitions.ts:1'],
   })
   assert.deepEqual(ofItsOwnParameter, [
     'map: <Row>(one: Row) => Row',
@@ -981,6 +991,52 @@ test('Type Expansion names what it cannot read, and shows choices, cases and fun
   })
 })
 
+// Protects: the chat that reads a project in a language whose types Codebook does not read. Fails when it is told that the file declares no type, which is not true, or that its syntax has a mistake.
+test('Type Expansion says of a file in another language that it does not read it, and of tracks for one that nothing compares them', async () => {
+  // Arrange
+  const sources = {
+    'src/Door.php': ['<?php', 'final class Door', '{', '  // ^[a-z]+$', '}'],
+  }
+  const tracks = {
+    id: 'word',
+    kind: 'railroad-diagram',
+    title: 'A word',
+    point: 'Small letters.',
+    rules: [
+      {
+        name: 'word',
+        is: '[a-z]+',
+        path: 'src/Door.php',
+        line: 4,
+        has: '[a-z]+',
+      },
+    ],
+    samples: [
+      { text: 'ab', fits: true },
+      { text: 'A', fits: false },
+    ],
+  }
+
+  // Act
+  const type = refusalsOf(
+    await drawn(
+      typeRecord([{ path: 'src/Door.php', line: 2, has: 'class Door' }]),
+      sources,
+    ),
+  )
+  const rule = refusalsOf(await drawn(tracks, sources))
+
+  // Assert
+  assert.match(
+    type[0] ?? '',
+    /^declarations\[0\]\.line: is not read: this figure does not know the language of src\/Door\.php, whatever the line declares\. It reads interface/,
+  )
+  assert.match(
+    rule[0] ?? '',
+    /Codebook reads regular expressions of JavaScript and TypeScript only, so it does not compare the tracks with src\/Door\.php:4\./,
+  )
+})
+
 // Protects: the chat that corrects a record from the refusal. Fails when a line that begins no type, a declaration nobody can open or a note at no field is published.
 test('Type Expansion refuses a line without a type, a declaration nothing leads to, one that is missing, and a note at no field', async () => {
   // Arrange
@@ -1070,9 +1126,7 @@ test('Type Expansion refuses a line without a type, a declaration nothing leads 
     'notes[0].field: “berth” is no field of ShipRow; it has name, length, cargo, flag.',
     'notes[1].type: “Flag” is no type this figure opens; it opens ShipRow, Ship, Crate, Owner.',
   ])
-  assert.deepEqual(alone, [
-    'declarations[0]: “A” opens into nothing more than its line; say it in a sentence.',
-  ])
+  assert.deepEqual(alone, ['= string'])
 })
 
 // Protects: the reader who calls what a type offers. Fails when a field that holds a function looks like one that is a function, or the other way round.
@@ -1523,7 +1577,8 @@ test('a grammar needs a “Reasoning” where no regular expression of its line 
       '-': false,
     }),
     await drawnBeside(
-      "const password = { pin: '1', form: /^[0-9]{4}$/ }",
+      // The text of a known kind of key, as a program that looks for them writes it.
+      `const ID = /^(?:${['ghp', 'a'.repeat(28)].join('_')}|[0-9]{4})$/`,
       '\\d{4}',
       samples,
     ),

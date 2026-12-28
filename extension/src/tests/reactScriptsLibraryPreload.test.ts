@@ -109,7 +109,7 @@ function createFixture(
 ): Fixture {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'codebook-rs-preload-')))
   temporaryRoots.push(root)
-  // The P03 shape: the library root is the repository root and the Example lives below it.
+  // The library root is the repository root and the Example lives below it.
   const appRoot = join(root, libraryContainsExample ? 'examples/app' : 'app')
   const libraryRoot = libraryContainsExample ? root : join(root, 'lib-repo')
   const privateFolder = join(root, 'private')

@@ -89,7 +89,7 @@ test('a launch failure of a nested Next app is described from the app dev script
   assert.match(notes[1]!, /webpack/)
   assert.equal(
     notes[2],
-    'Codebook ran Next 16.4.3 as `next dev --webpack --hostname 127.0.0.1 --port 3000`.',
+    'Codebook ran Next 16.4.3 as `next dev --webpack --hostname localhost --port 3000`.',
   )
 })
 

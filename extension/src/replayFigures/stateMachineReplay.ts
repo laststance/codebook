@@ -36,10 +36,10 @@ import {
 import { SHOWN_VALUE_CHARS, startOfText } from './startOfText'
 import { EMPTY_TEXT, stateLabelsOf } from './stateLabels'
 
-/** How many different values one figure draws as states, so that a narrow summary holds them all. */
-const MOST_STATES = 8
-/** How many stops one figure follows the variable through. */
-const MOST_EVENTS = 24
+/** How many different values one figure draws as states. Their arrows run in a strip of 52 px on each side; with more states, arrows of different length lie on each other there and nobody can tell which state one leads to. A record with more is refused with this number. */
+const MOST_STATES = 16
+/** How many left-out stops a refusal names; more would hide its advice. */
+const NAMED_STOPS = 24
 
 /** State Machine Replay: one variable whose value is a state, and what happened before each stop. It has one path for all stops: that another name stands for the same variable is nothing a recording proves. */
 export const stateMachineReplaySchema = z.strictObject({
@@ -50,12 +50,11 @@ export const stateMachineReplaySchema = z.strictObject({
     .array(
       z.strictObject({
         stop: stopSequence,
-        label: plainText(TEXT_LIMITS.label),
+        label: plainText(TEXT_LIMITS.name),
         gap: z.boolean().optional(),
       }),
     )
-    .min(2)
-    .max(MOST_EVENTS),
+    .min(2),
 })
 type StateMachineReplayRecord = z.infer<typeof stateMachineReplaySchema>
 /** A State Machine Replay with its recorded states, in the order in which the run first had them. */
@@ -193,7 +192,7 @@ function checkPassedStates(
       report.add(
         `events[${event}]`,
         `between stop ${above.stop.sequence} and stop ${here.sequence}, “${excerptOf(fact)}” has another state at ${passed.length === 1 ? 'stop' : 'stops'} ${passed
-          .slice(0, MOST_EVENTS)
+          .slice(0, NAMED_STOPS)
           .map(({ sequence }) => sequence)
           .join(
             ', ',

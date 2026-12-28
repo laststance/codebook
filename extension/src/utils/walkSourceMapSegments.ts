@@ -29,7 +29,7 @@ export interface SourceMapSegment {
 
 /** Where a scan of a source map's `mappings` stands: what it has counted against its size limits, where the segment it is reading began, and the running sums the map's relative fields add up to. */
 interface SourceMapScan {
-  /** The size limits this scan stops at (the adapter's profile). */
+  /** The size limits this scan stops at. */
   limits: SourceMapLimits
   /** Segments read so far, empty ones included; bounded by `limits.mappedSegments`. */
   segmentsRead: number
@@ -217,7 +217,7 @@ function scanCharacterAt(
  * Reads a source map's VLQ `mappings` segment by segment within the scan's size limits, so every reader of a sealed map decodes it the same way: {@link sourceMapMappedPositions} collects the mapped columns of original lines and {@link sourceMapGeneratedRange} the generated range of one original line.
  * @param mappings - The map's VLQ `mappings` string.
  * @param visit - Called for every segment, in the order of the generated code.
- * @param limits - The size limits the scan stops at; today's shared limits unless the adapter passes its own profile.
+ * @param limits - The size limits the scan stops at: {@link DEFAULT_SOURCE_MAP_LIMITS}, or smaller ones in a test.
  * @returns `true` when the whole map was read; `false` when the scan stopped at a size limit, so what `visit` saw proves nothing about the rest.
  * @throws When a segment is malformed or names a negative position.
  * @example

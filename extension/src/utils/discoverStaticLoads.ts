@@ -1,8 +1,6 @@
 import { readFile, realpath } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 
-import { EXTENSION_STATIC_LOAD_DEPTH_LIMIT } from '../constants'
-
 import { extensionFileUrl } from './extensionFileUrl'
 import {
   findExtensionImportReferences,
@@ -10,6 +8,7 @@ import {
   type UnfollowedLoadForm,
 } from './findExtensionImportReferences'
 import { findExtensionScriptReferences } from './findExtensionScriptReferences'
+import { findRuntimeUrlImports } from './findRuntimeUrlImports'
 import { isInsideFolder } from './isInsideFolder'
 import { resolveExtensionReference } from './resolveExtensionReference'
 
@@ -32,11 +31,6 @@ export interface StaticLoads {
   unfollowed: readonly UnfollowedLoad[]
 }
 
-interface QueuedFile {
-  relativePath: string
-  depth: number
-}
-
 /** Converts an absolute path under the root to the forward-slash relative path references use. */
 function relativeToRoot(extensionRoot: string, absolutePath: string): string {
   return relative(extensionRoot, absolutePath).split(sep).join('/')
@@ -47,7 +41,7 @@ async function readText(absolutePath: string): Promise<string | undefined> {
   return readFile(absolutePath, 'utf8').catch(() => undefined)
 }
 
-/** What one discovery accumulates: reached files, unfollowed forms, and the breadth-first queue with its enqueued set. */
+/** What one discovery accumulates: reached files, unfollowed forms, and the breadth-first queue of extension-relative paths with its enqueued set. */
 interface DiscoveryState {
   extensionRoot: string
   /** Real files must stay inside this folder to count as loaded (the repository, else the extension root). */
@@ -56,7 +50,7 @@ interface DiscoveryState {
   reachable: Set<string>
   unfollowed: Map<string, UnfollowedLoad>
   enqueued: Set<string>
-  queue: QueuedFile[]
+  queue: string[]
 }
 
 /** Records load forms that are not followed, once per form and file. */
@@ -74,7 +68,6 @@ function enqueueReferences(
   state: DiscoveryState,
   references: readonly string[],
   baseUrl: URL,
-  depth: number,
 ): void {
   for (const reference of references) {
     const relativePath = resolveExtensionReference(
@@ -84,7 +77,7 @@ function enqueueReferences(
     )
     if (relativePath === undefined || state.enqueued.has(relativePath)) continue
     state.enqueued.add(relativePath)
-    state.queue.push({ relativePath, depth })
+    state.queue.push(relativePath)
   }
 }
 
@@ -123,17 +116,33 @@ async function seedFromPage(
     if (script.kind === 'importmap')
       noteUnfollowed(state, ['import map'], htmlRelative)
     else if (script.kind === 'src')
-      enqueueReferences(state, [script.src], baseUrl, 1)
+      enqueueReferences(state, [script.src], baseUrl)
     else {
       // An inline module's own imports are followed; the inline code itself is no script file.
       const inline = findExtensionImportReferences(script.code, 'module')
       noteUnfollowed(state, inline.unfollowed, htmlRelative)
-      enqueueReferences(state, inline.references, baseUrl, 1)
+      enqueueReferences(state, inline.references, baseUrl)
     }
   }
 }
 
-/** Records declared content-script entry files (classic MV3 scripts cannot use static import or importScripts; dynamic import and import.meta.url are noted as unfollowed). */
+/** Reads a script the context loads and counts it as reached; undefined for a file that is missing or lies outside the confinement root. Reached paths are real paths, so a stop file reached through a link or a differently cased name still matches. Called by {@link collectContentScripts} and {@link drainQueue}. @example await readReachedScript(state, 'popup.js') // => "import './a.js'" */
+async function readReachedScript(
+  state: DiscoveryState,
+  relativePath: string,
+): Promise<string | undefined> {
+  const absolutePath = await realFileInside(
+    state,
+    join(state.extensionRoot, relativePath),
+  )
+  const source =
+    absolutePath === undefined ? undefined : await readText(absolutePath)
+  if (absolutePath !== undefined && source !== undefined)
+    state.reachable.add(absolutePath)
+  return source
+}
+
+/** Records declared content-script entry files and queues the module a loader among them imports by `chrome.runtime.getURL` (classic MV3 scripts cannot use static import or importScripts; any other dynamic import and import.meta.url are noted as unfollowed). */
 async function collectContentScripts(
   state: DiscoveryState,
   scriptPaths: readonly string[],
@@ -142,14 +151,16 @@ async function collectContentScripts(
     const relativePath = relativeToRoot(state.extensionRoot, scriptPath)
     if (state.enqueued.has(relativePath)) continue
     state.enqueued.add(relativePath)
-    const absolutePath = await realFileInside(
-      state,
-      join(state.extensionRoot, relativePath),
-    )
-    if (absolutePath === undefined) continue
-    const source = await readText(absolutePath)
+    const source = await readReachedScript(state, relativePath)
     if (source === undefined) continue
-    state.reachable.add(absolutePath)
+    const runtimeImports = findRuntimeUrlImports(source)
+    enqueueReferences(
+      state,
+      runtimeImports,
+      extensionFileUrl('', state.extensionId),
+    )
+    // A loader's own import is followed, so it is no unfollowed one.
+    if (runtimeImports.length > 0) continue
     const found = findExtensionImportReferences(source, 'module')
     // Only dynamic import and import.meta.url apply to MV3 content scripts; bare/static imports are syntax errors in classic content scripts.
     noteUnfollowed(
@@ -161,35 +172,29 @@ async function collectContentScripts(
     )
   }
 }
-/** Reads queued files breadth-first (a file is read at its shallowest depth) and queues what each loads, up to the depth limit. */
+
+/** Reads queued files breadth-first and queues what each loads. Each file is queued once, so a chain ends at the extension's last file, however long it is. */
 async function drainQueue(
   state: DiscoveryState,
   mode: ScriptLoadMode,
   workerBaseUrl: URL | undefined,
 ): Promise<void> {
-  for (let next = state.queue.shift(); next; next = state.queue.shift()) {
-    if (next.depth > EXTENSION_STATIC_LOAD_DEPTH_LIMIT) continue
-    // Reachable paths are real paths, so a stop file reached through a link or a differently cased name still matches.
-    const absolutePath = await realFileInside(
-      state,
-      join(state.extensionRoot, next.relativePath),
-    )
-    if (absolutePath === undefined) continue
-    const source = await readText(absolutePath)
+  // The loop also reads what it queues itself.
+  for (const relativePath of state.queue) {
+    const source = await readReachedScript(state, relativePath)
     if (source === undefined) continue
-    state.reachable.add(absolutePath)
     const found = findExtensionImportReferences(source, mode)
-    noteUnfollowed(state, found.unfollowed, next.relativePath)
+    noteUnfollowed(state, found.unfollowed, relativePath)
     // importScripts urls resolve against the worker script's own location, whichever imported file calls it; module specifiers against the importing file.
     const baseUrl =
-      workerBaseUrl ?? extensionFileUrl(next.relativePath, state.extensionId)
-    enqueueReferences(state, found.references, baseUrl, next.depth + 1)
+      workerBaseUrl ?? extensionFileUrl(relativePath, state.extensionId)
+    enqueueReferences(state, found.references, baseUrl)
   }
 }
 
 /**
- * Discovers which script files an extension surface page or service worker loads statically, recursively to the depth limit (SR5, SR40, ER3).
- * Follows `<script src>`, static `import`, `export … from` and literal `importScripts(...)` (classic worker), resolving relative, root-absolute, own-id `chrome-extension://` references and a `<base href>`, and dropping query strings and fragments. Dynamic import, computed paths, `import.meta.url`, import maps and bare specifiers are not followed and are reported in `unfollowed`.
+ * Discovers which script files an extension surface page, service worker or content script loads statically, recursively.
+ * Follows `<script src>`, static `import`, `export … from`, literal `importScripts(...)` (classic worker) and a content script's literal `import(chrome.runtime.getURL(...))`, resolving relative, root-absolute, own-id `chrome-extension://` references and a `<base href>`, and dropping query strings and fragments. Dynamic import, computed paths, `import.meta.url`, import maps and bare specifiers are not followed and are reported in `unfollowed`.
  * Called by {@link resolveChromeExtensionRun} once per context that declares a stop.
  * @param options.extensionRoot - The extension root's canonical path.
  * @param options.repositoryRoot - The repository's canonical path; a reached file whose real path leaves it is not reachable. Defaults to the extension root.
@@ -221,10 +226,11 @@ export async function discoverStaticLoads(options: {
     await drainQueue(state, 'module', undefined)
   } else if (entry.kind === 'content-script') {
     await collectContentScripts(state, entry.scriptPaths)
+    await drainQueue(state, 'module', undefined)
   } else {
     const scriptRelative = relativeToRoot(extensionRoot, entry.scriptPath)
     state.enqueued.add(scriptRelative)
-    state.queue.push({ relativePath: scriptRelative, depth: 0 })
+    state.queue.push(scriptRelative)
     const scriptUrl = extensionFileUrl(scriptRelative, extensionId)
     await drainQueue(
       state,

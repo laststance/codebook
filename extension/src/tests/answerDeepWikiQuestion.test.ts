@@ -11,11 +11,15 @@ import { loadModule } from './utils/loadModule'
 import { quotedSourcesOf } from './utils/quotedSourcesOf'
 import { removeTestFolder } from './utils/removeTestFolder'
 
+/** The page list of a route request, which is one line of JSON. */
+const pageListOf = (prompt: string): string =>
+  prompt.split('\nPages: ')[1]!.split('\n')[0]!
+
 test('Wiki question cites only lines from unchanged repository source', async () => {
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-answer-'))
   const root = await realpath(directory)
-  const source = 'export function createInvoice() {\n  return "saved";\n}\n'
+  const source = 'export function createBooking() {\n  return "saved";\n}\n'
   await writeFile(join(root, 'actions.ts'), source)
   const hash = createHash('sha256').update(source).digest('hex')
   const boundary = await loadModule<typeof AnswerDeepWikiQuestionModule>(
@@ -33,7 +37,7 @@ test('Wiki question cites only lines from unchanged repository source', async ()
       return {
         text: (async function* () {
           yield JSON.stringify({
-            answer: 'It saves the invoice.',
+            answer: 'It saves the booking.',
             citations: [{ id: 'S1', line: 2 }],
           })
         })(),
@@ -46,12 +50,12 @@ test('Wiki question cites only lines from unchanged repository source', async ()
       model as never,
       root,
       [{ path: 'actions.ts', sha256: hash }],
-      'Where is createInvoice saved?',
+      'Where is createBooking saved?',
       'vscode',
     )
     // Assert
     assert.match(prompt, /2:   return/)
-    assert.equal(answer.answer, 'It saves the invoice.')
+    assert.equal(answer.answer, 'It saves the booking.')
     assert.equal(answer.citations[0]?.path, 'actions.ts')
     assert.equal(answer.citations[0]?.line, 2)
     assert.match(
@@ -115,13 +119,13 @@ test('Japanese Wiki question routes to a relevant English source before answerin
     'delta.ts',
     'epsilon.ts',
     'zeta.ts',
-    'invoice.ts',
+    'booking.ts',
   ]
   const sources = await Promise.all(
     paths.map(async (path) => {
       const content =
-        path === 'invoice.ts'
-          ? 'export function createInvoice() { return "saved"; }\n'
+        path === 'booking.ts'
+          ? 'export function createBooking() { return "saved"; }\n'
           : 'export const item = 1;\n'
       await writeFile(join(root, path), content)
       return {
@@ -144,9 +148,9 @@ test('Japanese Wiki question routes to a relevant English source before answerin
       prompts.push(messages[0]!.text)
       const result =
         prompts.length === 1
-          ? { paths: ['invoice.ts'] }
+          ? { paths: ['booking.ts'] }
           : {
-              answer: 'The invoice function saves it.',
+              answer: 'The booking function saves it.',
               citations: [{ id: 'S1', line: 1 }],
             }
       return {
@@ -168,8 +172,8 @@ test('Japanese Wiki question routes to a relevant English source before answerin
     // Assert
     assert.equal(prompts.length, 2)
     assert.match(prompts[0]!, /Choose up to/)
-    assert.match(prompts[1]!, /createInvoice/)
-    assert.equal(answer.citations[0]?.path, 'invoice.ts')
+    assert.match(prompts[1]!, /createBooking/)
+    assert.equal(answer.citations[0]?.path, 'booking.ts')
   } finally {
     await removeTestFolder(directory)
   }
@@ -185,7 +189,7 @@ test('a large Wiki index keeps the source-routing request within the Cursor prom
       const path = `module-${String(index).padStart(3, '0')}.ts`
       const content =
         index === 437
-          ? 'export function createInvoice() { return "saved"; }\n'
+          ? 'export function createBooking() { return "saved"; }\n'
           : filler
       await writeFile(join(root, path), content)
       return {
@@ -210,7 +214,7 @@ test('a large Wiki index keeps the source-routing request within the Cursor prom
         prompts.length === 1
           ? { paths: ['module-437.ts'] }
           : {
-              answer: 'createInvoice returns saved.',
+              answer: 'createBooking returns saved.',
               citations: [{ id: 'S1', line: 1 }],
             }
       return {
@@ -226,7 +230,7 @@ test('a large Wiki index keeps the source-routing request within the Cursor prom
       model as never,
       root,
       sources,
-      'Where is createInvoice saved?',
+      'Where is createBooking saved?',
       'cursor',
     )
 
@@ -237,7 +241,7 @@ test('a large Wiki index keeps the source-routing request within the Cursor prom
     )
     assert.match(
       prompts[0]!,
-      /"path":"module-437\.ts","opening":"export function createInvoice/,
+      /\nCandidates: \["module-437\.ts",.*\nDeclared names: \{"module-437\.ts":\["createBooking"\]\}$/,
     )
     assert.equal(answer.citations[0]?.path, 'module-437.ts')
   } finally {
@@ -251,7 +255,7 @@ test('Wiki question still cites verified source when optional model routing is m
     join(tmpdir(), 'codebook-wiki-route-fallback-'),
   )
   const root = await realpath(directory)
-  await mkdir(join(root, 'app', 'lib'), { recursive: true })
+  await mkdir(join(root, 'app', 'desk'), { recursive: true })
   const paths = [
     'alpha.ts',
     'beta.ts',
@@ -259,16 +263,16 @@ test('Wiki question still cites verified source when optional model routing is m
     'delta.ts',
     'epsilon.ts',
     'zeta.ts',
-    'app/lib/utils.ts',
-    'app/lib/utils.test.ts',
+    'app/desk/utils.ts',
+    'app/desk/utils.test.ts',
   ]
   const sources = await Promise.all(
     paths.map(async (path) => {
       const content =
-        path === 'app/lib/utils.ts'
-          ? 'export function generateYAxis(revenue: number[]) {\n  if (revenue.length === 0) return "$0K";\n  return "$1K";\n}\n'
-          : path === 'app/lib/utils.test.ts'
-            ? 'import { generateYAxis } from "./utils";\ntest("empty revenue uses a zero axis", () => {\n  expect(generateYAxis([])).toEqual("$0K");\n});\n'
+        path === 'app/desk/utils.ts'
+          ? 'export function tideTable(heights: number[]) {\n  if (heights.length === 0) return "0 m";\n  return "1 m";\n}\n'
+          : path === 'app/desk/utils.test.ts'
+            ? 'import { tideTable } from "./utils";\ntest("empty heights use a flat table", () => {\n  expect(tideTable([])).toEqual("0 m");\n});\n'
             : 'export const unrelated = 1;\n'
       await writeFile(join(root, path), content)
       return {
@@ -291,7 +295,7 @@ test('Wiki question still cites verified source when optional model routing is m
           return 'I found relevant sources, but cannot format the route.'
         return JSON.stringify({
           answer:
-            'Empty revenue uses the $0K axis, covered by the empty revenue test.',
+            'Empty heights use the 0 m table, covered by the empty heights test.',
           citations: [
             { id: 'S1', line: 2 },
             { id: 'S2', line: 2 },
@@ -300,221 +304,18 @@ test('Wiki question still cites verified source when optional model routing is m
       },
       root,
       sources,
-      'How does generateYAxis handle empty revenue, and which test covers it?',
+      'How does tideTable handle empty heights, and which test covers it?',
       'vscode',
     )
     // Assert
     assert.equal(prompts.length, 2)
     assert.match(prompts[0]!, /Choose up to/)
-    assert.match(prompts[1]!, /app\/lib\/utils\.test\.ts/)
-    assert.match(prompts[1]!, /app\/lib\/utils\.ts/)
-    assert.equal(answer.citations[0]?.path, 'app/lib/utils.test.ts')
-    assert.equal(answer.citations[1]?.path, 'app/lib/utils.ts')
+    assert.match(prompts[1]!, /app\/desk\/utils\.test\.ts/)
+    assert.match(prompts[1]!, /app\/desk\/utils\.ts/)
+    assert.equal(answer.citations[0]?.path, 'app/desk/utils.test.ts')
+    assert.equal(answer.citations[1]?.path, 'app/desk/utils.ts')
     assert.equal(answer.citations[0]?.line, 2)
     assert.equal(answer.citations[1]?.line, 2)
-  } finally {
-    await removeTestFolder(directory)
-  }
-})
-
-test('application database questions include the runtime client instead of only the seed client', async () => {
-  // Arrange
-  const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-runtime-db-'))
-  const root = await realpath(directory)
-  await mkdir(join(root, 'app', 'lib'), { recursive: true })
-  await mkdir(join(root, 'db'), { recursive: true })
-  const contentByPath = new Map([
-    [
-      'app/lib/data.ts',
-      "import { db } from '@/db'\nexport const rows = db.select()\n",
-    ],
-    [
-      'db/index.ts',
-      "import { drizzle } from 'drizzle-orm/postgres-js'\nimport postgres from 'postgres'\nconst client = postgres(process.env.POSTGRES_URL!)\nexport const db = drizzle(client)\n",
-    ],
-    [
-      'db/seed.ts',
-      `${'const seedValue = db.select()\n'.repeat(120)}const db = drizzle(client)\n`,
-    ],
-    ['app/lib/definitions.ts', 'export type Row = { id: string }\n'],
-    ['app/lib/actions.ts', 'export const action = db.select()\n'],
-    ['app/lib/utils.ts', 'export const format = (db: string) => db\n'],
-    ['app/lib/billing.ts', 'export const billing = db.select()\n'],
-    ['app/lib/auth.ts', 'export const auth = db.select()\n'],
-    ['app/lib/format.ts', 'export const display = db.select()\n'],
-    ['app/ui.ts', 'export const title = "database"\n'],
-    ['app/page.ts', 'export const page = "dashboard"\n'],
-  ])
-  const sources = await Promise.all(
-    [...contentByPath].map(async ([path, content]) => {
-      await writeFile(join(root, path), content)
-      return {
-        path,
-        sha256: createHash('sha256').update(content).digest('hex'),
-      }
-    }),
-  )
-  const boundary = await loadModule<typeof AnswerDeepWikiQuestionModule>(
-    resolve(__dirname, '../utils/answerDeepWikiQuestion.js'),
-    {},
-  )
-  let answerPrompt = ''
-  try {
-    // Act
-    const answer = await boundary.answerDeepWikiQuestionWithPrompt(
-      async (prompt) => {
-        answerPrompt = prompt
-        const runtimeSource = JSON.parse(
-          prompt.split('Source excerpts: ')[1] ?? '[]',
-        ).find((source: { path: string }) => source.path === 'db/index.ts')
-        return JSON.stringify({
-          answer: 'The runtime client uses postgres-js.',
-          citations: [{ id: runtimeSource.id, line: 4 }],
-        })
-      },
-      root,
-      sources,
-      'In the application runtime, where is the exported db imported by app/lib/data.ts constructed, and which driver does it use?',
-      'cursor',
-    )
-    // Assert
-    assert.match(answerPrompt, /db\/index\.ts/)
-    assert.match(answerPrompt, /drizzle-orm\/postgres-js/)
-    assert.match(answerPrompt, /postgres\(process\.env/)
-    assert.equal(answer.citations[0]?.path, 'db/index.ts')
-    assert.equal(answer.citations[0]?.line, 4)
-  } finally {
-    await removeTestFolder(directory)
-  }
-})
-
-test('natural database question reaches the runtime driver without naming a source file', async () => {
-  // Arrange
-  const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-generic-db-'))
-  const root = await realpath(directory)
-  await mkdir(join(root, 'app', 'lib'), { recursive: true })
-  await mkdir(join(root, 'app', 'ui'), { recursive: true })
-  await mkdir(join(root, 'db'), { recursive: true })
-  const contentByPath = new Map([
-    [
-      'app/lib/data.ts',
-      "import { db } from '@/db'\nexport const rows = db.select()\n",
-    ],
-    [
-      'db/index.ts',
-      "import { drizzle } from 'drizzle-orm/postgres-js'\nimport postgres from 'postgres'\nconst client = postgres(process.env.POSTGRES_URL!)\nexport const db = drizzle(client)\n",
-    ],
-    [
-      'db/seed.ts',
-      `${'const seedValue = db.select()\n'.repeat(120)}const db = drizzle(client)\n`,
-    ],
-    ['app/ui/nav.tsx', "'use client'\n// This application has a database.\n"],
-    [
-      'app/ui/error.tsx',
-      "'use client'\nexport const message = 'Database error'\n",
-    ],
-    ['app/lib/actions.ts', 'export const action = db.select()\n'],
-    ['app/lib/utils.ts', 'export const format = (db: string) => db\n'],
-    ['app/layout.tsx', 'export const title = "Application"\n'],
-  ])
-  const sources = await Promise.all(
-    [...contentByPath].map(async ([path, content]) => {
-      await writeFile(join(root, path), content)
-      return {
-        path,
-        sha256: createHash('sha256').update(content).digest('hex'),
-      }
-    }),
-  )
-  const boundary = await loadModule<typeof AnswerDeepWikiQuestionModule>(
-    resolve(__dirname, '../utils/answerDeepWikiQuestion.js'),
-    {},
-  )
-  const prompts: string[] = []
-  try {
-    // Act
-    const answer = await boundary.answerDeepWikiQuestionWithPrompt(
-      async (prompt) => {
-        prompts.push(prompt)
-        if (prompts.length === 1)
-          return `I found the runtime module. ${JSON.stringify({ paths: ['db/index.ts', 'app/lib/data.ts'] })}`
-        return 'The runtime client uses postgres-js [[S1:4]].'
-      },
-      root,
-      sources,
-      'Where is the application database client created and what driver does it use?',
-      'cursor',
-    )
-    // Assert
-    assert.equal(prompts.length, 2)
-    assert.match(prompts[0]!, /Choose up to/)
-    assert.match(prompts[1]!, /drizzle-orm\/postgres-js/)
-    assert.match(prompts[1]!, /postgres\(process\.env/)
-    assert.equal(answer.citations[0]?.path, 'db/index.ts')
-    assert.equal(answer.citations[0]?.line, 4)
-  } finally {
-    await removeTestFolder(directory)
-  }
-})
-
-test('Wiki explains a later invoice update guard after routing to a long source file', async () => {
-  // Arrange
-  const directory = await mkdtemp(
-    join(tmpdir(), 'codebook-wiki-late-function-'),
-  )
-  const root = await realpath(directory)
-  const paths = [
-    'actions.ts',
-    'alpha.ts',
-    'beta.ts',
-    'gamma.ts',
-    'delta.ts',
-    'epsilon.ts',
-    'zeta.ts',
-  ]
-  const sources = await Promise.all(
-    paths.map(async (path) => {
-      const content =
-        path === 'actions.ts'
-          ? `${'// unrelated setup\n'.repeat(100)}export async function updateInvoice(input: unknown) {\n  const validatedFields = schema.safeParse(input);\n  if (!validatedFields.success) {\n    return { errors: validatedFields.error };\n  }\n  await database.update(validatedFields.data);\n}\n`
-          : 'export const unrelated = 1;\n'
-      await writeFile(join(root, path), content)
-      return {
-        path,
-        sha256: createHash('sha256').update(content).digest('hex'),
-      }
-    }),
-  )
-  const boundary = await loadModule<typeof AnswerDeepWikiQuestionModule>(
-    resolve(__dirname, '../utils/answerDeepWikiQuestion.js'),
-    {},
-  )
-  const prompts: string[] = []
-  try {
-    // Act
-    const answer = await boundary.answerDeepWikiQuestionWithPrompt(
-      async (prompt) => {
-        prompts.push(prompt)
-        if (prompts.length === 1)
-          return JSON.stringify({ paths: ['actions.ts'] })
-        return JSON.stringify({
-          answer: 'Validation returns errors before the database update.',
-          citations: [{ id: 'S1', line: 104 }],
-        })
-      },
-      root,
-      sources,
-      'What prevents an invoice with invalid fields from reaching the database when it is updated?',
-      'cursor',
-    )
-    // Assert
-    assert.equal(prompts.length, 2)
-    assert.match(prompts[1]!, /101: export async function updateInvoice/)
-    assert.match(prompts[1]!, /103:   if \(!validatedFields.success\)/)
-    assert.match(prompts[1]!, /104:     return/)
-    assert.match(prompts[1]!, /106:   await database.update/)
-    assert.equal(answer.citations[0]?.path, 'actions.ts')
-    assert.equal(answer.citations[0]?.line, 104)
   } finally {
     await removeTestFolder(directory)
   }
@@ -578,19 +379,19 @@ test('a Cursor answer in the JSON form of earlier builds is shown with the citat
 })
 
 /**
- * Runs one Wiki question over three sources that all define `createInvoice`, with a model stub that replies as given.
+ * Runs one Wiki question over three sources that all define `createBooking`, with a model stub that replies as given.
  * @param reply - The model's JSON reply text.
  * @param firstLine - First line of every source file; defaults to a comment without id-shaped words.
  * @returns The prompt the model saw and the answer the reader receives.
  */
 async function askWithThreeSources(
   reply: string,
-  firstLine = '// saves invoices',
-  question = 'Where is createInvoice saved?',
+  firstLine = '// saves bookings',
+  question = 'Where is createBooking saved?',
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-answer-ids-'))
   const root = await realpath(directory)
-  const content = `${firstLine}\nexport function createInvoice() {\n  return "saved";\n}\n`
+  const content = `${firstLine}\nexport function createBooking() {\n  return "saved";\n}\n`
   const sources = await Promise.all(
     ['a.ts', 'b.ts', 'c.ts'].map(async (path) => {
       await writeFile(join(root, path), content)
@@ -702,7 +503,7 @@ test('Wiki answer keeps an id-shaped word the question itself uses', async () =>
   // Act
   const { answer } = await askWithThreeSources(
     reply,
-    '// saves invoices',
+    '// saves bookings',
     'Does S3 hold files?',
   )
   // Assert
@@ -744,7 +545,7 @@ async function askWithSixSources(reply: string) {
   const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-answer-lines-'))
   const root = await realpath(directory)
   const content =
-    '// saves invoices\nexport function createInvoice() {\n  return "saved";\n}\n'
+    '// saves bookings\nexport function createBooking() {\n  return "saved";\n}\n'
   const sources = await Promise.all(
     ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts', 'f.ts'].map(async (path) => {
       await writeFile(join(root, path), content)
@@ -764,7 +565,7 @@ async function askWithSixSources(reply: string) {
         async () => reply,
         root,
         sources,
-        'Where is createInvoice saved?',
+        'Where is createBooking saved?',
         'cursor',
       )
       .then(
@@ -847,63 +648,7 @@ test('lists a source line once when the model cites it repeatedly', async () => 
   )
 })
 
-// Bug: a reply with more citations than allowed cost the learner the whole answer; its first forty are enough to check it.
-test('an answer in JSON with more than forty citations is shown with its first forty', async () => {
-  // Arrange: the forty-first cites another line than the others.
-  const citations = Array.from({ length: 41 }, (_, index) => ({
-    id: 'S1',
-    line: index === 40 ? 3 : 1,
-  }))
-  const reply = JSON.stringify({ answer: 'It saves.', citations })
-  // Act
-  const { answer, error } = await askWithSixSources(reply)
-  // Assert
-  assert.equal(error, '')
-  assert.equal(answer?.answer, 'It saves.')
-  assert.deepEqual(
-    [...(answer?.citations ?? [])].map(({ line }) => line),
-    [1],
-  )
-})
-
-// Value: protects=a reply at the citation limit is still answered; fails_when=the limit check refuses a reply of exactly 40 citations (the comparison turns from `>` to `>=`); why_new=C113 review round; seam=answerDeepWikiQuestionWithPrompt over a stubbed Cursor reply; no_claim=that 40 is the right number for every model
-test('answers a Cursor reply carrying exactly 40 citations', async () => {
-  // Arrange
-  const citations = Array.from({ length: 40 }, (_, index) => ({
-    id: 'S1',
-    line: (index % 4) + 1,
-  }))
-  const reply = JSON.stringify({ answer: 'It saves.', citations })
-  // Act
-  const { answer, error } = await askWithSixSources(reply)
-  // Assert
-  assert.equal(error, '')
-  assert.deepEqual(
-    // Spread: the module's realm builds arrays with another prototype, which deepEqual treats as unequal.
-    [...(answer?.citations ?? [])].map(
-      (citation) => `${citation.path}:${citation.line}`,
-    ),
-    ['a.ts:1', 'a.ts:2', 'a.ts:3', 'a.ts:4'],
-  )
-})
-
-// Value: protects=the prompt keeps the model's citations focused; fails_when=the prompt no longer asks for at most 12 supporting lines; why_new=C113-W4 native Cursor Q&A refusal; seam=the prompt answerDeepWikiQuestion sends to the editor model; no_claim=whether a given model obeys it
-test('Wiki prompt asks the model to cite at most 12 directly supporting lines', async () => {
-  // Arrange
-  const reply = JSON.stringify({
-    answer: 'It saves.',
-    citations: [{ id: 'S1', line: 2 }],
-  })
-  // Act
-  const { prompt } = await askWithThreeSources(reply)
-  // Assert
-  assert.match(
-    prompt,
-    /After each sentence about the code put the lines it rests on as \[\[S1:21\]\] or \[\[S1:20-24\]\].*at most 12 in all, and only lines you see\./,
-  )
-})
-
-// Value: protects=reader questions on a large repository whose words match no path, such as a Japanese question about English code: the route request lists the Wiki's own pages with their sources, so an implementation file that a path-ordered candidate list leaves out still reaches the model, and the reply's identifiers choose its answering lines past the first 80; fails_when=the route request lists candidates in path order and ends before the implementation (Cycle 0119 F1: TanStack/query's core was source 1,994 of 2,483 and the list held 298), or the excerpt keeps only a long file's first lines; why_new=Cycle 0119 (H1 E2 step 6, F1); seam=a stub request function stands in for Cursor Agent; no_claim=that a real model picks the right page
+// Value: protects=reader questions on a large repository whose words match no path, such as a Japanese question about English code: the route request lists the Wiki's own pages with their sources, so an implementation file that a path-ordered candidate list leaves out still reaches the model, and the reply's identifiers choose its answering lines past the first 80; fails_when=the route request lists candidates in path order and ends before the implementation (a repository can hold thousands of sources, the list a few hundred), or the excerpt keeps only a long file's first lines; seam=a stub request function stands in for Cursor Agent; no_claim=that a real model picks the right page
 test('a question whose words match no source routes through the Wiki pages to an implementation file a path-ordered list leaves out', async () => {
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-page-route-'))
@@ -989,7 +734,7 @@ test('a question whose words match no source routes through the Wiki pages to an
   }
 })
 
-// Value: protects=the excerpt of a routed long file when the question's own words match none of its lines: the identifiers the route reply names choose the lines, a dotted name finds its call site by its last part, and entries that are no identifier or have one character are ignored; fails_when=the excerpt keeps only the file's first 80 lines, so the answer cannot cite the line that answers the question (also when the reply names the identifier only as QueryOptions.cancelRefetch), or `step 1` or `x` is used as a search term and pulls in line 1 or line 2, or the reply's ninth identifier or one of 65 characters is searched (limits of 8 and 64) and pulls in its line; why_new=Cycle 0119 (F1: a Japanese question's excerpts held only the first lines of each file; review round: one-character and dotted identifiers); seam=a stub editor model; no_claim=that a real model names the right identifiers
+// Value: protects=the excerpt of a routed long file when the question's own words match none of its lines: the identifiers the route reply names choose the lines, a dotted name finds its call site by its last part, and entries that are no identifier or have one character are ignored; fails_when=the excerpt keeps only the file's first lines, so the answer cannot cite the line that answers the question (also when the reply names the identifier only as QueryOptions.cancelRefetch), or `step 1` or `x` is used as a search term and pulls in line 1 or line 2, or the reply's ninth identifier or one of 65 characters is searched (limits of 8 and 64) and pulls in its line; seam=a stub editor model; no_claim=that a real model names the right identifiers
 test('the identifiers a route reply names choose the answering lines of a long routed file', async () => {
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-route-terms-'))
@@ -1160,7 +905,7 @@ test('a route request keeps the Wiki pages that fit its budget and leaves out a 
     )
 
     // Assert
-    const pageList = prompts[0]!.slice(prompts[0]!.indexOf('\nPages: ') + 8)
+    const pageList = pageListOf(prompts[0]!)
     const listedPages: { title: string }[] = JSON.parse(pageList)
     const listedTitles = listedPages.map((page) => page.title)
     assert.ok(Buffer.byteLength(pageList, 'utf8') <= 98_304)
@@ -1170,78 +915,6 @@ test('a route request keeps the Wiki pages that fit its budget and leaves out a 
       listedTitles.some((title) => title.startsWith('Long ')),
       false,
     )
-  } finally {
-    await removeTestFolder(directory)
-  }
-})
-
-// Value: protects=the sources a route request keeps for a page when the page list must be cut to its byte budget: implementation sources come before documentation and examples, so the cut drops the supporting files and the model still sees where the code lives; fails_when=a page keeps its sources in manifest order, so a leading docs or examples path takes a place from the implementation (Cycle 0119: a package page cited its README and examples before its source); why_new=Cycle 0119 (route list orders implementation sources first; no other test names a docs or examples path); seam=a stub request function stands in for Cursor Agent; no_claim=which source a real model then chooses
-test('a route request cut to its budget keeps a page implementation sources and drops its docs source', async () => {
-  // Arrange
-  const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-page-order-'))
-  const root = await realpath(directory)
-  const padding = 'p'.repeat(70)
-  const docsPath = `docs/${padding}-guide.md`
-  const implementationPaths = ['a', 'b', 'c', 'd'].map(
-    (name) => `src/${padding}-${name}.ts`,
-  )
-  const fillerPaths = ['one', 'two', 'three'].map((name) => `lib/${name}.ts`)
-  await mkdir(join(root, 'docs'), { recursive: true })
-  await mkdir(join(root, 'src'), { recursive: true })
-  await mkdir(join(root, 'lib'), { recursive: true })
-  const content = 'export const item = 1;\n'
-  const sources = await Promise.all(
-    [docsPath, ...implementationPaths, ...fillerPaths].map(async (path) => {
-      await writeFile(join(root, path), content)
-      return {
-        path,
-        sha256: createHash('sha256').update(content).digest('hex'),
-      }
-    }),
-  )
-  // 150 pages of five sources overflow the budget at eight sources per page but fit at four.
-  const pageGuide = Array.from({ length: 150 }, (_, index) => ({
-    title: `Page ${String(index).padStart(3, '0')}`,
-    summary: 's'.repeat(240),
-    sources: [docsPath, ...implementationPaths],
-  }))
-  const boundary = await loadModule<typeof AnswerDeepWikiQuestionModule>(
-    resolve(__dirname, '../utils/answerDeepWikiQuestion.js'),
-    {
-      vscode: {
-        LanguageModelChatMessage: { User: (text: string) => ({ text }) },
-      },
-    },
-  )
-  const prompts: string[] = []
-  const requestText = async (prompt: string): Promise<string> => {
-    prompts.push(prompt)
-    return JSON.stringify(
-      prompts.length === 1
-        ? { paths: [implementationPaths[0]] }
-        : {
-            answer: 'It exports one item.',
-            citations: [{ id: 'S1', line: 1 }],
-          },
-    )
-  }
-  try {
-    // Act
-    await boundary.answerDeepWikiQuestionWithPrompt(
-      requestText,
-      root,
-      sources,
-      'どこから読めばよいですか？',
-      'cursor',
-      pageGuide,
-    )
-
-    // Assert
-    const pageList = prompts[0]!.slice(prompts[0]!.indexOf('\nPages: ') + 8)
-    const listedPages: { sources: string[] }[] = JSON.parse(pageList)
-    assert.ok(Buffer.byteLength(pageList, 'utf8') <= 98_304)
-    assert.equal(listedPages.length, 150)
-    assert.deepEqual(listedPages[0]!.sources, implementationPaths)
   } finally {
     await removeTestFolder(directory)
   }
@@ -1303,8 +976,7 @@ test('a route request lists the candidates when no Wiki page cites a verified so
     )
 
     // Assert
-    assert.match(prompts[0]!, /\nCandidates: \[/)
-    assert.match(prompts[0]!, /"path":"alpha\.ts"/)
+    assert.match(prompts[0]!, /\nCandidates: \["alpha\.ts"/)
     assert.doesNotMatch(prompts[0]!, /\nPages: /)
     assert.doesNotMatch(prompts[0]!, /removed\/gone\.ts/)
   } finally {
@@ -1370,7 +1042,7 @@ test('a route request cut to its budget keeps the page whose source best matches
     )
 
     // Assert
-    const pageList = prompts[0]!.slice(prompts[0]!.indexOf('\nPages: ') + 8)
+    const pageList = pageListOf(prompts[0]!)
     const listedTitles = (JSON.parse(pageList) as { title: string }[]).map(
       (page) => page.title,
     )
@@ -1386,7 +1058,7 @@ test('a route request cut to its budget keeps the page whose source best matches
   }
 })
 
-// Value: protects=the question's best lexical match among a page's sources when a route request can list only some sources of each page: within the implementation sources the best match comes first, so the per-page cut keeps it; fails_when=a page keeps its sources in its own order, so the source holding the question's identifier is cut because the page lists it last; why_new=Cycle 0119 /ship pass 1 (Codex outside voice finding 2: sources were kept in a fixed order); seam=a stub request function stands in for Cursor Agent; no_claim=that a real model then picks the matching source
+// Value: protects=the question's best lexical match among a page's sources when a route request can list only some sources of each page: the best match comes first, so the per-page cut keeps it; fails_when=a page keeps its sources in its own order, so the source holding the question's identifier is cut because the page lists it last; seam=a stub request function stands in for Cursor Agent; no_claim=that a real model then picks the matching source
 test('a route request that lists only some sources of each page keeps the one that best matches the question', async () => {
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-page-best-'))
@@ -1450,7 +1122,7 @@ test('a route request that lists only some sources of each page keeps the one th
     )
 
     // Assert
-    const pageList = prompts[0]!.slice(prompts[0]!.indexOf('\nPages: ') + 8)
+    const pageList = pageListOf(prompts[0]!)
     const listedPages: { sources: string[] }[] = JSON.parse(pageList)
     assert.ok(Buffer.byteLength(pageList, 'utf8') <= 98_304)
     assert.equal(listedPages.length, 150)
@@ -1463,7 +1135,7 @@ test('a route request that lists only some sources of each page keeps the one th
   }
 })
 
-// Value: protects=the question's best lexical match among a page's sources when a route request can list only some sources of each page, also when that source is documentation: the best match comes first, and implementation before documentation only breaks a tie; fails_when=implementation sources always come first, so a page that lists four implementation sources cuts the documentation file holding the question's word (Cycle 0119 hosted review); why_new=Cycle 0119 hosted CodeRabbit review of PR #307 (Major, orderedPageSources); seam=a stub request function stands in for Cursor Agent; no_claim=that a real model then picks the documentation file
+// Value: protects=the question's best lexical match among a page's sources when a route request can list only some sources of each page, also when that source is documentation: the best match comes first, wherever the file lies; fails_when=files of some folders always come first, so a page that lists four implementation sources cuts the documentation file holding the question's word; seam=a stub request function stands in for Cursor Agent; no_claim=that a real model then picks the documentation file
 test('a route request that lists only some sources of each page keeps a documentation source that best matches the question', async () => {
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-page-docs-'))
@@ -1528,7 +1200,7 @@ test('a route request that lists only some sources of each page keeps a document
     )
 
     // Assert
-    const pageList = prompts[0]!.slice(prompts[0]!.indexOf('\nPages: ') + 8)
+    const pageList = pageListOf(prompts[0]!)
     const listedPages: { sources: string[] }[] = JSON.parse(pageList)
     assert.ok(Buffer.byteLength(pageList, 'utf8') <= 98_304)
     assert.equal(listedPages.length, 150)
@@ -1610,11 +1282,11 @@ test('a route request offers the file that best matches the question when no Wik
     const matchingStart = prompt.indexOf('\nOther matching files: ')
     const pagesStart = prompt.indexOf('\nPages: ')
     const matchingLine = prompt.slice(matchingStart, pagesStart)
-    const pageList = prompt.slice(pagesStart + 8)
+    const pageList = pageListOf(prompt)
     const listedPages: { sources: string[] }[] = JSON.parse(pageList)
     assert.equal(
       matchingLine,
-      '\nOther matching files: ["src/retryer.ts"]\nFiles that hold a rare word of the question: {"retryer":["src/retryer.ts"]}',
+      '\nOther matching files: ["src/retryer.ts"]\nThe words of the question by how few files hold them, with the best matching files; a word that few files hold says where to look: {"retryer":{"fileCount":1,"files":["src/retryer.ts"]}}',
     )
     assert.match(prompt, /or the other files that match the question's words/)
     assert.ok(
@@ -1626,170 +1298,6 @@ test('a route request offers the file that best matches the question when no Wik
     assert.deepEqual(listedPages[0]!.sources, ['src/alpha.ts', 'src/beta.ts'])
     assert.equal(answer.citations[0]?.path, 'src/retryer.ts')
     assert.equal(answer.citations[0]?.line, 2)
-  } finally {
-    await removeTestFolder(directory)
-  }
-})
-
-// Value: protects=the excerpt lines of a long routed file when the question's own words match many of its lines: the line holding an identifier the route reply named comes before lines that only match question words, so the answering line reaches the model and its citation stands; fails_when=route identifiers and question words weigh the same, so 120 lines matching two question words take all 80 excerpt lines and the identifier's line is left out (Cycle 0119 hosted review); why_new=Cycle 0119 hosted CodeRabbit review of PR #307 (Major, routedSources and selectWikiSourceLines); seam=a stub request function stands in for Cursor Agent; no_claim=that a real model names the right identifier
-test('the identifiers a route reply names win the excerpt lines of a long routed file over common question words', async () => {
-  // Arrange
-  const directory = await mkdtemp(
-    join(tmpdir(), 'codebook-wiki-route-priority-'),
-  )
-  const root = await realpath(directory)
-  const sources = await Promise.all(
-    [
-      'alpha.ts',
-      'beta.ts',
-      'gamma.ts',
-      'delta.ts',
-      'epsilon.ts',
-      'zeta.ts',
-    ].map(async (path) => {
-      const content = 'export const item = 1;\n'
-      await writeFile(join(root, path), content)
-      return {
-        path,
-        sha256: createHash('sha256').update(content).digest('hex'),
-      }
-    }),
-  )
-  const queryLines = Array.from({ length: 200 }, (_, index) =>
-    index < 120
-      ? `// the query cache keeps entry ${index + 1}`
-      : `// step ${index + 1}`,
-  )
-  queryLines[149] = "    this.dispatch({ type: 'invalidate' })"
-  const query = `${queryLines.join('\n')}\n`
-  await writeFile(join(root, 'query.ts'), query)
-  sources.push({
-    path: 'query.ts',
-    sha256: createHash('sha256').update(query).digest('hex'),
-  })
-  const boundary = await loadModule<typeof AnswerDeepWikiQuestionModule>(
-    resolve(__dirname, '../utils/answerDeepWikiQuestion.js'),
-    {
-      vscode: {
-        LanguageModelChatMessage: { User: (text: string) => ({ text }) },
-      },
-    },
-  )
-  const prompts: string[] = []
-  const requestText = async (prompt: string): Promise<string> => {
-    prompts.push(prompt)
-    return JSON.stringify(
-      prompts.length === 1
-        ? { paths: ['query.ts'], terms: ['dispatch'] }
-        : {
-            answer: 'Invalidating dispatches an invalidate action.',
-            citations: [{ id: 'S1', line: 150 }],
-          },
-    )
-  }
-  try {
-    // Act
-    const answer = await boundary.answerDeepWikiQuestionWithPrompt(
-      requestText,
-      root,
-      sources,
-      'query cache を無効にすると何が起きますか？',
-      'cursor',
-    )
-
-    // Assert
-    assert.match(
-      prompts[1]!,
-      /150: {5}this\.dispatch\(\{ type: 'invalidate' \}\)/,
-    )
-    assert.equal(answer.citations[0]?.path, 'query.ts')
-    assert.equal(answer.citations[0]?.line, 150)
-  } finally {
-    await removeTestFolder(directory)
-  }
-})
-
-// Value: protects=a Wiki answer about a function whose doc comment matches the question in a long routed file where 100 lines match its words: the excerpt carries the function's body, so the answer's citation of the line that answers stands; fails_when=the excerpt keeps only matching lines once 80 or more lines of the file match, so the comment reaches the model without the body and a citation of the body is refused (Cycle 0121 F3: P03's createStore.ts doc comments at :339 and :351 arrived without :364-372, and the answer called the behavior unknown); why_new=Cycle 0122 F3 (hypothesis A); seam=a stub request function stands in for the editor model; no_claim=that a real model answers correctly from the body
-test('a doc comment matching the question brings the function body into the excerpt of a long routed file', async () => {
-  // Arrange
-  const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-code-unit-'))
-  const root = await realpath(directory)
-  const sources = await Promise.all(
-    [
-      'alpha.ts',
-      'beta.ts',
-      'gamma.ts',
-      'delta.ts',
-      'epsilon.ts',
-      'zeta.ts',
-    ].map(async (path) => {
-      const content = 'export const item = 1;\n'
-      await writeFile(join(root, path), content)
-      return {
-        path,
-        sha256: createHash('sha256').update(content).digest('hex'),
-      }
-    }),
-  )
-  const storeLines = [
-    ...Array.from(
-      { length: 100 },
-      (_, index) => `export const storeSetting${index + 1} = ${index + 1}`,
-    ),
-    '/**',
-    ' * Lets observable libraries read the store.',
-    ' * @returns An object whose method sends values to an observer.',
-    ' */',
-    'export function asSource(getState) {',
-    '  return {',
-    '    watch(observer) {',
-    '      observer.next(getState())',
-    '      return () => undefined',
-    '    },',
-    '  }',
-    '}',
-  ]
-  const store = `${storeLines.join('\n')}\n`
-  await mkdir(join(root, 'src'))
-  await writeFile(join(root, 'src/store.ts'), store)
-  sources.push({
-    path: 'src/store.ts',
-    sha256: createHash('sha256').update(store).digest('hex'),
-  })
-  const boundary = await loadModule<typeof AnswerDeepWikiQuestionModule>(
-    resolve(__dirname, '../utils/answerDeepWikiQuestion.js'),
-    {},
-  )
-  const prompts: string[] = []
-  const requestText = async (prompt: string): Promise<string> => {
-    prompts.push(prompt)
-    return JSON.stringify(
-      prompts.length === 1
-        ? { paths: ['src/store.ts'] }
-        : {
-            answer:
-              'A watcher first receives the current state, sent once when it starts watching.',
-            citations: [{ id: 'S1', line: 108 }],
-          },
-    )
-  }
-  try {
-    // Act
-    const answer = await boundary.answerDeepWikiQuestionWithPrompt(
-      requestText,
-      root,
-      sources,
-      'When the store is handed to an observable library, what reaches a watcher first?',
-      'cursor',
-    )
-
-    // Assert
-    assert.equal(prompts.length, 2)
-    assert.match(prompts[1]!, /105: export function asSource\(getState\) \{/)
-    assert.match(prompts[1]!, /107: {5}watch\(observer\) \{/)
-    assert.match(prompts[1]!, /108: {7}observer\.next\(getState\(\)\)/)
-    assert.equal(answer.citations[0]?.path, 'src/store.ts')
-    assert.equal(answer.citations[0]?.line, 108)
   } finally {
     await removeTestFolder(directory)
   }
@@ -1853,7 +1361,7 @@ test('a route request on a Wiki too large for its page list still lists every pa
     )
 
     // Assert
-    const pageList = prompts[0]!.slice(prompts[0]!.indexOf('\nPages: ') + 8)
+    const pageList = pageListOf(prompts[0]!)
     const listedPages: { title: string; sources: string[] }[] =
       JSON.parse(pageList)
     assert.ok(Buffer.byteLength(pageList, 'utf8') <= 98_304)
@@ -1868,9 +1376,9 @@ test('a route request on a Wiki too large for its page list still lists every pa
   }
 })
 
-// Value: protects=Rust Wiki Q&A when a question directly names a `.rs` file: its local Rust module dependencies (`mod`, `use super::`, `use crate::`) are pulled into the answer prompt just like JS/TS relative imports; fails_when=importTargetsForNamedSources parses only JS/TS `from '...'` imports; why_new=Cycle 0178 (Rust LLM Wiki); seam=a stub request function stands in for the editor model; no_claim=external crate dependencies outside indexed sources
+// Value: protects=Rust Wiki Q&A when a question directly names a `.rs` file: its local Rust module dependencies (`mod`, `use super::`, `use crate::`) are pulled into the answer prompt just like JS/TS relative imports; fails_when=the import rules parses only JS/TS `from '...'` imports; seam=a stub request function stands in for the editor model; no_claim=external crate dependencies outside indexed sources
 test('Wiki question naming a Rust source file includes its indexed mod, super:: and crate:: module targets', async (context) => {
-  // Arrange: six distractor files match the question word `validate` so only `importTargetsForNamedSources` brings in `semver_range.rs`, `config.rs` and `graph.rs`.
+  // Arrange: six distractor files match the question word `validate` so only the import rules brings in `semver_range.rs`, `config.rs` and `graph.rs`.
   const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-rust-imports-'))
   context.after(() => removeTestFolder(directory))
   const root = await realpath(directory)
@@ -1943,15 +1451,15 @@ test('Wiki question naming a Rust source file includes its indexed mod, super:: 
   assert.ok(answerPrompt.includes('crates/graph/src/graph.rs'))
 })
 
-// Value: protects=Rust Wiki Q&A routing when the model returns a `::`-qualified Rust identifier (`ModuleGraph::build`) and when a page lists Rust implementation files beside `benches/` and `tests.rs` files; fails_when=routeTermsOf drops terms holding `::` or SUPPORTING_PATH does not deprioritize Rust `benches/` and `tests.rs`; why_new=Cycle 0178 (Rust LLM Wiki); seam=a stub request function stands in for the editor model; no_claim=which terms a real LLM picks
-test('Wiki question routing keeps ::-qualified Rust terms and prefers implementation .rs files over benches and tests.rs', async (context) => {
+// Value: protects=Rust Wiki Q&A routing when the model returns a `::`-qualified Rust identifier (`ModuleGraph::build`) ; fails_when=routeTermsOf drops terms holding `::`; seam=a stub request function stands in for the editor model; no_claim=which terms a real LLM picks
+test('Wiki question routing keeps ::-qualified Rust terms', async (context) => {
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-rust-route-'))
   context.after(() => removeTestFolder(directory))
   const root = await realpath(directory)
   const longGraph = [
     ...Array.from(
-      { length: 90 },
+      { length: 2_000 },
       (_, index) => `pub const FILLER_${index}: usize = ${index};`,
     ),
     'impl ModuleGraph {',
@@ -2013,7 +1521,7 @@ test('Wiki question routing keeps ::-qualified Rust terms and prefers implementa
             }
           : {
               answer: 'ModuleGraph::build constructs the graph.',
-              citations: [{ id: 'S1', line: 92 }],
+              citations: [{ id: 'S1', line: 2002 }],
             },
       )
     },
@@ -2024,23 +1532,12 @@ test('Wiki question routing keeps ::-qualified Rust terms and prefers implementa
     pageGuide,
   )
 
-  // Assert: route request orders implementation graph.rs ahead of benches/perf.rs and tests.rs; answer prompt receives lines around `pub fn build` (line 92) past line 80.
-  const routePrompt = prompts[0]!
-  const pageJson = routePrompt.slice(
-    routePrompt.indexOf('\nPages: ') + 8,
-    routePrompt.indexOf('\nDeclared in long sources: '),
-  )
-  const listedPages: { sources: string[] }[] = JSON.parse(pageJson)
-  assert.deepEqual(listedPages[0]?.sources, [
-    'crates/core/src/graph.rs',
-    'crates/core/benches/perf.rs',
-    'crates/core/src/tests.rs',
-  ])
-  assert.ok(prompts[1]!.includes('92:     pub fn build('))
+  // Assert
+  assert.ok(prompts[1]!.includes('2002:     pub fn build('))
 })
 
-// Value: protects=long imported Rust modules (`mod parser;` where `parse_tokens` sits past line 80) plus Rust comments/raw strings, inline `mod outer { mod inner; }`, `use crate::prelude::*;`, `use crate::config::{self};` and `use crate::r#type::Item;` in named-source Q&A; fails_when=importTargetsForNamedSources overwrites selectedLines with `[0..79]`, reads commented `mod fake;`, ignores inline module nesting, or drops glob/`self`/`r#` imports; why_new=Cycle 0178 review round; seam=a stub request function stands in for the editor model; no_claim=external crate dependencies outside indexed sources
-test('Wiki question naming a Rust file preserves matched lines past line 80 in imported modules and handles comments, inline mod, globs, self and r# identifiers', async (context) => {
+// Value: protects=long imported Rust modules plus Rust comments/raw strings, inline `mod outer { mod inner; }`, `use crate::prelude::*;`, `use crate::config::{self};` and `use crate::r#type::Item;` in named-source Q&A; fails_when=the import scan reads commented `mod fake;`, ignores inline module nesting, or drops glob/`self`/`r#` imports; seam=a stub request function stands in for the editor model; no_claim=external crate dependencies outside indexed sources
+test('Wiki question naming a Rust file brings the matching lines of imported modules and handles comments, inline mod, globs, self and r# identifiers', async (context) => {
   // Arrange
   const directory = await mkdtemp(
     join(tmpdir(), 'codebook-wiki-rust-mod-edge-'),

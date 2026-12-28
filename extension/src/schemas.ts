@@ -17,6 +17,7 @@ import {
   REPOSITORY_BROWSER_PROFILE,
   REPOSITORY_OPERATION_ACTION,
   KEY_LENGTH_LIMIT,
+  LEARNER_LANGUAGE_NOTE,
   MAX_EXPLANATION_CHARS,
   MAX_VALUE_PATHS,
   REFERENCE_LENGTH_LIMIT,
@@ -241,7 +242,11 @@ export const explainSchema = z.strictObject({
   snapshotUri: z.string().max(REFERENCE_LENGTH_LIMIT),
   sourceHash: z.string().regex(/^[a-f0-9]{64}$/),
   valuePaths: z.array(explainValuePathSchema).min(1).max(MAX_VALUE_PATHS),
-  interpretation: z.string().min(1).max(MAX_EXPLANATION_CHARS),
+  interpretation: z
+    .string()
+    .min(1)
+    .max(MAX_EXPLANATION_CHARS)
+    .describe(LEARNER_LANGUAGE_NOTE),
   learningSummary: learningSummarySchema.optional(),
   explainers: explainersInputSchema,
 })

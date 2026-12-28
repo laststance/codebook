@@ -570,6 +570,32 @@ test('a word the learner typed in secret is hidden in the saved words of a figur
   assert.equal(file.includes('maple-word'), false)
 })
 
+// Value: protects=the learner who opens the replay later: a chat hears at once that a figure cannot show a value whose name is the typed secret; fails_when=the chat is told that the figure works and the replay says that it does not fit the recording; seam=the scripted Next server; no_claim=a value that the debugger's variables hold too
+test('a figure that needs a value whose name the saved study hides is refused when it is saved', async (context) => {
+  // Arrange: the count was inspected and stands in no variable of the debugger.
+  const run = await pausedWithLimit(context)
+  const state = run.snapshot.debugger!
+  state.variables = state.variables.filter(({ name }) => name === 'limit')
+  state.frames[0]!.scopes[0]!.variables = [0]
+  const beside = {
+    ...COUNT,
+    id: 'beside',
+    steps: COUNT.steps.filter(({ fact }) => fact !== 'total'),
+  }
+  const { explainers } = await explain(run, 'before', { explainers: [beside] })
+
+  // Act
+  await run.service.registerLearnerSecrets(['count'])
+  const save = (): unknown => explain(run, 'after', { explainers: [beside] })
+
+  // Assert
+  assert.equal(
+    explainers?.[0]?.shows[0],
+    'stop 1 (Counted for maple-word): count = 3',
+  )
+  assert.throws(save, /“beside” steps\[0\]/)
+})
+
 // Value: protects=the learner's secret from the answer to a chat, where a figure shows only the start of a long value; fails_when=the value is cut before the secret in it is hidden, so that a part of it stays; why_new=Cycle 0209; seam=the scripted Next server
 test('a secret at the end of a cut value is hidden whole in the answer to the chat', async (context) => {
   // Arrange: the last of 200 shown characters would be the start of the secret.

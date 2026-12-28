@@ -12,10 +12,10 @@ const output = {
 test('a second Wiki update start is refused while the first run is active', () => {
   // Arrange
   const run = new WikiUpdateRun(fixedClock)
-  run.begin('vscode', output, 900_000, false)
+  run.begin('vscode', output, 1_200_000, false)
 
   // Act
-  const secondStartWasAccepted = run.begin('cursor', output, 900_000, false)
+  const secondStartWasAccepted = run.begin('cursor', output, 1_200_000, false)
 
   // Assert
   assert.equal(secondStartWasAccepted, false)
@@ -23,7 +23,7 @@ test('a second Wiki update start is refused while the first run is active', () =
     state: 'running',
     host: 'vscode',
     startedAt: '2026-10-03T12:00:00.000Z',
-    timeoutMs: 900_000,
+    timeoutMs: 1_200_000,
     candidateStaged: false,
     outputDirectory: '/repo/.codebook/wiki',
     outputLabel: '.codebook/wiki',
@@ -33,7 +33,7 @@ test('a second Wiki update start is refused while the first run is active', () =
 test('a published Wiki update shows the new identity and its host, and lets the next run start', () => {
   // Arrange
   const run = new WikiUpdateRun(fixedClock)
-  run.begin('cursor', output, 900_000, false)
+  run.begin('cursor', output, 1_200_000, false)
 
   // Act
   run.end({
@@ -43,7 +43,7 @@ test('a published Wiki update shows the new identity and its host, and lets the 
     index: '0f9e8d7c',
   })
   const published = run.status()
-  const nextStartWasAccepted = run.begin('cursor', output, 900_000, false)
+  const nextStartWasAccepted = run.begin('cursor', output, 1_200_000, false)
 
   // Assert
   assert.deepEqual(published, {
@@ -62,7 +62,7 @@ test('a published Wiki update shows the new identity and its host, and lets the 
 test('a failed Wiki update says whether the site on disk was kept or replaced', () => {
   // Arrange
   const run = new WikiUpdateRun(fixedClock)
-  run.begin('vscode', output, 900_000, false)
+  run.begin('vscode', output, 1_200_000, false)
 
   // Act
   run.end({
@@ -86,7 +86,7 @@ test('a failed Wiki update says whether the site on disk was kept or replaced', 
 test('a cancelled Wiki update names the host that ran it, so the page can say what was stopped', () => {
   // Arrange
   const run = new WikiUpdateRun(fixedClock)
-  run.begin('vscode', output, 900_000, false)
+  run.begin('vscode', output, 1_200_000, false)
 
   // Act
   run.end({ state: 'cancelled', site: 'kept' })
@@ -102,20 +102,33 @@ test('a cancelled Wiki update names the host that ran it, so the page can say wh
   })
 })
 
-test('a timed-out Wiki update carries the bound that passed', () => {
+test('a timed-out Wiki update carries the limit that passed: of the silence, or of the whole run', () => {
   // Arrange
-  const run = new WikiUpdateRun(fixedClock)
-  run.begin('cursor', output, 900_000, false)
+  const silent = new WikiUpdateRun(fixedClock)
+  silent.begin('cursor', output, 1_200_000, false)
+  const endless = new WikiUpdateRun(fixedClock)
+  endless.begin('cursor', output, 1_200_000, false)
 
   // Act
-  run.end({ state: 'timed-out', site: 'kept' })
+  silent.end({ state: 'timed-out', wasSilent: true, site: 'kept' })
+  endless.end({ state: 'timed-out', site: 'kept' })
 
   // Assert
-  assert.deepEqual(run.status(), {
+  assert.deepEqual(silent.status(), {
     state: 'timed-out',
     host: 'cursor',
     finishedAt: '2026-10-03T12:00:00.000Z',
-    timeoutMs: 900_000,
+    timeoutMs: 1_200_000,
+    wasSilent: true,
+    site: 'kept',
+    outputDirectory: '/repo/.codebook/wiki',
+    outputLabel: '.codebook/wiki',
+  })
+  assert.deepEqual(endless.status(), {
+    state: 'timed-out',
+    host: 'cursor',
+    finishedAt: '2026-10-03T12:00:00.000Z',
+    timeoutMs: 14_400_000,
     site: 'kept',
     outputDirectory: '/repo/.codebook/wiki',
     outputLabel: '.codebook/wiki',
@@ -125,7 +138,7 @@ test('a timed-out Wiki update carries the bound that passed', () => {
 test('a conflict names the blocking paths and what kind of block it is', () => {
   // Arrange
   const run = new WikiUpdateRun(fixedClock)
-  run.begin('vscode', output, 900_000, false)
+  run.begin('vscode', output, 1_200_000, false)
 
   // Act
   run.end({
@@ -151,7 +164,7 @@ test('a conflict names the blocking paths and what kind of block it is', () => {
 test('a conflict with no path is not recorded as a conflict', () => {
   // Arrange
   const run = new WikiUpdateRun(fixedClock)
-  run.begin('vscode', output, 900_000, false)
+  run.begin('vscode', output, 1_200_000, false)
 
   // Act
   run.end({ state: 'conflict', paths: [], cause: 'learner-file', site: 'kept' })
@@ -193,7 +206,7 @@ test('a start refused for a conflict that names no file is recorded as failed wi
 test('a late result after a run ended cannot overwrite the newer state', () => {
   // Arrange
   const run = new WikiUpdateRun(fixedClock)
-  run.begin('vscode', output, 900_000, false)
+  run.begin('vscode', output, 1_200_000, false)
   run.end({ state: 'cancelled', site: 'kept' })
 
   // Act
@@ -262,7 +275,7 @@ test('an already-current check of a project without a Git repository records tha
 test('an already-current note never replaces a run that is active', () => {
   // Arrange
   const run = new WikiUpdateRun(fixedClock)
-  run.begin('vscode', output, 900_000, false)
+  run.begin('vscode', output, 1_200_000, false)
 
   // Act
   run.alreadyCurrent(
@@ -278,7 +291,7 @@ test('an already-current note never replaces a run that is active', () => {
 test('a staged candidate is noted on the running state so the page can say work is under way', () => {
   // Arrange
   const run = new WikiUpdateRun(fixedClock)
-  run.begin('vscode', output, 900_000, false)
+  run.begin('vscode', output, 1_200_000, false)
 
   // Act
   run.markCandidateStaged()
@@ -294,7 +307,7 @@ test('a staged candidate is noted on the running state so the page can say work 
 test('a staged-candidate note after the run ended changes nothing', () => {
   // Arrange
   const run = new WikiUpdateRun(fixedClock)
-  run.begin('vscode', output, 900_000, false)
+  run.begin('vscode', output, 1_200_000, false)
   run.end({ state: 'timed-out', site: 'kept' })
 
   // Act
@@ -354,7 +367,7 @@ test('a start refused for another reason is shown as a failure that kept the sit
 test('a refused start never replaces a run that is active', () => {
   // Arrange
   const run = new WikiUpdateRun(fixedClock)
-  run.begin('vscode', output, 900_000, false)
+  run.begin('vscode', output, 1_200_000, false)
 
   // Act
   run.refuseStart('vscode', output, { kind: 'failed', reason: 'Too late.' })
@@ -366,7 +379,7 @@ test('a refused start never replaces a run that is active', () => {
 test('the status snapshot cannot change the run when a caller edits it', () => {
   // Arrange
   const run = new WikiUpdateRun(fixedClock)
-  run.begin('vscode', output, 900_000, false)
+  run.begin('vscode', output, 1_200_000, false)
   run.end({
     state: 'conflict',
     paths: ['notes/mine.md'],
@@ -412,7 +425,7 @@ test('each ending the classifier can return is recorded with its own fields thro
   // Act
   const recorded = endings.map((ending) => {
     const run = new WikiUpdateRun(fixedClock)
-    run.begin('cursor', output, 900_000, false)
+    run.begin('cursor', output, 1_200_000, false)
     run.end(ending)
     return run.status()
   })
@@ -439,8 +452,8 @@ test('each ending the classifier can return is recorded with its own fields thro
       site: 'replaced',
     },
     { ...ended, state: 'cancelled', site: 'kept' },
-    // Only a timeout carries the bound the run began with.
-    { ...ended, state: 'timed-out', site: 'kept', timeoutMs: 900_000 },
+    // Only a timeout carries the limit that passed.
+    { ...ended, state: 'timed-out', site: 'kept', timeoutMs: 14_400_000 },
     {
       ...ended,
       state: 'conflict',
@@ -456,7 +469,7 @@ test('a start refused because somebody is still updating the Wiki, and a run tha
   // Arrange
   const refusedWindow = new WikiUpdateRun(fixedClock)
   const endedWindow = new WikiUpdateRun(fixedClock)
-  endedWindow.begin('vscode', output, 900_000, false)
+  endedWindow.begin('vscode', output, 1_200_000, false)
 
   // Act
   refusedWindow.refuseStart('vscode', output, {
@@ -514,7 +527,7 @@ test('onDidChange reports every change of the state and nothing after the listen
   })
 
   // Act
-  run.begin('cursor', output, 900_000, false)
+  run.begin('cursor', output, 1_200_000, false)
   run.markCandidateStaged()
   run.end({ state: 'cancelled', site: 'kept' })
   run.refuseStart('cursor', output, {
@@ -524,7 +537,7 @@ test('onDidChange reports every change of the state and nothing after the listen
   })
   const changesWhileListening = changes
   stopListening()
-  run.begin('cursor', output, 900_000, false)
+  run.begin('cursor', output, 1_200_000, false)
 
   // Assert
   assert.deepEqual([changesWhileListening, changes], [4, 4])
@@ -541,7 +554,7 @@ test('a listener that throws neither hides a change from the next listener nor f
   run.onDidChange(() => heardStates.push(run.status().state))
 
   // Act
-  const wasAccepted = run.begin('vscode', output, 900_000, false)
+  const wasAccepted = run.begin('vscode', output, 1_200_000, false)
 
   // Assert
   assert.deepEqual([wasAccepted, heardStates], [true, ['running']])

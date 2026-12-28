@@ -15,7 +15,7 @@ import type { ServerHit, ServerHitOrder } from './serverRenderParticipant'
 /** The API file the harness declares its stop in, inside `apiServer.packageRoot`. */
 export const API_STOP_FILE = 'apps/api/src/rpc/switches.ts'
 /** The folder of the stand-in Expo app. */
-export const API_APP_FOLDER = 'apps/app'
+export const API_APP_FOLDER = 'apps/mobile'
 /** The port the API declares (the stand-in Expo web script declares 8081). */
 export const API_PORT = 4100
 /** The origin the stand-in page sends the API's requests to. */
@@ -213,7 +213,7 @@ function apiControl(
 }
 
 /**
- * Opens a version 3 run (`expo-web-dev` by default, `vite-dev` with `adapter`) that declares `apiServer` (`apps/api`, port 4100) beside an Expo app (`apps/app`), with one server stop in the API file after the given operations, one click operation, and the API's Node inspector scripted as a `pwa-node` session.
+ * Opens a version 3 run (`expo-web-dev` by default, `vite-dev` with `adapter`) that declares `apiServer` (`apps/api`, port 4100) beside an Expo app (`apps/mobile`), with one server stop in the API file after the given operations, one click operation, and the API's Node inspector scripted as a `pwa-node` session.
  * Why it exists: every run-level API test starts the same way; the options add what differs (the operations, the entry pause's timing, the stand-in API's behavior). The harness answers E1's recorded shapes: a `file://` script address, an inline map with an absolute source path, a pause on the declared line.
  * @param context - The test.
  * @param options - `stopOperations` names the `afterOperation` of each stop (default one stop after operation 1); `operations`; `entry` when the entry pause arrives (default `at-start`); `fake` preset behavior of the stand-in API; `apiPort` the declared API port; `adapter`, `vite` and `proxyPaths` for a `vite-dev` run; `extra` further harness options.

@@ -29,7 +29,7 @@ test('builds the WXT environment from the allow-list without credentials or Node
   // Assert
   assert.equal(environment.PATH, '/usr/bin')
   assert.equal(environment.HOME, '/home/learner')
-  assert.equal(environment.CI, 'true')
+  assert.equal(environment.CI, undefined)
   assert.equal(environment.GITHUB_TOKEN, undefined)
   assert.equal(environment.NODE_OPTIONS, undefined)
   assert.equal(environment.ELECTRON_RUN_AS_NODE, undefined)

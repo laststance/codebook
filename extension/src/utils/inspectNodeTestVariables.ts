@@ -12,7 +12,7 @@ import {
 import type { RepositoryInspection } from '../repositoryConfigSchemas'
 import { awaitResponse } from '../runtimeSupport/utils/awaitResponse'
 
-import { redactInspectedValue } from './redactInspectedValue'
+import { redactInspectedDisplay } from './redactInspectedValue'
 import type {
   ModuleDeclarationBinding,
   SourceImports,
@@ -83,7 +83,7 @@ export async function inspectNodeTestVariables(
     const display =
       rawDisplay === undefined
         ? undefined
-        : redactInspectedValue(
+        : redactInspectedDisplay(
             { mode: inspection.mode, path: recordedPath },
             rawDisplay,
           )
@@ -123,7 +123,7 @@ export async function inspectNodeTestVariables(
       ...variable,
       value:
         inspection.mode === 'type'
-          ? redactInspectedValue(
+          ? redactInspectedDisplay(
               { mode: 'value', path: recordedPath },
               variable.value,
             )

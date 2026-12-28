@@ -16,6 +16,7 @@ import {
 } from './utils/serverWorkspaceHarness'
 import { shownApplicationView } from './utils/shownTestOutput'
 import { SWIFT_PRICE_SOURCE } from './utils/swiftRepositoryFixture'
+import { swiftPackageTestDeclaration } from './utils/swiftTestHarness'
 import { lastView } from './utils/twoStopNodeHistory'
 
 before(async () => {
@@ -175,6 +176,47 @@ test('an open Swift test replay can be moved to the Trash from Saved studies', a
     assert.equal(
       view?.studies.some((entry) => entry.id === studyId),
       false,
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Protects from: the replay of a package's test, which has a format of its own, is missing in Saved studies or opens without its source and values.
+test('the replay of a package’s test is listed by the test’s whole name and opens at its first stop', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const { studyId } = await saveSwiftTestReplay(
+      repositoryOf(harness),
+      harness.directory,
+      { configuration: swiftPackageTestDeclaration() },
+    )
+    await harness.reader.action('retry')
+    const row = harness.reader
+      .inspect()
+      .view?.studies.find((entry) => entry.id === studyId)
+
+    // Act
+    await openServerReplay(harness, studyId)
+    const debug = harness.historicalDebugPresentations.at(-1)
+
+    // Assert
+    assert.equal(
+      row?.outcome,
+      'Seeding the store · Swift test replay · PriceTests.DiscountTests/testCutsPrice → exit code 0 · 2 of 2 stops · Saved',
+    )
+    assert.equal(harness.documentTextOf(slotUri(harness)), SWIFT_PRICE_SOURCE)
+    assert.equal(
+      debug?.label,
+      'Recorded Swift test stop 1 · Sources/Price.swift:7',
+    )
+    assert.deepEqual(
+      debug?.snapshot?.variables.map(({ name, value }) => [name, value]),
+      [
+        ['price', 'Price'],
+        ['amount', '200'],
+      ],
     )
   } finally {
     await harness.close()

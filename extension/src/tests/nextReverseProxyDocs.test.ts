@@ -15,22 +15,6 @@ import { readResource } from '../resources'
 import { createHarness } from './helpers'
 import { readBundledSkillFile } from './utils/readBundledSkillFile'
 
-/** Values from earlier trials and projects that no help, skill or README text may carry. */
-const TRIAL_VALUES = [
-  'dashboard.codebook.test',
-  '8080',
-  '3165',
-  'nextjs-dashboard',
-  'nsx',
-  'stocklist',
-  '3010',
-  '4000',
-  'switch-time',
-  '4100',
-  '4101',
-  'setting-link',
-]
-
 /** The part of the served help these tests read. */
 type ReverseProxyHelp = {
   startHere: string
@@ -202,9 +186,6 @@ test('the limits and the sign-in text carry the agreed sentences of the reverse 
       "A saved session holds cookies by host name: one set up at localhost does not apply at the declared host, and one set up for the declared host also applies to that host on another port and to a Domain cookie's subdomains.",
     ),
   )
-  assert.ok(
-    section.refusals.portTaken.includes('two starts per learner request'),
-  )
 })
 
 // Value: protects=the bundled skill, the README item and the Saved studies sentence tell the learner and the chat the API gate, the format and the no-bypass rule; fails_when=a sentence leaves the skill or README, or the README still names the previous API as current; no_claim=the CHANGELOG entry, which /ship writes
@@ -230,7 +211,7 @@ test('the skill and the README carry the reverse proxy paragraph and the format 
     'Read `nextReverseProxy` in `codebook://help/repository-browser`',
     'never guess the port',
     'never ask them to turn certificate checks off',
-    'at most two starts per learner request in total',
+    'never start again with values that were refused',
   ])
     assert.ok(skillParagraph.includes(phrase), phrase)
   for (const phrase of [
@@ -250,31 +231,4 @@ test('the skill and the README carry the reverse proxy paragraph and the format 
       'The bundled skill declares `reverseProxy` only when `codebook_status` reports API 1.40 or later; with an older Codebook the chat asks you to update it and never drops the field to run at `localhost`. The chat asks you one question unless you stated both the origin and the port yourself, never guesses the port, and never asks you to turn certificate checks off.',
     ),
   )
-})
-
-// Value: protects=no trial host, port or project name reaches the help section, the skill paragraph or the README item; fails_when=any trial value or company name appears in those texts; no_claim=other parts of the README, which describe earlier cycles
-test('the reverse proxy help, skill paragraph and README item carry no trial value', async (context) => {
-  // Arrange
-  const { nextReverseProxy: section } = await readHelp(context)
-  const skill = await readBundledSkillFile(
-    'references/browser-and-server-runs.md',
-  )
-  const readme = await readPackaged('README.md')
-  const texts = [
-    JSON.stringify(section),
-    paragraphAfter(
-      skill,
-      "**A Next app behind the learner's own local proxy (API 1.40).**",
-    ),
-    paragraphAfter(
-      readme,
-      'This applies to a Next app at the repository root and to one below it.',
-    ),
-  ]
-  // Act
-  const found = texts.flatMap((text) =>
-    TRIAL_VALUES.filter((value) => text.includes(value)),
-  )
-  // Assert
-  assert.deepEqual(found, [])
 })

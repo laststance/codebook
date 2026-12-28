@@ -7,8 +7,7 @@ import { basename, dirname, extname, isAbsolute, join, parse, relative, resolve,
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { codeLeftOutOf, READ_WITHOUT_WAITING, renderWikiPages } from './render-wiki.mjs';
-import { secondLookOf } from './second-look.mjs';
+import { codeLeftOutOf, foldersAbove, isSameProjectRoot, READ_WITHOUT_WAITING, renderWikiPages, ROOT_FOLDER } from './render-wiki.mjs';
 
 const MANIFEST = 'codebook-wiki.json';
 const RECEIPT = 'codebook-publication.json';
@@ -176,7 +175,7 @@ function manifestSyntaxRefusalOf(text) {
 /** Parses inventory for {@link publishWiki} and recovery before any owned file can be replaced: the manifest of the Wiki, of the kept prior Wiki or of a candidate, and the one a record retains. A manifest that is no JSON is refused with the line and the column where its syntax breaks ({@link manifestSyntaxRefusalOf}), and JSON that is no object with {@link INVALID_MANIFEST_REFUSAL} ({@link parseRecordOf}), so none of its text reaches the agent. @throws Those refusals, and the refusal of a manifest that names another project, no whole inventory or an unsafe path. @example parseManifest(bytes, '/repo') */
 function parseManifest(bytes, projectRoot) {
   const manifest = parseRecordOf(bytes, INVALID_MANIFEST_REFUSAL, manifestSyntaxRefusalOf);
-  if (manifest.schemaVersion !== 1 || manifest.repositoryRoot !== projectRoot || !Array.isArray(manifest.pages) || !Array.isArray(manifest.assets))
+  if (manifest.schemaVersion !== 1 || !isSameProjectRoot(manifest.repositoryRoot, projectRoot) || !Array.isArray(manifest.pages) || !Array.isArray(manifest.assets))
     throw new Error('The Wiki manifest does not identify this project and a complete page inventory.');
   const owned = new Set(['index.html', ...manifest.pages.map(page => page?.path), ...manifest.assets]);
   if ([...owned].some(path => !safePath(path) || reserved(path))) throw new Error('The Wiki manifest contains an unsafe or reserved owned path.');
@@ -778,9 +777,9 @@ async function scratchFolderFor(root, isOutputInProject) {
   return isOutputInProject ? making : making.catch(error => { if (error.isTakenScratch) throw error; return null; });
 }
 
-/** What the answer of a preparation asks for as `planFirst`: a chat plans its pages and then writes one script that fills them all, so a figure is chosen in the plan or not at all, and this answer is the last one it reads before that script. */
-const PLAN_FIRST = 'Before you write a page or a script that fills pages, write the plan of skill step 3: for each page its question, the lines that answer it, what answers it soonest, and its headings, each a fact. Then write the script from that plan.';
-/** Handles the CLI preparation step before agent edits, retaining current output and an exact recovery baseline, and makes a scratch folder of the run's own for the agent's temporary scripts ({@link makeScratchFolder}), whose path the answer names as `scratch`; a Wiki outside the project whose `.codebook/scratch` cannot be a folder of the project's own gets none, and the answer names `scratch: null` ({@link scratchFolderFor}). The scratch folder is made last, after every other check that can refuse the preparation, so a preparation those checks refuse makes none; a refusal of its make removes the candidate as any other refusal does, and leaves what that make made. Nothing removes the scratch folder or the folders above it: a refusal of the preparation removes only the candidate's files and the folders it made for them, each empty, as before the publisher made scratch folders, and a publish leaves it; the candidate's record names none. An output or a stage that is `.codebook/scratch`, lies inside it or holds it is refused before any folder is made, so that refusal makes and removes nothing ({@link requireApartFromScratch}). @example await prepareWikiStage({ projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki' }) // => { stage: '/repo/.codebook/wiki.stage-3f6c…', manifest: '…', output: '/repo/.codebook/wiki', legacyAdopted: false, scratch: '/repo/.codebook/scratch/run-3f6c0d2a9b8e4f7a1c5d6e0b2a4f8c91', planFirst: 'Before you write a page …' } */
+/** What the answer of a preparation asks for as `planFirst`: a chat prepares before it reads, then plans its pages and writes one script that fills them all, and this is the only answer of the publisher it gets before that script. */
+const PLAN_FIRST = 'Understand the code before you plan: what it is for, who uses it, and what happens from start to result. Then plan for somebody who has never seen this project: what must they understand first, and what next? Write each page for that person, what it is for before how it works.';
+/** Handles the CLI preparation step before agent edits, retaining current output and an exact recovery baseline, and makes a scratch folder of the run's own for the agent's temporary scripts ({@link makeScratchFolder}), whose path the answer names as `scratch`; a Wiki outside the project whose `.codebook/scratch` cannot be a folder of the project's own gets none, and the answer names `scratch: null` ({@link scratchFolderFor}). The scratch folder is made last, after every other check that can refuse the preparation, so a preparation those checks refuse makes none; a refusal of its make removes the candidate as any other refusal does, and leaves what that make made. Nothing removes the scratch folder or the folders above it: a refusal of the preparation removes only the candidate's files and the folders it made for them, each empty, as before the publisher made scratch folders, and a publish leaves it; the candidate's record names none. An output or a stage that is `.codebook/scratch`, lies inside it or holds it is refused before any folder is made, so that refusal makes and removes nothing ({@link requireApartFromScratch}). @example await prepareWikiStage({ projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki' }) // => { stage: '/repo/.codebook/wiki.stage-3f6c…', manifest: '…', output: '/repo/.codebook/wiki', legacyAdopted: false, scratch: '/repo/.codebook/scratch/run-3f6c0d2a9b8e4f7a1c5d6e0b2a4f8c91', planFirst: 'Understand the code before you plan: …' } */
 export async function prepareWikiStage({ projectRoot, outputDirectory, stageDirectory, adoptExisting = false }) {
   const paths = await locations(projectRoot, outputDirectory, stageDirectory, { createParent: true, refuseScratch: true });
   const { root, output, journal } = paths, stage = paths.stage ?? output + '.stage-' + randomUUID();
@@ -1078,11 +1077,9 @@ async function restoreFinalizedFiles(finalized, stage) {
   return failure === undefined ? undefined : new Error('Publication failed; the candidate’s prepared manifest and record could not be put back in ' + stage + ': ' + failure.message + '. Run --recover.', { cause: failure });
 }
 
-/** The folder name {@link citedFolderCountsOf} gives a cited file at the repository root. */
-const ROOT_FOLDER = '(root)';
 /**
  * The chapter tree a `--render-only` preview answers: one line per section, then one line per page indented under its `parent`, with the page's title, path and the top-level folders its `sources` cite ({@link citedFolderCountsOf}).
- * Why: Cycle 0117 found editor agents that hung the parts of a unit under a page about one part, or a shared library under one of the units that import it; the printed tree lets the agent check its tree against the skill's step 5 before it publishes. The publisher judges nothing.
+ * Why: the printed tree shows the agent which page stands below which before it publishes. The publisher judges nothing.
  * Called by {@link publishWiki} for a `--render-only` run, after {@link renderWikiPages} validated every `parent`.
  * @param manifest - The candidate's manifest, its pages already validated (parents exist, lie in the same section and form no cycle).
  * @returns The lines, sections in the order their first page appears and pages in manifest order.
@@ -1112,93 +1109,6 @@ function citedFolderCountsOf(page) {
   }
   return [...counts].sort(([first, firstCount], [second, secondCount]) => secondCount - firstCount || first.localeCompare(second)).map(([folder, count]) => `${folder} ${count}`).join(', ') || 'no cited sources';
 }
-
-/**
- * The digest of a candidate's chapter tree that a command-line publish names with `--checked-tree`: the first 12 hex digits of the SHA-256 of {@link chapterTreeOf}'s lines.
- * Why: Cycle 0117 found that editor agents act on a refusal but not on the tree a successful preview answers. The refusal of {@link uncheckedTreeRefusalOf} is the only place this digest appears, so the agent publishes only after the tree was in front of it, and a later change to that tree (a page's title, path, section or `parent`, or the folders its sources cite and their counts) asks again. The digest covers only what the tree shows: citing another file in the same folder, which the tree does not show, keeps it, and an agent that saw the tree is not refused again for a change it would not see.
- * Called by {@link requireTreeChecked} and by tests.
- * @param manifest - The candidate's manifest, its pages already validated.
- * @returns Twelve lowercase hex digits.
- * @example chapterTreeDigestOf(manifest) // => '3f2a9c0d81be'
- */
-export function chapterTreeDigestOf(manifest) {
-  return createHash('sha256').update(chapterTreeOf(manifest).join('\n')).digest('hex').slice(0, 12);
-}
-/** The rule of the skill's step 5 as a refusal of {@link uncheckedTreeRefusalOf} restates it, one line each, under the tree it applies to. */
-const TREE_RULE_LINES = [
-  '- A page whose title names one part of a unit (one group of components, one flow, one kind of tool or test) holds no other part of that unit: make the page about the whole unit the parent of every part, the former holder included, and add that page when the unit has none.',
-  '- A child that cites mostly folders its parent does not, such as a shared library that several units import, is a unit of its own: give it no parent.',
-  '- Peer units, such as several packages, adapters or example families, stay side by side without a parent.',
-  '- After any change to the pages or their parent fields, run --render-only again; the digest changes with the tree.',
-];
-/** From how many pages on the refusal names flow diagrams without a branch, how many it names, and from how many starts on the same words count as a label. Read by {@link branchlessFlowLinesOf} and {@link repeatedStartLinesOf}. */
-const LOOK_MIN_PAGES = 3, LOOK_MAX_PAGES = 40, LOOK_MIN_STARTS = 10;
-/** Whether a flow diagram leaves no choice open: none of its arrows has a condition. One that only shows what holds what (`containment`) answers another question and is none. Called by {@link branchlessFlowLinesOf}. @example isBranchlessFlow({ kind: 'flow', edges: [{ kind: 'call' }] }) // => true */
-const isBranchlessFlow = diagram => diagram.kind === 'flow' && !diagram.edges.some(edge => edge.condition) && diagram.edges.some(edge => edge.kind !== 'containment');
-/**
- * Asks the agent to look again at flow diagrams without a branch, each named with its page: that is what a chat draws on every page when one script fills them all, and a row of boxes says no more than a sentence.
- * It is a question, never a refusal of its own: which figure answers soonest is a judgement, and a rule about kinds could be met without helping a reader.
- * Called by {@link readingLinesOf}.
- * @returns The lines; none below {@link LOOK_MIN_PAGES} pages.
- */
-function branchlessFlowLinesOf({ pages }) {
-  const found = pages.flatMap(page => (page.diagrams ?? []).filter(isBranchlessFlow).slice(0, 1).map(diagram => `  ${page.title} (${page.path}): “${diagram.title}”`));
-  if (found.length < LOOK_MIN_PAGES) return [];
-  return [
-    `Then look at the figures as a reader does. A flow diagram answers which branch is taken and where it ends; these ${found.length} pages draw one without a branch:`,
-    ...found.slice(0, LOOK_MAX_PAGES), ...(found.length > LOOK_MAX_PAGES ? [`  and ${found.length - LOOK_MAX_PAGES} more`] : []),
-    '- For each, read the question of its page in your plan (skill step 3) and take what answers it soonest: who asks whom in which order, a sequence diagram; which case has which result, decision-table; which lines one action passes, code-step-tour; which lines of one piece of code matter, numbered-callouts.',
-    '- Keep a flow diagram that answers its question, such as what uses what. No kind has to appear, and a changed figure needs its lines read again.',
-  ];
-}
-/** The words a paragraph or a caption starts with, up to its first full stop or colon, when they are few enough for a label. Called by {@link repeatedStartLinesOf}. @example startOf('<strong>Note.</strong> The cache …') // => 'Note' */
-const startOf = html => /^([^.:。：]{2,40})[.:。：]/.exec(html.replace(/<[^>]*>/g, '').trim())?.[1];
-/** Names words that most paragraphs and captions of the Wiki start with: a label that stands everywhere tells a reader nothing and is read every time. Called by {@link readingLinesOf}. @returns One line, or none. */
-function repeatedStartLinesOf({ pages }) {
-  const texts = pages.flatMap(page => [...page.contentHtml.matchAll(/<p(?=[\s>])[^>]*>([\s\S]*?)<\/p>/gi)].map(match => match[1]).concat((page.diagrams ?? []).map(diagram => diagram.caption)));
-  const counts = new Map();
-  for (const start of texts.map(startOf).filter(Boolean)) counts.set(start, (counts.get(start) ?? 0) + 1);
-  const [start, count] = [...counts].sort((first, second) => second[1] - first[1])[0] ?? [];
-  if (!(count >= LOOK_MIN_STARTS && count * 2 > texts.length)) return [];
-  return [`- ${count} of ${texts.length} paragraphs and captions start with “${start}”. A label that stands everywhere tells the reader nothing: take it out and start with the fact.`];
-}
-/** What the refusal of {@link uncheckedTreeRefusalOf} asks to look at for the reader's sake, at the one moment an agent reads the publisher's answer before the Wiki is out. @returns The lines; none for a Wiki that shows no sign of either. */
-const readingLinesOf = manifest => [...branchlessFlowLinesOf(manifest), ...repeatedStartLinesOf(manifest)];
-/**
- * The refusal of a command-line publish whose `--checked-tree` is missing or names another tree: the chapter tree, the rule it is checked against, what to look at once more for the reader ({@link readingLinesOf}) and the digest that lets the publish through once every child passes. Nothing is written before it.
- * Called by {@link requireTreeChecked}.
- * @param manifest - The candidate's manifest.
- * @param checkedTree - The digest the command line named, or undefined.
- * @returns The error the command line prints.
- * @example uncheckedTreeRefusalOf(manifest, undefined).message // => 'Publication waits for the chapter tree check of skill step 6; nothing was written.\nCheck this chapter tree against skill step 5:\nSection: Web\n…'
- */
-function uncheckedTreeRefusalOf(manifest, checkedTree) {
-  // A missing digest is the first publish of the candidate; another digest means the tree changed after its check, or was never checked.
-  const opening = checkedTree === undefined
-    ? 'Publication waits for the chapter tree check of skill step 6; nothing was written.'
-    : `Publication refuses --checked-tree ${checkedTree}: it is not the digest of this candidate's chapter tree, which changed after its check or was not checked; nothing was written.`;
-  const reading = readingLinesOf(manifest), condition = reading.length ? 'When every child passes and you have looked at what is named above' : 'When every child passes';
-  return new Error([opening, 'Check this chapter tree against skill step 5:', ...chapterTreeOf(manifest), ...TREE_RULE_LINES, ...reading, `${condition}, publish again with --checked-tree ${chapterTreeDigestOf(manifest)}.`].join('\n'));
-}
-/** Refuses a publish from the command line while the pages explain a place where the source decides without linking its line, or saying why it is left out. Called by {@link publishWiki} once the pages have rendered and before the check of the chapter tree, so a tree is checked once, with its last pages. @throws With the places and what to ask at each ({@link secondLookOf}). */
-async function requireSecondLook(manifest, projectRoot, outputDirectory) {
-  const look = await secondLookOf(manifest, { projectRoot, outputDirectory });
-  if (look.length) throw new Error(look.join('\n'));
-}
-/**
- * Refuses a publish that needs the agent's check of the chapter tree (the command line's, never a `--render-only` preview) unless it names the digest of the candidate's current tree ({@link chapterTreeDigestOf}).
- * Called by {@link publishWiki} after every other check and before the publish lock, so a refused publish writes nothing.
- * @param manifest - The candidate's manifest, validated.
- * @param options.renderOnly - True for a preview, which needs no check.
- * @param options.requireCheckedTree - True when the command line runs the publish.
- * @param options.checkedTree - The digest it named, or undefined.
- * @throws The refusal of {@link uncheckedTreeRefusalOf}.
- * @example requireTreeChecked(manifest, { renderOnly: false, requireCheckedTree: true, checkedTree: chapterTreeDigestOf(manifest) }) // passes
- */
-function requireTreeChecked(manifest, { renderOnly, requireCheckedTree, checkedTree }) {
-  if (renderOnly || !requireCheckedTree || checkedTree === chapterTreeDigestOf(manifest)) return;
-  throw uncheckedTreeRefusalOf(manifest, checkedTree);
-}
 /** How many paths of code left out the publisher's answer names, and how many bytes of Git's file list it reads. Read by {@link codeLeftOutAnswerOf} and {@link repositoryFilesOf}. */
 const MAX_NAMED_LEFT_OUT = 40, GIT_LIST_MAX_BYTES = 16 * 1024 * 1024;
 /** Whether a real folder lies outside the project: above it, beside it or, on Windows, on another drive, whose folder comes back absolute. Called by {@link gitOnPath}. @example isOutsideProject('/repo', '/usr/bin') // => true */
@@ -1208,20 +1118,28 @@ const isOutsideProject = (root, folder) => {
 };
 /** The absolute folders of the system's `PATH`, in order; a relative one would be searched in the current folder. Called by {@link gitOnPath}. @example pathFoldersOf({ platform: 'linux', environment: { PATH: '/usr/bin:bin' } }) // => ['/usr/bin'] */
 const pathFoldersOf = system => (system.environment.PATH ?? system.environment.Path ?? '').split(system.platform === 'win32' ? ';' : ':').filter(folder => isAbsolute(folder));
-/** What kept Git from listing the repository's files, as the first half of the answer's sentence: the output or the time limit, or any other failure. Called by {@link repositoryFilesOf}. @param failed - What the system's `runWhole` ({@link SYSTEM_HERE}) answered. @returns `undefined` for a folder that is in no repository, which has no files to list. @example listFailureOf({ error: { killed: true }, stderr: '' }) // => 'Git did not list the repository's files within 3 seconds' */
+/** What kept Git from listing the repository's files, as the first half of the answer's sentence: the output or the time limit, or any other failure. Called by {@link repositoryFilesOf}. @param failed - What the system's `runWhole` ({@link SYSTEM_HERE}) answered. @example listFailureOf({ error: { killed: true }, stderr: '' }) // => 'Git did not list the repository's files within 3 seconds' */
 const listFailureOf = ({ error, stderr }) => {
   if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return `Git listed more than ${GIT_LIST_MAX_BYTES / 1024 / 1024} MiB of file names`;
   if (error.killed) return `Git did not list the repository's files within ${START_QUERY_TIMEOUT_MS / 1000} seconds`;
-  return /not a git repository/i.test(stderr) ? undefined : "Git could not list the repository's files";
+  return /not a git repository/i.test(stderr) ? 'This project is in no Git repository' : "Git could not list the repository's files";
 };
-/** Asks Git for the files of the repository, tracked and new ones. Git runs without the repository's fsmonitor program and without fetching missing objects, which could start a program its configuration names, and in the C locale, whose words {@link listFailureOf} reads. The names are kept as Git wrote them: one may begin or end with a space. Called by {@link codeLeftOutAnswerOf}. @returns `{ paths }`, empty for a folder without a repository, or `{ failure }` with what kept Git from it. @example await repositoryFilesOf('/repo', SYSTEM_HERE) // => { paths: ['a.ts', 'hud/Bar.swift'] } */
+/** Asks Git for the files of the repository, tracked and new ones. Git runs without the repository's fsmonitor program and without fetching missing objects, which could start a program its configuration names, and in the C locale, whose words {@link listFailureOf} reads. The names are kept as Git wrote them: one may begin or end with a space. Called by {@link codeLeftOutAnswerOf}. @returns `{ paths }` or `{ failure }` with what kept Git from it. @example await repositoryFilesOf('/repo', SYSTEM_HERE) // => { paths: ['a.ts', 'Sources/Bar.swift'] } */
 async function repositoryFilesOf(root, system) {
   const git = await gitOnPath(root, system);
   if (git === undefined) return { failure: 'Git was not found on PATH' };
   const listing = await system.runWhole(git, ['-C', root, '-c', 'core.fsmonitor=false', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], { ...system.environment, GIT_NO_LAZY_FETCH: '1', LC_ALL: 'C' }, GIT_LIST_MAX_BYTES);
   if (!listing.error) return { paths: listing.stdout.split('\0').filter(Boolean) };
-  const failure = listFailureOf(listing);
-  return failure === undefined ? { paths: [] } : { failure };
+  return { failure: listFailureOf(listing) };
+}
+/** Takes out the files that the project's own Git attributes call generated (`linguist-generated`), as the extension's freshness check does. Called by {@link codeLeftOutAnswerOf}. @returns The other files; all of them when Git does not answer, since the answer then names one too many and hides none. @example await withoutGenerated(['src/a.ts', 'src/api.gen.ts'], '/repo', SYSTEM_HERE) // => ['src/a.ts'] */
+async function withoutGenerated(paths, root, system) {
+  if (!paths.length) return paths;
+  const answer = await system.runWhole(await gitOnPath(root, system), ['-C', root, '-c', 'core.fsmonitor=false', 'check-attr', '-z', '--stdin', 'linguist-generated'], { ...system.environment, GIT_NO_LAZY_FETCH: '1', LC_ALL: 'C' }, GIT_LIST_MAX_BYTES, paths.join('\0'));
+  if (answer.error) return paths;
+  // Git answers three items for each path, in order: the path, the attribute and its value.
+  const items = answer.stdout.split('\0');
+  return paths.filter((path, index) => !['set', 'true'].includes(items[index * 3 + 2]));
 }
 /** Finds Git in the folders of `PATH` that lie outside the project, by their real place, since a cloned repository could hold a program of that name and `PATH` may name its folder through a link. Called by {@link repositoryFilesOf} and {@link historyRunnerOf}. @returns Its path, or undefined. @example await gitOnPath('/repo', SYSTEM_HERE) // => '/usr/bin/git' */
 async function gitOnPath(root, system) {
@@ -1298,8 +1216,6 @@ async function earlierCommitOf(git, commit) {
   const isAside = isBefore === false && !await isShallow();
   return { commit: hash, date: commitDayOf((await git(['cat-file', 'commit', hash])).stdout), isAside, isUnplaced: !isBefore && !isAside };
 }
-/** The folders above a path, the nearest last. Called by {@link missingProblemOf}. @example foldersAbove('src/a/b.ts') // => ['src', 'src/a'] */
-const foldersAbove = path => path.split('/').slice(0, -1).map((_name, index, names) => names.slice(0, index + 1).join('/'));
 /** Says that nothing stood at a path. Called by {@link entryInCommitOf}. A path below a submodule or a link is none of this history, so nobody can say whether a file stood there. @returns `problem`, with `isMissing` where it is sure that no file did. @example await missingProblemOf(git, '3f2a91c04e…', 'src/new.ts') // => { problem: '“src/new.ts” does not stand in 3f2a91c04e. …', isMissing: true } */
 async function missingProblemOf(git, commit, path) {
   const at = commit.slice(0, NAMED_HASH), folders = foldersAbove(path);
@@ -1354,26 +1270,26 @@ function earlierReaderOf(root, system) {
 }
 /**
  * The part of the publisher's answer that names code files of the repository the Wiki neither indexes nor excludes ({@link codeLeftOutOf}), so the agent adds them or excludes them on purpose.
- * Called by {@link publishWiki} for a preview and for a publish. New files count as tracked ones do, since the freshness check counts them too. A folder without a Git repository and a Wiki that leaves nothing out answer nothing; when the files could not be listed or looked at, the answer says so, so it does not read as nothing left out. The publish never fails for it.
+ * Called by {@link publishWiki} for a preview and for a publish. New files count as tracked ones do, since the freshness check counts them too. A Wiki that leaves nothing out answers nothing; when the files could not be listed or looked at, as in a folder without a Git repository, the answer says so, so it does not read as nothing left out. The publish never fails for it.
  * @param manifest - The candidate's manifest, validated.
  * @param root - The canonical project root.
  * @param system - The system the publisher runs on.
  * @returns `{ codeLeftOut: { count, paths } }` with up to {@link MAX_NAMED_LEFT_OUT} paths, `{ codeLeftOutUnchecked }` with the sentence that says why nothing was looked for, or `{}`.
- * @example await codeLeftOutAnswerOf(manifest, '/repo', SYSTEM_HERE) // => { codeLeftOut: { count: 1, paths: ['hud/Bar.swift'] } }
+ * @example await codeLeftOutAnswerOf(manifest, '/repo', SYSTEM_HERE) // => { codeLeftOut: { count: 1, paths: ['Sources/Bar.swift'] } }
  */
 async function codeLeftOutAnswerOf(manifest, root, system) {
   const uncheckedFor = failure => ({ codeLeftOutUnchecked: `${failure}, so code files that the Wiki leaves out were not looked for.` });
   try {
     const { paths, failure } = await repositoryFilesOf(root, system);
     if (failure !== undefined) return uncheckedFor(failure);
-    const leftOut = await codeLeftOutOf(manifest, paths, root);
+    const leftOut = await withoutGenerated(await codeLeftOutOf(manifest, paths, root), root, system);
     return leftOut.length ? { codeLeftOut: { count: leftOut.length, paths: leftOut.slice(0, MAX_NAMED_LEFT_OUT) } } : {};
   } catch {
     return uncheckedFor("The repository's files could not be looked at");
   }
 }
-/** Publishes a prepared candidate while retaining exact prior metadata, generated files and manual files, or, with `renderOnly`, writes its pages alone for a preview and answers their chapter tree ({@link chapterTreeOf}). A publish the command line runs (`requireCheckedTree`) is refused, before anything is written, until `checkedTree` names the digest of the candidate's current chapter tree, which only that refusal shows ({@link requireTreeChecked}). Nothing is written before the publish lock ({@link underPublishLock}), so a second publish or preview of the same Wiki, by another agent or another editor window, is refused before it writes a page, with a sentence that names the lock. A journal that cannot be removed after the swap, after every try ({@link unlinkRetried}), does not fail the publish, whose Wiki stands: the answer names it as `publishJournalKept`, which --recover ends once this process exits. Each file the publish writes is synced before its close ({@link writeOwnFile}), the folder that holds the journal and the lock once the journal has its name, every file and folder of the candidate before the last check of the learner's files and the swap ({@link syncCandidate}; a failed sync keeps the journal), the folder of the Wiki again after it ({@link syncFolder}), and the learner's files in the prior Wiki are compared with their copies after it ({@link manualFilesChangedSince}; the answer names a file saved late as `manualFilesSavedAfterCheck`), so a power cut leaves a journal that a recovery can read wherever it guards a change; that a crash leaves these bytes is the file system's promise, which no test here can show. An output or a stage that is `.codebook/scratch`, lies inside it or holds it is refused before anything is written ({@link requireApartFromScratch}). @param options.system - The system whose process and boot the lock and the journal record of their owner ({@link SYSTEM_HERE}, which the CLI passes). @example await publishWiki({ projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki', stageDirectory: '/repo/.codebook/wiki.stage' }) */
-export async function publishWiki({ projectRoot, outputDirectory, stageDirectory, renderOnly = false, requireCheckedTree = false, checkedTree, system = SYSTEM_HERE }) {
+/** Publishes a prepared candidate while retaining exact prior metadata, generated files and manual files, or, with `renderOnly`, writes its pages alone for a preview and answers their chapter tree ({@link chapterTreeOf}). Both answers name the code the Wiki does not index (`codeLeftOut`, {@link codeLeftOutAnswerOf}) and the indexed code no page cites (`notCited`, {@link renderWikiPages}); neither refuses anything. Nothing is written before the publish lock ({@link underPublishLock}), so a second publish or preview of the same Wiki, by another agent or another editor window, is refused before it writes a page, with a sentence that names the lock. A journal that cannot be removed after the swap, after every try ({@link unlinkRetried}), does not fail the publish, whose Wiki stands: the answer names it as `publishJournalKept`, which --recover ends once this process exits. Each file the publish writes is synced before its close ({@link writeOwnFile}), the folder that holds the journal and the lock once the journal has its name, every file and folder of the candidate before the last check of the learner's files and the swap ({@link syncCandidate}; a failed sync keeps the journal), the folder of the Wiki again after it ({@link syncFolder}), and the learner's files in the prior Wiki are compared with their copies after it ({@link manualFilesChangedSince}; the answer names a file saved late as `manualFilesSavedAfterCheck`), so a power cut leaves a journal that a recovery can read wherever it guards a change; that a crash leaves these bytes is the file system's promise, which no test here can show. An output or a stage that is `.codebook/scratch`, lies inside it or holds it is refused before anything is written ({@link requireApartFromScratch}). @param options.system - The system whose process and boot the lock and the journal record of their owner ({@link SYSTEM_HERE}, which the CLI passes). @example await publishWiki({ projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki', stageDirectory: '/repo/.codebook/wiki.stage' }) */
+export async function publishWiki({ projectRoot, outputDirectory, stageDirectory, renderOnly = false, system = SYSTEM_HERE }) {
   // The read of the owner the lock and the journal name (PowerShell and reg.exe on Windows, sysctl, ps and ioreg on macOS) starts now and runs beside the rendering.
   ownerHere(system);
   const paths = await locations(projectRoot, outputDirectory, stageDirectory, { refuseScratch: true }), { root, output, stage, journal } = paths;
@@ -1385,23 +1301,20 @@ export async function publishWiki({ projectRoot, outputDirectory, stageDirectory
   await requireNoJournal(journal, paths.lock);
   const { bytes, manifest, owned } = await readCandidateManifest(stage, root, output);
   // Validate authored content without modifying either the stage or published output.
-  const rendered = await renderWikiPages(manifest, { projectRoot: root, outputDirectory: output, readEarlier: earlierReaderOf(root, system) });
+  const { pages: rendered, notCited } = await renderWikiPages(manifest, { projectRoot: root, outputDirectory: output, readEarlier: earlierReaderOf(root, system) });
   const { receiptBytes, receipt } = await readCandidateRecord(stage, root, output, bytes);
   const inspectPrior = () => inspectOutput(output, root, { allowLegacy: receipt.baseline?.legacy === true });
   let prior = await inspectPrior();
   assertBaseline(receipt.baseline, prior);
-  // A command-line publish waits for the agent's second look at the source (skill step 6), then for its check of the chapter tree: that refusal shows the tree and the digest that lets the publish through.
-  if (requireCheckedTree && !renderOnly) await requireSecondLook(manifest, root, output);
-  requireTreeChecked(manifest, { renderOnly, requireCheckedTree, checkedTree });
   requireReadableMetadata(manifest, owned, receipt);
-  const leftOutAnswer = await codeLeftOutAnswerOf(manifest, root, system);
+  const codeAnswer = { ...await codeLeftOutAnswerOf(manifest, root, system), ...(notCited ? { notCited } : {}) };
   return underPublishLock(paths, requireParentHeld, system, async lock => {
     await requireCandidateHere(stage, isFolderWhereItWas);
     // The pages and the learner's files this publish wrote into the candidate, and the folders it made there: every refusal before the swap removes what is still its own ({@link removeWritten}), so no copy of a learner's file is left to refuse the next publish as a file outside the manifest.
     const written = [], made = [], writeHeld = heldWriterOf(requirePathHeld, isFolderWhereItWas, written, made);
     await writePagesHeld(rendered, stage, writeHeld, written, made);
-    // The preview answers the chapter tree so the editor AI can check it before publishing (skill step 6).
-    if (renderOnly) return { stage, renderedPages: rendered.size, chapterTree: chapterTreeOf(manifest), ...leftOutAnswer };
+    // The preview answers the chapter tree, so the agent can look at it before it publishes.
+    if (renderOnly) return { stage, renderedPages: rendered.size, chapterTree: chapterTreeOf(manifest), ...codeAnswer };
     const manifestText = await finalizedManifestTextOf(manifest, owned, stage);
     const { record, backup, finalizedReceiptText, preparedText } = await publishJournalOf(paths, prior, receipt, manifestText, bytes, receiptBytes, system, lock.id);
     const journalNow = publishJournalWriterOf(record, preparedText, journal, requirePathHeld);
@@ -1437,7 +1350,7 @@ export async function publishWiki({ projectRoot, outputDirectory, stageDirectory
       const journalKept = await syncFolder(dirname(output)).then(() => journalNow.remove()).then(() => ({}), () => ({ publishJournalKept: journal }));
       // A learner's file saved after the last check went into the prior Wiki, now at `backup`: the answer names it instead of counting it preserved.
       const manualAnswer = await manualFilesAnswerOf(manual.length, manualHashes, backup);
-      return { output, previousOutput: backup, publishedFiles: owned.size, ...manualAnswer, ...journalKept, ...leftOutAnswer };
+      return { output, previousOutput: backup, publishedFiles: owned.size, ...manualAnswer, ...journalKept, ...codeAnswer };
     } catch (error) {
       if (swapped) throw error; // Cleanup failure must not roll back an already usable new generation.
       const undoFailure = await undoRefusedPublish({ output, stage, backup, movedOld, written, made, finalized, requirePathHeld, isFolderWhereItWas, refusal: error });
@@ -1717,9 +1630,14 @@ const START_QUERY_TIMEOUT_MS = 3_000, START_QUERY_MAX_BYTES = 1024;
 /** The field of `/proc/<pid>/stat`, counted from the first after the command name, that holds the process's start in clock ticks since the boot (field 22). Read by {@link linuxStartOf}. */
 const LINUX_STAT_START_INDEX = 19;
 
-/** Runs a program by its full path, without a shell, bounded in time ({@link START_QUERY_TIMEOUT_MS}) and in output. The `runWhole` of {@link SYSTEM_HERE}, which {@link repositoryFilesOf} runs Git with, since a file's name may begin with a space; {@link queryText} trims its output. @param env - The environment of the program; undefined for this process's. @param maxBytes - How many bytes it may print. @returns What it printed, byte for byte, and `error`, null when it ended well: `killed` names the time limit, the code `ERR_CHILD_PROCESS_STDIO_MAXBUFFER` the output limit. @example await runBounded('/usr/bin/git', ['ls-files', '-z'], process.env, 1024) // => { error: null, stdout: ' App.swift\0', stderr: '' } */
-const runBounded = (program, args, env, maxBytes) => new Promise(resolve => execFile(program, args, { env, timeout: START_QUERY_TIMEOUT_MS, maxBuffer: maxBytes, killSignal: 'SIGKILL', windowsHide: true },
-  (error, stdout, stderr) => resolve({ error, stdout, stderr })));
+/** Runs a program by its full path, without a shell, bounded in time ({@link START_QUERY_TIMEOUT_MS}) and in output. The `runWhole` of {@link SYSTEM_HERE}, which {@link repositoryFilesOf} runs Git with, since a file's name may begin with a space; {@link queryText} trims its output. @param env - The environment of the program; undefined for this process's. @param maxBytes - How many bytes it may print. @param input - What it reads from its input; it gets none when left out. @returns What it printed, byte for byte, and `error`, null when it ended well: `killed` names the time limit, the code `ERR_CHILD_PROCESS_STDIO_MAXBUFFER` the output limit. @example await runBounded('/usr/bin/git', ['ls-files', '-z'], process.env, 1024) // => { error: null, stdout: ' App.swift\0', stderr: '' } */
+const runBounded = (program, args, env, maxBytes, input) => new Promise(resolve => {
+  const child = execFile(program, args, { env, timeout: START_QUERY_TIMEOUT_MS, maxBuffer: maxBytes, killSignal: 'SIGKILL', windowsHide: true }, (error, stdout, stderr) => resolve({ error, stdout, stderr }));
+  if (input === undefined) return;
+  // A program that ended early closes its input; its exit tells why.
+  child.stdin.on('error', () => {});
+  child.stdin.end(input);
+});
 
 /** Runs a query program ({@link runBounded}): the runner of {@link SYSTEM_HERE}, which {@link macStartOf}, {@link windowsStartOf}, {@link bootHere}, {@link macMachineIdOf} and {@link windowsMachineIdOf} run their queries with. @param env - The environment of the program; undefined for this process's. @param maxBytes - How many bytes it may print ({@link START_QUERY_MAX_BYTES} unless named). @returns What it printed, trimmed; undefined when it fails, runs too long, prints too much or prints nothing. @example await queryText('/bin/ps', ['-o', 'lstart=', '-p', '4242'], { LC_ALL: 'C', TZ: 'UTC' }) // => 'Mon Oct  5 09:12:33 2026' */
 const queryText = async (program, args, env, maxBytes = START_QUERY_MAX_BYTES) => {
@@ -2732,12 +2650,12 @@ async function restorePriorWiki(record, paths, requirePathHeld) {
 }
 
 /** What the command line prints for arguments it refuses ({@link commandOf}), with exit code 2. Read by the command line at the end of this file. */
-const USAGE = 'Usage: node publish-wiki.mjs --prepare --project ROOT --output WIKI [--stage NEW_STAGE] [--adopt-existing]\n       node publish-wiki.mjs --project ROOT --output WIKI --stage STAGE [--render-only | --checked-tree DIGEST]\n       node publish-wiki.mjs --recover --project ROOT --output WIKI [--stage PREPARED_STAGE] [--gone-host HOST --gone-space SPACE]...';
+const USAGE = 'Usage: node publish-wiki.mjs --prepare --project ROOT --output WIKI [--stage NEW_STAGE] [--adopt-existing]\n       node publish-wiki.mjs --project ROOT --output WIKI --stage STAGE [--render-only]\n       node publish-wiki.mjs --recover --project ROOT --output WIKI [--stage PREPARED_STAGE] [--gone-host HOST --gone-space SPACE]...';
 
-/** The options each step of the command line takes, as `node:util`'s `parseArgs` reads them: the project, the output and the stage, each once; a flag of the step's own (`--adopt-existing` for `--prepare`, `--render-only` for a publish), a publish's `--checked-tree` digest ({@link chapterTreeDigestOf}); and for `--recover` alone the places the learner confirmed gone, one `--gone-host` and `--gone-space` pair for each place. Read by {@link commandOf}. */
+/** The options each step of the command line takes, as `node:util`'s `parseArgs` reads them: the project, the output and the stage, each once; a flag of the step's own (`--adopt-existing` for `--prepare`, `--render-only` for a publish); and for `--recover` alone the places the learner confirmed gone, one `--gone-host` and `--gone-space` pair for each place. Read by {@link commandOf}. */
 const COMMAND_OPTIONS = {
   '--prepare': { project: { type: 'string' }, output: { type: 'string' }, stage: { type: 'string' }, 'adopt-existing': { type: 'boolean' } },
-  publish: { project: { type: 'string' }, output: { type: 'string' }, stage: { type: 'string' }, 'render-only': { type: 'boolean' }, 'checked-tree': { type: 'string' } },
+  publish: { project: { type: 'string' }, output: { type: 'string' }, stage: { type: 'string' }, 'render-only': { type: 'boolean' } },
   '--recover': { project: { type: 'string' }, output: { type: 'string' }, stage: { type: 'string' }, 'gone-host': { type: 'string', multiple: true }, 'gone-space': { type: 'string', multiple: true } },
 };
 
@@ -2776,7 +2694,7 @@ function commandOf(args) {
   if (values === undefined || !hasRequiredOptions(mode, values)) return undefined;
   const goneOwners = goneOwnersOf(values);
   if (goneOwners === undefined) return undefined;
-  return { operation: COMMAND_OPERATIONS[mode], options: { projectRoot: values.project, outputDirectory: values.output, stageDirectory: values.stage, adoptExisting: values['adopt-existing'] === true, renderOnly: values['render-only'] === true, requireCheckedTree: mode === 'publish', checkedTree: values['checked-tree'], goneOwners, system: SYSTEM_HERE } };
+  return { operation: COMMAND_OPERATIONS[mode], options: { projectRoot: values.project, outputDirectory: values.output, stageDirectory: values.stage, adoptExisting: values['adopt-existing'] === true, renderOnly: values['render-only'] === true, goneOwners, system: SYSTEM_HERE } };
 }
 
 /** Tells whether this file is the script Node was started with. Node runs a main script by its real path (it resolves links, Windows junctions included), so `import.meta.url` names the target while the path given on the command line may pass through a link; comparing the two as written made the command line do nothing, with exit 0, when started through a linked folder. Both sides are compared by their real paths. Called once by the command line at the end of this file; importing the module (a test, the renderer) starts nothing. @param startedPath - The script path as given to Node (`process.argv[1]`); undefined when Node has none (a REPL, `-e`). @param moduleUrl - The `file:` URL of this module. @returns True when the two name the same file; false when either path cannot be resolved (a missing file counts as no start of the script). @example isStartedAsScript('/linked/skills/publish-wiki.mjs', import.meta.url) // => true when /linked/skills links to this file's folder */

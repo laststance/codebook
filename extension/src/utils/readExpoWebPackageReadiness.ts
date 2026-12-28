@@ -106,7 +106,7 @@ const appConfigSchema = z.looseObject({
  * @param appFolder - The app's real folder.
  * @param repositoryRoot - The repository's real root.
  * @returns The installed package's folder and version (absent when it is not a short semantic version), or `undefined` when it is not installed, resolves outside the repository, or is another package.
- * @example await findInstalledExpo('/repo/apps/app', '/repo') // => { directory: '/repo/apps/app/node_modules/expo', version: '57.0.25' }
+ * @example await findInstalledExpo('/repo/apps/mobile', '/repo') // => { directory: '/repo/apps/mobile/node_modules/expo', version: '57.0.25' }
  */
 async function findInstalledExpo(
   appFolder: string,
@@ -134,7 +134,7 @@ async function findInstalledExpo(
  * Finds the first dynamic configuration file the app folder holds.
  * @param appFolder - The app's real folder.
  * @returns The file name, or `undefined` when the app has none.
- * @example await findDynamicConfigFile('/repo/apps/app') // => 'app.config.js'
+ * @example await findDynamicConfigFile('/repo/apps/mobile') // => 'app.config.js'
  */
 async function findDynamicConfigFile(
   appFolder: string,
@@ -154,7 +154,7 @@ async function findDynamicConfigFile(
  * Judges the web platform of an app from its static `app.json`: a platform list without `web` or a bundler other than `metro` is a gap, and `expo.web.output: "server"` is another.
  * @param appFolder - The app's real folder.
  * @returns The gaps the file shows; none for a missing or unreadable `app.json` (Expo's defaults include the web platform with Metro).
- * @example await readAppJsonGaps('/repo/apps/app') // => ['web-platform']
+ * @example await readAppJsonGaps('/repo/apps/mobile') // => ['web-platform']
  */
 async function readAppJsonGaps(appFolder: string): Promise<ExpoWebGap[]> {
   const file = await readJsonInside(appFolder, 'app.json', z.unknown())
@@ -209,7 +209,7 @@ function preScriptOf(
  * @param appFolder - The app's real folder.
  * @param repositoryRoot - The repository's real root.
  * @returns The missing package names; empty when both resolve.
- * @example await findMissingWebDependencies('/repo/apps/app', '/repo') // => ['react-native-web']
+ * @example await findMissingWebDependencies('/repo/apps/mobile', '/repo') // => ['react-native-web']
  */
 async function findMissingWebDependencies(
   appFolder: string,
@@ -259,14 +259,14 @@ function listExpoWebGaps(facts: {
 }
 
 /**
- * Judges one Expo app: installed inside the repository, supported SDK major (57 or 58), static `app.json` with a Metro web platform, an accepted web script and no pre-script.
+ * Judges one Expo app: installed inside the repository, supported SDK major, static `app.json` with a Metro web platform, an accepted web script and no pre-script.
  *
  * Why it exists: `codebook_status` and the adapter's start must use one judgement, so the chat never starts an app status called not ready (DX-2, E-5). A not-ready app is a typed gap list, never a throw; nothing is executed (a dynamic configuration is a gap, never evaluated, E-14). Called by the discovery for each listed app, by the status for the root app and by the adapter's workspace assessment.
  * @param repositoryRoot - The opened repository's root.
  * @param packageRoot - The declared `packageRoot`; `undefined` or `"."` for the root app.
  * @returns The judgement; `missing` lists `not-an-expo-app` for a folder whose manifest does not declare expo, else the gaps that apply, in the order a start refuses them.
  * @throws `INVALID_CONFIGURATION` when `packageRoot` is no folder inside the repository ({@link resolveReadinessFolders}).
- * @example await readExpoWebPackageReadiness('/repo', 'apps/app') // => { readiness: { installed: true, ready: true, version: '57.0.25', missing: [], webScript: 'expo start --web --port 4101', port: 4101 }, … }
+ * @example await readExpoWebPackageReadiness('/repo', 'apps/mobile') // => { readiness: { installed: true, ready: true, version: '57.0.25', missing: [], webScript: 'expo start --web --port 4101', port: 4101 }, … }
  */
 export async function readExpoWebPackageReadiness(
   repositoryRoot: string,

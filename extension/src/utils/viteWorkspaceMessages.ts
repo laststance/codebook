@@ -1,6 +1,10 @@
-import { START_OPTIONS_API, VITE_SUPPORTED_MAJORS } from '../constants'
+import {
+  START_OPTIONS_API,
+  VITE_OTHER_MAJORS_REASON,
+  VITE_SUPPORTED_MAJORS,
+} from '../constants'
 
-const SUPPORTED_VITE_MAJORS_TEXT = VITE_SUPPORTED_MAJORS.join(', ')
+import { majorRange } from './majorRange'
 
 /** The Yarn Plug-n-Play refusal sentence, shared by the start and `codebook_status`. */
 export const VITE_PNP_MESSAGE =
@@ -52,12 +56,12 @@ export function viteNodeUnrunnableMessage(cause: string): string {
 /**
  * The sentence for a Vite whose major is not supported.
  * @param version - The found Vite version.
- * @returns The refusal sentence, naming the found version and the supported majors.
+ * @returns The refusal sentence, naming the found version, the supported majors and why no other one is.
  * @example
- * viteMajorMessage('5.4.0') // => 'Vite 5.4.0 is installed; Codebook supports Vite 6, 7, 8 only.'
+ * viteMajorMessage('3.2.11') // => 'Vite 3.2.11 is installed; Codebook supports Vite 4 to 8: the source maps of Vite 3 and older …'
  */
 export function viteMajorMessage(version: string): string {
-  return `Vite ${version} is installed; Codebook supports Vite ${SUPPORTED_VITE_MAJORS_TEXT} only.`
+  return `Vite ${version} is installed; Codebook supports Vite ${majorRange(VITE_SUPPORTED_MAJORS)}: ${VITE_OTHER_MAJORS_REASON}.`
 }
 
 /**
@@ -91,7 +95,7 @@ export function viteEnginesUnknownMessage(
   range: string,
   nodeVersion: string,
 ): string {
-  return `Vite ${version} declares the Node range ${JSON.stringify(range)}, which Codebook does not know how to read, so it cannot confirm that Node ${nodeVersion} (the Node Executable setting) is inside it. Reinstall a supported Vite (${SUPPORTED_VITE_MAJORS_TEXT}) so its package.json carries a standard engines.node range.`
+  return `Vite ${version} declares the Node range ${JSON.stringify(range)}, which Codebook does not know how to read, so it cannot confirm that Node ${nodeVersion} (the Node Executable setting) is inside it. Reinstall a supported Vite (${majorRange(VITE_SUPPORTED_MAJORS)}) so its package.json carries a standard engines.node range.`
 }
 
 /**

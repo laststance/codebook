@@ -8,14 +8,14 @@ import { pathnameLeftFromEntry } from '../utils/pathnameLeftFromEntry'
 // Value: protects=a client redirect is named only when the committed page really differs from the entry path; fails_when=a trailing slash or an unparsable URL reads as leaving the entry, or a real departure reads as none; why_new=pathnameLeftFromEntry had no direct test, only its message through nextPagesRun; seam=none; no_claim=how the run reports the departure
 test('the pathname left from the entry is reported only for a different page', () => {
   // Arrange
-  const entry = '/dashboard'
+  const entry = '/reception'
   // Act
   const same = pathnameLeftFromEntry(
-    'http://localhost:3000/dashboard/?q=1',
+    'http://localhost:3000/reception/?q=1',
     entry,
   )
   const left = pathnameLeftFromEntry('http://localhost:3000/login', entry)
-  const unparsable = pathnameLeftFromEntry('/dashboard', entry)
+  const unparsable = pathnameLeftFromEntry('/reception', entry)
   // Assert
   assert.equal(same, undefined)
   assert.equal(left, '/login')

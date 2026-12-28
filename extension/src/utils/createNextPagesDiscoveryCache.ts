@@ -1,4 +1,4 @@
-/** One `.next/dev` chunk's decoded eval modules as one read of the run gave them, valid while the chunk keeps its generation. */
+/** One chunk of the development build, decoded eval modules as one read of the run gave them, valid while the chunk keeps its generation. */
 export type NextPagesChunkModules = {
   /** `<size>:<mtimeNs>` of the file on disk, or `served` for bytes the owned server served because no file existed. */
   generation: string
@@ -21,7 +21,7 @@ export type NextPagesDiscoveryCache = {
   readBytes: number
   /** Milliseconds the run's Pages discovery has spent so far. */
   spentMs: number
-  /** Decoded chunks by their path in `.next/dev`, e.g. `static/chunks/pages/index.js`. */
+  /** Decoded chunks by their path in the build folder, e.g. `static/chunks/pages/index.js`. */
   readonly chunks: Map<string, NextPagesChunkModules>
 }
 

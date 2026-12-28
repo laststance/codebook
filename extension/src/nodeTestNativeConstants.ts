@@ -4,6 +4,10 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import type { OneBasedColumn, OneBasedLine, StopNumber } from './domainTypes'
+import {
+  FOLLOWED_TEST_RUNNER_NAMES,
+  type FollowedTestRunner,
+} from './packageTestRunnerConstants'
 
 /** Minimum Codebook MCP API version that accepts `adapter: "node-native"` in a `node-test` configuration. */
 export const NODE_NATIVE_TEST_API = '1.55'
@@ -27,9 +31,6 @@ export const NODE_NATIVE_TEST_BOOTSTRAP_FILE_NAME = 'nodeNativeTestBootstrap.js'
 
 /** Bundled filename of the `--test-reporter` module for `adapter: "node-native"`. */
 export const NODE_NATIVE_TEST_REPORTER_FILE_NAME = 'nodeNativeTestReporter.js'
-
-/** Strict `node --test` filename pattern: `*.test.*` or `*.spec.*` with JS/TS extensions only (no `.jsx`/`.tsx`). */
-export const NODE_NATIVE_TEST_FILE_PATTERN = /\.(?:test|spec)\.[cm]?[jt]s$/
 
 /** Glob metacharacters and extglob starters that Node 24's `node --test` expands in positional file arguments (`*`, `?`, `[`, `]`, `\`, `{`, `}`, `!(`, `+(`, `@(`). */
 export const NODE_NATIVE_TEST_GLOB_METACHARACTER_PATTERN = /[*?[\]\\{}]|[!+@]\(/
@@ -73,9 +74,19 @@ export const NODE_NATIVE_TEST_LISTED_TITLES_LIMIT_CHARS = 512
 /** Maximum enclosing suite + leaf title depth mirrored for zero-dep preload/reporter bounds. */
 export const NODE_NATIVE_TEST_TITLE_PATH_LIMIT = 16
 
-/** Explanation appended when a `node-native` run ended before a stop that paused only outside the cited test (module initialization, `before`/`after`/`beforeEach`/`afterEach` hooks, their timers and servers, another test, or after the test ended). */
-export const NODE_NATIVE_TEST_OUTSIDE_TEST_STOP_TEXT =
-  'On node-native, Codebook counts a declared stop only while the cited test body runs, in work the test started or in work without an async context of its own (an event of a connection to a server the test opened, for example). The stop paused only outside the cited test (module initialization, a before/after/beforeEach/afterEach hook, a timer or server of theirs, or after the test ended); declare a line the cited test reaches while it runs.'
+/**
+ * Explains that a run ended before a stop that paused only outside the cited test (module initialization, hooks, their timers and servers, another test, or after the test ended).
+ * Called by {@link OwnedNodeTestRun} for a run it follows with a preload, and by `nodeTestNativeHelp`.
+ *
+ * @param adapter - The run's adapter.
+ * @returns The sentences for the run's early-exit error.
+ * @example followedTestOutsideStopText('mocha') // => 'On mocha, Codebook counts a declared stop only while …'
+ */
+export function followedTestOutsideStopText(
+  adapter: FollowedTestRunner,
+): string {
+  return `On ${adapter}, Codebook counts a declared stop only while the cited test body runs, in work the test started or in work without an async context of its own (an event of a connection to a server the test opened, for example). The stop paused only outside the cited test (module initialization, a hook that runs before or after tests, a timer or server of theirs, or after the test ended); declare a line the cited test reaches while it runs.`
+}
 
 /** What a stop with `attribution: "timing"` is, in the words the run, the saved history and the test replay show beside it, so nobody reads it as called by the test, nor as called by an event: only the overlap was observed. */
 export const NODE_TEST_TIMING_STOP_TEXT =
@@ -102,9 +113,25 @@ export const NODE_NATIVE_TIMING_DOUBT_TEXT: Readonly<
     'An event without an async context of its own ran the line while the cited test ran, but this Node.js did not keep the async context the test file loaded in, so Codebook cannot tell it from work the file started while it loaded.',
 }
 
-/** Explanation appended when a `node-native` run's cited test executed alone but never reached the declared line. */
-export const NODE_NATIVE_TEST_UNREACHED_STOP_TEXT =
-  'The cited node:test leaf ran alone without reaching the declared line; check that the cited test body executes that line.'
+/** Explains that the cited test ran alone without reaching a declared line. Called by {@link OwnedNodeTestRun} and by `nodeTestNativeHelp`. @example followedTestUnreachedStopText('jest') // => 'The cited Jest test ran alone without …' */
+export function followedTestUnreachedStopText(
+  adapter: FollowedTestRunner,
+): string {
+  const test =
+    adapter === 'node-native'
+      ? 'node:test leaf'
+      : `${FOLLOWED_TEST_RUNNER_NAMES[adapter]} test`
+  return `The cited ${test} ran alone without reaching the declared line; check that the cited test body executes that line.`
+}
+
+/** Names the runner of a followed run at the start of a sentence. Called where a run says what its runner did. @example followedTestRunnerText('node-native') // => "Node's test runner" */
+export function followedTestRunnerText(
+  adapter: FollowedTestRunner = 'node-native',
+): string {
+  return adapter === 'node-native'
+    ? "Node's test runner"
+    : FOLLOWED_TEST_RUNNER_NAMES[adapter]
+}
 
 /** Execution phase tracked synchronously by `nodeNativeTestBootstrap.ts` via `AsyncLocalStorage`. */
 export type NodeNativeTestWindowPhase =
@@ -198,7 +225,7 @@ export function unconfirmedNodeNativeTestWindowText(
   reason?: string,
 ): string {
   const detail = reason ? ` (${reason})` : ''
-  return `Codebook could not confirm whether the cited test of ${testFile} was executing when declared stop ${stopNumber} paused${detail}: module initialization, a hook, or an untracked node:test handle may have run the stop's line, so no stop of the run can be attributed to the cited test; Codebook requires a verified pause inside the cited test body.`
+  return `Codebook could not confirm whether the cited test of ${testFile} was executing when declared stop ${stopNumber} paused${detail}: module initialization, a hook, or a test that Codebook does not follow may have run the stop's line, so no stop of the run can be attributed to the cited test; Codebook requires a verified pause inside the cited test body.`
 }
 
 /**
@@ -209,14 +236,15 @@ export const NODE_TEST_NODE_NATIVE_FAILED_RECOVERY =
   "Node's built-in test runner (`node --test`) ended the run before the test's first stop; no stop was recorded and no learning was saved. Read the cause for Node's own error (it is also in the Codebook test output) and fix what it names in the test's working folder, for example install the missing dependency, replace non-erasable TypeScript syntax, move a stop into the cited test body, or make testTitles name the cited test exactly. Then start a new run deliberately with a new key; never retry automatically."
 
 /**
- * Words the stop-attribution withdrawal when `node --test` entered more than one test before or at a declared stop pause.
+ * Words the stop-attribution withdrawal when a runner that Codebook follows entered more than one test before or at a declared stop pause.
  *
- * Why it exists: `--test-name-pattern` can match two tests whose space-joined titles collide, so entering a second test withdraws stop attribution immediately.
+ * Why it exists: a title pattern can match two tests whose space-joined titles collide, so entering a second test withdraws stop attribution immediately.
  * Called by {@link OwnedNodeTestRun} and `nodeTestNativeHelp`.
  *
  * @param entered - Number of tests entered so far (or placeholder string in help).
  * @param testFile - Configuration's repository-relative `testFile`.
  * @param stopNumber - One-based declared stop number (or placeholder string in help).
+ * @param adapter - The run's adapter; Node's own runner by default.
  * @returns The withdrawal sentence.
  * @example
  * ```ts
@@ -227,8 +255,9 @@ export function severalNodeNativeTestsEnteredText(
   entered: number | string,
   testFile: string,
   stopNumber: StopNumber | string,
+  adapter?: FollowedTestRunner,
 ): string {
-  return `Node's test runner had entered ${entered} tests of ${testFile} when declared stop ${stopNumber} paused, so no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test.`
+  return `${followedTestRunnerText(adapter)} had entered ${entered} tests of ${testFile} when declared stop ${stopNumber} paused, so no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test.`
 }
 
 /**

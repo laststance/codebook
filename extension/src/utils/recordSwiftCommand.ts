@@ -54,7 +54,7 @@ type RecordSwiftCommandInput = {
 const RECORDER_REFUSALS: Readonly<Record<string, (detail: string) => string>> =
   {
     'unsupported-tool': (tool) =>
-      `The command calls \`${tool}\`. This version of Codebook runs Swift tests only from a command that calls \`swiftc\` itself.`,
+      `The command calls \`${tool}\`, and Codebook follows only a command that calls \`swiftc\` itself. A test of a package needs no command: declare it with adapter "swift-package".`,
     'output-in-repository': (output) =>
       `The command writes the program to \`${output}\`, inside the repository, where Codebook writes nothing. A command that builds into a new temporary folder (\`mktemp -d\`) works.`,
     'output-exists': (output) =>

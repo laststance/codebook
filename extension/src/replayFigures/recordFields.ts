@@ -7,8 +7,13 @@ import {
 
 import { startOfText } from './startOfText'
 
-/** Bounds of a record's texts in characters, the same as the Wiki's figures have where both have the field. */
-export const TEXT_LIMITS = { title: 80, point: 200, label: 40, note: 200 }
+/**
+ * Bounds of a record's texts in characters, the same as the Wiki's figures have where both have the field.
+ * - `text`: a sentence or a paragraph, with its reason and its exceptions. Far more than one needs, so only a flood is refused.
+ * - `title`: the heading of a figure.
+ * - `name`: a name or label that wraps, such as a table's head, with room for a name that carries its namespace.
+ */
+export const TEXT_LIMITS = { text: 2_000, title: 200, name: 200 }
 
 /** A character a reader sees: neither white space nor an invisible format character. */
 const VISIBLE_CHARACTER = /[^\s\p{Cf}]/u
@@ -47,7 +52,7 @@ export const factPath = plainText(NODE_TEST_FACT_PATH_LIMIT_CHARS)
 export const commonFields = {
   id: recordId,
   title: plainText(TEXT_LIMITS.title),
-  point: plainText(TEXT_LIMITS.point),
+  point: plainText(TEXT_LIMITS.text),
 }
 
 /** Shows the start of a text an author wrote, for a refusal. @example excerptOf('a'.repeat(300)).length // => 80 */

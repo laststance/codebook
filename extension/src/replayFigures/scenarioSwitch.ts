@@ -45,24 +45,22 @@ export const scenarioSwitchSchema = z.strictObject({
   scenarios: z
     .array(
       z.strictObject({
-        label: plainText(TEXT_LIMITS.label),
+        label: plainText(TEXT_LIMITS.name),
         given: z.strictObject({ stop: stopSequence, fact: factPath }),
       }),
     )
-    .min(2)
-    .max(4),
+    .min(2),
   /** `stops` holds the stop of each scenario at this line, in the order of the scenarios, and null where it has none; `gaps` the stops that do not hold `fact`. */
   lines: z
     .array(
       z.strictObject({
-        label: plainText(TEXT_LIMITS.label),
-        stops: z.array(stopSequence.nullable()).min(2).max(4),
+        label: plainText(TEXT_LIMITS.name),
+        stops: z.array(stopSequence.nullable()).min(2),
         fact: factPath.optional(),
-        gaps: z.array(stopSequence).max(4).optional(),
+        gaps: z.array(stopSequence).optional(),
       }),
     )
-    .min(2)
-    .max(12),
+    .min(1),
 })
 type ScenarioSwitchRecord = z.infer<typeof scenarioSwitchSchema>
 /** One line a scenario passed, `line` being its place among the figure's lines. */

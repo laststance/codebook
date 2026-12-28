@@ -19,7 +19,7 @@ const SAVED_SESSION: Parameters<typeof entryRenderHarness>[1] = {
   holdNavigation: true,
   savedSession: { admission: 'saved' },
   entryAnswer: { status: 307, location: '/login' },
-  navigationLandings: ['/dashboard', '/dashboard'],
+  navigationLandings: ['/reception', '/reception'],
   documentReadyState: 'complete',
   loadingFromNavigation: 2,
 }
@@ -288,7 +288,7 @@ test('a warm-up page pause at a provisional breakpoint is resumed and journaled,
   await prepared
 })
 
-// Value: protects=C95-N1 (Cursor, nextjs-dashboard): the page keeps pausing at a provisional breakpoint in its copies of server components after the window retired that breakpoint, and such a pause is resumed as the window's own hit instead of ending the run before the entry load; fails_when=the late page pause, whose breakpoint id the retirement cleared, ends the run with "Unexpected or additional browser stop invalidated the declared operation"; why_new=only a page pause while the provisional breakpoint was still registered was tested; seam=the harness sends the page's acknowledgement of the provisional breakpoint and a page stopped naming its id after the window closed; no_claim=React's real browser copies and js-debug's binding order (native C95-N1 batch)
+// Value: protects=the page keeps pausing at a provisional breakpoint in its copies of server components after the window retired that breakpoint, and such a pause is resumed as the window's own hit instead of ending the run before the entry load; fails_when=the late page pause, whose breakpoint id the retirement cleared, ends the run with "Unexpected or additional browser stop invalidated the declared operation"; why_new=only a page pause while the provisional breakpoint was still registered was tested; seam=the harness sends the page's acknowledgement of the provisional breakpoint and a page stopped naming its id after the window closed; no_claim=React's real browser copies and js-debug's binding order
 test('a warm-up page pause at a provisional breakpoint the window already retired is resumed and journaled, and the stop still pauses at the entry load', async (context) => {
   // Arrange: the page acknowledged the provisional breakpoint, and the warm load ends without a server pause, so the window retires it.
   const harness = await entryRenderHarness(context, {
@@ -326,7 +326,7 @@ test('a warm-up page pause at a provisional breakpoint the window already retire
     () => harness.navigations.length >= 2,
     'the entry navigation started',
   )
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   const entryPause = await publishedPause(harness)
   // Assert
   assert.equal(entryPause.attribution, 'entry-load')
@@ -359,7 +359,7 @@ test('a call of the stop function during the readiness request is resumed and jo
   // Act: the readiness request ends and the entry load reaches the stop
   harness.releaseReadiness()
   await armedEntry(harness)
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   const entryPause = await publishedPause(harness)
   // Assert
   assert.deepEqual(
@@ -399,7 +399,7 @@ test('a mixed run pauses at the module evaluation first and at the entry load se
   harness.server!.hit({
     generated: { line: 0, column: 6 },
     source: { line: 1, column: 7 },
-    route: '/dashboard',
+    route: '/reception',
   })
   const second = await waitUntil(
     () => harness.run.view().snapshots[1],
@@ -433,7 +433,7 @@ test('a stop declared after operation 1 gets no provisional breakpoint', async (
         operations: [
           {
             kind: 'click',
-            title: 'Create Invoice',
+            title: 'Create Booking',
             selector: 'button[type=submit]',
           },
         ],
@@ -469,7 +469,7 @@ test('a stop after operation 1 hit with the stack of a module evaluation pauses 
         {
           kind: 'text',
           title: 'Search',
-          selector: 'input[placeholder="Search invoices..."]',
+          selector: 'input[placeholder="Search bookings..."]',
           text: 'de',
         },
       ],

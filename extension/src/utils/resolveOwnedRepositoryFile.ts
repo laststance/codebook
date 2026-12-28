@@ -9,7 +9,7 @@ import { isInsideFolder } from './isInsideFolder'
  * @param path - A path relative to the root.
  * @returns The file's real path, or `undefined` when it does not exist, resolves outside the root, or is no regular file.
  * @example
- * await resolveOwnedRepositoryFile('/repo', 'app/lib/data.test.ts') // => '/repo/app/lib/data.test.ts'
+ * await resolveOwnedRepositoryFile('/repo', 'lib/orders.test.ts') // => '/repo/lib/orders.test.ts'
  * await resolveOwnedRepositoryFile('/repo', 'link-to-etc/passwd')  // => undefined
  */
 export async function resolveOwnedRepositoryFile(

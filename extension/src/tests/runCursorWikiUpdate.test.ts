@@ -205,7 +205,7 @@ process.stdin.on('end', () => process.exit(3));
   }
 })
 
-test('a Cursor agent that runs past its bound is stopped and the failure is named as a timeout', async () => {
+test('a Cursor agent that writes nothing is stopped and the failure is named as a timeout', async () => {
   // Arrange
   const privateHome = await mkdtemp(
     join(tmpdir(), 'codebook-cursor-update-bound-'),
@@ -236,10 +236,47 @@ setInterval(() => {}, 1000);
     // Assert
     assert.ok(failure instanceof WikiUpdateTimeoutError)
     assert.equal(failure.message, 'Cursor Agent timed out updating the Wiki.')
+    assert.equal(failure.wasSilent, true)
   } finally {
     if (previousHome === undefined) delete process.env.HOME
     else process.env.HOME = previousHome
     await removeTestFolder(privateHome)
+  }
+})
+
+test('a Cursor agent that prints its steps, or only writes files, may work longer than the limit of a silence', async () => {
+  // Arrange: the agent works for four seconds and may be silent for two and a half; then it reads a file of 2 MB.
+  const agent = await installAgent(`
+let isPrinting = false;
+process.stdin.on('data', (chunk) => { isPrinting = String(chunk).includes('print'); });
+let steps = 0;
+const timer = setInterval(() => {
+  if (isPrinting) console.log(JSON.stringify({ type: 'tool_call' }));
+  steps += 1;
+  if (steps < 10) return;
+  clearInterval(timer);
+  console.log(JSON.stringify({ type: 'tool_call', text: 'x'.repeat(2_000_000) }));
+  console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'Updated' }));
+  console.log('a warning');
+}, 400);`)
+  try {
+    // Act
+    const replies = await Promise.all([
+      runCursorWikiUpdate(agent.projectRoot, 'print', undefined, 2_500),
+      runCursorWikiUpdate(
+        agent.projectRoot,
+        'write files',
+        undefined,
+        2_500,
+        'update',
+        async () => Date.now(),
+      ),
+    ])
+
+    // Assert
+    assert.deepEqual(replies, ['Updated', 'Updated'])
+  } finally {
+    await agent.restore()
   }
 })
 

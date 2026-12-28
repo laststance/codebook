@@ -13,11 +13,11 @@ import { test, type TestContext } from 'node:test'
 
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type * as ListVitestTestFilesModule from '../utils/listVitestTestFiles'
-import {
-  listVitestTestFiles,
-  type RetryVitestListingRelease,
-  type VitestListingReleaseFailure,
-} from '../utils/listVitestTestFiles'
+import { listVitestTestFiles } from '../utils/listVitestTestFiles'
+import type {
+  RetryRunnerListingRelease,
+  RunnerListingReleaseFailure,
+} from '../utils/listWithTestRunner'
 
 import { endProcessesAfter } from './utils/endProcessesAfter'
 import { keptListingFolderOf } from './utils/keptListingFolderOf'
@@ -171,10 +171,10 @@ test('listing runs the owned Vitest in the repository with the run environment a
   }
 })
 
-test('a Vitest listing that fails reports its exit code and bounded error text', async () => {
+test('a listing that fails reports its exit code and both ends of a long error text, with how much is missing between them', async () => {
   // Arrange
   const vitest = await stubVitest(
-    `process.stderr.write('Config error: ' + 'x'.repeat(10_000)); process.exit(3);`,
+    `process.stderr.write('Config error: ' + 'x'.repeat(10_000) + ' The reason stands here.'); process.exitCode = 3;`,
   )
   try {
     // Act
@@ -191,8 +191,9 @@ test('a Vitest listing that fails reports its exit code and bounded error text',
       listing,
       (error: Error) =>
         /exit code 3/.test(error.message) &&
-        /Config error/.test(error.message) &&
-        error.message.length < 2_300,
+        /Config error: x/.test(error.message) &&
+        /x\n\[… 5942 characters left out …\]\nx/.test(error.message) &&
+        /x The reason stands here\.$/.test(error.message),
     )
   } finally {
     await removeTestFolder(vitest.directory)
@@ -215,7 +216,10 @@ test('a Vitest listing that does not write a list of files is refused', async ()
       signal: new AbortController().signal,
     })
     // Assert
-    await assert.rejects(listing, /Vitest wrote an unreadable test file list/)
+    await assert.rejects(
+      listing,
+      /Vitest gave no readable answer when Codebook asked it to list the cited test file/,
+    )
   } finally {
     await removeTestFolder(vitest.directory)
   }
@@ -267,7 +271,10 @@ test('a Vitest listing that outlives its deadline is stopped and reported', asyn
       timeoutMs: 300,
     })
     // Assert
-    await assert.rejects(listing, /did not list its test files within 300 ms/)
+    await assert.rejects(
+      listing,
+      /did not list the cited test file within 0\.3 seconds/,
+    )
   } finally {
     await removeTestFolder(vitest.directory)
   }
@@ -364,7 +371,7 @@ test('a finished listing whose process group does not end after SIGTERM and SIGK
   const vitest = await stubVitest(
     `writeFileSync(output, JSON.stringify([{ file: '/repo/src/a.test.ts' }]));`,
   )
-  const reported: VitestListingReleaseFailure[] = []
+  const reported: RunnerListingReleaseFailure[] = []
   const signalsToGroup: (string | number | undefined)[] = []
   const kill = process.kill.bind(process)
   context.mock.method(
@@ -408,7 +415,7 @@ test('a finished listing whose process group does not end after SIGTERM and SIGK
     assert.ok(outcome instanceof Error)
     assert.equal(
       outcome.message,
-      `Vitest listed the test files, but Codebook could not end the listing's process group ${processGroup} (Error: Timed out waiting for Vitest listing process group exit), so a process of that group may still run. The test was not started, and the listing's folder ${directory} is kept. Start the run again.`,
+      `Vitest answered, but Codebook could not end the listing's process group ${processGroup} (Error: Timed out waiting for Vitest listing process group exit), so a process of that group may still run. The test was not started, and the listing's folder ${directory} is kept. Start the run again.`,
     )
     assert.ok(
       (await stat(directory)).isDirectory(),
@@ -426,7 +433,7 @@ test('a finished listing whose process group has a member the user may not signa
   const vitest = await stubVitest(
     `writeFileSync(output, JSON.stringify([{ file: '/repo/src/a.test.ts' }]));`,
   )
-  const reported: VitestListingReleaseFailure[] = []
+  const reported: RunnerListingReleaseFailure[] = []
   const kill = process.kill.bind(process)
   context.mock.property(process, 'platform', 'linux')
   // Outside macOS, EPERM for a group means a live member of another user.
@@ -465,7 +472,7 @@ test('a finished listing whose process group has a member the user may not signa
     assert.ok(outcome instanceof Error)
     assert.equal(
       outcome.message,
-      `Vitest listed the test files, but Codebook could not end the listing's process group ${processGroup} (Error: kill EPERM), so a process of that group may still run. The test was not started, and the listing's folder ${directory} is kept. Start the run again.`,
+      `Vitest answered, but Codebook could not end the listing's process group ${processGroup} (Error: kill EPERM), so a process of that group may still run. The test was not started, and the listing's folder ${directory} is kept. Start the run again.`,
     )
     assert.deepEqual(
       outcome.cause,
@@ -487,7 +494,7 @@ test('a listing whose release failed hands over a retry that fails while the gro
   const vitest = await stubVitest(
     `writeFileSync(output, JSON.stringify([{ file: '/repo/src/a.test.ts' }]));`,
   )
-  const retries: RetryVitestListingRelease[] = []
+  const retries: RetryRunnerListingRelease[] = []
   const kill = process.kill.bind(process)
   let groupSignalsRefused = true
   context.mock.property(process, 'platform', 'linux')
@@ -551,7 +558,7 @@ test('a retried listing release sends no signal to a group that has ended since 
   const vitest = await stubVitest(
     `writeFileSync(output, JSON.stringify([{ file: '/repo/src/a.test.ts' }]));`,
   )
-  const retries: RetryVitestListingRelease[] = []
+  const retries: RetryRunnerListingRelease[] = []
   const signalsToGroups: (string | number | undefined)[] = []
   const kill = process.kill.bind(process)
   context.mock.property(process, 'platform', 'linux')
@@ -609,7 +616,7 @@ writeFileSync('started-helper.json', JSON.stringify({ launcher: process.pid, hel
 `)
   // The helper's id is read from the file it wrote, when the test ends: a wait that times out under load must not leave the detached helper running.
   endListingHelperAfter(context, join(vitest.directory, 'started-helper.json'))
-  const reported: VitestListingReleaseFailure[] = []
+  const reported: RunnerListingReleaseFailure[] = []
   const cancellation = new AbortController()
   let processes: StartedListingProcesses | undefined
   try {
@@ -693,7 +700,7 @@ writeFileSync('started-helper.json', JSON.stringify({ launcher: process.pid, hel
 `)
   // The helper's id is read from the file it wrote, when the test ends: a wait that times out under load must not leave the detached helper running.
   endListingHelperAfter(context, join(vitest.directory, 'started-helper.json'))
-  const retries: RetryVitestListingRelease[] = []
+  const retries: RetryRunnerListingRelease[] = []
   const cancellation = new AbortController()
   let processes: StartedListingProcesses | undefined
   try {
@@ -765,7 +772,7 @@ test('a retry that found the group ended and could not remove the folder touches
   const vitest = await stubVitest(
     `writeFileSync(output, JSON.stringify([{ file: '/repo/src/a.test.ts' }]));`,
   )
-  const retries: RetryVitestListingRelease[] = []
+  const retries: RetryRunnerListingRelease[] = []
   const callsToGroups: (string | number | undefined)[] = []
   const kill = process.kill.bind(process)
   let firstReleaseRefused = true

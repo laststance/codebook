@@ -5,10 +5,12 @@
  * Its style and its script are printed into every page that holds a figure, because the style holds what all figures share; the script leaves the figures of other families alone.
  * Listed in `explainer-families.mjs`.
  */
-import { checkCitation, checkDistinctIds, checkRange, CITED_FIELDS, CODE_LIMITS, codeAround, codeOf, drawnEnd, element, excerptOf, holdsParts, identifier, INFERRED_FIELD, isCounted, isRecord, lineNumber, listOf, markOf, objectOf, optional, pageScriptOf, placeLink, reasoningOf, shownLinesOf, TEXT_LIMITS, textOf, toButton, WHOLE_PART, wrappable } from './explainer-kit.mjs';
+import { ANY_NUMBER, checkCitation, checkDistinctIds, checkPlace, checkRange, CITED_FIELDS, CODE_LIMITS, codeAround, codeOf, drawnEnd, element, excerptOf, holdsParts, identifier, INFERRED_FIELD, isCited, isCounted, isRecord, lineNumber, listOf, marked, markOf, MOST_LANES, newerField, objectOf, optional, pageScriptOf, PLACE_FIELDS, placeLink, reasoningOf, shownLinesOf, TEXT_LIMITS, textOf, toButton, WHOLE_PART, wrappable } from './explainer-kit.mjs';
 
 // ---- Decision Table ----
 
+/** The most conditions of a Decision Table. Each one more doubles the combinations that the check and the page go through and that a reader has to keep apart; six make 64. A rule with more is refused with this number, and two tables tell it better. */
+const MOST_CONDITIONS = 6;
 /** Checks the answers of a table's row: each condition's id with true, false or "any". The ids are compared later ({@link checkDecisionTable}). Used in {@link LINE_KINDS}. @example answers({ signedIn: 'yes' }, 'when', report) // notes "when.signedIn: must be true, false or "any"." */
 const answers = (value, place, report) => {
   if (!isRecord(value)) return report.add(place, 'must be an object that gives each condition’s id true, false or "any".');
@@ -38,6 +40,8 @@ function checkEveryCombination({ conditions, rows }, report) {
  */
 function checkBranches({ conditions, rows }, read, report) {
   rows.forEach((row, index) => conditions.forEach((condition, at) => {
+    // Nothing returns in a case that cannot happen; its line shows why.
+    if (row.cannotHappen) return;
     const flow = read.sourceOf(row.path).flow();
     // The same words in another function can mean something else.
     if (condition.path !== row.path || flow.functionAt(condition.line)?.firstLine !== flow.functionAt(row.line)?.firstLine) return;
@@ -45,12 +49,20 @@ function checkBranches({ conditions, rows }, read, report) {
     if (needed !== undefined && row.when[condition.id] !== needed) report.add(`rows[${index}].when.${condition.id}`, `must be ${needed}, because ${row.path}:${row.line} returns there only when the piece cited by conditions[${at}] is ${needed}.`);
   }));
 }
+/** Checks what a row says of its case: a result with the line that gives it, or that the case cannot happen, with the line that shows it or with the reason. Called by {@link checkDecisionTable}. @example checkRowResult({ when: {} }, 'rows[0]', read, report) // notes "rows[0].result: is missing; …" */
+function checkRowResult(row, place, read, report) {
+  if (row.cannotHappen === undefined && row.result === undefined) return report.add(`${place}.result`, 'is missing; say what happens then, or write "cannotHappen": true for a case that never comes.');
+  if (row.cannotHappen && row.result !== undefined) return report.add(`${place}.result`, 'must be left out of a case that cannot happen; say in “inferred” why it cannot.');
+  if (row.cannotHappen) return checkPlace(row, place, read, report);
+  if (isCited(row)) return checkCitation(row, place, read, report);
+  report.add(place, 'needs path, line and has: the line that gives this result.');
+}
 /** Checks what the fields of a Decision Table say together. Called once every field has its form. @example checkDecisionTable(record, read, report) */
 function checkDecisionTable(record, read, report) {
   const ids = checkDistinctIds(record.conditions, 'conditions', report);
   record.conditions.forEach((condition, index) => checkCitation(condition, `conditions[${index}]`, read, report));
   record.rows.forEach((row, index) => {
-    checkCitation(row, `rows[${index}]`, read, report);
+    checkRowResult(row, `rows[${index}]`, read, report);
     checkRowAnswers(row.when, ids, `rows[${index}].when`, report);
   });
   // Combinations are counted, and branches compared, only over rows that name every condition and cite the right lines.
@@ -65,7 +77,7 @@ function checkDecisionTable(record, read, report) {
 function checkNumberedCallouts({ code, callouts }, read, report) {
   const source = read.sourceOf(code.path);
   if (!source) return report.add('code.path', `“${excerptOf(code.path)}” is no file of the source index (includedSources).`);
-  checkRange(code, 'code', { lineCount: source.shown.length, most: CODE_LIMITS.callouts }, report);
+  checkRange(code, 'code', { lineCount: source.shown.length }, report);
   const lines = new Set();
   callouts.forEach((callout, index) => {
     const place = `callouts[${index}]`;
@@ -110,7 +122,7 @@ function reachAfter(later, reach, left, read) {
   return held?.goesOn.length ? held.goesOn : reach;
 }
 /**
- * Finds the later step that goes on in a function which a step has ended. Another path, or a call of the function, also by itself in the returned expression, begins anew.
+ * Finds the later step that goes on in a function which a step has ended. Another path, a new start, or a call of the function, also by itself in the returned expression, begins anew.
  * Called by {@link checkOnePath} for each step that ends one.
  * @returns The place of the later step, or -1.
  * @example stepBehindExit(steps, 1, left, read) // => 2
@@ -118,7 +130,7 @@ function reachAfter(later, reach, left, read) {
 function stepBehindExit(steps, index, left, read) {
   if (left.name !== undefined && read.sourceOf(left.path).flow().isOwnCallIn(steps[index], left.name)) return -1;
   let reach = left.exit.handlers;
-  for (let at = index + 1; at < steps.length && steps[at].otherPath === undefined; at += 1) {
+  for (let at = index + 1; at < steps.length && steps[at].otherPath === undefined && steps[at].startedBy === undefined; at += 1) {
     reach = reachAfter(steps[at], reach, left, read);
     if (typeof reach === 'string') return reach === 'behind' ? at : -1;
   }
@@ -128,7 +140,7 @@ function stepBehindExit(steps, index, left, read) {
  * Refuses a tour that goes on in a function after a step that ended it: a tour is one path that can really happen, and two returns of one function are two paths.
  * What the lines do is read with the tokens of the extension's source search (`sourceFlowOf`); no word of the author decides it.
  * Called by {@link checkCodeStepTour} once every citation holds.
- * @example checkOnePath(steps, read, report) // notes "steps[2].line: goes on in the function that steps[1] left at auth.ts:42. …"
+ * @example checkOnePath(steps, read, report) // notes "steps[2].line: goes on in the function that steps[1] left at tide.ts:42. …"
  */
 function checkOnePath(steps, read, report) {
   steps.forEach((step, index) => {
@@ -137,15 +149,17 @@ function checkOnePath(steps, read, report) {
     const again = stepBehindExit(steps, index, { ...left, path: step.path, exit }, read);
     if (again === -1) return;
     const hint = exit.isConditional ? ` If line ${exit.line} does not return on this path, let “has” of steps[${index}] end before the return.` : '';
-    report.add(`steps[${again}].line`, `goes on in the function that steps[${index}] left at ${step.path}:${exit.line}. A tour follows one path: leave this step out, cite before it the line that calls the function again, or begin another path here with otherPath.${hint}`);
+    report.add(`steps[${again}].line`, `goes on in the function that steps[${index}] left at ${step.path}:${exit.line}. A tour follows one path: leave this step out, cite before it the line that calls the function again, say in startedBy what starts it again, or begin another path here with otherPath.${hint}`);
   });
 }
-/** Checks that a tour is connected: every step starts at a part the path has reached, and every part is reached. Called by {@link checkCodeStepTour}. @example checkConnected({ parts, steps }, ids, report) // notes "steps[1].from: “page” is not reached yet…" */
+/** Checks that a tour is connected: every step starts at a part the path has reached, or says what starts it, and every part is reached. Called by {@link checkCodeStepTour}. @example checkConnected({ parts, steps }, ids, report) // notes "steps[1].from: “page” is not reached yet…" */
 function checkConnected({ parts, steps }, ids, report) {
   const reached = new Set([steps[0].from]);
   steps.forEach((step, index) => {
     for (const end of ['from', 'to']) if (!ids.has(step[end])) report.add(`steps[${index}].${end}`, `“${step[end]}” is no id of parts.`);
-    if (ids.has(step.from) && !reached.has(step.from)) report.add(`steps[${index}].from`, `“${step.from}” is not reached yet; a step starts at a part an earlier step reached.`);
+    // A timer, a queue or another request starts a part that nobody of the path called.
+    if (step.startedBy !== undefined) reached.add(step.from);
+    if (ids.has(step.from) && !reached.has(step.from)) report.add(`steps[${index}].from`, `“${step.from}” is not reached yet; a step starts at a part an earlier step reached. When something outside of this path starts it, say what in startedBy, such as "the timer of the queue".`);
     reached.add(step.to);
   });
   parts.forEach(({ id }, index) => { if (!reached.has(id)) report.add(`parts[${index}].id`, `no step reaches “${id}”; take the part out or add its step.`); });
@@ -156,7 +170,7 @@ function checkCodeStepTour(record, read, report) {
   record.parts.forEach((part, index) => checkCitation(part, `parts[${index}]`, read, report));
   record.steps.forEach((step, index) => {
     const place = `steps[${index}]`, source = checkCitation(step, place, read, report);
-    if (source && step.endLine !== undefined) checkRange(step, place, { lineCount: source.shown.length, most: CODE_LIMITS.step }, report);
+    if (source && step.endLine !== undefined) checkRange(step, place, { lineCount: source.shown.length, most: CODE_LIMITS.lit }, report);
   });
   checkConnected(record, ids, report);
   if (record.steps[0].otherPath !== undefined) report.add('steps[0].otherPath', 'the first step begins the tour’s own path; leave this field out.');
@@ -173,21 +187,42 @@ function drawDecisionTable({ conditions, rows }, read) {
   const tried = element('tr', { class: 'xp-try', 'data-control': true, hidden: true },
     conditions.map((condition, index) => element('td', {}, element('button', { type: 'button', 'data-condition': index }, element('span', { class: 'sr-only' }, `${condition.label}: `), element('span', {}, 'yes')))),
     element('td', { colspan: 2 }, 'Press yes or no: the row that fits lights up.'));
+  const drawnSource = row => isCited(row) ? [element('code', {}, shownLinesOf(read.sourceOf(row.path).shown, row.line, row.line, [row])[0].text), element('span', { class: 'xp-at' }, placeLink(read, row))] : undefined;
   const drawnRow = row => element('tr', { 'data-when': answersTextOf(row.when, conditions) },
     conditions.map(({ id }) => element('td', {}, words[row.when[id]])),
-    element('td', {}, row.result, reasoningOf(row)),
-    element('td', {}, element('code', {}, shownLinesOf(read.sourceOf(row.path).shown, row.line, row.line, [row])[0].text), element('span', { class: 'xp-at' }, placeLink(read, row))));
+    element('td', {}, row.cannotHappen ? element('i', {}, 'This cannot happen.') : row.result, reasoningOf(row)),
+    element('td', {}, drawnSource(row)));
   return [element('div', { class: 'xp-scroll' }, element('table', {}, element('thead', {}, head, tried), element('tbody', {}, rows.map(drawnRow))))];
 }
 /** The longest shown line that still stands beside its callouts in a column of the Wiki; longer code gets the whole width. */
 const CODE_BESIDE_NOTES = 46;
+/** The most lines Numbered Callouts show whole: about what a window shows at once, so a pressed remark and its line stand in one view. Of a longer piece only the lines near its remarks are shown ({@link nearRemarks}), up to `near` on each side; a gap of up to `gap` lines is shown too, because its mark would take as much room. */
+const WHOLE_CODE = { lines: 40, near: 3, gap: 2 };
+/**
+ * Leaves out of a long piece of code what stands far from every remark, with a mark for each gap that says how many lines are missing. Its first and its last line stay, so the reader sees which function it is and where it ends.
+ * Called by {@link drawNumberedCallouts}.
+ * @param lines - The lines of the piece ({@link shownLinesOf}).
+ * @returns The lines to draw; an entry with `leftOut` stands for so many lines ({@link codeOf}).
+ * @example nearRemarks(linesOneToNinety, [{ line: 60 }]).length // => 11, for line 1, a gap, lines 57 to 63, a gap and line 90
+ */
+function nearRemarks(lines, callouts) {
+  if (lines.length <= WHOLE_CODE.lines) return lines;
+  const isShown = ({ number }, index) => index === 0 || index === lines.length - 1 || callouts.some(({ line }) => Math.abs(number - line) <= WHOLE_CODE.near);
+  const runs = [];
+  lines.forEach((line, index) => {
+    const isKept = isShown(line, index);
+    if (runs.at(-1)?.isKept === isKept) runs.at(-1).lines.push(line);
+    else runs.push({ isKept, lines: [line] });
+  });
+  return runs.flatMap(run => run.isKept || run.lines.length <= WHOLE_CODE.gap ? run.lines : [{ leftOut: run.lines.length }]);
+}
 /** Draws Numbered Callouts: the code with a number at each line that matters, and the notes with the same numbers. Called for its records. @example drawNumberedCallouts(record, read) */
 function drawNumberedCallouts({ code, callouts }, read) {
-  const lines = shownLinesOf(read.sourceOf(code.path).shown, code.line, code.endLine, callouts);
+  const lines = nearRemarks(shownLinesOf(read.sourceOf(code.path).shown, code.line, code.endLine, callouts), callouts);
   // Numbered from top to bottom, whatever order the record has.
   const notes = callouts.toSorted((one, other) => one.line - other.line);
   const noteAt = number => notes.findIndex(({ line }) => line === number);
-  const isLong = lines.some(({ text }) => text.length > CODE_BESIDE_NOTES);
+  const isLong = lines.some(({ text = '' }) => text.length > CODE_BESIDE_NOTES);
   return [element('div', { class: isLong ? 'xp-pair xp-long' : 'xp-pair' },
     element('div', {}, element('p', { class: 'xp-at' }, placeLink(read, code)),
       codeOf(lines, number => noteAt(number) === -1 ? { class: 'xp-line' } : { class: 'xp-line xp-noted', 'data-note': noteAt(number), mark: markOf(noteAt(number)) })),
@@ -196,11 +231,12 @@ function drawNumberedCallouts({ code, callouts }, read) {
       element('span', { class: 'xp-at' }, placeLink(read, { path: code.path, line: note.line }, `line ${note.line}`)),
       reasoningOf(note)))))];
 }
-/** Groups a tour's steps by the file they run in, in order; a file the path comes back to stands again, and another path begins a group of its own. Called by {@link drawCodeStepTour}. @example fileGroupsOf([{ path: 'a' }, { path: 'a' }, { path: 'b' }]) // => [{ path: 'a', first: 0, otherPath: undefined, steps: […] }, { path: 'b', first: 2, otherPath: undefined, steps: […] }] */
+/** Groups a tour's steps by the file they run in, in order; a file the path comes back to stands again, and another path or a new start begins a group of its own. Called by {@link drawCodeStepTour}. @example fileGroupsOf([{ path: 'a' }, { path: 'a' }, { path: 'b' }]) // => [{ path: 'a', first: 0, steps: […], … }, { path: 'b', first: 2, steps: […], … }] */
 function fileGroupsOf(steps) {
   const groups = [];
   steps.forEach((step, index) => {
-    if (groups.at(-1)?.path !== step.path || step.otherPath !== undefined) groups.push({ path: step.path, first: index, otherPath: step.otherPath, steps: [] });
+    const { path, otherPath, startedBy } = step;
+    if (groups.at(-1)?.path !== path || otherPath !== undefined || startedBy !== undefined) groups.push({ path, first: index, otherPath, startedBy, steps: [] });
     groups.at(-1).steps.push({ step, index });
   });
   return groups;
@@ -224,7 +260,7 @@ function drawCodeStepTour({ parts, steps }, read) {
     element('div', { class: `xp-tour xp-parts-${parts.length}` },
       element('div', { class: 'xp-row xp-heads' }, element('span', {}), element('span', { class: 'xp-names' }, parts.map(part => placeLink(read, part, wrappable(part.label, WHOLE_PART))))),
       element('ol', {}, fileGroupsOf(steps).map(group => element('li', {},
-        group.otherPath === undefined ? undefined : element('p', { class: 'xp-other' }, element('b', {}, 'Another path'), ` ${group.otherPath}`),
+        [['Another path', group.otherPath], ['Started by', group.startedBy]].map(([name, words]) => words === undefined ? undefined : element('p', { class: 'xp-other' }, element('b', {}, name), ` ${words}`)),
         element('span', { class: 'xp-press xp-row xp-file', 'data-press': true, 'data-go': group.first }, element('span', {}, wrappable(group.path)), element('span', { class: 'xp-lanes' })),
         element('ol', {}, group.steps.map(drawnStep)))))),
     element('p', { class: 'xp-bar', 'data-control': true, hidden: true },
@@ -248,9 +284,9 @@ function combinationsOf(count) {
 function fitsAnswers(row, chosen) {
   return [...row].every((answer, index) => answer === '-' || answer === chosen[index]);
 }
-/** Whether a printed table is one the script may operate: 1 to 4 conditions and exactly one row for every combination, as the publisher checked it before it printed it. Called by {@link operateDecisionTable}. @example isWholeTable(1, ['y', 'n']) // => true */
+/** Whether a printed table is one the script may operate: no more conditions than {@link MOST_CONDITIONS} and exactly one row for every combination, as the publisher checked it before it printed it. Called by {@link operateDecisionTable}. @example isWholeTable(1, ['y', 'n']) // => true */
 function isWholeTable(count, rows) {
-  if (count < 1 || count > 4 || !rows.every(row => row.length === count && /^[yn-]+$/.test(row))) return false;
+  if (count < 1 || count > MOST_CONDITIONS || !rows.every(row => row.length === count && /^[yn-]+$/.test(row))) return false;
   return combinationsOf(count).every(combination => rows.filter(row => fitsAnswers(row, combination)).length === 1);
 }
 /** Lights the row of a Decision Table that fits the chosen conditions. Called by {@link startExplainers}. @returns Whether the printed table is one the script may operate. @example operateDecisionTable(figure) // => true */
@@ -347,18 +383,17 @@ const PAGE_FUNCTIONS = [combinationsOf, fitsAnswers, isWholeTable, isCounted, ho
 const LINE_STYLES = `
 .codebook-explainer{--lit:color-mix(in srgb,var(--link) 14%,transparent);container-type:inline-size;position:relative;margin:1.5rem 0;padding:.8rem 0 .9rem;border-block:1px solid var(--border);font-size:.875rem}
 .wiki-article .codebook-explainer p{margin:.35rem 0}.codebook-explainer figcaption{font-size:1rem;margin-bottom:.6rem}.codebook-explainer figcaption p{margin:.1rem 0 0}
-.xp-at{font-size:.75rem;font-weight:400;overflow-wrap:break-word}.xp-why{display:block;margin-top:.15rem;font-size:.8rem;color:var(--muted)}.xp-still{font-size:.75rem;color:var(--muted)}[data-live] .xp-still{display:none}
+.xp-at{font-size:.75rem;font-weight:400;overflow-wrap:break-word}.xp-why{display:block;margin-top:.15rem}.xp-why>b{font-size:.75rem;color:var(--muted)}.xp-still{font-size:.75rem;color:var(--muted)}[data-live] .xp-still{display:none}
 .xp-mark{flex:none;display:inline-block;min-width:1.2rem;border-radius:.6rem;background:var(--panel-2);color:var(--text);font:600 .7rem/1.2rem system-ui,sans-serif;text-align:center}
-.xp-scroll{overflow-x:auto}.wiki-article .codebook-explainer table{font-size:.875rem}.wiki-article .codebook-explainer :is(th,td){padding:.4rem .6rem;vertical-align:top}.codebook-explainer th .xp-at,.codebook-explainer td .xp-at{display:block}.codebook-explainer td code{white-space:pre-wrap;overflow-wrap:anywhere}.codebook-explainer td:last-child{min-width:11rem}
+.xp-scroll{position:relative;overflow-x:auto}.wiki-article .codebook-explainer table{font-size:.875rem}.wiki-article .codebook-explainer :is(th,td){padding:.4rem .6rem;vertical-align:top}.codebook-explainer th .xp-at,.codebook-explainer td .xp-at{display:block}.codebook-explainer td code{white-space:pre-wrap;overflow-wrap:anywhere}.codebook-explainer td:last-child{min-width:11rem}
 .xp-try td{color:var(--muted);font-size:.8rem}.xp-try button{min-width:3.2rem;color:var(--text)}
 .codebook-explainer .xp-lit{background:var(--lit)}.codebook-explainer tr.xp-lit td:first-child,.codebook-explainer .xp-line.xp-lit{box-shadow:inset 3px 0 var(--link)}
 .codebook-explainer .xp-code{margin:.3rem 0 0;padding:.4rem 0}.xp-code code{display:block}.xp-line{display:block;position:relative;padding:0 .7rem 0 3.3rem;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2}.xp-line::before{content:attr(data-line);position:absolute;left:0;width:2.5rem;text-align:right;color:var(--muted)}.codebook-explainer .xp-line.xp-lit::before{color:var(--text)}.xp-panel .xp-line:not(.xp-lit){color:var(--muted)}
-.xp-pair .xp-line{padding-left:4.6rem}.xp-pair .xp-line::before{left:1.3rem}.xp-pair .xp-mark{border:1px solid var(--border);line-height:1.1rem;background:var(--panel)}.xp-line .xp-mark{position:absolute;left:.5rem;top:.05rem;min-width:1rem;font-size:.625rem;line-height:.95rem}
+.xp-pair .xp-line{padding-left:4.6rem}.xp-pair .xp-line::before{left:1.3rem}.xp-pair .xp-mark{border:1px solid var(--border);line-height:1.1rem;background:var(--panel)}.xp-line .xp-mark{position:absolute;left:.5rem;top:.05rem;min-width:1rem;font-size:.625rem;line-height:.95rem}.xp-cut{display:block;padding:.15rem .7rem .15rem 3.3rem;color:var(--muted);font-style:italic}.xp-pair .xp-cut{padding-left:4.6rem}
 .xp-line.xp-lit .xp-mark,[aria-pressed=true] .xp-mark,.xp-step.xp-lit .xp-mark{background:var(--link);border-color:var(--link);color:var(--bg)}
 .wiki-article .codebook-explainer ol{list-style:none;margin:0;padding:0}.wiki-article .codebook-explainer .xp-notes{margin-top:.5rem}.xp-notes li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 .8rem;align-items:baseline;padding:.1rem 0}.xp-notes .xp-why{margin:0 0 0 1.8rem}
 .xp-press{display:flex;gap:.6rem;align-items:baseline}button.xp-press{width:100%;padding:.15rem 0;border:0;border-radius:4px;background:none;text-align:left}button.xp-press:hover{background:var(--panel-2)}
-.xp-parts-2{--parts:2}.xp-parts-3{--parts:3}.xp-parts-4{--parts:4}.xp-parts-5{--parts:5}.xp-parts-6{--parts:6}
-.xp-from-0{--from:0}.xp-from-1{--from:1}.xp-from-2{--from:2}.xp-from-3{--from:3}.xp-from-4{--from:4}.xp-from-5{--from:5}.xp-to-0{--to:0}.xp-to-1{--to:1}.xp-to-2{--to:2}.xp-to-3{--to:3}.xp-to-4{--to:4}.xp-to-5{--to:5}
+${Array.from({ length: MOST_LANES }, (_nothing, index) => `.xp-parts-${index + 1}{--parts:${index + 1}}.xp-from-${index}{--from:${index}}.xp-to-${index}{--to:${index}}`).join('')}
 .codebook-explainer .xp-row{display:grid;grid-template-columns:minmax(0,17rem) minmax(0,1fr);gap:0;align-items:stretch;padding:0}.xp-names{display:grid;grid-template-columns:repeat(var(--parts),minmax(0,1fr));align-items:end;text-align:center;font-size:.8rem;line-height:1.25}.xp-names a{padding:0 .2rem .3rem;overflow-wrap:anywhere}
 .wiki-article .codebook-explainer .xp-other{margin:.6rem 0 0;padding-top:.3rem;border-top:1px solid var(--border)}.codebook-explainer .xp-file{font-size:.75rem;color:var(--muted)}.xp-file>:first-child{padding:.3rem 0 .05rem;overflow-wrap:anywhere}.xp-words{display:flex;gap:.6rem;align-items:baseline;padding:.1rem .5rem}.xp-line-number,.xp-words i{font-size:.75rem;color:var(--muted)}
 .xp-lanes{position:relative;background:repeating-linear-gradient(to right,transparent 0 calc(50%/var(--parts) - .5px),var(--border) 0 calc(50%/var(--parts) + .5px),transparent 0 calc(100%/var(--parts)))}.xp-arrow{--ink:var(--muted);position:absolute;top:calc(50% - 1px);left:calc((min(var(--from),var(--to)) + .5)*100%/var(--parts));width:calc((max(var(--from),var(--to)) - min(var(--from),var(--to)))*100%/var(--parts));border-top:2px solid var(--ink)}.xp-arrow::after{content:"";position:absolute;right:0;top:-6px;border:5px solid transparent;border-left:8px solid var(--ink);border-right:0}.xp-back .xp-arrow::after{right:auto;left:0;border-right:8px solid var(--ink);border-left:0}
@@ -376,28 +411,28 @@ const withEnd = draw => (record, read) => [...draw(record, read), ...drawnEnd()]
 const LINE_KINDS = new Map([
   ['decision-table', {
     fields: {
-      conditions: listOf(1, 4, { id: identifier, label: textOf(TEXT_LIMITS.condition), ...CITED_FIELDS }),
-      rows: listOf(2, 16, { when: answers, result: textOf(TEXT_LIMITS.result), ...CITED_FIELDS, ...INFERRED_FIELD }),
+      conditions: listOf(1, MOST_CONDITIONS, { id: identifier, label: textOf(TEXT_LIMITS.name), ...CITED_FIELDS }),
+      rows: listOf(2, 2 ** MOST_CONDITIONS, { when: answers, result: optional(textOf(TEXT_LIMITS.text)), cannotHappen: newerField(4, marked), ...PLACE_FIELDS, ...INFERRED_FIELD }),
     },
-    check: checkDecisionTable, draw: withEnd(drawDecisionTable), explanationOf: ({ rows }) => rows.map(row => row.result),
+    check: checkDecisionTable, draw: withEnd(drawDecisionTable),
   }],
   ['code-step-tour', {
     fields: {
-      parts: listOf(2, 6, { id: identifier, label: textOf(TEXT_LIMITS.part), ...CITED_FIELDS }),
-      steps: listOf(2, 12, { from: identifier, to: identifier, label: textOf(TEXT_LIMITS.step), ...CITED_FIELDS, endLine: optional(lineNumber), text: optional(textOf(TEXT_LIMITS.note)), otherPath: optional(textOf(TEXT_LIMITS.otherPath)), ...INFERRED_FIELD }),
+      parts: listOf(1, MOST_LANES, { id: identifier, label: textOf(TEXT_LIMITS.part), ...CITED_FIELDS }),
+      steps: listOf(2, ANY_NUMBER, { from: identifier, to: identifier, label: textOf(TEXT_LIMITS.step), ...CITED_FIELDS, endLine: optional(lineNumber), text: optional(textOf(TEXT_LIMITS.text)), startedBy: newerField(4, textOf(TEXT_LIMITS.text)), otherPath: optional(textOf(TEXT_LIMITS.text)), ...INFERRED_FIELD }),
     },
-    check: checkCodeStepTour, draw: withEnd(drawCodeStepTour), explanationOf: ({ steps }) => steps.map(step => step.text),
+    check: checkCodeStepTour, draw: withEnd(drawCodeStepTour),
   }],
   ['numbered-callouts', {
     fields: {
       code: objectOf({ path: textOf(TEXT_LIMITS.path), line: lineNumber, endLine: lineNumber }),
-      callouts: listOf(3, 6, { line: lineNumber, has: textOf(TEXT_LIMITS.piece), text: textOf(TEXT_LIMITS.note), ...INFERRED_FIELD }),
+      callouts: listOf(1, ANY_NUMBER, { line: lineNumber, has: textOf(TEXT_LIMITS.piece), text: textOf(TEXT_LIMITS.text), ...INFERRED_FIELD }),
     },
-    check: checkNumberedCallouts, draw: withEnd(drawNumberedCallouts), explanationOf: ({ callouts }) => callouts.map(callout => callout.text),
+    check: checkNumberedCallouts, draw: withEnd(drawNumberedCallouts),
   }],
 ]);
 /** The family as `explainer-families.mjs` lists it. */
 export const LINES = {
   module: 'explainer-lines.mjs', reference: 'explainer-patterns.md', since: 1, isInEveryPage: true,
-  kinds: LINE_KINDS, styles: LINE_STYLES, script: () => pageScriptOf([], PAGE_FUNCTIONS, 'startExplainers(document);'),
+  kinds: LINE_KINDS, styles: LINE_STYLES, script: () => pageScriptOf([`const MOST_CONDITIONS = ${MOST_CONDITIONS};`], PAGE_FUNCTIONS, 'startExplainers(document);'),
 };

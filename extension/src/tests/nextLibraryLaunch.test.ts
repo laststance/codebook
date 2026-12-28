@@ -75,7 +75,7 @@ async function launchAndReadStart(
   return { folder, executable, preloadPath, identityPath, started, journal }
 }
 
-// Value: protects=a Next library run starts node --require <preload> next dev ... --inspect with the preload before the executable and no NODE_OPTIONS, so the forked server child inherits it; fails_when=the preload lands after the executable (Next would receive it as its own argument) or travels in NODE_OPTIONS; why_new=the Next launch had no preload seam; seam=none; no_claim=that a real Next forks its child with the parent's execArgv (E1 and the native check)
+// Value: protects=a Next library run starts node --require <preload> next dev ... with the preload before the executable and no NODE_OPTIONS, so the forked server child inherits it; fails_when=the preload lands after the executable (Next would receive it as its own argument) or travels in NODE_OPTIONS; why_new=the Next launch had no preload seam; seam=none; no_claim=that a real Next forks its child with the parent's execArgv (E1 and the native check)
 test('a Next library launch requires the preload before the Next executable and sets no NODE_OPTIONS', async (context) => {
   // Arrange and Act
   const { executable, preloadPath, started, journal } =
@@ -85,19 +85,19 @@ test('a Next library launch requires the preload before the Next executable and 
     (entry) => entry.type === 'application.acquired',
   )
   assert.deepEqual(Reflect.get(Object(acquired?.detail), 'arguments'), [
+    '--dns-result-order=ipv4first',
     '--require',
     preloadPath,
     executable,
     'dev',
     '--webpack',
     '--hostname',
-    '127.0.0.1',
+    'localhost',
     '--port',
     '3011',
-    '--inspect',
-    '127.0.0.1:0',
   ])
   assert.deepEqual(Reflect.get(Object(started), 'execArgv'), [
+    '--dns-result-order=ipv4first',
     '--require',
     preloadPath,
   ])
@@ -109,7 +109,9 @@ test('a Next launch without a library preload passes no --require', async (conte
   // Arrange and Act
   const { started } = await launchAndReadStart(context, { withPreload: false })
   // Assert
-  assert.deepEqual(Reflect.get(Object(started), 'execArgv'), [])
+  assert.deepEqual(Reflect.get(Object(started), 'execArgv'), [
+    '--dns-result-order=ipv4first',
+  ])
 })
 
 // Value: protects=a reverseProxy run starts node --require <identity preload> before the Next executable and before the library preload, so the forked child inherits both in a fixed order; fails_when=the identity preload lands after the executable or after the library preload; why_new=the launch had no identity seam; seam=none; no_claim=that a real Next forks its child with the parent's execArgv (E1 and the native check)
@@ -122,6 +124,7 @@ test('a reverse proxy launch requires the identity preload first, before the exe
     (entry) => entry.type === 'application.acquired',
   )
   assert.deepEqual(Reflect.get(Object(acquired?.detail), 'arguments'), [
+    '--dns-result-order=ipv4first',
     '--require',
     identityPath,
     '--require',
@@ -130,13 +133,12 @@ test('a reverse proxy launch requires the identity preload first, before the exe
     'dev',
     '--webpack',
     '--hostname',
-    '127.0.0.1',
+    'localhost',
     '--port',
     '3011',
-    '--inspect',
-    '127.0.0.1:0',
   ])
   assert.deepEqual(Reflect.get(Object(started), 'execArgv'), [
+    '--dns-result-order=ipv4first',
     '--require',
     identityPath,
     '--require',

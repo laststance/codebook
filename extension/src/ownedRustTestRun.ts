@@ -3,7 +3,7 @@ import { basename } from 'node:path'
 import type { ConfiguredDescriptor } from './configuredStudySchemas'
 import {
   NODE_SERVER_STOP_DEADLINE_MS,
-  RUST_TEST_RUN_TIMEOUT_MS,
+  PROGRAM_RUNNING_TIMEOUT_MS,
   RUST_TEST_VERDICT_OUTPUT_MAX_BYTES,
 } from './constants'
 import type { OutputChannel, RunId } from './domainTypes'
@@ -90,7 +90,7 @@ export class OwnedRustTestRun
       deps,
       {
         runProfile: 'rust-test',
-        runTimeoutMs: RUST_TEST_RUN_TIMEOUT_MS,
+        runTimeoutMs: PROGRAM_RUNNING_TIMEOUT_MS,
       },
       'preparing',
     )

@@ -197,7 +197,7 @@ export class LeftoverGroups {
    * Closes the empty groups an earlier window of this workspace created and recorded, as soon as this window starts: after a restart no pane comes back, and the Application's locked column stayed empty until the learner opened a Study, a third of the window wide. Called by the constructor, for the reader the extension's `activate` makes (`closesLeftoversAtStart`).
    * It proves each group as every later entry does ({@link isApplicationGroupMarkerProven}) but runs no focus command, so the keyboard stays where the learner has it: `tabGroups.close` closes an empty group whatever its lock, and the editor moves the focus only when it was in that group or nowhere (VS Code 1.151.1 and Cursor 3.36.4, `doRemoveEmptyGroup`). What it cannot prove so stays, unsaid, for the next entry ({@link retireLeftoverApplicationGroup}).
    * @returns Once the groups are gone, or at once when nothing is recorded; never rejects.
-   * @example void this.retireLeftoversAtStart() // => [empty, dw] becomes [dw]
+   * @example void this.retireLeftoversAtStart() // => [empty, deploy] becomes [deploy]
    */
   async retireLeftoversAtStart(): Promise<void> {
     const record = this.host.controls.closesLeftoversAtStart
@@ -516,7 +516,7 @@ export class LeftoverGroups {
    * The tab in front of the first proof's group is read too, with the number of groups: the captured source the leftover shows there comes to the keyboard with the proof's focus command, and its text editor is no move of the learner's (Cycle 0047 row 99), while another tab the learner brings to that front is one, also where no active text editor reports it (Cycle 0047 row 128).
    * @param firstProof - The first leftover the proofs focus; `undefined` for none.
    * @returns The owner; `undefined` when no text editor has the keyboard (a chat of another editor part, whose give-back is its callers', {@link StudyWorkspace.retainForeignTabFocus}).
-   * @example const keyboardOwner = this.keyboardOwnerBeforeLeftoverProof(leftovers[0]) // => { editor: notesEditor, proofColumns: Set { 2, 1 }, leftoverFront: { column: 1, groupCount: 2, tab: 'text:codebook-source://…/Captured-login-form.tsx' } } while the learner's notes in the second group have the keyboard
+   * @example const keyboardOwner = this.keyboardOwnerBeforeLeftoverProof(leftovers[0]) // => { editor: notesEditor, proofColumns: Set { 2, 1 }, leftoverFront: { column: 1, groupCount: 2, tab: 'text:codebook-source://…/Captured-sign-in-form.tsx' } } while the learner's notes in the second group have the keyboard
    */
   private keyboardOwnerBeforeLeftoverProof(
     firstProof: RecordedLeftoverGroup | undefined,
@@ -656,7 +656,7 @@ export class LeftoverGroups {
    * Tabs are compared by their input ({@link PreparationKeyboard.tabIdentity}): Cursor gives every tab a new object when a group changes. Only a tab that came by the learner's choice counts: one in front of a group that showed none, or one in front of the tab that stood there and still stands behind it. A tab that came to the front because that tab left the group was not chosen, and once a group came or went, the group at that column may be another one, which says nothing.
    * @param leftoverFront - The first proof's group as it stood at the proof's start ({@link keyboardOwnerBeforeLeftoverProof}).
    * @returns `true` for such a tab in front; `false` while the same tab, or no tab, is in front as at the start, after that tab left the group, and once the editor names another number of groups.
-   * @example this.showsAnotherLeftoverFront({ column: 1, groupCount: 2, tab: 'text:codebook-source://…/Captured-login-form.tsx' }) // => true once the learner selected the dead Application pane behind it
+   * @example this.showsAnotherLeftoverFront({ column: 1, groupCount: 2, tab: 'text:codebook-source://…/Captured-sign-in-form.tsx' }) // => true once the learner selected the dead Application pane behind it
    */
   private showsAnotherLeftoverFront({
     column,

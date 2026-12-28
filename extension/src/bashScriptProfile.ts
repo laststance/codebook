@@ -2,8 +2,8 @@ import {
   ACTIVE_TIMEOUT_MS,
   BASH_SCRIPT_MINIMUM_EXTENSION_VERSION,
   BASH_SCRIPT_PROFILE,
-  BASH_SCRIPT_RUN_TIMEOUT_MS,
-  BASH_SCRIPT_SOURCE_LIMIT_BYTES,
+  PROGRAM_RUNNING_TIMEOUT_MS,
+  REPOSITORY_SOURCE_LIMIT_BYTES,
   CONFIGURED_OBSERVATION_LIMIT,
   REPOSITORY_CONFIG_LIMIT_BYTES,
   REPOSITORY_INSPECTION_LIMIT,
@@ -43,10 +43,10 @@ export function describeBashScriptProfile(prerequisites: {
     capturePhases: [],
     limits: {
       activeTimeoutMs: ACTIVE_TIMEOUT_MS,
-      scriptRunningTimeoutMs: BASH_SCRIPT_RUN_TIMEOUT_MS,
+      scriptRunningTimeoutMs: PROGRAM_RUNNING_TIMEOUT_MS,
       runTimeoutMs: REPOSITORY_RUN_TIMEOUT_MS,
       configurationBytes: REPOSITORY_CONFIG_LIMIT_BYTES,
-      sourceBytes: { bash: BASH_SCRIPT_SOURCE_LIMIT_BYTES },
+      sourceBytes: { bash: REPOSITORY_SOURCE_LIMIT_BYTES },
       stops: CONFIGURED_OBSERVATION_LIMIT,
       inspections: REPOSITORY_INSPECTION_LIMIT,
       args: {

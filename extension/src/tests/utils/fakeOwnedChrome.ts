@@ -1,5 +1,6 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { runInNewContext } from 'node:vm'
 
 import type { FlatCdpConnection } from '../../chromeExtensionContracts'
 import { FlatCdpCommandError } from '../../runtimeSupport/flatCdpConnection'
@@ -26,10 +27,18 @@ export type FakeOwnedChromeBehaviour = {
   missingMethod?: string
   /** `Extensions.loadUnpacked` rejects with this message. */
   loadRejection?: string
-  /** What `Extensions.getStorageItems` answers instead of the stored data. */
-  storedData?: Record<string, unknown>
+  /** The `chrome` an extension's own page has, which the seed's calls are made on; a permitted storage and bookmarks when left out. */
+  chromeApi?: Record<string, unknown>
+  /** The first this many looks at a page opened with `Target.createTarget` meet its first empty document, which has no `chrome.*` functions. */
+  emptyDocumentLooks?: number
+  /** The worker's heap at each `Runtime.getHeapUsage`, in order; the last figure repeats. A worker that does nothing when left out. */
+  workerHeap?: number[]
+  /** The first this many `Extensions.triggerAction` commands are refused because their tab shows in no window. */
+  windowlessTabs?: number
   /** Whether `Extensions.triggerAction` opens the popup. */
   popupOpens: boolean
+  /** What the popup's own router has written behind its address by the time the targets are listed, such as `#/home`. */
+  popupRoute?: string
   /** Runs when a command arrives, before it is answered. */
   onCommand?: (command: RecordedCommand) => void
   /** A method that rejects with this error every time it is sent (an unmapped command's failure, a lost connection). */
@@ -100,6 +109,8 @@ export type FakeOwnedChrome = {
   dropConnection: () => void
   /** Ends the browser process without a signal from the launch, as a crash does. */
   crashProcess: () => void
+  /** Every `chrome.*` call made in the extension's own page while {@link FakeOwnedChromeBehaviour.chromeApi} is left out, in order. */
+  seedCalls: { method: string; arguments: unknown[] }[]
   /** Every `ServiceWorker.stopAllWorkers` that arrived, in order, with the time since the enable and the worker version statuses reported by then. */
   workerStops: FakeWorkerStop[]
   /** How many listeners of an event method the connection holds now. */
@@ -132,25 +143,8 @@ export function virtualClock(): NonNullable<FakeOwnedChromeBehaviour['clock']> {
   }
 }
 
-/** Copies a JSON value with the keys of every object in sorted order, as Chrome returns storage. */
-function sortedKeys(value: unknown): Record<string, unknown> {
-  const sort = (node: unknown): unknown => {
-    if (Array.isArray(node)) return node.map(sort)
-    if (typeof node !== 'object' || node === null) return node
-    return Object.fromEntries(
-      Object.entries(node)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, child]) => [key, sort(child)]),
-    )
-  }
-  const sorted = sort(value)
-  return typeof sorted === 'object' && sorted !== null && !Array.isArray(sorted)
-    ? Object.fromEntries(Object.entries(sorted))
-    : {}
-}
-
 /**
- * Builds a stand-in for Chrome's process and its browser-level CDP endpoint, enough for the owned launch: targets, flat sessions, extension install, workers and the reports of their version, storage and the popup.
+ * Builds a stand-in for Chrome's process and its browser-level CDP endpoint, enough for the owned launch: targets, flat sessions, extension install, workers and the reports of their version, the extension's own page and the popup.
  * @param behaviour - What differs from a healthy Chrome.
  * @returns The dependencies to hand the launch and what the fake saw.
  * @example
@@ -171,7 +165,25 @@ export function fakeOwnedChrome(
   let popupOpen = false
   let connectionClosed = false
   let alive = true
-  const storage: Record<string, unknown> = {}
+  const seedCalls: FakeOwnedChrome['seedCalls'] = []
+  /** A `chrome` function that notes its call and answers an id, as `create` functions do. */
+  const noted =
+    (method: string) =>
+    async (...values: unknown[]): Promise<{ id: string }> => {
+      // The page's values belong to another realm: a copy compares equal to a test's own.
+      seedCalls.push({
+        method,
+        arguments: JSON.parse(JSON.stringify(values)),
+      })
+      return { id: `id-${seedCalls.length}` }
+    }
+  const chromeApi = behaviour.chromeApi ?? {
+    bookmarks: { create: noted('chrome.bookmarks.create') },
+    storage: { local: { set: noted('chrome.storage.local.set') } },
+  }
+  const heapFigures = [...(behaviour.workerHeap ?? [])]
+  let windowlessTabsLeft = behaviour.windowlessTabs ?? 0
+  let emptyDocumentLooksLeft = behaviour.emptyDocumentLooks ?? 0
   const sessions = new Map<string, string>()
   let targetCount = 0
   let installed = false
@@ -236,7 +248,9 @@ export function fakeOwnedChrome(
     reportDueVersionStatuses()
   }
 
-  const answer = (command: RecordedCommand): Record<string, unknown> => {
+  const answer = async (
+    command: RecordedCommand,
+  ): Promise<Record<string, unknown>> => {
     const { method, params, sessionId } = command
     if (method === behaviour.rejectMethod?.method)
       throw behaviour.rejectMethod.error
@@ -300,15 +314,36 @@ export function fakeOwnedChrome(
         if (startsLeftToIgnore > 0) startsLeftToIgnore -= 1
         else workerRunning = true
         return {}
-      case 'Extensions.setStorageItems':
+      case 'Runtime.evaluate': {
         assertExtensionPage(sessionId)
-        Object.assign(storage, params.values)
-        return {}
-      case 'Extensions.getStorageItems':
-        assertExtensionPage(sessionId)
-        // Chrome answers the keys of every object sorted.
-        return { data: sortedKeys(behaviour.storedData ?? storage) }
+        const isEmptyDocument = emptyDocumentLooksLeft > 0
+        if (isEmptyDocument) emptyDocumentLooksLeft -= 1
+        // The page runs the very text it was sent, with nothing of Codebook's beside it.
+        const value: unknown = await runInNewContext(
+          String(params.expression),
+          isEmptyDocument
+            ? { location: { protocol: 'about:' }, chrome: {} }
+            : {
+                location: { protocol: 'chrome-extension:' },
+                chrome: chromeApi,
+              },
+        )
+        return { result: { value: JSON.parse(JSON.stringify(value)) } }
+      }
+      case 'Runtime.getHeapUsage':
+        return {
+          usedSize:
+            heapFigures.length > 1 ? heapFigures.shift() : heapFigures[0],
+        }
       case 'Extensions.triggerAction':
+        if (windowlessTabsLeft > 0) {
+          windowlessTabsLeft -= 1
+          throw new FlatCdpCommandError(
+            method,
+            -32000,
+            'Tab target is not attached to a browser window.',
+          )
+        }
         // Chrome 157 dismisses a popup that opens while a closed page is still listed.
         popupOpen =
           behaviour.popupOpens &&
@@ -320,14 +355,14 @@ export function fakeOwnedChrome(
     }
   }
 
-  /** The storage commands answer only on a session of an extension-origin page (TZ2). */
+  /** A page of the extension's own is the only one with its `chrome.*` functions. */
   const assertExtensionPage = (sessionId: string | undefined): void => {
     const target = sessionId === undefined ? undefined : sessions.get(sessionId)
     if (target === undefined || !target.includes('chrome-extension://'))
       throw new FlatCdpCommandError(
-        'Extensions.storage',
+        'Runtime.evaluate',
         -32000,
-        'Extension not found.',
+        'This page is not the extension’s.',
       )
   }
 
@@ -368,7 +403,7 @@ export function fakeOwnedChrome(
             {
               targetId: 'popup-1',
               type: 'page',
-              url: `chrome-extension://${behaviour.loadedId}/popup.html`,
+              url: `${`chrome-extension://${behaviour.loadedId}/popup.html`}${behaviour.popupRoute ?? ''}`,
             },
           ]
         : []),
@@ -448,6 +483,7 @@ export function fakeOwnedChrome(
     closed: () => connectionClosed,
     dropConnection: endConnection,
     crashProcess: endProcess,
+    seedCalls,
     workerStops,
     eventListenerCount: (method) => eventListeners.get(method)?.size ?? 0,
     closeListenerCount: () => closeListeners.size,

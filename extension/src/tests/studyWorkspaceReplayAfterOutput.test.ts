@@ -44,7 +44,7 @@ async function windowAfterRun(
   if (host === 'Cursor') harness.replaceGroupObjectsOnTabChanges()
   harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
   harness.listGroupsInCreationOrder()
-  harness.focusMutableDraft('schema.ts', 1)
+  harness.focusMutableDraft('columns.ts', 1)
   const { slot } = await startRunOutput(harness)
   slot.writeText('Tests  1 passed\n')
   await slot.close()
@@ -65,10 +65,10 @@ for (const host of ['Visual Studio Code', 'Cursor'] as const)
 
       // Assert
       assert.deepEqual(listedAfterRun, [2, 1])
-      assert.deepEqual(columnsAfterRun, [[OUTPUT], ['schema.ts']])
+      assert.deepEqual(columnsAfterRun, [[OUTPUT], ['columns.ts']])
       assert.deepEqual(columns(harness), [
         ['codebook · Application'],
-        ['schema.ts', 'Captured-theme.ts'],
+        ['columns.ts', 'Captured-theme.ts'],
       ])
     } finally {
       await harness.close()
@@ -98,11 +98,11 @@ test('a replay opens at the left of a column the learner opened, and the ended o
     )
 
     // Assert
-    assert.deepEqual(columnsBefore, [['notes.md'], [OUTPUT], ['schema.ts']])
+    assert.deepEqual(columnsBefore, [['notes.md'], [OUTPUT], ['columns.ts']])
     assert.deepEqual(columns(harness), [
       ['codebook · Application'],
       ['notes.md', 'Captured-theme.ts'],
-      ['schema.ts'],
+      ['columns.ts'],
     ])
   } finally {
     await harness.close()
@@ -126,7 +126,7 @@ test('a replay takes the place of an ended output whose tab the learner renamed'
     // Assert
     assert.deepEqual(columns(harness), [
       ['codebook · Application'],
-      ['schema.ts', 'Captured-theme.ts'],
+      ['columns.ts', 'Captured-theme.ts'],
     ])
   } finally {
     await harness.close()

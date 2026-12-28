@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { findNextClientReferenceStub } from '../utils/findNextClientReferenceStub'
 import { isNextClientReferenceStub } from '../utils/isNextClientReferenceStub'
 
-const RSC_URL = 'webpack-internal:///(rsc)/./app/ui/search.tsx'
+const RSC_URL = 'webpack-internal:///(rsc)/./app/view/search.tsx'
 
 /** Builds a module text with a register call and an inline source map listing the given sources. */
 function stubText(sources: string[], sourceUrl?: string): string {
@@ -19,11 +19,11 @@ function stubText(sources: string[], sourceUrl?: string): string {
 // Value: protects=a server module that merely mentions registerClientReference is never refused as a client component; fails_when=a map with any non-proxy source, an empty map or a missing register call reads as a stub; why_new=serverRenderBundle checks only the positive real cuts; seam=none; no_claim=a real Next chunk (serverRenderBundle covers the real cuts)
 test('only a module whose every map source is the Next proxy file reads as a client reference stub', () => {
   // Arrange
-  const proxy = '/abs/app/ui/__nextjs-internal-proxy.mjs'
+  const proxy = '/abs/app/view/__nextjs-internal-proxy.mjs'
   // Act
   const stub = isNextClientReferenceStub(stubText([proxy]))
   const mixed = isNextClientReferenceStub(
-    stubText([proxy, '/abs/app/ui/search.tsx']),
+    stubText([proxy, '/abs/app/view/search.tsx']),
   )
   const empty = isNextClientReferenceStub(stubText([]))
   const noRegister = isNextClientReferenceStub(
@@ -54,16 +54,47 @@ test('a client stub is found only under the rsc address of the selected file', (
   // Arrange
   const proxy = ['/abs/__nextjs-internal-proxy.mjs']
   const own = stubText(proxy, RSC_URL)
-  const other = stubText(proxy, 'webpack-internal:///(rsc)/./app/ui/other.tsx')
-  const earlierOnly = `//# sourceURL=${RSC_URL}\n${stubText(proxy, 'webpack-internal:///(rsc)/./app/ui/other.tsx')}`
+  const other = stubText(
+    proxy,
+    'webpack-internal:///(rsc)/./app/view/other.tsx',
+  )
+  const earlierOnly = `//# sourceURL=${RSC_URL}\n${stubText(proxy, 'webpack-internal:///(rsc)/./app/view/other.tsx')}`
   // Act
-  const found = findNextClientReferenceStub([other, own], RSC_URL)
-  const otherFileOnly = findNextClientReferenceStub([other], RSC_URL)
-  const earlierComment = findNextClientReferenceStub([earlierOnly], RSC_URL)
-  const noModules = findNextClientReferenceStub([], RSC_URL)
+  const found = findNextClientReferenceStub([other, own], '', RSC_URL)
+  const otherFileOnly = findNextClientReferenceStub([other], '', RSC_URL)
+  const earlierComment = findNextClientReferenceStub([earlierOnly], '', RSC_URL)
+  const noModules = findNextClientReferenceStub([], '', RSC_URL)
   // Assert
   assert.equal(found, true)
   assert.equal(otherFileOnly, false)
   assert.equal(earlierComment, false)
   assert.equal(noModules, false)
+})
+
+test('a client file that Next before 15.5 writes into the chunk as plain code is found under its own key only', () => {
+  // Arrange
+  const chunkOfNext14 = [
+    '/***/ "(rsc)/./components/shelf.tsx":',
+    '/***/ ((module, exports, require) => {',
+    'eval("export default 1;\\n//# sourceURL=webpack-internal:///(rsc)/./components/shelf.tsx\\n");',
+    '/***/ }),',
+    '/***/ "(rsc)/./components/lamp.tsx":',
+    '/***/ ((module, exports, require) => {',
+    'const { createProxy } = require("(rsc)/./node_modules/next/dist/build/webpack/loaders/next-flight-loader/module-proxy.js")',
+    'module.exports = createProxy("/app/components/lamp.tsx")',
+    '/***/ }),',
+  ].join('\n')
+  const chunkOfNext15 = chunkOfNext14.replaceAll(
+    'createProxy',
+    'registerClientReference',
+  )
+  // Act
+  const answers = [
+    ['webpack-internal:///(rsc)/./components/lamp.tsx', chunkOfNext14],
+    ['webpack-internal:///(rsc)/./components/lamp.tsx', chunkOfNext15],
+    ['webpack-internal:///(rsc)/./components/shelf.tsx', chunkOfNext14],
+    ['webpack-internal:///(rsc)/./components/chair.tsx', chunkOfNext14],
+  ].map(([url, chunk]) => findNextClientReferenceStub([], chunk!, url!))
+  // Assert
+  assert.deepEqual(answers, [true, true, false, false])
 })

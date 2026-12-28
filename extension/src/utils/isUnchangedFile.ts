@@ -9,7 +9,7 @@ import { type FileIdentity, readFileIdentity } from './readFileIdentity'
  * @param path - The path the debugger was given.
  * @param identity - The identity recorded where the binary's hash was checked.
  * @returns `true` only when all four fields read the same now.
- * @example isUnchangedFile('/repo/target/debug/deps/fallow_core-1a2b3c', identity) // => false once another build wrote the binary
+ * @example isUnchangedFile('/repo/target/debug/deps/pantry_core-1a2b3c', identity) // => false once another build wrote the binary
  */
 export function isUnchangedFile(path: string, identity: FileIdentity): boolean {
   const current = readFileIdentity(path)

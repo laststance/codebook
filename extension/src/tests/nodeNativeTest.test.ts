@@ -17,16 +17,15 @@ import { pathToFileURL } from 'node:url'
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
 import { StudyError } from '../errors'
-import { nodeTestConfigSchema } from '../nodeTestConfigSchemas'
 import { nodeTestHistoryHeaderSchema } from '../nodeTestHistorySchemas'
 import {
   NODE_NATIVE_TEST_BOOTSTRAP,
   NODE_NATIVE_TEST_BOOTSTRAP_URL,
   NODE_NATIVE_TEST_CALLSITE_SYMBOL,
-  NODE_NATIVE_TEST_OUTSIDE_TEST_STOP_TEXT,
+  followedTestOutsideStopText,
   NODE_NATIVE_TEST_REPORTER_URL,
   NODE_NATIVE_TEST_REPORT_LIMIT_BYTES,
-  NODE_NATIVE_TEST_UNREACHED_STOP_TEXT,
+  followedTestUnreachedStopText,
   NODE_NATIVE_TEST_WINDOW_TOKEN_VARIABLE,
   NODE_TEST_NODE_NATIVE_FAILED_RECOVERY,
   nodeNativeTestGlobPathRefusalText,
@@ -71,7 +70,6 @@ import {
 } from '../utils/verifyNodeNativeTestResult'
 
 import { bunTestHistoryHeader } from './utils/bunTestHistoryFixture'
-import { createConfiguredStudy } from './utils/createConfiguredStudy'
 import { endProcessesAfter } from './utils/endProcessesAfter'
 import { loadModule } from './utils/loadModule'
 import {
@@ -89,52 +87,6 @@ import {
 } from './utils/nodeNativeTestHarness'
 import { nodeTestHistoryHeader } from './utils/nodeTestHistoryFixture'
 import { removeTestFolder } from './utils/removeTestFolder'
-
-test('schema accepts node-native on non-JSX JS/TS test files and rejects JSX/TSX, relaxed names, and Vitest-only options', () => {
-  // Arrange
-  const browser = createConfiguredStudy().configuration
-  const base = {
-    version: 1,
-    adapter: 'node-native',
-    book: browser.book,
-    testHash: 'a'.repeat(64),
-    testTitles: ['suite', 'works'],
-    source: browser.source,
-    inspections: [{ path: 'nextTheme', mode: 'value', required: true }],
-  }
-
-  // Act / Assert
-  for (const accepted of [
-    'scripts/rate.test.js',
-    'scripts/rate.test.mjs',
-    'scripts/rate.test.cjs',
-    'scripts/rate.test.ts',
-    'scripts/rate.test.mts',
-    'scripts/rate.test.cts',
-    'scripts/rate.spec.mjs',
-    'scripts/rate.spec.mts',
-  ]) {
-    assert.equal(
-      nodeTestConfigSchema.safeParse({ ...base, testFile: accepted }).success,
-      true,
-      accepted,
-    )
-  }
-  for (const rejected of [
-    'scripts/rate.test.jsx',
-    'scripts/rate.test.tsx',
-    'scripts/rate.spec.tsx',
-    'scripts/test.ts',
-    'scripts/test-ssr.ts',
-    'scripts/plain.mts',
-  ]) {
-    assert.equal(
-      nodeTestConfigSchema.safeParse({ ...base, testFile: rejected }).success,
-      false,
-      rejected,
-    )
-  }
-})
 
 test('history header version 4 belongs strictly to node-native, a raised version 6 or 7 to every runner, and v1 through v3 stay backward-compatible', () => {
   // Arrange
@@ -277,16 +229,7 @@ test('assertTestFileFitsAdapter allows node:test, refuses unconditional bun:test
     ),
   )
 
-  // Act / Assert — refuses JSX/TSX and bare test.ts even when bypassing schema
-  assert.throws(
-    () =>
-      assertTestFileFitsAdapter(
-        { adapter: 'node-native', testFile: 'scripts/a.test.tsx' },
-        "import { test } from 'node:test'\n",
-      ),
-    (error: unknown) =>
-      error instanceof StudyError && error.code === 'INVALID_CONFIGURATION',
-  )
+  // Act / Assert — the checked test file is given by its real path
   const testText = "import { test } from 'node:test'\ntest('ok', () => {})\n"
   await writeRepoFile(root, 'scripts/ok.test.mts', testText)
   const checked = await checkNodeTestFiles(
@@ -336,8 +279,10 @@ test('nodeTestNativeHelp quotes exact runtime refusal sentences', () => {
       NODE_NATIVE_REPORT_REFUSAL.tooLarge(NODE_NATIVE_TEST_REPORT_LIMIT_BYTES),
     ),
   )
-  assert.ok(resultsJoined.includes(NODE_NATIVE_TEST_OUTSIDE_TEST_STOP_TEXT))
-  assert.ok(resultsJoined.includes(NODE_NATIVE_TEST_UNREACHED_STOP_TEXT))
+  assert.ok(resultsJoined.includes(followedTestOutsideStopText('node-native')))
+  assert.ok(
+    resultsJoined.includes(followedTestUnreachedStopText('node-native')),
+  )
   assert.ok(
     resultsJoined.includes(
       severalNodeNativeTestsEnteredText('<N>', '<testFile>', '<K>'),
@@ -717,6 +662,42 @@ test(
     assert.equal(observations[0]?.frameValue, 'inside-bypass')
     assert.equal(observations[0]?.window.registrationsCount, 0)
     assert.equal(observations[0]?.window.untracked, true)
+  },
+)
+
+// protects=a test file under a name that no `.test.` or `.spec.` marks runs on Node as any other, since Codebook gives Node that one file; fails_when=Codebook's launch or its reading of the report asks for a name; no_claim=files Node cannot load
+test(
+  'a test file named without .test. runs on Node and its result is confirmed',
+  { timeout: NODE_CASE_TIMEOUT_MS },
+  async (context) => {
+    // Arrange
+    const root = await createTempRepo(context)
+    const testText =
+      "import { test } from 'node:test'\ntest('adds two rates', () => {})\n"
+    await writeRepoFile(root, 'test/rates.mjs', testText)
+    const { launch, owned, bindCdpForDisconnect } =
+      await launchRealNodeNativeTest(context, {
+        root,
+        testFile: 'test/rates.mjs',
+        testText,
+        testTitles: ['adds two rates'],
+      })
+
+    // Act
+    const result = await runInspectBrkToCompletion(
+      context,
+      owned,
+      bindCdpForDisconnect,
+    )
+
+    // Assert
+    assert.equal(result.exitCode, 0, result.output)
+    await verifyNodeNativeTestResult({
+      reportFile: launch.report.file,
+      testFile: launch.testFile,
+      citedFile: 'test/rates.mjs',
+      testTitles: ['adds two rates'],
+    })
   },
 )
 

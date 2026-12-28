@@ -10,7 +10,7 @@ const isInsideWord = (text: string, start: number, end: number): boolean =>
 /**
  * Whether a text stands somewhere as a word of its own, in the same letters.
  * It looks for the text itself and builds no pattern from it: a hidden part can be longer than a pattern may be.
- * Called by {@link createHiddenTextCheck} and {@link hiddenValuesOf}, so a hidden value is excused only by itself, and by {@link createShownWords}.
+ * Called by {@link hiddenValuesOf}, so a hidden value is excused only by itself, and by {@link createShownWords}.
  * @param text - The text that is searched.
  * @param word - What is looked for; it can hold signs and blanks.
  * @returns Whether no letter, digit, `_` or `$` stands directly beside it at one place.

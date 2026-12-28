@@ -251,7 +251,7 @@ test('restores a Vite library build change from its failure text without the Pag
 test('restores the package root, library and file of a failure whose names hold parentheses and colons', () => {
   // Arrange
   const identity = {
-    packageRoot: 'examples/react/(group)/app',
+    packageRoot: 'examples/starter/(group)/app',
     library: '@scope/core',
     file: 'packages/core/src/a:(b).ts',
   }
@@ -314,7 +314,7 @@ test('asks for a rebuild with source maps only when a rebuild can fix the unmapp
   // Arrange
   const identity = {
     reason: 'library-build-unmapped' as const,
-    packageRoot: 'examples/react/basic',
+    packageRoot: 'examples/starter/basic',
     library: '@scope/core',
     file: 'packages/core/src/a.ts',
   }
@@ -424,14 +424,14 @@ test('lets a launcher exit during the walk fail as it is instead of as a deadlin
 // protects=decision table row 2 (bound): library modules whose served bytes together pass the fetch bound refuse as library-build-unmapped with cause bound and the library identity; fails_when=the bound error escapes uncoded, is swallowed or another cause is reported; no_claim=the real launcher's walk bound (only the byte bound of the module fetches); why_new=the fetch-side bound was untested while the walk bound was; seam=none
 test('refuses library modules whose fetched bytes pass the bound as library-build-unmapped with cause bound', async (context) => {
   // Arrange
-  const fixture = await stage(context, { moduleText: 'x'.repeat(7_000_000) })
+  const fixture = await stage(context, { moduleText: 'x'.repeat(30_000_000) })
   const moduleSource = createViteLibraryModuleSource({
     ownedOrigin: fixture.origin,
     entryPath: '/',
     libraryRealFolder: fixture.library.realFolder,
     requestWalk: async () => ({
-      // Three 7,000,000-byte modules pass the 20 MiB bound of one generation.
-      modules: [1, 2, 3].map((n) => `${fixture.modulePath}?v=${n}`),
+      // Four 30,000,000-byte modules pass the 96 MiB bound of one generation.
+      modules: [1, 2, 3, 4].map((n) => `${fixture.modulePath}?v=${n}`),
       optimizedLibrary: false,
     }),
     signal: new AbortController().signal,

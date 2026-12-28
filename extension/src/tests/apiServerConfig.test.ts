@@ -47,12 +47,12 @@ function configuration(
       anchorIndex: 0,
     },
     source: {
-      path: 'apps/app/src/hooks/use-action.ts',
+      path: 'apps/mobile/src/hooks/use-action.ts',
       hash: 'a'.repeat(64),
       line: 56,
       column: 5,
     },
-    packageRoot: 'apps/app',
+    packageRoot: 'apps/mobile',
     apiServer: API_SERVER,
     participant: 'browser',
     afterOperation: 1,
@@ -118,7 +118,7 @@ test('refuses apiServer as an unknown key on every adapter but expo-web-dev and 
 test('refuses an apiServer folder that contains or sits inside the app folder', () => {
   // Arrange
   const apiInsideApp = configuration({
-    apiServer: { ...API_SERVER, packageRoot: 'apps/app/api' },
+    apiServer: { ...API_SERVER, packageRoot: 'apps/mobile/api' },
   })
   const appInsideApi = configuration({ packageRoot: 'apps/api/web' })
   const rootApp = configuration({ packageRoot: undefined })
@@ -137,7 +137,7 @@ test('refuses an apiServer folder that contains or sits inside the app folder', 
   for (const issue of issues)
     assert.match(
       issue,
-      /^apiServer\.packageRoot: apiServer\.packageRoot "apps\/(?:app\/api|api)" and the app's packageRoot "[^"]+" must not contain one another/m,
+      /^apiServer\.packageRoot: apiServer\.packageRoot "apps\/(?:mobile\/api|api)" and the app's packageRoot "[^"]+" must not contain one another/m,
     )
   // A shared name prefix (apps/api2 beside apps/api) is no containment.
   assert.equal(issuesOf(sharedPrefix), 'accepted')
@@ -150,7 +150,7 @@ test('refuses a server stop outside the API folder and a browser stop outside th
     additionalStops: [
       {
         ...API_STOP,
-        source: { ...API_STOP.source, path: 'apps/app/src/handler.ts' },
+        source: { ...API_STOP.source, path: 'apps/mobile/src/handler.ts' },
       },
     ],
   })
@@ -166,7 +166,7 @@ test('refuses a server stop outside the API folder and a browser stop outside th
   )
   assert.match(
     issues[1]!,
-    /^source\.path: With apiServer, a browser stop must lie inside the app's packageRoot "apps\/app"/,
+    /^source\.path: With apiServer, a browser stop must lie inside the app's packageRoot "apps\/mobile"/,
   )
 })
 
@@ -244,14 +244,14 @@ test('a server participant without apiServer is refused with the way out named, 
 test('a stop in an Expo Router API route is still refused with apiServer declared', () => {
   // Arrange
   const input = configuration({
-    source: { ...API_STOP.source, path: 'apps/app/src/app/hello+api.ts' },
+    source: { ...API_STOP.source, path: 'apps/mobile/src/app/hello+api.ts' },
   })
   // Act
   const issues = issuesOf(input)
   // Assert
   assert.match(
     issues,
-    /^source\.path: adapter "expo-web-dev" supports browser stops only; apps\/app\/src\/app\/hello\+api\.ts is an Expo Router API route/m,
+    /^source\.path: adapter "expo-web-dev" supports browser stops only; apps\/mobile\/src\/app\/hello\+api\.ts is an Expo Router API route/m,
   )
 })
 

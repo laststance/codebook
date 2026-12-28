@@ -35,7 +35,7 @@ function local(name: string, className: string, objectId: string): Property {
 
 /** The own properties E1b recorded on the request: url, method, query and body. */
 const REQUEST_PROPERTIES: Property[] = [
-  data('url', 'string', '/api/data?clear=1'),
+  data('url', 'string', '/api/items?page=2'),
   data('method', 'string', 'GET'),
   { ...data('query', 'object', undefined), value: { type: 'object' } },
   data('body', 'string', ''),
@@ -55,7 +55,7 @@ test('the request is read from the one IncomingMessage local with its method and
   // Act
   const request = await readPagesApiRequest(locals, readOwn)
   // Assert
-  assert.deepEqual(request, { method: 'GET', url: '/api/data?clear=1' })
+  assert.deepEqual(request, { method: 'GET', url: '/api/items?page=2' })
 })
 
 // Value: protects=DX-3 the read does not depend on the parameter's name; fails_when=only a parameter named req is found; no_claim=a request stored in a nested object
@@ -65,7 +65,7 @@ test('a request parameter named request is read the same way', async () => {
   // Act
   const request = await readPagesApiRequest(locals, readOwn)
   // Assert
-  assert.deepEqual(request, { method: 'GET', url: '/api/data?clear=1' })
+  assert.deepEqual(request, { method: 'GET', url: '/api/items?page=2' })
 })
 
 // Value: protects=DX-3 a destructured parameter leaves no request object in the locals, so the read is unreadable and the window rule applies; fails_when=a plain url or method local is taken for the request; no_claim=the window rule itself (the identity tests)
@@ -73,7 +73,7 @@ test('a destructured request parameter reads as unreadable', async () => {
   // Arrange
   const locals = [
     data('method', 'string', 'GET'),
-    data('url', 'string', '/api/data?clear=1'),
+    data('url', 'string', '/api/items?page=2'),
   ]
   // Act
   const request = await readPagesApiRequest(locals, readOwn)
@@ -121,18 +121,18 @@ test('an oversized url, a rejected read, a non-string method and an empty method
   const ownWith = (properties: Property[]) => async () => properties
   const cases: Record<string, () => Promise<Property[]>> = {
     oversizedUrl: ownWith([
-      data('url', 'string', `/api/data?q=${'a'.repeat(3000)}`),
+      data('url', 'string', `/api/items?q=${'a'.repeat(3000)}`),
       data('method', 'string', 'GET'),
     ]),
     rejectedRead: async () => {
       throw new Error('object released')
     },
     nonStringMethod: ownWith([
-      data('url', 'string', '/api/data'),
+      data('url', 'string', '/api/items'),
       data('method', 'object', null),
     ]),
     emptyMethod: ownWith([
-      data('url', 'string', '/api/data'),
+      data('url', 'string', '/api/items'),
       data('method', 'string', ''),
     ]),
   }

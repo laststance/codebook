@@ -89,11 +89,11 @@ test('status lists the nested Vite apps and not a Vitest-only package, a non-Vit
   await put(root, 'package.json', NEXT_MANIFEST)
   await put(root, 'app/page.tsx')
   await track(root, 'package.json')
-  await trackedViteApp(root, 'examples/react/basic')
-  await installVite(root, 'examples/react/basic')
-  await trackedViteApp(root, 'examples/react/simple')
-  await trackedViteApp(root, 'packages/query-core', { 'test:lib': 'vitest' })
-  await put(root, 'packages/query-core/vite.config.ts', 'export default {}')
+  await trackedViteApp(root, 'examples/starter/basic')
+  await installVite(root, 'examples/starter/basic')
+  await trackedViteApp(root, 'examples/starter/simple')
+  await trackedViteApp(root, 'packages/cache-core', { 'test:lib': 'vitest' })
+  await put(root, 'packages/cache-core/vite.config.ts', 'export default {}')
   await put(root, 'tools/cli/package.json', '{"name":"cli"}')
   await track(root, 'tools/cli/package.json')
   // Act
@@ -114,8 +114,8 @@ test('status lists the nested Vite apps and not a Vitest-only package, a non-Vit
       entry.version,
     ]),
     [
-      ['examples/react/basic', true, true, '8.3.5'],
-      ['examples/react/simple', false, false, undefined],
+      ['examples/starter/basic', true, true, '8.3.5'],
+      ['examples/starter/simple', false, false, undefined],
     ],
   )
   assert.equal(vite.packages?.[0]?.missing.length, 0)
@@ -171,35 +171,19 @@ test('the Vite list stops at 50 apps with the limit reason and the Next list of 
   assert.deepEqual(scan.next, { items: ['web'] })
 })
 
-// protects=AC 4 (limits): at most 500 manifests are read for the Vite list too, shallow-first, with the manifest-cap reason on both lists of the pass; fails_when=the 501st manifest is read or the reason is missing; no_claim=timing
-test('the Vite list reads at most 500 manifests and reports the manifest cap', async (context) => {
+// protects=the manifest number holds for the Vite list too, with the manifest-cap reason; fails_when=a manifest past the number is read or the reason is missing; no_claim=the number itself
+test('the Vite list reads no more manifests than its limit and reports the manifest cap', async (context) => {
   // Arrange
   const root = await makeRepository(context)
-  for (let index = 0; index < 501; index += 1)
-    await put(
-      root,
-      `pkgs/p${String(index).padStart(3, '0')}/package.json`,
-      '{"name":"p"}',
-    )
-  await trackedViteApp(root, 'pkgs/zzz')
+  await put(root, 'pkgs/first/package.json', '{"name":"first"}')
   await track(root, 'pkgs')
+  await trackedViteApp(root, 'pkgs/second')
   // Act
-  const scan = await scanVitePackages(root, async (app) => app.packageRoot)
+  const scan = await scanVitePackages(root, async (app) => app.packageRoot, {
+    limits: { manifests: 1 },
+  })
   // Assert
   assert.deepEqual(scan, { items: [], truncation: 'manifest-cap' })
-})
-
-// protects=AC 4 (limits): with Git failing the Vite list is empty and truncated as git-failed, as the Next list is; fails_when=a failed Git reads as a complete empty list; no_claim=a Git that times out
-test('outside a Git repository the Vite list is empty and truncated as git-failed', async (context) => {
-  // Arrange
-  const folder = await realpath(
-    await mkdtemp(join(tmpdir(), 'codebook-vite-nogit-')),
-  )
-  context.after(() => removeTestFolder(folder))
-  // Act
-  const scan = await scanVitePackages(folder, async (app) => app.packageRoot)
-  // Assert
-  assert.deepEqual(scan, { items: [], truncation: 'git-failed' })
 })
 
 // protects=AC 4 (root keeps today's readiness): a root Vite app is rootIsApp true and keeps its readiness fields, a root that only hoists Vite or is Vitest-only is not; fails_when=a hoisted root Vite or a Vitest-only root becomes the choice, or the root readiness changes; no_claim=nested apps

@@ -33,8 +33,6 @@ export type NextPagesHarnessOptions = {
   manifestFailure?: string
   /** Makes the replaced reader answer only when the run is cancelled, as a poll still waiting for a cold compile does. */
   manifestsHang?: boolean
-  /** Fields merged into the written `routes-manifest.json` (Next 16's measured one by default), such as `basePath` or a redirect source. */
-  routesManifest?: Record<string, unknown>
   /** The page's router states, one per read; the last repeats. A ready router on route `/` at the entry path when absent. */
   pageStates?: NextPagesPageState[]
   /** Whether the page and `_app` chunks are written; `true` by default. Without them any chunk read fails. */
@@ -75,7 +73,7 @@ const STAND_IN_PAGE = 'export default function Home() {\n  return null\n}\n'
 
 const MEASURED_FIXTURES = join(
   __dirname,
-  '../../../src/tests/fixtures/next-pages/nextjs',
+  '../../../src/tests/fixtures/next-pages/reading-room',
 )
 
 /**
@@ -115,13 +113,6 @@ export async function writeNextPagesWorkspace(
     'utf8',
   )
   await write('.next/dev/build-manifest.json', buildManifest)
-  const routesManifest = JSON.parse(
-    await readFile(join(MEASURED_FIXTURES, 'routes-manifest.json'), 'utf8'),
-  )
-  await write(
-    '.next/dev/routes-manifest.json',
-    JSON.stringify({ ...routesManifest, ...options.routesManifest }),
-  )
   const pagesManifest = { ...PAGES_MANIFEST, ...options.pagesManifest }
   await write(
     '.next/dev/server/pages-manifest.json',

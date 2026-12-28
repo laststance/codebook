@@ -27,7 +27,7 @@ const BROWSER_ONLY_V7_PATH = join(
   resolve(__dirname, '../../src/tests/fixtures'),
   'operations-study-v0.2.72.0/browser-only-v3.study.v7.json',
 )
-const NESTED_FOLDER = 'examples/counter'
+const NESTED_FOLDER = 'examples/clicker'
 
 /**
  * Reseals the 0.2.72.0 browser-only study as a study of another adapter, format and package folder (the configuration hash covers the new configuration).
@@ -35,7 +35,7 @@ const NESTED_FOLDER = 'examples/counter'
  * @param version - The format number to give the study.
  * @param packageRoot - The `packageRoot` value; `undefined` leaves the field out.
  * @returns The resealed study.
- * @example await resealedBrowserStudy('react-scripts-dev', 11, 'examples/counter') // version 11
+ * @example await resealedBrowserStudy('react-scripts-dev', 11, 'examples/clicker') // version 11
  */
 async function resealedBrowserStudy(
   adapter: 'react-scripts-dev' | 'vite-dev' | 'next-dev-webpack',

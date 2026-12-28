@@ -57,7 +57,7 @@ export type ViteLibrarySelection =
       kind: 'selected'
       modulePath: string
       javascript: string
-      /** Bound proof token when the selected direct raw-JS library module was already verified as an import-specifier-only Vite rewrite, so {@link normalizeServedMap} need not repeat the IPC check. */
+      /** Bound proof token when the selected direct raw-JS library module was already verified as changed by Vite's own import analysis alone, so {@link normalizeServedMap} need not repeat the IPC check. */
       verifiedImportRewrite?: VerifiedImportRewriteProof
       /** True when the selected direct unpacked `.svelte` library module matched via confirmed top-level `<style>` HMR insertion. */
       verifiedSvelteHmr?: boolean
@@ -268,7 +268,7 @@ async function evaluateDirectLibraryTransform(
  * @param verifyImportRewrite - Optional launcher IPC verifier for direct plain-JS workspace libraries.
  * @returns The reading.
  * @example
- * await readLibraryModule('/@fs/r/packages/core/build/modern/a.js', 'http://127.0.0.1:4321/@fs/r/packages/core/build/modern/a.js', text, stop, '/r/examples/app')
+ * await readLibraryModule('/@fs/r/packages/core/dist/esm/a.js', 'http://127.0.0.1:4321/@fs/r/packages/core/dist/esm/a.js', text, stop, '/r/examples/app')
  */
 async function readLibraryModule(
   modulePath: string,
@@ -421,6 +421,15 @@ function judgeReadings(
   return judgeNamedReadings(named)
 }
 
+/** Tells whether the readings hold no module with the stop's file and line, which a longer walk could still find. Called by {@link selectViteLibraryCandidate}. @example isStopLineMissing(judgeReadings([])) // => true */
+function isStopLineMissing(judged: ReturnType<typeof judgeReadings>): boolean {
+  return (
+    judged.kind === 'refused' &&
+    judged.facts.reason === 'library-build-unmapped' &&
+    (judged.facts.cause === 'no-map' || judged.facts.cause === 'no-line')
+  )
+}
+
 /** Builds the row 9 refusal for the given module addresses. */
 function notInBuild(candidates: string[]): ViteLibrarySelection {
   return {
@@ -432,7 +441,7 @@ function notInBuild(candidates: string[]): ViteLibrarySelection {
 /**
  * Reads every listed module through `readOne`, a few at a time, in the listed order, and gives up when one total deadline passes.
  *
- * Why it exists: each module fetch has its own timeout, so up to the module limit of them one after another could take minutes before a refusal; all reads of one selection share one bound. Called by {@link selectViteLibraryCandidate}.
+ * Why it exists: each module fetch has its own timeout, so many of them one after another could take minutes before a refusal; all reads of one selection share one bound. Called by {@link selectViteLibraryCandidate}.
  * @param modules - The listed modules: each path on the owned server with its absolute address.
  * @param deadlineMs - The total time allowed.
  * @param readOne - Reads one module.
@@ -490,10 +499,20 @@ async function readAllWithin(
   }
 }
 
+/** Says why the page has no module of the library: Vite bundled the library into a dependency of its own, or the page reaches none. Called by {@link selectViteLibraryCandidate} for a walk that saw the whole graph. */
+function noModuleRefusal(isPrebundled: boolean): ViteLibrarySelection {
+  return isPrebundled
+    ? {
+        kind: 'refused',
+        facts: { reason: 'library-build-unmapped', cause: 'prebundled' },
+      }
+    : notInBuild([])
+}
+
 /**
  * Chooses the one served module of a workspace library that a nested Vite app's page loads and whose inline map names the stop file, or says why there is none.
  *
- * Why it exists: Vite serves a library's built module with the build's own map folded in, so the module the browser runs for a library line is found by its map, not by its address. Called by {@link sealViteLibraryStop} once per library stop, after the launcher's walk listed the library's modules (decisions D6, D10, D15 and the decision table of Cycle 0078, rows 2 to 10).
+ * Why it exists: Vite serves a library's built module with the build's own map folded in, so the module the browser runs for a library line is found by its map, not by its address. Called by {@link sealViteLibraryStop} once per library stop, after the launcher's walk listed the library's modules.
  * @param request - `source` (the walk and the served texts), `stop` (the file), `ownedOrigin` (the addresses' origin) and `appRoot` (the Vite app's root).
  * @returns `selected` with the module's served path and text when exactly one module's map names the stop file and maps its line; `refused` with the facts of the first table row that holds.
  * @throws When the walk or a module read fails (the caller words it).
@@ -514,28 +533,17 @@ export async function selectViteLibraryCandidate(request: {
   allowDirectSvelteHmr?: boolean
 }): Promise<ViteLibrarySelection> {
   const walk = await request.source.list()
-  // Row 2: the walk ended at a bound, so the list may be incomplete.
-  if (walk.bound !== undefined)
-    return {
-      kind: 'refused',
-      facts: {
-        reason: 'library-build-unmapped',
-        cause: walk.bound === 'deadline' ? 'deadline' : 'bound',
-      },
-    }
+  // Row 2: the walk ended at a bound, so what is not in the list may still be served. What is in it is judged all the same.
+  const cut =
+    walk.bound === undefined
+      ? undefined
+      : unmappedLibrary(walk.bound === 'deadline' ? 'deadline' : 'bound')
   // A listed path that is not a path on the owned server is no library module.
   const modules = walk.modules.flatMap((modulePath) => {
     const url = ownedModuleUrl(request.ownedOrigin, modulePath)
     return url === undefined ? [] : [{ modulePath, url }]
   })
-  if (modules.length === 0)
-    // Row 3 (an optimized dependency holds the library) or decision D15 (the page reaches no module of the library).
-    return walk.optimizedLibrary
-      ? {
-          kind: 'refused',
-          facts: { reason: 'library-build-unmapped', cause: 'prebundled' },
-        }
-      : notInBuild([])
+  if (modules.length === 0) return cut ?? noModuleRefusal(walk.optimizedLibrary)
   const readings = await readAllWithin(
     modules,
     request.deadlineMs ?? VITE_LIBRARY_WALK_DEADLINE_MS,
@@ -557,6 +565,8 @@ export async function selectViteLibraryCandidate(request: {
       facts: { reason: 'library-build-unmapped', cause: 'deadline' },
     }
   const judged = judgeReadings(readings)
+  // A module that carries the file and its line may be among those the walk did not reach.
+  if (cut && isStopLineMissing(judged)) return cut
   return judged.kind === 'candidate'
     ? {
         kind: 'selected',

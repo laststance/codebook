@@ -15,7 +15,7 @@ import { configuredRuntimeHarness } from './utils/configuredRuntimeHarness'
 
 const submit: RepositoryOperation = {
   kind: 'click',
-  title: 'Create Invoice',
+  title: 'Create Booking',
   selector: 'button[type=submit]',
 }
 /** A required value of the harness page at a stop, as the single-action tests declare it. */
@@ -52,8 +52,8 @@ async function renderSetAfterOperation(context: TestContext) {
     {
       participant: 'server',
       serverSeal: 'rsc',
-      serverRuntime: { route: '/dashboard/invoices' },
-      entryPath: '/dashboard/invoices',
+      serverRuntime: { route: '/reception/bookings' },
+      entryPath: '/reception/bookings',
       mappings: TWO_STOP_MAP,
       fixture: { source: TWO_STOP_SOURCE, citationEndLine: 3 },
       operations: {
@@ -124,8 +124,8 @@ async function clickedServerStopRun(context: TestContext) {
     {
       participant: 'server',
       serverSeal: 'rsc',
-      serverRuntime: { route: '/dashboard/invoices' },
-      entryPath: '/dashboard/invoices',
+      serverRuntime: { route: '/reception/bookings' },
+      entryPath: '/reception/bookings',
       operations: {
         operations: [submit],
         stopOperations: [1],
@@ -250,8 +250,8 @@ test('an entry-render stop not hit before the page loads fails with phase entry-
     {
       participant: 'server',
       serverSeal: 'rsc',
-      serverRuntime: { route: '/dashboard' },
-      entryPath: '/dashboard',
+      serverRuntime: { route: '/reception' },
+      entryPath: '/reception',
       operations: {
         operations: [],
         stopOperations: [0],

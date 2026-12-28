@@ -7,16 +7,16 @@ import { stateLabelsOf } from '../replayFigures/stateLabels'
 test('a long state gets a short label, and two that begin alike get labels that show where they differ', () => {
   // Arrange
   const first =
-    "'The invoice could not be saved because the amount is missing in the form.'"
+    "'The booking could not be saved because the number is missing in the form.'"
   const second =
-    "'The invoice could not be saved because the customer is missing in the form.'"
+    "'The booking could not be saved because the attendee is missing in the form.'"
   const third =
-    "'The invoice could not be saved because the amount is missing in the draft.'"
+    "'The booking could not be saved because the number is missing in the draft.'"
 
   // Act
   const labels = stateLabelsOf([
     "'pending'",
-    "'Missing Fields. Failed to Create Invoice.'",
+    "'The form fails. Nothing was saved so far.'",
     first,
     second,
     third,
@@ -25,10 +25,10 @@ test('a long state gets a short label, and two that begin alike get labels that 
   // Assert
   assert.deepEqual(labels, [
     "'pending'",
-    "'Missing Fields. Failed to Create Invoi…",
-    "'The invoice…the form.'",
-    "'The invoice…the customer is missing in…",
-    "'The invoice…the draft.'",
+    "'The form fails. Nothing was saved so f…",
+    "'The booking…the form.'",
+    "'The booking…the attendee is missing in…",
+    "'The booking…the draft.'",
   ])
   assert.ok(labels.every((label) => label.length <= 40))
 })

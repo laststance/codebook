@@ -7,7 +7,6 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import {
-  EXPO_WEB_58_MINIMUM_API,
   EXPO_WEB_SUPPORTED_MAJOR,
   EXPO_WEB_SUPPORTED_MAJORS,
 } from '../constants'
@@ -18,7 +17,7 @@ import { EXPO_WEB_SINGLE_BUNDLE_PROFILE } from '../expoWebSingleBundleProfile'
 import { REACT_SCRIPTS_SINGLE_BUNDLE_PROFILE } from '../reactScriptsSingleBundleProfile'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import {
-  EXPO_WEB_SOURCE_MAP_LIMITS,
+  DEFAULT_SOURCE_MAP_LIMITS,
   type SourceMapLimits,
 } from '../sourceMapLimits'
 import { createBundleVerifier } from '../utils/createBundleVerifier'
@@ -120,7 +119,7 @@ test('flattens a multi-section Metro indexed source map with empty preludes, nam
         offset: { line: 1, column: 0 },
         map: {
           version: 3,
-          sources: ['/repo/apps/app/src/a.tsx'],
+          sources: ['/repo/apps/mobile/src/a.tsx'],
           sourcesContent: ['const first = 1\nconst second = 2\n'],
           names: ['first'],
           // line 0: col 0 -> a.tsx:0:0 name[0] (AAAAA), col 6 -> unmapped (M); line 1: col 0 -> a.tsx:1:0 (AACA); trailing ;
@@ -132,7 +131,7 @@ test('flattens a multi-section Metro indexed source map with empty preludes, nam
         offset: { line: 4, column: 0 },
         map: {
           version: 3,
-          sources: ['/repo/apps/app/src/b.tsx'],
+          sources: ['/repo/apps/mobile/src/b.tsx'],
           sourcesContent: ['export function submit() { return 42 }\n'],
           names: ['submit'],
           // line 0: col 2 -> b.tsx:0:16 name[0] (EAAgBA)
@@ -146,7 +145,7 @@ test('flattens a multi-section Metro indexed source map with empty preludes, nam
   assert.equal(isIndexedSourceMapObject(indexed), true)
   const flat = flattenIndexedSourceMap(
     indexed,
-    EXPO_WEB_SOURCE_MAP_LIMITS,
+    DEFAULT_SOURCE_MAP_LIMITS,
     EXPO_WEB_SINGLE_BUNDLE_PROFILE.refusals,
   )
   const walked: Array<{
@@ -165,7 +164,7 @@ test('flattens a multi-section Metro indexed source map with empty preludes, nam
         generatedColumn: seg.generatedColumn,
         ...(seg.original ? seg.original : {}),
       }),
-    EXPO_WEB_SOURCE_MAP_LIMITS,
+    DEFAULT_SOURCE_MAP_LIMITS,
   )
   const sm = new SourceMap({
     ...flat,
@@ -177,8 +176,8 @@ test('flattens a multi-section Metro indexed source map with empty preludes, nam
   // Assert
   assert.equal(complete, true)
   assert.deepEqual(flat.sources, [
-    '/repo/apps/app/src/a.tsx',
-    '/repo/apps/app/src/b.tsx',
+    '/repo/apps/mobile/src/a.tsx',
+    '/repo/apps/mobile/src/b.tsx',
   ])
   assert.deepEqual(flat.names, ['first', 'submit'])
   assert.deepEqual(walked, [
@@ -209,14 +208,14 @@ test('flattens a multi-section Metro indexed source map with empty preludes, nam
   ])
   const atA = asMapping(sm.findEntry(1, 0))
   assert.ok(atA)
-  assert.equal(atA.originalSource, '/repo/apps/app/src/a.tsx')
+  assert.equal(atA.originalSource, '/repo/apps/mobile/src/a.tsx')
   assert.equal(atA.originalLine, 0)
   assert.equal(Reflect.get(atA, 'name'), 'first')
   const atUnmapped = asMapping(sm.findEntry(1, 6))
   assert.equal(atUnmapped?.originalSource, undefined)
   const atB = asMapping(sm.findEntry(4, 2))
   assert.ok(atB)
-  assert.equal(atB.originalSource, '/repo/apps/app/src/b.tsx')
+  assert.equal(atB.originalSource, '/repo/apps/mobile/src/b.tsx')
   assert.equal(atB.originalLine, 0)
   assert.equal(atB.originalColumn, 16)
   assert.equal(Reflect.get(atB, 'name'), 'submit')
@@ -258,7 +257,7 @@ test('prevents unmapped same-line section gaps and cross-line gaps from being at
   // Act
   const flat = flattenIndexedSourceMap(
     indexed,
-    EXPO_WEB_SOURCE_MAP_LIMITS,
+    DEFAULT_SOURCE_MAP_LIMITS,
     EXPO_WEB_SINGLE_BUNDLE_PROFILE.refusals,
   )
   const verifierA = createBundleVerifier({
@@ -401,12 +400,12 @@ test('handles empty same-line sections and local (0, 0) same-line sections witho
   // Act
   const flatEmpty = flattenIndexedSourceMap(
     emptyAfterMapped,
-    EXPO_WEB_SOURCE_MAP_LIMITS,
+    DEFAULT_SOURCE_MAP_LIMITS,
     EXPO_WEB_SINGLE_BUNDLE_PROFILE.refusals,
   )
   const flatZero = flattenIndexedSourceMap(
     immediateLocalZero,
-    EXPO_WEB_SOURCE_MAP_LIMITS,
+    DEFAULT_SOURCE_MAP_LIMITS,
     EXPO_WEB_SINGLE_BUNDLE_PROFILE.refusals,
   )
   const smEmpty = new SourceMap({
@@ -741,7 +740,7 @@ test('rejects invalid indexed source map structures with map-unreadable', () => 
   // Act & Assert
   for (const [label, payload] of cases) {
     const err = expectStudyErrorSync(() =>
-      flattenIndexedSourceMap(payload, EXPO_WEB_SOURCE_MAP_LIMITS, refusals),
+      flattenIndexedSourceMap(payload, DEFAULT_SOURCE_MAP_LIMITS, refusals),
     )
     assert.equal(err.code, 'EXPO_WEB_SEAL_FAILED', label)
     assert.equal(err.details?.reason, 'map-unreadable', label)
@@ -842,10 +841,10 @@ test('seals Expo 58 indexed maps end-to-end with padded missing sourcesContent a
   const sealed = await sealSingleBundleStop(
     {
       appRoot,
-      packageRootRelative: 'apps/app',
+      packageRootRelative: 'apps/mobile',
       packageRelativePath: 'src/app/sign-in.tsx',
       source: {
-        path: 'apps/app/src/app/sign-in.tsx',
+        path: 'apps/mobile/src/app/sign-in.tsx',
         hash: sha256(targetSource),
         line: 2,
         column: 3,
@@ -859,7 +858,7 @@ test('seals Expo 58 indexed maps end-to-end with padded missing sourcesContent a
   )
 
   // Assert 1: Sealed flat map verifies line 2 in createBundleVerifier
-  const verifier = createBundleVerifier(sealed.bundle, sealed.limits)
+  const verifier = createBundleVerifier(sealed.bundle)
   assert.equal(verifier.originalLine({ lineNumber: 1, columnNumber: 0 }), 2)
   assert.equal(cache.mapReads, 1)
 
@@ -868,10 +867,10 @@ test('seals Expo 58 indexed maps end-to-end with padded missing sourcesContent a
     sealSingleBundleStop(
       {
         appRoot,
-        packageRootRelative: 'apps/app',
+        packageRootRelative: 'apps/mobile',
         packageRelativePath: 'src/app/dup.tsx',
         source: {
-          path: 'apps/app/src/app/dup.tsx',
+          path: 'apps/mobile/src/app/dup.tsx',
           hash: sha256(duplicateSource),
           line: 1,
           column: 1,
@@ -928,7 +927,7 @@ test('enforces column ordering, semicolon-span overlaps, pre-amplification limit
           },
         ],
       },
-      EXPO_WEB_SOURCE_MAP_LIMITS,
+      DEFAULT_SOURCE_MAP_LIMITS,
       refusals,
     ),
   )
@@ -986,7 +985,7 @@ test('enforces column ordering, semicolon-span overlaps, pre-amplification limit
     const err = expectStudyErrorSync(() =>
       flattenIndexedSourceMap(
         { version: 3, sections },
-        EXPO_WEB_SOURCE_MAP_LIMITS,
+        DEFAULT_SOURCE_MAP_LIMITS,
         refusals,
       ),
     )
@@ -1095,7 +1094,7 @@ test('enforces column ordering, semicolon-span overlaps, pre-amplification limit
         },
       ],
     },
-    EXPO_WEB_SOURCE_MAP_LIMITS,
+    DEFAULT_SOURCE_MAP_LIMITS,
     refusals,
   )
   const walkedMulti: Array<{ line: number; col: number; src?: number }> = []
@@ -1108,7 +1107,7 @@ test('enforces column ordering, semicolon-span overlaps, pre-amplification limit
           col: s.generatedColumn,
           ...(s.original ? { src: s.original.sourceIndex } : {}),
         }),
-      EXPO_WEB_SOURCE_MAP_LIMITS,
+      DEFAULT_SOURCE_MAP_LIMITS,
     ),
     true,
   )
@@ -1144,7 +1143,7 @@ test('enforces column ordering, semicolon-span overlaps, pre-amplification limit
             },
           ],
         },
-        EXPO_WEB_SOURCE_MAP_LIMITS,
+        DEFAULT_SOURCE_MAP_LIMITS,
         refusals,
       ),
     )
@@ -1185,8 +1184,8 @@ test('enforces column ordering, semicolon-span overlaps, pre-amplification limit
   )
 })
 
-// Value: protects=Expo SDK 57 and 58 readiness, supportedMajors public status contract (including fallback), and refusal details; fails_when=SDK 58 reports expo-sdk gap, SDK 56/59 pass, or supportedMajors is omitted from status or refusal; seam=real temp packages
-test('accepts Expo SDK 57 and 58 in readiness and exposes supportedMajors in status, fallback, and refusals', async (context) => {
+// Value: protects=every Expo SDK that works reads ready, the supportedMajors status contract (including fallback), and refusal details; fails_when=a working SDK reports the expo-sdk gap, SDK 50 or an untried one passes, or supportedMajors is omitted from status or refusal; seam=real temp packages
+test('accepts Expo SDK 51 to 59 in readiness and exposes supportedMajors in status, fallback, and refusals', async (context) => {
   // Arrange
   const makeExpoApp = async (version: string) => {
     const dir = await makeTempDir(context, `codebook-expo-${version}-`)
@@ -1220,17 +1219,19 @@ test('accepts Expo SDK 57 and 58 in readiness and exposes supportedMajors in sta
     }
     return dir
   }
-  const sdk57 = await makeExpoApp('57.0.25')
+  const oldest = await makeExpoApp('51.0.39')
   const sdk58 = await makeExpoApp('58.0.26')
-  const sdk56 = await makeExpoApp('56.0.3')
-  const sdk59 = await makeExpoApp('59.0.0')
+  const newest = await makeExpoApp('59.0.7')
+  const tooOld = await makeExpoApp('50.0.21')
+  const untried = await makeExpoApp('60.0.0')
 
   // Act
-  const [r57, r58, r56, r59, status58, statusFallback] = await Promise.all([
-    readExpoWebPackageReadiness(sdk57, undefined),
-    readExpoWebPackageReadiness(sdk58, undefined),
-    readExpoWebPackageReadiness(sdk56, undefined),
-    readExpoWebPackageReadiness(sdk59, undefined),
+  const [judged, status58, statusFallback] = await Promise.all([
+    Promise.all(
+      [oldest, sdk58, newest, tooOld, untried].map((app) =>
+        readExpoWebPackageReadiness(app, undefined),
+      ),
+    ),
     readRepositoryAdapterReadiness(
       sdk58,
       process.execPath,
@@ -1242,33 +1243,37 @@ test('accepts Expo SDK 57 and 58 in readiness and exposes supportedMajors in sta
       AbortSignal.timeout(10_000),
     ),
   ])
-  const refusal = expoWebVersionRefusal('59.0.0')
+  const refusal = expoWebVersionRefusal('60.0.0')
   const help = expoWebHelp().expoWebQuickStart
 
   // Assert
-  assert.equal(EXPO_WEB_58_MINIMUM_API, '1.61')
   assert.equal(EXPO_WEB_SUPPORTED_MAJOR, 57)
-  assert.deepEqual([...EXPO_WEB_SUPPORTED_MAJORS], [57, 58])
-  assert.equal(r57.readiness.ready, true)
-  assert.deepEqual(r57.readiness.missing, [])
-  assert.equal(r58.readiness.ready, true)
-  assert.deepEqual(r58.readiness.missing, [])
-  assert.equal(r56.readiness.ready, false)
-  assert.deepEqual(r56.readiness.missing, ['expo-sdk'])
-  assert.equal(r59.readiness.ready, false)
-  assert.deepEqual(r59.readiness.missing, ['expo-sdk'])
+  assert.deepEqual(
+    [...EXPO_WEB_SUPPORTED_MAJORS],
+    [51, 52, 53, 54, 55, 56, 57, 58, 59],
+  )
+  assert.deepEqual(
+    judged.map(({ readiness }) => readiness.missing),
+    [[], [], [], ['expo-sdk'], ['expo-sdk']],
+  )
   assert.equal(status58['expo-web-dev'].ready, true)
-  assert.deepEqual(status58['expo-web-dev'].supportedMajors, [57, 58])
+  assert.deepEqual(
+    status58['expo-web-dev'].supportedMajors,
+    [51, 52, 53, 54, 55, 56, 57, 58, 59],
+  )
   assert.equal(statusFallback['expo-web-dev'].ready, false)
-  assert.deepEqual(statusFallback['expo-web-dev'].supportedMajors, [57, 58])
+  assert.deepEqual(
+    statusFallback['expo-web-dev'].supportedMajors,
+    [51, 52, 53, 54, 55, 56, 57, 58, 59],
+  )
   assert.deepEqual(refusal.details, {
     reason: 'expo-version',
-    installedVersion: '59.0.0',
+    installedVersion: '60.0.0',
     supportedMajor: 57,
-    supportedMajors: [57, 58],
+    supportedMajors: [51, 52, 53, 54, 55, 56, 57, 58, 59],
     sideEffects: 'none',
   })
-  assert.ok(help.status.supportedMajors.includes('[57, 58]'))
+  assert.ok(help.summary.includes('SDK 51 to 59'))
 })
 
 // Value: protects=empty zero-width section at same offset as a following mapped section on an already-mapped generated line, prototype-safe own-property checks, and early map-bytes enforcement during streaming; fails_when=empty boundary guard rejects same-offset following section or inherited prototype keys misclassify maps; seam=pure flattener + Node 24 SourceMap
@@ -1314,7 +1319,7 @@ test('handles zero-width empty section before same-offset mapped section, own-pr
   // Act
   const flat = flattenIndexedSourceMap(
     indexed,
-    EXPO_WEB_SOURCE_MAP_LIMITS,
+    DEFAULT_SOURCE_MAP_LIMITS,
     refusals,
   )
   const sm = new SourceMap({
@@ -1346,7 +1351,7 @@ test('handles zero-width empty section before same-offset mapped section, own-pr
   assert.equal(isIndexedSourceMapObject(withInheritedMappings), true)
   const flatInherited = flattenIndexedSourceMap(
     withInheritedMappings,
-    EXPO_WEB_SOURCE_MAP_LIMITS,
+    DEFAULT_SOURCE_MAP_LIMITS,
     refusals,
   )
   assert.equal(flatInherited.sources.length, 2)
@@ -1380,7 +1385,7 @@ test('handles zero-width empty section before same-offset mapped section, own-pr
         ],
       },
       {
-        ...EXPO_WEB_SOURCE_MAP_LIMITS,
+        ...DEFAULT_SOURCE_MAP_LIMITS,
         mapBytes: 120,
         mappedGeneratedLines: 500,
         mappedSegments: 500,

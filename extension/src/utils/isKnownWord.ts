@@ -1,5 +1,5 @@
-import { isWordForSecrets } from './createHiddenTextCheck'
 import { isSecretName } from './isSecretName'
+import { isWordForSecrets } from './isWordForSecrets'
 
 /** Words that stand for a kind of value, or for none, in code, settings and forms. */
 const COMMON_WORDS: ReadonlySet<string> = new Set(
@@ -22,7 +22,7 @@ const WRITTEN_NAME = /^(?:[a-z]+(?:[A-Z][a-z]+)+|[A-Z]+(?:_[A-Z]+)+)$/
 
 /**
  * Whether a text that a source hides is a word everybody knows: one for a kind of value, for an algorithm or for a secret (`password`, `ACCESS_TOKEN`), the address of a site, a variable, or the points of a form. It can stand anywhere and says nothing of a secret.
- * Called by {@link hiddenValuesOf}.
+ * Called by {@link isPlainlyNoSecret}.
  * @param text - The text without its quote marks.
  * @returns Whether it is such a word.
  * @example isKnownWord('sha256') // => true

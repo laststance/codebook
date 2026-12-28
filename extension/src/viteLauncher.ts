@@ -80,12 +80,16 @@ type ViteServer = {
   close(): Promise<void>
   httpServer: Pick<Server, 'address' | 'emit'> | null
   /** Vite 6+ environments; the client one owns the dependency optimizer and module graph. */
-  environments?: {
-    client?: {
-      depsOptimizer?: ViteDependencyOptimizer
-      moduleGraph?: ViteObservedModuleGraph
-    } & ViteWalkEnvironment
-  }
+  environments?: { client?: ViteClientEnvironment }
+  /** The page's module graph and transform before Vite 6, which had one of each; later versions keep them as aliases, for their plugins. */
+  moduleGraph: ViteClientEnvironment['moduleGraph']
+  transformRequest: ViteClientEnvironment['transformRequest']
+}
+
+/** What the launcher reads of the part of Vite that serves the page. */
+type ViteClientEnvironment = ViteWalkEnvironment & {
+  depsOptimizer?: ViteDependencyOptimizer
+  moduleGraph: ViteObservedModuleGraph
 }
 
 /** The part of the app's Vite module the launcher uses. */
@@ -244,6 +248,24 @@ function failedConfigFile(
 }
 
 /**
+ * Gives the part of the server that serves the page, as every supported Vite has it.
+ *
+ * Why it exists: Vite 6 moved the module graph and the transform of the page into `environments.client`; an older server holds them itself. Called for each command that looks at the page's modules.
+ * @param server - The created server.
+ * @returns The client environment. Before Vite 6 it names no optimizer, because that Vite shows it to nobody: a dependency it finds late reloads the page, which the run's quiet window then waits out.
+ * @example
+ * clientEnvironmentOf(server).moduleGraph.getModuleByUrl('/src/main.ts')
+ */
+function clientEnvironmentOf(server: ViteServer): ViteClientEnvironment {
+  return (
+    server.environments?.client ?? {
+      moduleGraph: server.moduleGraph,
+      transformRequest: (url) => server.transformRequest(url),
+    }
+  )
+}
+
+/**
  * Walks Vite's client module graph for one `vite-library-modules` command and sends the answer.
  *
  * Why it exists: the extension needs the served modules of a workspace library before the browser opens. Called by {@link run}'s message handler after the server listens.
@@ -259,11 +281,10 @@ async function answerLibraryModules(
   command: ViteLibraryModulesCommand,
   send: (report: ViteLauncherReport) => Promise<void>,
 ): Promise<void> {
-  const environment = server.environments?.client
-  // Without a client environment there is nothing to walk: the empty answer carries no bound, and the extension refuses it as `library-not-in-build` with no candidates (decision D15), which is truthful.
-  const found = environment
-    ? await walkViteLibraryModules(environment, command).catch(() => undefined)
-    : undefined
+  const found = await walkViteLibraryModules(
+    clientEnvironmentOf(server),
+    command,
+  ).catch(() => undefined)
   await send({
     type: VITE_LAUNCHER_MESSAGES.libraryModulesResult,
     requestId: command.requestId,
@@ -284,7 +305,7 @@ async function answerModuleTransformEvidence(
 ): Promise<void> {
   let result: ReturnType<typeof verify>
   try {
-    result = verify(server.environments?.client?.moduleGraph, command)
+    result = verify(clientEnvironmentOf(server).moduleGraph, command)
   } catch {
     // Fail closed so a throwing custom/proxied moduleGraph never crashes the live Vite process.
     result = { verified: false }
@@ -306,7 +327,7 @@ async function answerModuleTransformEvidence(
  *
  * @param server - The listening Vite dev server.
  * @param command - A command {@link isViteLauncherCommand} accepted.
- * @param verifyTransform - Verifies direct plain-JS import-specifier rewrites against the launcher's pre-`vite:import-analysis` observations.
+ * @param verifyTransform - Verifies direct plain-JS import rewrites against the launcher's pre-`vite:import-analysis` observations.
  * @param send - Sends one report to the extension over IPC.
  * @example
  * answerListeningCommand(server, { type: 'vite-await-optimizer' }, observer.verifyModuleTransform, send) // later sends { type: 'vite-optimizer-idle' }
@@ -348,7 +369,7 @@ async function answerOptimizerIdle(
   send: (report: ViteLauncherReport) => Promise<void>,
 ): Promise<void> {
   await waitForViteOptimizerIdle(
-    server.environments?.client?.depsOptimizer,
+    clientEnvironmentOf(server).depsOptimizer,
   ).catch(() => undefined)
   await send({ type: VITE_LAUNCHER_MESSAGES.optimizerIdle })
 }
@@ -369,7 +390,9 @@ async function answerOptimizerIdle(
 async function createLaunchServer(
   vite: ViteModule,
   options: ViteLauncherOptions,
-  observerPlugin: ReturnType<typeof createViteTransformObserver>['plugin'],
+  observerPlugins: ReturnType<
+    ReturnType<typeof createViteTransformObserver>['pluginsForServer']
+  >,
 ): Promise<ViteServer> {
   const { library } = options
   if (library !== undefined && !isViteLauncherLibraryOptions(library))
@@ -386,8 +409,8 @@ async function createLaunchServer(
     configFile: options.configFile,
     clearScreen: false,
     ...libraryConfig,
-    // Placed after user and library redirect plugins so it observes right before Vite's core `vite:import-analysis`.
-    plugins: [...libraryPlugins, observerPlugin],
+    // Placed after user and library redirect plugins, so the last one observes right before Vite's core `vite:import-analysis`.
+    plugins: [...libraryPlugins, ...observerPlugins],
     server: {
       host: VITE_LOOPBACK_HOST,
       ...(options.port === undefined ? {} : { port: options.port }),
@@ -712,7 +735,11 @@ async function run(): Promise<void> {
     if (await exitIfShutdownRequested(shutdown)) return
     phase = 'config'
     shutdown.beginCreateServer()
-    const server = await createLaunchServer(vite, options, observer.plugin)
+    const server = await createLaunchServer(
+      vite,
+      options,
+      observer.pluginsForServer(),
+    )
     shutdown.attachServer(server)
     if (await exitIfShutdownRequested(shutdown)) return
     configFile = server.config.configFile

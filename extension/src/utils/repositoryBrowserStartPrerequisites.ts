@@ -105,7 +105,7 @@ export function repositoryBrowserStartPrerequisites(
  * - The shared prerequisites joined with the selected package's own gaps
  * @throws `INVALID_CONFIGURATION` for an unusable `packageRoot` and `PREREQUISITE_MISSING` for a missing Next, before the shared gaps are judged (refusal order: real path, Next installation).
  * @example
- * await selectedNextPackageStartPrerequisites(prerequisites, 'repository-browser', { adapter: 'next-dev-webpack', packageRoot: 'examples/react/nextjs' }, '/repo', signal)
+ * await selectedNextPackageStartPrerequisites(prerequisites, 'repository-browser', { adapter: 'next-dev-webpack', packageRoot: 'examples/widgets-next' }, '/repo', signal)
  * // => { ready: true, missing: [] }
  */
 export async function selectedNextPackageStartPrerequisites(
@@ -160,7 +160,7 @@ export async function selectedNextPackageStartPrerequisites(
  * - The shared prerequisites and any managed-run state when the folder is a Vite app
  * @throws `INVALID_CONFIGURATION` for an unusable `packageRoot`, before the shared gaps are judged.
  * @example
- * await selectedVitePackageStartPrerequisites(prerequisites, 'repository-browser', { adapter: 'vite-dev', packageRoot: 'examples/react/basic' }, '/repo')
+ * await selectedVitePackageStartPrerequisites(prerequisites, 'repository-browser', { adapter: 'vite-dev', packageRoot: 'examples/widgets-vite' }, '/repo')
  * // => { ready: true, missing: [] }
  */
 export async function selectedVitePackageStartPrerequisites(

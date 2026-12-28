@@ -1,19 +1,20 @@
 import assert from 'node:assert/strict'
 import { copyFile, mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import type * as ReadNextRouteManifestsModule from '../utils/readNextRouteManifests'
 import { readNextRouteManifests } from '../utils/readNextRouteManifests'
+import { rootNextPackage, withNextSettings } from '../utils/resolveNextPackage'
 
-import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
 
-const ROUTES = '.next/dev/routes-manifest.json'
 const APP = '.next/dev/server/app-paths-manifest.json'
 const PAGES = '.next/dev/server/pages-manifest.json'
-const MEASURED = join(__dirname, '../../src/tests/fixtures/next-pages/nextjs')
+const MEASURED = join(
+  __dirname,
+  '../../src/tests/fixtures/next-pages/reading-room',
+)
 
 /** Creates a temporary workspace with the given route folders (empty), which the test removes afterwards. @example await workspaceWithFolders(context, ['src/pages']) */
 async function workspaceWithFolders(
@@ -50,46 +51,11 @@ function scriptedManifests(
   }
 }
 
-const ROUTES_TEXT = '{"version":3,"basePath":"","redirects":[],"rewrites":{}}'
-
-/**
- * Loads the compiled manifest reader with the router contest's source lookups replaced by recorders that find every source, so a test sees whether the contest looked a source up.
- * @returns The loaded reader and the manifest key or compiled path of each lookup it made.
- * @example const { read, lookups } = await readerWithRecordedLookups()
- */
-async function readerWithRecordedLookups() {
-  const lookups: string[] = []
-  const loaded = await loadModule<typeof ReadNextRouteManifestsModule>(
-    resolve(__dirname, '../utils/readNextRouteManifests.js'),
-    {
-      './nextAppPageSourceKindOf': {
-        nextAppPageSourceKindOf: async (_workspace: string, appKey: string) => {
-          lookups.push(appKey)
-          return 'found'
-        },
-      },
-      './findNextPagesSource': {
-        findNextPagesSource: async (
-          _workspace: string,
-          compiledPath: string,
-        ) => {
-          lookups.push(compiledPath)
-          return { kind: 'found', path: 'pages/about.tsx', folder: 'pages' }
-        },
-      },
-    },
-    // The real Error, so the loaded reader keeps a thrown manifest error as it is.
-    { Error },
-  )
-  return { read: loaded.readNextRouteManifests, lookups }
-}
-
 test('a Pages-only project without an App paths manifest resolves its entry path as a Pages route at once', async (context) => {
   // Arrange
   const workspace = await workspaceWithFolders(context, ['src/pages'])
   const fake = scriptedManifests([
     {
-      [ROUTES]: ROUTES_TEXT,
       [PAGES]: '{"/_app":"pages/_app.js","/":"pages/index.js"}',
     },
   ])
@@ -101,7 +67,6 @@ test('a Pages-only project without an App paths manifest resolves its entry path
   })
   // Assert
   assert.deepEqual(manifests, {
-    settings: {},
     kind: 'pages',
     route: '/',
     compiledPath: 'pages/index.js',
@@ -112,13 +77,12 @@ test('a Pages-only project without an App paths manifest resolves its entry path
 test('the poll accepts a Pages route a cold compile writes after the readiness GET', async (context) => {
   // Arrange
   const workspace = await workspaceWithFolders(context, ['src/pages'])
-  const before = { [ROUTES]: ROUTES_TEXT, [PAGES]: '{"/_app":"pages/_app.js"}' }
+  const before = { [PAGES]: '{"/_app":"pages/_app.js"}' }
   const fake = scriptedManifests([
     before,
     before,
     before,
     {
-      [ROUTES]: ROUTES_TEXT,
       [PAGES]: '{"/_app":"pages/_app.js","/posts/[id]":"pages/posts/[id].js"}',
     },
   ])
@@ -130,7 +94,6 @@ test('the poll accepts a Pages route a cold compile writes after the readiness G
   })
   // Assert
   assert.deepEqual(manifests, {
-    settings: {},
     kind: 'pages',
     route: '/posts/[id]',
     compiledPath: 'pages/posts/[id].js',
@@ -142,13 +105,12 @@ test('with both routers the poll waits for the App paths manifest after the Page
   // Arrange
   const workspace = await workspaceWithFolders(context, ['app', 'pages'])
   const pagesOnly = {
-    [ROUTES]: ROUTES_TEXT,
     [PAGES]: '{"/":"pages/index.js"}',
   }
   const fake = scriptedManifests([
     pagesOnly,
     pagesOnly,
-    { ...pagesOnly, [APP]: '{"/dashboard/page":"app/dashboard/page.js"}' },
+    { ...pagesOnly, [APP]: '{"/shelves/page":"app/shelves/page.js"}' },
   ])
   // Act
   const manifests = await readNextRouteManifests({
@@ -158,7 +120,6 @@ test('with both routers the poll waits for the App paths manifest after the Page
   })
   // Assert
   assert.deepEqual(manifests, {
-    settings: {},
     kind: 'pages',
     route: '/',
     compiledPath: 'pages/index.js',
@@ -170,7 +131,6 @@ test('a route both manifests list is a conflict, judged at the end of the poll t
   // Arrange
   const workspace = await workspaceWithFolders(context, ['app', 'pages'])
   const pagesOnly = {
-    [ROUTES]: ROUTES_TEXT,
     [PAGES]: '{"/":"pages/index.js"}',
   }
   const fake = scriptedManifests([
@@ -185,7 +145,6 @@ test('a route both manifests list is a conflict, judged at the end of the poll t
   })
   // Assert
   assert.deepEqual(manifests, {
-    settings: {},
     kind: 'conflict',
     appKey: '/page',
     pagesRoute: '/',
@@ -201,7 +160,6 @@ test('a static App route wins over a Pages catch-all that also matches its path,
   await writeFile(join(workspace, 'pages/[...slug].tsx'), 'export default 1\n')
   const fake = scriptedManifests([
     {
-      [ROUTES]: ROUTES_TEXT,
       [APP]: '{"/about/page":"app/about/page.js"}',
       [PAGES]: '{"/[...slug]":"pages/[...slug].js"}',
     },
@@ -234,7 +192,6 @@ test('a static App route inside a route group wins over a Pages catch-all that a
   await writeFile(join(workspace, 'pages/[...slug].tsx'), 'export default 1\n')
   const fake = scriptedManifests([
     {
-      [ROUTES]: ROUTES_TEXT,
       [APP]: '{"/(site)/about/page":"app/(site)/about/page.js"}',
       [PAGES]: '{"/[...slug]":"pages/[...slug].js"}',
     },
@@ -261,7 +218,6 @@ test('a static Pages route wins over a dynamic App route that also matches its p
   await writeFile(join(workspace, 'pages/about.tsx'), 'export default 1\n')
   const fake = scriptedManifests([
     {
-      [ROUTES]: ROUTES_TEXT,
       [APP]: '{"/[slug]/page":"app/[slug]/page.js"}',
       [PAGES]: '{"/about":"pages/about.js"}',
     },
@@ -274,7 +230,6 @@ test('a static Pages route wins over a dynamic App route that also matches its p
   })
   // Assert
   assert.deepEqual(manifests, {
-    settings: {},
     kind: 'pages',
     route: '/about',
     compiledPath: 'pages/about.js',
@@ -288,7 +243,6 @@ test('a more specific App route whose source is gone stays a conflict with the l
   await writeFile(join(workspace, 'pages/[...slug].tsx'), 'export default 1\n')
   const fake = scriptedManifests([
     {
-      [ROUTES]: ROUTES_TEXT,
       [APP]: '{"/about/page":"app/about/page.js"}',
       [PAGES]: '{"/[...slug]":"pages/[...slug].js"}',
     },
@@ -301,7 +255,6 @@ test('a more specific App route whose source is gone stays a conflict with the l
   })
   // Assert
   assert.deepEqual(manifests, {
-    settings: {},
     kind: 'conflict',
     appKey: '/about/page',
     pagesRoute: '/[...slug]',
@@ -316,7 +269,6 @@ test('a more specific Pages route whose source is gone stays a conflict with the
   await writeFile(join(workspace, 'app/[slug]/page.tsx'), 'export default 1\n')
   const fake = scriptedManifests([
     {
-      [ROUTES]: ROUTES_TEXT,
       [APP]: '{"/[slug]/page":"app/[slug]/page.js"}',
       [PAGES]: '{"/about":"pages/about.js"}',
     },
@@ -329,7 +281,6 @@ test('a more specific Pages route whose source is gone stays a conflict with the
   })
   // Assert
   assert.deepEqual(manifests, {
-    settings: {},
     kind: 'conflict',
     appKey: '/[slug]/page',
     pagesRoute: '/about',
@@ -337,15 +288,13 @@ test('a more specific Pages route whose source is gone stays a conflict with the
   })
 })
 
-// Value: protects=a more specific App route whose source has another extension (a custom pageExtensions) is told apart from a gone source, so it is not called a stale listing; fails_when=the page.mdx source reads as gone and the pair becomes a conflict; why_new=Cycle 0066 task 20 (Cycle 0065 fix-check 1); seam=none; no_claim=a real mixed project's dev server with pageExtensions
-test('a more specific App route whose source has another extension is no stale conflict but a custom pageExtensions case', async (context) => {
+test("a more specific App route wins over a Pages catch-all when its source has an extension of the project's pageExtensions", async (context) => {
   // Arrange
   const workspace = await workspaceWithFolders(context, ['app/about', 'pages'])
   await writeFile(join(workspace, 'app/about/page.mdx'), '# About\n')
   await writeFile(join(workspace, 'pages/[...slug].tsx'), 'export default 1\n')
   const fake = scriptedManifests([
     {
-      [ROUTES]: ROUTES_TEXT,
       [APP]: '{"/about/page":"app/about/page.js"}',
       [PAGES]: '{"/[...slug]":"pages/[...slug].js"}',
     },
@@ -354,42 +303,14 @@ test('a more specific App route whose source has another extension is no stale c
   const manifests = await readNextRouteManifests({
     workspace,
     entryPath: '/about',
+    nextPackage: withNextSettings(rootNextPackage(workspace), {
+      buildFolder: '.next/dev',
+      pageExtensions: ['tsx', 'mdx'],
+    }),
     ...fake,
   })
   // Assert
-  assert.deepEqual(manifests, {
-    settings: {},
-    kind: 'appCustomExtension',
-    appKey: '/about/page',
-  })
-})
-
-// Value: protects=a more specific Pages route whose source has another extension (a custom pageExtensions) wins the contest, so the Pages run refuses it for that extension instead of calling it stale; fails_when=the about.mdx source reads as gone and the pair becomes a conflict; why_new=Cycle 0066 task 21 (Cycle 0065 fix-check 1); seam=none; no_claim=a real mixed project's dev server with pageExtensions
-test('a more specific Pages route whose source has another extension wins the contest instead of a stale conflict', async (context) => {
-  // Arrange
-  const workspace = await workspaceWithFolders(context, ['app/[slug]', 'pages'])
-  await writeFile(join(workspace, 'app/[slug]/page.tsx'), 'export default 1\n')
-  await writeFile(join(workspace, 'pages/about.mdx'), '# About\n')
-  const fake = scriptedManifests([
-    {
-      [ROUTES]: ROUTES_TEXT,
-      [APP]: '{"/[slug]/page":"app/[slug]/page.js"}',
-      [PAGES]: '{"/about":"pages/about.js"}',
-    },
-  ])
-  // Act
-  const manifests = await readNextRouteManifests({
-    workspace,
-    entryPath: '/about',
-    ...fake,
-  })
-  // Assert
-  assert.deepEqual(manifests, {
-    settings: {},
-    kind: 'pages',
-    route: '/about',
-    compiledPath: 'pages/about.js',
-  })
+  assert.equal(manifests.kind === 'app' && manifests.route.key, '/about/page')
 })
 
 // Value: protects=two equally specific routes, one per router, stay the conflict Next refuses; fails_when=the comparison picks one router for an equal pair; why_new=Codex review in /ship pass 1 (Cycle 0065); seam=none; no_claim=none beyond protects
@@ -400,7 +321,6 @@ test('an App route and a Pages route of the same static path stay a conflict', a
   await writeFile(join(workspace, 'pages/about.tsx'), 'export default 1\n')
   const fake = scriptedManifests([
     {
-      [ROUTES]: ROUTES_TEXT,
       [APP]: '{"/about/page":"app/about/page.js"}',
       [PAGES]: '{"/about":"pages/about.js"}',
     },
@@ -413,7 +333,6 @@ test('an App route and a Pages route of the same static path stay a conflict', a
   })
   // Assert
   assert.deepEqual(manifests, {
-    settings: {},
     kind: 'conflict',
     appKey: '/about/page',
     pagesRoute: '/about',
@@ -437,7 +356,6 @@ test('the router contest compares the Pages route with the App route Next serves
   await writeFile(join(workspace, 'pages/a/[...r].tsx'), 'export default 1\n')
   const fake = scriptedManifests([
     {
-      [ROUTES]: ROUTES_TEXT,
       [APP]:
         '{"/a/[...r]/page":"app/a/[...r]/page.js","/[x]/b/page":"app/[x]/b/page.js"}',
       [PAGES]: '{"/a/[...r]":"pages/a/[...r].js"}',
@@ -451,7 +369,6 @@ test('the router contest compares the Pages route with the App route Next serves
   })
   // Assert
   assert.deepEqual(manifests, {
-    settings: {},
     kind: 'conflict',
     appKey: '/a/[...r]/page',
     pagesRoute: '/a/[...r]',
@@ -459,11 +376,66 @@ test('the router contest compares the Pages route with the App route Next serves
   })
 })
 
+// Value: protects=an app whose middleware or rewrites setting answers a path with the page of another route, in either router: the run goes on with the page that answered; fails_when=such a path stays without a route and the start is refused; no_claim=that Next lists only the page that answered (measured with Next 13.5 to 16)
+test('a path that another route answers resolves to the one page Next compiled for it', async (context) => {
+  // Arrange
+  const pagesProject = await workspaceWithFolders(context, ['pages'])
+  const bothRouters = await workspaceWithFolders(context, ['app', 'pages'])
+  const ownDocuments = '"/_app":"pages/_app.js","/_error":"pages/_error.js"'
+  // Act
+  const byPages = await readNextRouteManifests({
+    workspace: pagesProject,
+    entryPath: '/deals',
+    ...scriptedManifests([
+      { [PAGES]: `{${ownDocuments},"/[lang]/deals":"pages/[lang]/deals.js"}` },
+    ]),
+  })
+  const byApp = await readNextRouteManifests({
+    workspace: bothRouters,
+    entryPath: '/',
+    ...scriptedManifests([
+      {
+        [PAGES]: `{${ownDocuments}}`,
+        [APP]: '{"/[lang]/(site)/page":"app/[lang]/(site)/page.js"}',
+      },
+    ]),
+  })
+  // The App router's own page for a missing address answers nothing here.
+  const byPagesBesideApp = await readNextRouteManifests({
+    workspace: bothRouters,
+    entryPath: '/',
+    ...scriptedManifests([
+      {
+        [PAGES]: `{${ownDocuments},"/[lang]":"pages/[lang].js"}`,
+        [APP]: '{"/_not-found/page":"app/_not-found/page.js"}',
+      },
+    ]),
+  })
+  // Assert
+  assert.deepEqual(byPagesBesideApp, {
+    kind: 'pages',
+    route: '/[lang]',
+    compiledPath: 'pages/[lang].js',
+  })
+  assert.deepEqual(byPages, {
+    kind: 'pages',
+    route: '/[lang]/deals',
+    compiledPath: 'pages/[lang]/deals.js',
+  })
+  assert.deepEqual(byApp, {
+    kind: 'app',
+    route: {
+      key: ['', '[lang]', '(site)', 'page'].join('/'),
+      path: 'server/app/[lang]/(site)/page_client-reference-manifest.js',
+    },
+  })
+})
+
 test('an entry path neither manifest lists stays unresolved after the whole ten-second poll', async (context) => {
   // Arrange
   const workspace = await workspaceWithFolders(context, ['src/pages'])
   const fake = scriptedManifests([
-    { [ROUTES]: ROUTES_TEXT, [PAGES]: '{"/":"pages/index.js"}' },
+    { [PAGES]: '{"/":"pages/index.js","/about":"pages/about.js"}' },
   ])
   // Act
   const manifests = await readNextRouteManifests({
@@ -473,7 +445,6 @@ test('an entry path neither manifest lists stays unresolved after the whole ten-
   })
   // Assert
   assert.deepEqual(manifests, {
-    settings: {},
     kind: 'unresolved',
     manifests: { pages: true, app: false },
   })
@@ -493,62 +464,15 @@ test('a project whose dev server wrote no manifests stays unresolved with none r
   })
   // Assert
   assert.deepEqual(manifests, {
-    settings: {},
     kind: 'unresolved',
     manifests: { pages: false, app: false },
   })
 })
 
-test('the routes manifest reports a basePath and an i18n setting, never its redirects', async (context) => {
-  // Arrange
-  const workspace = await workspaceWithFolders(context, ['pages'])
-  const fake = scriptedManifests([
-    {
-      [ROUTES]:
-        '{"basePath":"/docs","i18n":{"locales":["en","ja"],"defaultLocale":"en"},"redirects":[{"source":"/old","destination":"/new"}]}',
-      [PAGES]: '{"/":"pages/index.js"}',
-    },
-  ])
-  // Act
-  const manifests = await readNextRouteManifests({
-    workspace,
-    entryPath: '/',
-    ...fake,
-  })
-  // Assert
-  assert.deepEqual(manifests, {
-    settings: { basePath: '/docs', i18n: true },
-    kind: 'pages',
-    route: '/',
-    compiledPath: 'pages/index.js',
-  })
-})
-
-test('an empty basePath and a null i18n are no settings', async (context) => {
-  // Arrange
-  const workspace = await workspaceWithFolders(context, ['pages'])
-  const fake = scriptedManifests([
-    {
-      [ROUTES]: '{"basePath":"","i18n":null}',
-      [PAGES]: '{"/":"pages/index.js"}',
-    },
-  ])
-  // Act
-  const manifests = await readNextRouteManifests({
-    workspace,
-    entryPath: '/',
-    ...fake,
-  })
-  // Assert
-  assert.deepEqual(manifests.settings, {})
-})
-
 test('an unparsable Pages manifest fails the read naming the manifest file once the poll ends', async (context) => {
   // Arrange
   const workspace = await workspaceWithFolders(context, ['pages'])
-  const fake = scriptedManifests([
-    { [ROUTES]: ROUTES_TEXT, [PAGES]: '{"/":"pages/index.js"' },
-  ])
+  const fake = scriptedManifests([{ [PAGES]: '{"/":"pages/index.js"' }])
   // Act / Assert
   await assert.rejects(
     readNextRouteManifests({ workspace, entryPath: '/', ...fake }),
@@ -560,51 +484,6 @@ test('an unparsable Pages manifest fails the read naming the manifest file once 
   assert.equal(fake.slept.length, 40)
 })
 
-test('an unparsable routes manifest never quotes its redirect sources in the failure', async (context) => {
-  // Arrange
-  const workspace = await workspaceWithFolders(context, ['pages'])
-  const fake = scriptedManifests([
-    {
-      [ROUTES]: '{"redirects":[{"source":"/SECRET-old-path","destination"',
-      [PAGES]: '{"/":"pages/index.js"}',
-    },
-  ])
-  // Act / Assert
-  await assert.rejects(
-    readNextRouteManifests({ workspace, entryPath: '/', ...fake }),
-    {
-      message:
-        'Next route manifest .next/dev/routes-manifest.json could not be read: it is not valid JSON',
-    },
-  )
-})
-
-// Value: protects=a manifest read that still fails when the poll ends is thrown before the router contest looks up any source file; fails_when=the contest's file lookups run first (and can fail or wait first) although the read failure decides the answer; why_new=Cycle 0066 task 22 (native adversarial review, Cycle 0065 fix-check 1); seam=loadModule replaces the two source lookups with recorders; no_claim=the lookups' own behavior (findNextPagesSource tests)
-test('a failed manifest read ends the poll with its error before the router contest looks up a source', async (context) => {
-  // Arrange
-  const workspace = await workspaceWithFolders(context, ['app', 'pages'])
-  const { read, lookups } = await readerWithRecordedLookups()
-  const fake = scriptedManifests([
-    {
-      [ROUTES]: '{"basePath":',
-      [APP]: '{"/about/page":"app/about/page.js"}',
-      [PAGES]: '{"/[...slug]":"pages/[...slug].js"}',
-    },
-  ])
-  // Act
-  const failure = await read({ workspace, entryPath: '/about', ...fake }).then(
-    () => undefined,
-    (error: unknown) => error,
-  )
-  // Assert
-  assert.ok(failure instanceof Error, String(failure))
-  assert.equal(
-    failure.message,
-    'Next route manifest .next/dev/routes-manifest.json could not be read: it is not valid JSON',
-  )
-  assert.deepEqual(lookups, [])
-})
-
 // Value: protects=a run cancelled while the last round is read ends at the router contest's source lookup with its abort reason; fails_when=the contest looks its sources up without the run's signal and answers as if the run went on; why_new=Cycle 0066 task 22 (the contest ran without the abort signal); seam=the scripted reader aborts during the last read; no_claim=cancelling a real dev server
 test('a run cancelled during the last manifest round ends at the router contest with its abort reason', async (context) => {
   // Arrange
@@ -614,7 +493,6 @@ test('a run cancelled during the last manifest round ends at the router contest 
   const controller = new AbortController()
   const fake = scriptedManifests([
     {
-      [ROUTES]: ROUTES_TEXT,
       [APP]: '{"/about/page":"app/about/page.js"}',
       [PAGES]: '{"/[...slug]":"pages/[...slug].js"}',
     },
@@ -642,8 +520,8 @@ test('a Pages manifest caught half-written in one round is read whole in the nex
   // Arrange
   const workspace = await workspaceWithFolders(context, ['pages'])
   const fake = scriptedManifests([
-    { [ROUTES]: ROUTES_TEXT, [PAGES]: '{"/":"pages/ind' },
-    { [ROUTES]: ROUTES_TEXT, [PAGES]: '{"/":"pages/index.js"}' },
+    { [PAGES]: '{"/":"pages/ind' },
+    { [PAGES]: '{"/":"pages/index.js"}' },
   ])
   // Act
   const manifests = await readNextRouteManifests({
@@ -653,7 +531,6 @@ test('a Pages manifest caught half-written in one round is read whole in the nex
   })
   // Assert
   assert.deepEqual(manifests, {
-    settings: {},
     kind: 'pages',
     route: '/',
     compiledPath: 'pages/index.js',
@@ -666,7 +543,6 @@ test('an App Router entry path resolves on the App matcher', async (context) => 
   const workspace = await workspaceWithFolders(context, ['src/app'])
   const fake = scriptedManifests([
     {
-      [ROUTES]: ROUTES_TEXT,
       [APP]: '{"/page":"app/page.js","/login/page":"app/login/page.js"}',
       [PAGES]: '{"/_app":"pages/_app.js","/_error":"pages/_error.js"}',
     },
@@ -679,12 +555,40 @@ test('an App Router entry path resolves on the App matcher', async (context) => 
   })
   // Assert
   assert.deepEqual(manifests, {
-    settings: {},
     kind: 'app',
     route: {
       key: '/login/page',
-      path: '.next/dev/server/app/login/page_client-reference-manifest.js',
+      path: 'server/app/login/page_client-reference-manifest.js',
     },
+  })
+})
+
+test('the manifests of a Next before 16 or of a custom distDir are read from the build folder of the app', async (context) => {
+  // Arrange
+  const workspace = await workspaceWithFolders(context, ['app', 'pages'])
+  const fake = scriptedManifests([
+    {
+      'build/web/server/app-paths-manifest.json': '{"/page":"app/page.js"}',
+      'build/web/server/pages-manifest.json': '{"/shed":"pages/shed.js"}',
+      [APP]: '{}',
+      [PAGES]: '{}',
+    },
+  ])
+  // Act
+  const manifests = await readNextRouteManifests({
+    workspace,
+    entryPath: '/shed',
+    nextPackage: withNextSettings(rootNextPackage(workspace), {
+      buildFolder: 'build/web',
+      pageExtensions: ['tsx'],
+    }),
+    ...fake,
+  })
+  // Assert
+  assert.deepEqual(manifests, {
+    kind: 'pages',
+    route: '/shed',
+    compiledPath: 'pages/shed.js',
   })
 })
 
@@ -692,7 +596,7 @@ test('a cancelled run ends the manifest poll with its abort reason', async (cont
   // Arrange
   const workspace = await workspaceWithFolders(context, ['pages'])
   const controller = new AbortController()
-  const fake = scriptedManifests([{ [ROUTES]: ROUTES_TEXT }])
+  const fake = scriptedManifests([{}])
   const sleep = async (milliseconds: number): Promise<void> => {
     await fake.sleep(milliseconds)
     controller.abort(new Error('Run cancelled'))
@@ -712,22 +616,17 @@ test('a cancelled run ends the manifest poll with its abort reason', async (cont
   assert.deepEqual(fake.slept, [250])
 })
 
-test('the measured Next 16 manifests of the P02 example resolve its root page through the real workspace reader', async (context) => {
+test('the manifests a Next 16 dev server wrote resolve the root page through the real workspace reader', async (context) => {
   // Arrange
   const workspace = await workspaceWithFolders(context, [
     'src/pages',
     '.next/dev/server',
   ])
-  await copyFile(
-    join(MEASURED, 'routes-manifest.json'),
-    join(workspace, ROUTES),
-  )
   await copyFile(join(MEASURED, 'pages-manifest.json'), join(workspace, PAGES))
   // Act
   const manifests = await readNextRouteManifests({ workspace, entryPath: '/' })
   // Assert
   assert.deepEqual(manifests, {
-    settings: {},
     kind: 'pages',
     route: '/',
     compiledPath: 'pages/index.js',

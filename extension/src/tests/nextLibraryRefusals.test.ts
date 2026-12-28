@@ -13,8 +13,8 @@ import { refusalFailureOf } from '../utils/refusalFailureOf'
 test('a Next library stop refusal names the library, the file and that nothing started', () => {
   // Arrange
   const error = nextLibraryStopUnsupportedRefusal(
-    'react-redux',
-    'src/hooks/useSelector.ts',
+    'react-statebox',
+    'src/hooks/useBox.ts',
   )
   // Act
   const described = error.describe()
@@ -22,8 +22,8 @@ test('a Next library stop refusal names the library, the file and that nothing s
   assert.equal(described.code, 'NEXT_STOP_NOT_SEALED')
   assert.deepEqual(described.details, {
     reason: 'library-stop-unsupported',
-    library: 'react-redux',
-    file: 'src/hooks/useSelector.ts',
+    library: 'react-statebox',
+    file: 'src/hooks/useBox.ts',
     sideEffects: 'none',
   })
   assert.ok(
@@ -50,7 +50,7 @@ test('a Next library stop refusal tells the chat to stop in the Example or run w
 // Value: protects=a library redirect that a Next compiler did not take is refused as partial side effects and names the compilers; fails_when=the code, reason, compilers, library or "partial" side effects change; no_claim=that the preload reports the compilers
 test('a Next library redirect refusal names the missing compilers and that the server was stopped', () => {
   // Arrange
-  const error = nextLibraryRedirectNotAppliedRefusal('react-redux', [
+  const error = nextLibraryRedirectNotAppliedRefusal('react-statebox', [
     'server',
     'edge-server',
   ])
@@ -60,7 +60,7 @@ test('a Next library redirect refusal names the missing compilers and that the s
   assert.equal(described.code, 'NEXT_UNSUPPORTED_SETTING')
   assert.deepEqual(described.details, {
     reason: 'library-redirect-not-applied',
-    library: 'react-redux',
+    library: 'react-statebox',
     compilers: ['server', 'edge-server'],
     sideEffects: 'partial',
   })
@@ -104,7 +104,7 @@ test('the shared NEXT_UNSUPPORTED_SETTING recovery still speaks of basePath and 
   // Arrange / Act
   const recovery = ERROR_RECOVERY.NEXT_UNSUPPORTED_SETTING
   // Assert
-  assert.ok(recovery.includes('basePath or i18n routing'))
+  assert.ok(recovery.includes('basePath, i18n routing or a distDir'))
 })
 
 // Value: protects=a refusal the run records as failure text restores its code and its message sentence for the service; fails_when=a library refusal's text stops leading with its code or loses its sentence; no_claim=that details survive the text (the thrown error carries them)

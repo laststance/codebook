@@ -18,7 +18,7 @@ const manifestNameSchema = z.looseObject({ name: z.string().min(1) })
  * @param declaredPackageRoot - The declared `library.packageRoot`, relative to the repository root.
  * @returns The package name, or `undefined` when the file is missing, unreadable, holds no valid npm package name, or its real path lies outside the repository; callers then show the declared folder instead.
  * @example
- * await readLibraryPackageName('/repo', 'packages/toolkit') // => '@reduxjs/toolkit'
+ * await readLibraryPackageName('/repo', 'packages/widgets') // => '@acme/widgets'
  */
 export async function readLibraryPackageName(
   repositoryRoot: string,

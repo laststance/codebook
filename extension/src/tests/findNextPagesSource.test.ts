@@ -150,44 +150,34 @@ for (const compiledPath of [
     })
   })
 
-// Value: protects=a page whose only source has another extension (a custom pageExtensions) is missing with that file named, so the router contest does not call the listing stale; fails_when=the about.mdx file is not named; why_new=Cycle 0066 task 21 (gone told apart from another extension); seam=none; no_claim=which extensions Next's pageExtensions holds
-test('a page whose only source has another extension is missing with that file named', async (context) => {
+test('a page is found by the extensions of the project, folder index pages included, and no other file is its source', async (context) => {
   // Arrange
   const workspace = await temporaryWorkspace(context)
-  await writeStandIn(workspace, 'pages/about.mdx')
+  await writeStandIn(workspace, 'pages/about.page.tsx')
+  await writeStandIn(workspace, 'pages/guide/index.mdx')
+  await writeStandIn(workspace, 'pages/plain.tsx')
+  const extensions = ['page.tsx', 'mdx']
   // Act
-  const lookup = await findNextPagesSource(workspace, 'pages/about.js')
-  // Assert
-  assert.deepEqual(lookup, {
-    kind: 'missing',
-    folder: 'pages',
-    tried: [
-      'pages/about.tsx',
-      'pages/about/index.tsx',
-      'pages/about.ts',
-      'pages/about/index.ts',
-      'pages/about.jsx',
-      'pages/about/index.jsx',
-      'pages/about.js',
-      'pages/about/index.js',
-    ],
-    otherExtension: 'pages/about.mdx',
-  })
-})
-
-// Value: protects=a folder index page whose only source has another extension is named too, so the second stem Next tries is probed as well; fails_when=only the page file's stem is probed; why_new=Cycle 0066 task 21 (gone told apart from another extension); seam=none; no_claim=none
-test('a folder index page whose only source has another extension is missing with that file named', async (context) => {
-  // Arrange
-  const workspace = await temporaryWorkspace(context)
-  await writeStandIn(workspace, 'src/pages/docs/index.mdx')
-  // Act
-  const lookup = await findNextPagesSource(workspace, 'pages/docs.js')
-  // Assert
-  assert.equal(lookup.kind, 'missing')
-  assert.equal(
-    lookup.kind === 'missing' && lookup.otherExtension,
-    'src/pages/docs/index.mdx',
+  const lookups = await Promise.all(
+    ['pages/about.js', 'pages/guide.js', 'pages/plain.js'].map((compiled) =>
+      findNextPagesSource(workspace, compiled, undefined, extensions),
+    ),
   )
+  // Assert
+  assert.deepEqual(lookups, [
+    { kind: 'found', path: 'pages/about.page.tsx', folder: 'pages' },
+    { kind: 'found', path: 'pages/guide/index.mdx', folder: 'pages' },
+    {
+      kind: 'missing',
+      folder: 'pages',
+      tried: [
+        'pages/plain.page.tsx',
+        'pages/plain/index.page.tsx',
+        'pages/plain.mdx',
+        'pages/plain/index.mdx',
+      ],
+    },
+  ])
 })
 
 // Value: protects=a cancelled run ends the Pages source lookup with its abort reason instead of finishing it; fails_when=the signal is ignored and the lookup answers found; why_new=Cycle 0066 task 22 (the router contest's lookups ran without the abort signal); seam=an already aborted signal; no_claim=cancel timing between two candidates
@@ -229,7 +219,7 @@ test('a page source that is a link out of the workspace is not followed and not 
   })
 })
 
-test('the measured P02 example’s root page is found in src/pages/index.tsx', async (context) => {
+test('the measured application’s root page is found in src/pages/index.tsx', async (context) => {
   // Arrange
   const workspace = await temporaryWorkspace(context)
   const { pagesFiles } = z
@@ -239,7 +229,7 @@ test('the measured P02 example’s root page is found in src/pages/index.tsx', a
         await readFile(
           join(
             __dirname,
-            '../../src/tests/fixtures/next-pages/nextjs/pages-files.json',
+            '../../src/tests/fixtures/next-pages/reading-room/pages-files.json',
           ),
           'utf8',
         ),

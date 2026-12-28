@@ -1,25 +1,27 @@
 import {
   DEV_SERVER_LOOK_UP,
+  EXPLAIN_A_STOP,
   MILLISECONDS_PER_SECOND,
   NEXT_PACKAGE_DISCOVERY_APP_LIMIT,
-  LIBRARY_BUILD_TIMEOUT_MS,
-  NEXT_PACKAGE_DISCOVERY_MAX_DEPTH,
   REACT_SCRIPTS_APP_SELECTION_RULE,
-  REACT_SCRIPTS_FOUR_MINIMUM_API,
   REACT_SCRIPTS_LIBRARY_MINIMUM_API,
   REACT_SCRIPTS_MINIMUM_API,
+  REACT_SCRIPTS_OTHER_MAJORS_REASON,
   REACT_SCRIPTS_SERVED_SCRIPTS_MAX,
   REACT_SCRIPTS_SUPPORTED_MAJORS,
   REPOSITORY_OPERATION_ACTION,
   REPOSITORY_SETUP_TIMEOUT_MS,
+  SINGLE_BUNDLE_SIZE_LIMIT_NOTE,
   START_OPTIONS_API,
 } from './constants'
+import { LIBRARY_BUILD_HELP } from './libraryBuildHelp'
 import { LIBRARY_STOP_REASONS, packageRootAnchor } from './nextHelp'
 import { PAGE_REQUESTS_FORMAT_CLAUSE } from './pageRequestsHelp'
 import {
   REACT_SCRIPTS_REFUSAL_CODES,
   reactScriptsHelpAnchor,
 } from './reactScriptsRefusals'
+import { majorRange } from './utils/majorRange'
 import {
   VITE_LIBRARY_CONFIGURATION,
   VITE_NESTED_CONFIGURATION,
@@ -34,7 +36,7 @@ export const REACT_SCRIPTS_NESTED_CONFIGURATION = {
   adapter: 'react-scripts-dev',
   source: {
     ...VITE_NESTED_CONFIGURATION.source,
-    path: 'apps/my-app/src/components/Counter.js',
+    path: 'apps/my-app/src/components/DetailsPanel.js',
   },
 } as const
 
@@ -48,7 +50,7 @@ const REACT_SCRIPTS_LIBRARY_CONFIGURATION = {
   packageRoot: 'examples/widgets-cra',
   source: {
     ...VITE_LIBRARY_CONFIGURATION.source,
-    path: 'examples/widgets-cra/src/features/counter/counter.js',
+    path: 'examples/widgets-cra/src/index.js',
   },
 } as const
 
@@ -101,8 +103,8 @@ const REACT_SCRIPTS_LIBRARY_REFUSALS = {
   'not-a-dependency': {
     code: 'LIBRARY_BUILD_UNSUPPORTED',
     meaning:
-      "Neither the Example's package.json nor the installed manifest of one of its direct dependencies lists the library, so the Example does not use it. Nothing started (details.sideEffects none).",
-    fix: 'Tell the learner the Example does not depend on that library, directly or through a direct dependency; drop library, saying the Example then runs its installed copy.',
+      "Neither the Example's package.json nor any package installed for it lists the library, so the Example does not use it. Nothing started (details.sideEffects none).",
+    fix: 'Tell the learner the Example does not depend on that library; drop library.',
   },
   'library-redirect-not-applied': {
     code: 'REACT_SCRIPTS_UNSUPPORTED',
@@ -159,17 +161,18 @@ function reactScriptsLibraryHelp() {
     minimumApi: REACT_SCRIPTS_LIBRARY_MINIMUM_API,
     requires: `codebook_status reports API ${REACT_SCRIPTS_LIBRARY_MINIMUM_API} or later (compare the number after the dot as a whole number). An older Codebook refuses library under react-scripts-dev as an unknown key: tell the learner to update Codebook and do not run the Example by another route.`,
     whenToUse:
-      "The Create React App Example lives below the root of a library repository and uses that library: its package.json lists the library, or the installed manifest of one of its direct dependencies does, so its own node_modules holds an installed copy, not the checked-out source. Declare library.packageRoot (the library package's folder, relative to the repository root; \".\" when the library is the repository root itself, even though the Example lies below it; never the Example's own folder or a folder inside it) together with the Example's nested packageRoot, and the Example runs on the checked-out library. A react-scripts app at the repository root with library is refused (library-needs-package-root). Without library the Example runs the installed copy: say so to the learner and never call that copy the checked-out library.",
+      "The Create React App Example lives below the root of a library repository and uses that library by a published version, directly or through another package, so the installed packages hold a published copy, not the checked-out source. Declare library.packageRoot (the library package's folder, relative to the repository root; \".\" when the library is the repository root itself, even though the Example lies below it; never the Example's own folder or a folder inside it) together with the Example's nested packageRoot, and the Example runs on the checked-out library. A react-scripts app at the repository root with library is refused (library-needs-package-root). Without library the Example runs the installed copy: say so to the learner and never call that copy the checked-out library.",
     whatRuns: [
       "The learner's editor confirmation comes first and names the build and pack, because the build runs the project's own build scripts. Tell the learner a build will run and to answer the editor's confirmation; a declined confirmation starts nothing.",
-      "The repository's package manager runs the library's own build script in library.packageRoot, then packs the library into the run's private folder with lifecycle scripts off.",
+      LIBRARY_BUILD_HELP.build,
       "Codebook then starts the Example's own react-scripts with a preload that redirects the Example's imports of the library to the packed copy; the Example's files and its node_modules stay as they are, and the react-scripts caches (webpack, babel-loader, ESLint and the TypeScript checker's build info) go to the run's private folder.",
-      `The build and pack together are bounded at ${LIBRARY_BUILD_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s. Codebook never installs packages.`,
+      LIBRARY_BUILD_HELP.limit,
     ],
     phase:
       'The run reads confirming, then building, then running. codebook_start answers its receipt at once; keep reading the run resource with `waitSeconds: 45` while it reads confirming (the learner is answering the editor dialog) and do not end your turn there.',
     facts:
-      'The run resource carries library: { package, version, packageRoot, revision, dirty, packageManager, buildMs, packMs, tarballSha256, installedVersion, prepared, observation, loaded, loadCount, publishedCopyLoaded, publishedCopyPath, cleanup }, the same shape as a node-script and a vite-dev run. For react-scripts loaded means a module of the packed copy was in a bundle the page parsed (matched by the parsed script\'s SHA-256 against the compilation report), and publishedCopyLoaded means another copy was in such a bundle. When a direct dependency of the Example, not the Example itself, declares the library, the facts add reachedThrough (at most 16 sorted package names) and reachedThroughCount, and the correspondence sentence adds ", declared by <dependencies> in this Example": say declared by, never imported by.',
+      "The run resource carries library: { package, version, packageRoot, revision, dirty, packageManager, buildMs, packMs, tarballSha256, installedVersion, prepared, observation, loaded, loadCount, publishedCopyLoaded, publishedCopyPath, cleanup }, the same shape as a node-script and a vite-dev run. For react-scripts loaded means a module of the packed copy was in a bundle the page parsed (matched by the parsed script's SHA-256 against the compilation report), and publishedCopyLoaded means another copy was in such a bundle.",
+    dependency: LIBRARY_BUILD_HELP.dependency,
     observationStates: [
       'prepared: the library was built and packed. It alone proves nothing about what the page parsed.',
       'loaded true, publishedCopyLoaded false, observation complete: a module of the packed copy was in a parsed bundle and no other copy was. Say "ran on the checked-out library" only then.',
@@ -182,9 +185,8 @@ function reactScriptsLibraryHelp() {
       "A browser stop in the library's checked-out source (a file below library.packageRoot, never in node_modules) is sealed against the served bundle's source map and pauses there. Its refusals, in the order the checks run, are library-build-stale, library-not-in-build, library-build-unmapped (details.cause) and, during the run, library-build-changed; each carries details.library and details.sideEffects partial.",
     limits: [
       "Versions can differ from a fresh install: the library's dependencies come from its own install, not from the Example's.",
-      `One library per run; browser stops only; the Example must use react-scripts 4 or 5 (react-scripts 4 needs API ${REACT_SCRIPTS_FOUR_MINIMUM_API} or later, and the redirect counts as applied only when the compile report names the packed library among its modules; react-scripts 4 reads no package's own source maps, so Codebook hands webpack the packed library's own source maps and a stop in its checked-out source seals as on react-scripts 5).`,
+      `One library per run; browser stops only; the Example must use react-scripts ${majorRange(REACT_SCRIPTS_SUPPORTED_MAJORS)} (the redirect counts as applied only when the compile report names the packed library among its modules; react-scripts 3 and 4 read no package's own source maps, so Codebook hands webpack the packed library's own source maps and a stop in its checked-out source seals as on react-scripts 5).`,
       'A react-scripts installation whose webpack configuration the preload cannot wrap is refused after the first compile (library-redirect-not-applied) before the browser opens, so nothing ran on the installed copy; a new run without library then uses the installed copy.',
-      'Yarn and Bun repositories are refused (package-manager-unsupported); the Example runs its installed copy.',
     ],
     studies: `A react-scripts-dev run that declares library is saved as study format 17 (.study.v17.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}, with its retained configuration and the library facts; a run without library keeps the format it takes today. An older Codebook lists a format 17 study as saved by a newer Codebook; update Codebook to open it. The replay reads only the saved facts and recorded evidence.`,
     sample: REACT_SCRIPTS_LIBRARY_CONFIGURATION,
@@ -196,9 +198,9 @@ const REACT_SCRIPTS_REFUSAL_REASONS = {
   REACT_SCRIPTS_UNSUPPORTED: {
     'not-installed':
       "react-scripts is not installed inside the repository for the app folder. Ask the learner to run the app's own install command (details.installCommand); never run it yourself. Nothing started.",
-    'react-scripts-version': `The installed react-scripts is not major ${REACT_SCRIPTS_SUPPORTED_MAJORS.join(' or ')} (details.installedVersion; details.supportedMajors lists the supported majors and details.requiredMajor names the newest one); react-scripts 3 or older, or a major newer than 5, is listed by codebook_status but refused. Tell the learner; never change the app's dependencies. Nothing started.`,
+    'react-scripts-version': `The installed react-scripts is not major ${majorRange(REACT_SCRIPTS_SUPPORTED_MAJORS)} (details.installedVersion; details.supportedMajors lists the supported majors and details.requiredMajor names the newest one); the app is listed by codebook_status but refused: ${REACT_SCRIPTS_OTHER_MAJORS_REASON}. Tell the learner; never change the app's dependencies. Nothing started.`,
     'node-version-unreadable':
-      'The Node that runs react-scripts 4 reported no readable version, and react-scripts 4 needs a different Node option on Node 17 or later than on older Node. Ask the learner to point codebook.nodeExecutable at a working Node; never edit the project. Nothing started.',
+      'The Node that runs react-scripts 3 or 4 reported no readable version, and those two need a different Node option on Node 17 or later than on older Node. Ask the learner to point codebook.nodeExecutable at a working Node; never edit the project. Nothing started.',
     'start-script-not-react-scripts': `The start script is not exactly react-scripts start, optionally after NAME=value assignments and statements joined with && (details.script describes the structure of the script: command words and assignment names, never values). When it only wraps react-scripts start (concurrently, cross-env, a wrapper file), declare devServer.command "react-scripts start" (API ${START_OPTIONS_API}, see devServer) and tell the learner what else of the script then does not run; otherwise tell the learner. Never edit the scripts. Nothing started.`,
     'start-command-not-needed':
       "devServer.command is declared, but Codebook starts this app from its own start script. Leave the command out, so the run follows the project's script; devServer.env can stay. Nothing started.",
@@ -236,7 +238,7 @@ const REACT_SCRIPTS_REFUSAL_REASONS = {
       "The served source map exceeds a reading limit (details.limit, details.limitValue), so the stop cannot be sealed. Tell the learner the app's bundle is too large for this version to seal; never edit the project. The owned server was stopped and no click was sent.",
     'script-off-origin':
       'A script the entry page names (details.subject) redirected off the owned loopback origin, and Codebook reads only scripts served by the app it started. Tell the learner the app serves a script from elsewhere and cannot be observed in this version; never edit the project. The owned server was stopped and no click was sent.',
-    'too-many-scripts': `The entry page names more same-origin scripts than Codebook reads (details.subject gives the count; the limit is ${REACT_SCRIPTS_SERVED_SCRIPTS_MAX}). A react-scripts 4 app serves a runtime and chunks, and a very split bundle exceeds the limit. Tell the learner; never edit the project. The owned server was stopped and no click was sent.`,
+    'too-many-scripts': `The entry page names more same-origin scripts than Codebook reads (details.subject gives the count; the limit is ${REACT_SCRIPTS_SERVED_SCRIPTS_MAX}). A react-scripts 3 or 4 app serves a runtime and chunks, and a very split bundle exceeds the limit. Tell the learner; never edit the project. The owned server was stopped and no click was sent.`,
     'script-too-large':
       "A script the entry page names (details.subject) is over Codebook's reading limit, so the served scripts cannot be sealed. Tell the learner the app's bundle is too large for this version to seal; never edit the project. The owned server was stopped and no click was sent.",
     'map-unreadable':
@@ -248,7 +250,7 @@ const REACT_SCRIPTS_REFUSAL_REASONS = {
 >
 
 /**
- * Builds the `reactScriptsQuickStart` key of `codebook://help/repository-browser`: how to run a Create React App app (react-scripts 4 or 5) at or below the repository root (API 1.25).
+ * Builds the `reactScriptsQuickStart` key of `codebook://help/repository-browser`: how to run a Create React App app at or below the repository root (API 1.25).
  *
  * Why it exists: a chat that meets a Create React App app (a library's `examples/` folder, a monorepo) needs the selection rule, the exact configuration shape, the refusal fixes and the limits before it reads the long sections. Called by the resource reader for the repository-browser help, which spreads the result among its keys.
  *
@@ -261,15 +263,15 @@ export function reactScriptsHelp() {
     reactScriptsQuickStart: {
       anchor: packageRootAnchor('react-scripts-quick-start'),
       minimumApi: REACT_SCRIPTS_MINIMUM_API,
-      summary: `For a Create React App app (react-scripts 4 or 5) at the repository root or below it: configure adapter "react-scripts-dev" in a version 3 configuration and use the same tools in the same order as for a Vite app. Use it only when profiles[].prerequisites.adapters["react-scripts-dev"].ready is true in codebook_status. ${DEV_SERVER_LOOK_UP} A react-scripts 4 app needs codebook_status to report API ${REACT_SCRIPTS_FOUR_MINIMUM_API} or later (an older Codebook refuses it as react-scripts-version: tell the learner to update Codebook); on Node 17 or later Codebook adds --openssl-legacy-provider to the NODE_OPTIONS of the app's own process only, after the learner's own value, and never installs or changes the app's dependencies (the learner runs the app's own install command); the learner's own NODE_OPTIONS is the start script's NODE_OPTIONS= assignment, else the editor's environment, and Codebook appends the flag after it. Codebook starts the app's own react-scripts on a loopback port, the app is ready after its first compile, and a browser stop in the app's own source pauses in the native debugger. It is never a server participant.`,
+      summary: `For a Create React App app (react-scripts ${majorRange(REACT_SCRIPTS_SUPPORTED_MAJORS)}) at the repository root or below it: configure adapter "react-scripts-dev" in a version 3 configuration and use the same tools in the same order as for a Vite app. Use it only when profiles[].prerequisites.adapters["react-scripts-dev"].ready is true in codebook_status. ${DEV_SERVER_LOOK_UP} With react-scripts 3 or 4 on Node 17 or later Codebook adds --openssl-legacy-provider to the NODE_OPTIONS of the app's own process only, after the learner's own value, and never installs or changes the app's dependencies (the learner runs the app's own install command); the learner's own NODE_OPTIONS is the start script's NODE_OPTIONS= assignment, else the editor's environment, and Codebook appends the flag after it. Codebook starts the app's own react-scripts on a loopback port, the app is ready after its first compile, and a browser stop in the app's own source pauses in the native debugger. It is never a server participant.`,
       selectionRule: REACT_SCRIPTS_APP_SELECTION_RULE,
       versionCheck: `react-scripts-dev exists only in configuration version 3 and only when codebook_status reports API ${REACT_SCRIPTS_MINIMUM_API} or later (compare the number after the dot as a whole number). On an older API, or when a start refuses the adapter name, tell the learner to update Codebook and do not run the app by another route.`,
       status: {
         rootIsApp:
           'react-scripts-dev readiness: true when the root package.json declares react-scripts. Only then is the root a candidate.',
-        packages: `Array of the react-scripts apps below the root that tracked package.json files declare (depth ${NEXT_PACKAGE_DISCOVERY_MAX_DEPTH} or less, at most ${NEXT_PACKAGE_DISCOVERY_APP_LIMIT}): { packageRoot, installed, ready, version?, missing[], startScript }. packageRoot is the exact value to declare; missing lists react-scripts-installed, react-scripts-5, start-script, prestart-script or not-a-react-scripts-app.`,
+        packages: `Array of the react-scripts apps below the root that tracked package.json files declare, at any depth (at most ${NEXT_PACKAGE_DISCOVERY_APP_LIMIT}, nearest to the root first): { packageRoot, installed, ready, version?, missing[], startScript }. packageRoot is the exact value to declare; missing lists react-scripts-installed, react-scripts-version (no supported major), start-script, prestart-script or not-a-react-scripts-app.`,
         packagesTruncated:
-          'true when the list is incomplete; packagesTruncatedReason says why. When it is true and the app the question names is not in packages, declare its repository-relative packageRoot from the repository files; the start checks it.',
+          'true when the list is incomplete; packagesTruncatedReason and a sentence in notes say why. Whenever the app the question names is not in packages, one Git does not track for example, declare its repository-relative packageRoot from the repository files; the start checks it.',
       },
       configurationNested: REACT_SCRIPTS_NESTED_CONFIGURATION,
       example:
@@ -277,9 +279,9 @@ export function reactScriptsHelp() {
       callOrder: [
         'codebook_status: confirm the react-scripts-dev readiness (ready, or the packages entry; or it reads startableWith devServer.command) and copy instanceId.',
         'codebook_sources, then codebook_source: read the file the stop is in; copy its path, full SHA-256 and the line and column from numberedText.',
-        'codebook_publish_book: publish a source-only article whose node cites that file.',
+        'codebook_publish_book: publish an article whose node cites that file (one short sentence of text is enough).',
         'codebook_start: profile repository-browser, the configuration above with the copied values and a stable key.',
-        `Poll the run resource until it reads ready, paused or an error; read its nextActions (it offers ${REPOSITORY_OPERATION_ACTION} while an operation is left) and send codebook_action ${REPOSITORY_OPERATION_ACTION} once per declared operation, each with a new stable key; at each pause explain the values, then codebook_continue with the current continueArguments.`,
+        `Poll the run resource until it reads ready, paused or an error; read its nextActions (it offers ${REPOSITORY_OPERATION_ACTION} while an operation is left) and send codebook_action ${REPOSITORY_OPERATION_ACTION} once per declared operation, each with a new stable key; at each pause ${EXPLAIN_A_STOP}. Then codebook_continue with the current continueArguments.`,
       ],
       refusals: Object.fromEntries(
         REACT_SCRIPTS_REFUSAL_CODES.map((code) => [
@@ -292,12 +294,13 @@ export function reactScriptsHelp() {
       ),
       library: reactScriptsLibraryHelp(),
       limits: [
-        `react-scripts 4 and 5 are supported (react-scripts 4 from API ${REACT_SCRIPTS_FOUR_MINIMUM_API}); react-scripts 3 or older is refused (REACT_SCRIPTS_UNSUPPORTED, react-scripts-version).`,
-        "react-scripts 4 on Node 17 or later gets --openssl-legacy-provider in the NODE_OPTIONS of the app's own process, after the learner's own NODE_OPTIONS value (the NODE_OPTIONS= assignment of the start script, else the editor's environment); a react-scripts 5 run keeps its environment as before; Codebook never changes the app's dependencies, so the learner installs them with the app's own install command.",
-        "The entry page may name several same-origin scripts (react-scripts 4 serves a runtime and chunks); Codebook reads only those under the page's webpack output folder (static/js/), ignores other scripts such as an env-config.js in public/, and counts only the read scripts toward the limit of 8: a stop seals in the script whose map names its file, and the app's own source and its libraries may be in different scripts.",
+        `react-scripts ${majorRange(REACT_SCRIPTS_SUPPORTED_MAJORS)} are supported; another major is refused (REACT_SCRIPTS_UNSUPPORTED, react-scripts-version): ${REACT_SCRIPTS_OTHER_MAJORS_REASON}.`,
+        "react-scripts 3 and 4 on Node 17 or later get --openssl-legacy-provider in the NODE_OPTIONS of the app's own process, after the learner's own NODE_OPTIONS value (the NODE_OPTIONS= assignment of the start script, else the editor's environment); a react-scripts 5 run keeps its environment as before; Codebook never changes the app's dependencies, so the learner installs them with the app's own install command.",
+        "The entry page may name several same-origin scripts (react-scripts 3 and 4 serve a runtime and chunks); Codebook reads only those under the page's webpack output folder (static/js/), ignores other scripts such as an env-config.js in public/, and counts only the read scripts toward the limit of 8: a stop seals in the script whose map names its file, and the app's own source and its libraries may be in different scripts.",
         "A stop in node_modules is refused (REACT_SCRIPTS_SEAL_FAILED, node-modules) because a published package is not the checked-out library: stop in the Example's own source, or, for an Example in a library repository, declare library (see the library section). Stops must lie inside the app's own folder, or in the library's checked-out source when library is declared.",
         `The start script must be exactly react-scripts start, optionally after NAME=value assignments and, since API ${START_OPTIONS_API}, after statements joined with &&, which are skipped and counted; any other form (cross-env, extra arguments, a wrapper) is refused unless devServer.command stands in for it (see devServer). A prestart script is refused. Codebook runs no project script.`,
         "Codebook sets CI=true, HOST, PORT and BROWSER for a react-scripts start, overriding the start script's assignments of the same names (PORT is set to the value the script declares, else 3000); a CI, HOST or BROWSER assignment of the script has no effect.",
+        `${SINGLE_BUNDLE_SIZE_LIMIT_NOTE} (REACT_SCRIPTS_SEAL_FAILED, map-limit or script-too-large).`,
         'Browser stops only: participant "server" is refused with react-scripts-dev.',
       ],
       studies: `A react-scripts-dev run is saved as study format 11 (.study.v11.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}, with its retained configuration, whether packageRoot is absent, "." or a nested folder. An older Codebook lists a format 11 study as saved by a newer Codebook; update Codebook to open it. It replays from recorded evidence after the app has stopped.`,

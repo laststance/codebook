@@ -39,8 +39,8 @@ test('a copy hit whose stack read outlasts the copy-hold timer is still resumed 
     {
       participant: 'server',
       serverSeal: 'rsc',
-      serverRuntime: { route: '/dashboard/invoices' },
-      entryPath: '/dashboard/invoices',
+      serverRuntime: { route: '/reception/bookings' },
+      entryPath: '/reception/bookings',
       documentReadyState: 'loading',
       mappings: COMPONENT_MAP,
       fixture: { source: COMPONENT_SOURCE, citationEndLine: 3 },
@@ -111,8 +111,8 @@ test('a handed-back copy pause that also names a learner breakpoint is not resum
     {
       participant: 'server',
       serverSeal: 'rsc',
-      serverRuntime: { route: '/dashboard/invoices' },
-      entryPath: '/dashboard/invoices',
+      serverRuntime: { route: '/reception/bookings' },
+      entryPath: '/reception/bookings',
       documentReadyState: 'loading',
       mappings: COMPONENT_MAP,
       fixture: { source: COMPONENT_SOURCE, citationEndLine: 3 },

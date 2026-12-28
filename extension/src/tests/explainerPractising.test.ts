@@ -118,23 +118,11 @@ test('a Quiz without a piece of code, or about another piece, shows the proving 
   }
 })
 
-// Value: protects=the learner of a quiz with two right answers or with the answer in its title, and the chat whose true question only looks like that; fails_when=an answer stands twice, or the whole right answer can be read above the choice, or a question that names all its answers is refused; why_new=Cycle 0211; seam=none
-test('a Quiz that repeats an answer or says the right one before the choice is refused, and a question that names all its answers is drawn', async () => {
-  // Arrange
-  const long = {
-    ...RING_QUIZ,
-    right: { ...RING_QUIZ.right, text: 'It sounds three times.' },
-  }
-
+// Value: protects=the learner of a quiz with two right answers; fails_when=an answer stands twice; seam=none
+test('a Quiz that repeats an answer is refused', async () => {
   // Act
   const twice = await drawn(withValueAt(RING_QUIZ, 'wrong.1.text', '10 TIMES.'))
   const right = await drawn(withValueAt(RING_QUIZ, 'wrong.0.text', '3  times'))
-  const told = await drawn({ ...long, title: 'Why it sounds three times' })
-  const asked = await drawn({
-    ...long,
-    question: 'Is it true that it sounds three times, or 2 times, or 10 times?',
-  })
-  const short = await drawn({ ...RING_QUIZ, title: 'Not always 3 times' })
 
   // Assert
   assert.deepEqual(refusalsOf(twice), [
@@ -143,11 +131,6 @@ test('a Quiz that repeats an answer or says the right one before the choice is r
   assert.deepEqual(refusalsOf(right), [
     '“ring-count” wrong[0].text: is the right answer. Write only answers that are wrong.',
   ])
-  assert.deepEqual(refusalsOf(told), [
-    '“ring-count” title: holds the right answer, which the reader would read before the choice. Say only what is asked.',
-  ])
-  assert.deepEqual(refusalsOf(asked), ['drawn'])
-  assert.deepEqual(refusalsOf(short), ['drawn'])
 })
 
 // Value: protects=the learner who puts the lines right; fails_when=the lines are printed in the order of the source or of the record, lose their indentation, carry the number of their line, or the reason of a line stands before the answer; why_new=Cycle 0211; seam=the invented project's lines
@@ -696,8 +679,8 @@ test('a Scene Player prints every scene with what each thing holds since an earl
   assert.doesNotMatch(html, /data-panel="\d" hidden/)
 })
 
-// Value: protects=the learner who presses Next and sees nothing change, or looks for a part that never acts; fails_when=a scene without a change, a thing no scene is about, or a name that is no thing is drawn; why_new=Cycle 0211; seam=none
-test('a Scene Player is refused for a scene that changes nothing, a thing that never acts and a name that is no thing', async () => {
+// Value: protects=the learner of a mechanism whose point is that nothing happens now, and the one who looks for a part that never acts; fails_when=a scene without a change is refused, or a thing no scene is about or a name that is no thing is drawn; why_new=“the copy is fresh, so nobody asks” could not be a scene; seam=none
+test('a Scene Player may have a scene in which nothing changes, and is refused for a thing that never acts and a name that is no thing', async () => {
   // Arrange: the last scene says again what the siren holds already.
   const still = withValueAt(RING_SCENES, 'scenes.3.holds', { siren: 'level 0' })
   const idle = {
@@ -717,9 +700,7 @@ test('a Scene Player is refused for a scene that changes nothing, a thing that n
   const outcomes = [await drawn(still), await drawn(idle), await drawn(strange)]
 
   // Assert
-  assert.deepEqual(refusalsOf(outcomes[0]!), [
-    '“ring-scenes” scenes[3]: changes nothing in the picture. Give it an arrow or what a thing now holds, or say its sentence in the scene before.',
-  ])
+  assert.deepEqual(refusalsOf(outcomes[0]!), ['drawn'])
   assert.deepEqual(refusalsOf(outcomes[1]!), [
     '“ring-scenes” things[3].id: no scene has an arrow at “horn” or says what it holds; take the thing out.',
   ])
@@ -772,17 +753,17 @@ test('a Scrollytelling gives every part its text and its lit lines: in one piece
   )
 })
 
-// Value: protects=the chat that names a wrong line or too many, which corrects it in one more try; fails_when=a line that does not hold the piece, a range past its bound or a file outside the index is drawn, or the refusal does not name the place; why_new=Cycle 0211; seam=none
-test('a wrong line, a range that is too long and a file outside the index are refused in every kind of the family, naming the place', async () => {
+// Value: protects=the chat that names a wrong line or too many, which corrects it in one more try; fails_when=a line that does not hold the piece, a range past its file or a file outside the index is drawn, or the refusal does not name the place; seam=none
+test('a wrong line, a range that leaves the file and a file outside the index are refused in every kind of the family, naming the place', async () => {
   // Act
   const outcomes = [
     await drawn(withValueAt(RING_QUIZ, 'right.line', 13)),
-    await drawn(withValueAt(RING_QUIZ, 'code.endLine', 40)),
+    await drawn(withValueAt(RING_QUIZ, 'code.endLine', 10)),
     await drawn(withValueAt(ARM_PROBLEM, 'code.path', 'src/none.ts')),
     await drawn(withValueAt(ARM_PROBLEM, 'pieces.3.endLine', 12)),
     await drawn(withValueAt(RING_SCENES, 'things.2.line', 2)),
     await drawn(withValueAt(RING_SCENES, 'scenes.1.line', 14)),
-    await drawn(withValueAt(ARM_STORY, 'parts.0.endLine', 12)),
+    await drawn(withValueAt(ARM_STORY, 'parts.0.endLine', 99)),
   ]
 
   // Assert
@@ -792,10 +773,10 @@ test('a wrong line, a range that is too long and a file outside the index are re
       '“ring-count” right.line: src/alarm.ts:13 does not hold the piece in “has”. It stands on line 12.',
       '“ring-count” code.endLine: must be a line from 11 to 17.',
       '“arm-order” code.path: “src/none.ts” is no file of the source index (includedSources).',
-      '“arm-order” pieces[3].endLine: must be a line from 4 to 9.',
+      '“arm-order” pieces[3].line: lies outside the lines 1 to 9 of code.',
       '“ring-scenes” things[2].line: src/siren.ts:2 does not hold the piece in “has”. It stands on line 1.',
       '“ring-scenes” scenes[1].line: src/alarm.ts:14 does not hold the piece in “has”. It stands on line 13.',
-      '“arm-story” parts[0].endLine: must be a line from 2 to 9.',
+      '“arm-story” parts[0].endLine: must be a line from 2 to 17.',
     ],
   )
 })
@@ -806,7 +787,7 @@ test('a hidden value of the source is shown by none of the four kinds, and an an
   const sources = {
     ...ALARM_SOURCES,
     'src/alarm.ts': ALARM_SOURCES['src/alarm.ts']!.map((line, index) =>
-      index === 5 ? "  await siren.test(token, 'horn-key-77')" : line,
+      index === 5 ? "  await siren.test(token ?? 'horn-key-77')" : line,
     ),
   }
   const problem = withValueAt(ARM_PROBLEM, 'pieces.4', {
@@ -840,7 +821,10 @@ test('a hidden value of the source is shown by none of the four kinds, and an an
 
   // Assert
   for (const html of shown) {
-    assert.ok(html.includes('siren.test(token, [masked]'), html.slice(0, 200))
+    assert.ok(
+      html.includes('siren.test(token ?? [masked])'),
+      html.slice(0, 200),
+    )
     assert.equal(html.includes('horn-key-77'), false)
   }
   assert.deepEqual(

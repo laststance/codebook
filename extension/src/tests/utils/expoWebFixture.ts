@@ -59,10 +59,10 @@ export type ExpoWebFixtureOptions = {
 
 /** The fake bundle's path below the origin, with Metro's query. */
 export const FAKE_BUNDLE_PATH =
-  '/apps/app/node_modules/expo-router/entry.bundle?platform=web&dev=true&hot=false'
+  '/apps/mobile/node_modules/expo-router/entry.bundle?platform=web&dev=true&hot=false'
 /** The fake map's path below the origin. */
 export const FAKE_MAP_PATH =
-  '/apps/app/node_modules/expo-router/entry.map?platform=web&dev=true&hot=false'
+  '/apps/mobile/node_modules/expo-router/entry.map?platform=web&dev=true&hot=false'
 
 /**
  * Builds the text of the fake `node_modules/expo/bin/cli`: a Node HTTP server that reads `start --web --port N`, prints Metro's `Waiting on` line, and serves the entry page, a Metro-shaped bundle whose `sourceMappingURL` names `localhost`, and a map naming the app's `src/app/index.tsx` by absolute path.
@@ -181,7 +181,7 @@ export async function createExpoWebRepository(
 ) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'expo-web-')))
   context.after(() => removeTestFolder(root))
-  const appFolder = options.appFolder ?? 'apps/app'
+  const appFolder = options.appFolder ?? 'apps/mobile'
   const appRoot = appFolder === '.' ? root : join(root, appFolder)
   const port = await freeLoopbackPort()
   const write = async (path: string, text: string): Promise<void> => {

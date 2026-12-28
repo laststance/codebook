@@ -8,7 +8,7 @@ import { sequenceColumns } from '../ui/utils/sequenceColumns'
 // What a Learning summary leaves its diagram beside its edges and its scroll bar, by the width of the pane.
 const DIAGRAM_WIDTHS_PX = { 230: 196, 320: 286, 480: 438 } as const
 const limits = STUDY_UI_OPTIONS.sequence.columns
-// The names of the approved image: Invoice form, createInvoice, PostgreSQL, and a fourth participant, Zod schema.
+// The names of the approved image: Booking form, createBooking, PostgreSQL, and a fourth participant, Zod schema.
 const FORM_PX = 49
 const ACTION_PX = 88
 const DATABASE_PX = 75

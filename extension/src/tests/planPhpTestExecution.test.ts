@@ -6,6 +6,7 @@ import { StudyError } from '../errors'
 import type { ReadPhpCodeLines } from '../phpDebugTypes'
 import { PhpRunSecrets } from '../phpRunSecrets'
 import { planPhpTestExecution } from '../utils/planPhpTestExecution'
+import type { PestTest } from '../utils/readPhpTestFile'
 
 import { folderWith } from './utils/folderWith'
 import { CART_PROJECT, declarationFor } from './utils/phpCartProject'
@@ -16,7 +17,8 @@ async function plan(
   context: TestContext,
   options: {
     files?: Record<string, string>
-    answers?: (folder: string) => PhpAnswers
+    /** Gets the folder of the stand-in PHP and the project's. */
+    answers?: (folder: string, project: string) => PhpAnswers
     declares?: Record<string, unknown>
     readCodeLines?: ReadPhpCodeLines
   } = {},
@@ -24,7 +26,9 @@ async function plan(
   const files = { ...CART_PROJECT, ...options.files }
   const project = await folderWith(files)
   context.after(() => project.dispose())
-  const php = await standInPhp(options.answers)
+  const php = await standInPhp((folder) =>
+    options.answers ? options.answers(folder, project.folder) : {},
+  )
   context.after(() => php.dispose())
   const before = readdirSync(project.folder, { recursive: true })
   const answer = await planPhpTestExecution({
@@ -54,7 +58,7 @@ const refused = (reason: string, sentence: string): string =>
 const classes =
   (
     declared: Array<Record<string, unknown>>,
-    hasPestTests = false,
+    pestTests: PestTest[] = [],
   ): (() => PhpAnswers) =>
   () => ({
     'test-file': {
@@ -65,9 +69,21 @@ const classes =
         mayInheritTests: false,
         ...given,
       })),
-      hasPestTests,
+      pestTests,
     },
   })
+
+/** The files that make the usual project one with Pest 4. */
+const WITH_PEST = {
+  'composer.json': '{"require-dev":{"pestphp/pest":"^4.0"}}',
+  'phpunit.xml': '<phpunit/>',
+  'vendor/bin/pest': '<?php\n',
+  'vendor/pestphp/pest/src/Pest.php':
+    "<?php\nfunction version(): string\n{\n    return '4.7.8';\n}\n",
+  'vendor/pestphp/pest/src/Support/Str.php':
+    '<?php function describe(array $blocks, string $test) {}\n',
+  'tests/Pest.php': '<?php\n',
+}
 
 // Value: protects=a run knows its PHP, its PHPUnit, the test's class and the real files of its stops before the learner is asked, and PHP is asked about lines only, with the settings that change how it reads a file; fails_when=a link leads the run to another file, or the lines are asked of another PHP; no_claim=what PHP answers
 test('a test and its stops are checked before the learner is asked', async (context) => {
@@ -174,7 +190,7 @@ test('a test that PHPUnit would not run is refused with what is there', async (c
         { name: 'Shop\\Tests\\NoCartTest', hasParent: false },
       ]),
       classes([]),
-      classes([], true),
+      classes([], [{ title: 'adds', isIt: true, blocks: [] }]),
       classes([{ name: 'Shop\\Tests\\CartTest', methods }]),
       classes([{ name: 'Shop\\Tests\\CartTest', methods: [] }]),
       (): PhpAnswers => ({
@@ -212,7 +228,7 @@ test('a test that PHPUnit would not run is refused with what is there', async (c
     refused('test-class', `${noClass} no class.`),
     refused(
       'pest',
-      '"tests/CartTest.php" holds Pest tests. This version of Codebook runs PHPUnit tests only.',
+      '"tests/CartTest.php" holds tests of Pest, which PHPUnit does not run by itself. Declare `adapter: "pest"` and the title of the test as `testName`.',
     ),
     refused(
       'test-name',
@@ -230,6 +246,88 @@ test('a test that PHPUnit would not run is refused with what is there', async (c
   ])
   assert.ok(typeof inherited.answer !== 'string')
   assert.equal(inherited.answer.test.testClass, 'Shop\\Tests\\BigCARTtest')
+})
+
+// Value: protects=a project with Pest: a test of its own is known by the name and the method Pest gives it, and a PHPUnit class there runs with the project's Pest too; fails_when=Pest is not taken because the file holds a class, or its test is looked for among classes; no_claim=the names (findPestTest.test.ts) and the Pest that is found (findPest.test.ts)
+test('with Pest a test is planned by its title, and a method of a PHPUnit class as ever', async (context) => {
+  // Arrange
+  const answers = classes(
+    [],
+    [{ title: 'adds two prices', isIt: true, blocks: ['a cart'] }],
+  )
+
+  // Act
+  const ofPest = await plan(context, {
+    files: WITH_PEST,
+    answers,
+    declares: { adapter: 'pest', testName: 'adds two prices' },
+  })
+  const ofClass = await plan(context, {
+    files: WITH_PEST,
+    declares: { adapter: 'pest' },
+  })
+
+  // Assert
+  assert.ok(typeof ofPest.answer !== 'string')
+  assert.ok(typeof ofClass.answer !== 'string')
+  const versions = {
+    phpVersion: '8.5.13',
+    xdebugVersion: '3.5.3',
+    phpunitVersion: '13.4.8',
+    pestVersion: '4.7.8',
+    runner: 'pest',
+  }
+  assert.deepEqual(ofPest.answer.target, versions)
+  assert.equal(ofPest.answer.test.reportedName, '`a cart` → it adds two prices')
+  assert.equal(
+    ofPest.answer.test.methodName,
+    '__pest_evaluable__a_cart__→_it_adds_two_prices',
+  )
+  assert.deepEqual(ofClass.answer.target, {
+    ...versions,
+    testClass: 'Shop\\Tests\\CartTest',
+  })
+  assert.equal(ofClass.answer.test.methodName, 'testTotal')
+})
+
+// Value: protects=a learner whose PHP is too new for the Pest 1 of the project reads which versions fit, in place of a stack trace; fails_when=the run starts and ends at Pest's first deprecation, or a PHP that reports none, on which it runs, is refused too; no_claim=what each PHP reports, which was tried with the published Pest on 8.2 to 8.5
+test('Pest 1 is refused on a PHP that reports it as deprecated, and planned by its name on one that does not', async (context) => {
+  // Arrange
+  const files = {
+    ...WITH_PEST,
+    'vendor/pestphp/pest/src/Pest.php': WITH_PEST[
+      'vendor/pestphp/pest/src/Pest.php'
+    ].replace('4.7.8', '1.23.1'),
+  }
+  const declares = { adapter: 'pest', testName: 'adds two prices' }
+  const onPhp =
+    (reportsDeprecations: boolean) =>
+    (folder: string): PhpAnswers => ({
+      ...classes([], [{ title: 'adds two prices', isIt: true, blocks: [] }])(),
+      installation: {
+        ...acceptedPhp(folder).installation,
+        reportsDeprecations,
+      },
+    })
+
+  // Act
+  const reported = await plan(context, {
+    files,
+    answers: onPhp(true),
+    declares,
+  })
+  const silent = await plan(context, { files, answers: onPhp(false), declares })
+
+  // Assert
+  assert.equal(
+    reported.answer,
+    refused(
+      'pest',
+      'Pest 1.23.1 cannot run on PHP 8.5.13: PHP 8.4 and later report the way Pest 1 declares its arguments as deprecated, and Pest 1 ends at the first such report. Use PHP 8.3 or earlier in ".", or Pest 3 or later.',
+    ),
+  )
+  assert.ok(typeof silent.answer !== 'string')
+  assert.equal(silent.answer.test.methodName, 'it adds two prices')
 })
 
 // Value: protects=a stop on a line without code is refused with the lines that hold some, never moved and never left to fail silently; fails_when=the learner agrees to a run that cannot pause there; no_claim=which lines PHP names
@@ -274,7 +372,7 @@ test('a stop that PHP cannot pause on is refused with the nearest lines', async 
   ])
 })
 
-// Value: protects=the learner's own database and its password: with a cached configuration a Laravel test reads neither .env nor phpunit.xml; fails_when=the test runs against the application's database, or its password is shown because Codebook reads another one; no_claim=an application whose folder is not the one PHPUnit starts in
+// Value: protects=the learner's own database and its password: with a cached configuration a Laravel test reads neither .env nor phpunit.xml; fails_when=the test runs against the application's database, or its password is shown because Codebook reads another one; no_claim=an application that neither is the folder PHPUnit starts in nor holds the packages of the test
 test('a Laravel project with a cached configuration is refused with the command that clears it', async (context) => {
   // Arrange
   const cached = { 'apps/api/bootstrap/cache/config.php': '<?php return [];' }
@@ -295,6 +393,16 @@ test('a Laravel project with a cached configuration is refused with the command 
     declares,
   })
   const { answer: ofAnotherFolder } = await plan(context, { files: cached })
+  const { answer: ofPackage } = await plan(context, {
+    files: {
+      'packages/cart/tests/CartTest.php': '<?php\n',
+      'bootstrap/cache/config.php': '<?php return [];',
+    },
+    declares: {
+      packageRoot: 'packages/cart',
+      testFile: 'packages/cart/tests/CartTest.php',
+    },
+  })
 
   // Assert
   assert.equal(
@@ -305,6 +413,10 @@ test('a Laravel project with a cached configuration is refused with the command 
     ),
   )
   assert.ok(typeof ofAnotherFolder !== 'string')
+  assert.match(
+    String(ofPackage),
+    / config-cached: .* Run `php artisan config:clear` in "\.", then start again\./,
+  )
 })
 
 // Value: protects=the learner's own database and its password when the project keeps its cached configuration in a place of its own; fails_when=only bootstrap/cache/config.php is looked at, so a test runs with the settings of a cache that phpunit.xml or an .env file names, or a project whose APP_CONFIG_CACHE names no file is refused; no_claim=a variable that a bootstrap file sets
@@ -317,6 +429,7 @@ test('a Laravel project whose cached configuration lies where APP_CONFIG_CACHE s
     (element: string, value: string) =>
     (folder: string): PhpAnswers => ({
       settings: {
+        holding: [],
         settings: [
           {
             element,
@@ -399,15 +512,18 @@ test('a missing PHP, a folder outside the project and a missing vendor folder ar
       .answer,
     (
       await plan(context, {
-        answers: () => ({
-          settings: { unreadable: '/x/phpunit.xml', why: 'it is no valid XML' },
+        answers: (_folder, project) => ({
+          settings: {
+            unreadable: `${project}/phpunit.xml`,
+            why: 'it is no valid XML',
+          },
         }),
         files: { 'phpunit.xml': '<phpunit' },
       })
     ).answer,
     (
       await plan(context, {
-        files: { phpunit: '<?php // simple-phpunit' },
+        files: { 'vendor/bin/phpunit': '<?php // simple-phpunit' },
       })
     ).answer,
   ]
@@ -425,7 +541,7 @@ test('a missing PHP, a folder outside the project and a missing vendor folder ar
     settings('phpunit.xml', 'it is no valid XML'),
     refused(
       'phpunit-unknown',
-      'Codebook cannot tell which PHPUnit ./phpunit starts: no script. A run must not install or change one, so it was not started.',
+      'Codebook cannot tell which PHPUnit vendor/bin/phpunit starts: no script. A run must not install or change one, so it was not started.',
     ),
   ])
 })

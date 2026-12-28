@@ -15,7 +15,7 @@ import { configuredStops } from './configuredStops'
  * @param toPath - How each joined path is written; {@link canonicalFsPath} by default (for comparisons), the identity when a file is to be opened (the canonical form is lowercased on macOS and Windows).
  * @returns The path of each declared stop file, once each.
  * @example
- * runStopFilePaths([configuration], '/repo') // => Set { '/repo/app/ui/form.tsx', '/repo/app/lib/actions.ts' }
+ * runStopFilePaths([configuration], '/repo') // => Set { '/repo/app/components/form.tsx', '/repo/app/actions.ts' }
  */
 export function runStopFilePaths(
   configurations: readonly RetainedRepositoryConfiguration[],

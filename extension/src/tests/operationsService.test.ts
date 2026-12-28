@@ -370,7 +370,7 @@ test('a version 3 run that fails after a continuation answers isError with OPERA
   const { service, receipt, runtime } = await startOperationsRun(
     context,
     'dx2',
-    [{ kind: 'click', title: 'Create Invoice', selector: '#submit' }],
+    [{ kind: 'click', title: 'Create Booking', selector: '#submit' }],
   )
   runtime.pausesOnAction = true
   await service.performAction({
@@ -398,7 +398,7 @@ test('a version 3 run that fails after a continuation answers isError with OPERA
     logId: `${receipt.runId}#1`,
   }
   runtime.failures.push(
-    'OPERATION_AFTER_NOT_MET: Operation 1 (Create Invoice) was sent, but its result could not be confirmed: Timed out waiting for configured after conditions',
+    'OPERATION_AFTER_NOT_MET: Operation 1 (Create Booking) was sent, but its result could not be confirmed: Timed out waiting for configured after conditions',
   )
   runtime.status = 'failed'
   const result = await continuing
@@ -561,7 +561,7 @@ test('a used key resent with another action to a failed run answers IDEMPOTENCY_
   const { service, receipt, record, runtime } = await startOperationsRun(
     context,
     'dx2-conflict',
-    [{ kind: 'click', title: 'Create Invoice', selector: '#submit' }],
+    [{ kind: 'click', title: 'Create Booking', selector: '#submit' }],
   )
   await service.performAction({
     ...receipt,
@@ -578,7 +578,7 @@ test('a used key resent with another action to a failed run answers IDEMPOTENCY_
     logId: `${receipt.runId}#1`,
   }
   runtime.failures.push(
-    'OPERATION_AFTER_NOT_MET: Operation 1 (Create Invoice) was sent, but its result could not be confirmed: Timed out waiting for configured after conditions',
+    'OPERATION_AFTER_NOT_MET: Operation 1 (Create Booking) was sent, but its result could not be confirmed: Timed out waiting for configured after conditions',
   )
   runtime.status = 'failed'
   const client = await connectMcpClient(context, service)

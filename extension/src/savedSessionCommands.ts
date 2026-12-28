@@ -3,11 +3,13 @@ import { basename } from 'node:path'
 import type * as vscode from 'vscode'
 
 import {
+  MILLISECONDS_PER_SECOND,
   REMOVE_SAVED_SESSION_COMMAND,
   REVIEW_SAVED_SESSION_OPERATIONS_COMMAND,
   SAVED_SESSION_ACTIONS_COMMAND,
   SAVED_SESSION_STATUS_PRIORITY,
   SET_UP_SAVED_SESSION_COMMAND,
+  SIGN_IN_PATH_SCAN_TIMEOUT_MS,
   SIGN_IN_SETUP_TIMEOUT_MS,
   SIGN_IN_SETUP_WARNING_MS,
   SIGN_IN_STOP_RUN_BOUND_MS,
@@ -372,14 +374,22 @@ export function installSavedSessions(
     return picked?.name
   }
 
-  /** Asks where the app signs in; the first item is the last run's or the discovered route. */
+  /** Asks where the app signs in; the first item is the last run's or the discovered route. A search that ended early is said so beside the list. */
   const pickSignInPath = async (
     name: string,
     candidates: readonly string[],
+    isSearchCut: boolean,
   ): Promise<string | undefined> => {
     const picked = await editor.window.showQuickPick(
       [...candidates, ANOTHER_PATH_LABEL],
-      { title: `Saved session for ${name}: where does the app sign in?` },
+      {
+        title: `Saved session for ${name}: where does the app sign in?`,
+        ...(isSearchCut
+          ? {
+              placeHolder: `The search ended after ${SIGN_IN_PATH_SCAN_TIMEOUT_MS / MILLISECONDS_PER_SECOND} seconds, before it had read every source file. If your sign-in page is not listed, choose "${ANOTHER_PATH_LABEL}".`,
+            }
+          : {}),
+      },
     )
     if (picked !== ANOTHER_PATH_LABEL) return picked
     return editor.window.showInputBox({
@@ -474,12 +484,12 @@ export function installSavedSessions(
     const discovered = await discoverSignInPaths(
       root,
       adapter,
-      new AbortController().signal,
+      AbortSignal.timeout(SIGN_IN_PATH_SCAN_TIMEOUT_MS),
     )
     const candidates = [
-      ...new Set([...(await store.lastSignInPaths(root)), ...discovered]),
+      ...new Set([...(await store.lastSignInPaths(root)), ...discovered.paths]),
     ]
-    const signInPath = await pickSignInPath(name, candidates)
+    const signInPath = await pickSignInPath(name, candidates, discovered.isCut)
     if (!signInPath) return
     // Remembered for the comparison above; read only while a setup is active.
     activeSetupOrigin = declaration?.origin

@@ -9,7 +9,7 @@ import {
 } from '../repositoryConfigSchemas'
 import { startSchema } from '../schemas'
 
-/** Supplies the four-operation create-invoice flow of the Issue as a valid version 3 configuration. @example operationsConfiguration().operations.length // 4 */
+/** Supplies the four-operation create-booking flow of the Issue as a valid version 3 configuration. @example operationsConfiguration().operations.length // 4 */
 function operationsConfiguration(): Record<string, unknown> {
   return {
     version: 3,
@@ -17,27 +17,27 @@ function operationsConfiguration(): Record<string, unknown> {
     book: {
       bookId: 'interface',
       revision: 1,
-      nodeId: 'create-invoice',
+      nodeId: 'create-booking',
       anchorIndex: 0,
     },
     source: {
-      path: 'app/ui/invoices/create-form.tsx',
+      path: 'app/view/bookings/create-form.tsx',
       hash: 'a'.repeat(64),
       line: 19,
       column: 5,
     },
     participant: 'browser',
     afterOperation: 2,
-    entryPath: '/dashboard/invoices/create',
+    entryPath: '/reception/bookings/create',
     before: [{ kind: 'visible', selector: 'form' }],
     after: [{ kind: 'visible', selector: 'table' }],
     operations: [
-      { kind: 'choose', title: 'Customer', selector: '#customer', value: 'c1' },
+      { kind: 'choose', title: 'Attendee', selector: '#attendee', value: 'c1' },
       { kind: 'text', title: 'Amount', selector: '#amount', text: '120' },
       { kind: 'click', title: 'Pending', selector: '#pending' },
       {
         kind: 'click',
-        title: 'Create Invoice',
+        title: 'Create Booking',
         selector: 'button[type=submit]',
       },
     ],
@@ -46,13 +46,13 @@ function operationsConfiguration(): Record<string, unknown> {
       {
         participant: 'server',
         source: {
-          path: 'app/lib/actions.ts',
+          path: 'app/desk/actions.ts',
           hash: 'b'.repeat(64),
           line: 12,
           column: 3,
         },
         anchorIndex: 1,
-        inspections: [{ path: 'customerId', mode: 'value', required: true }],
+        inspections: [{ path: 'attendeeId', mode: 'value', required: true }],
         afterOperation: 4,
       },
     ],
@@ -254,7 +254,7 @@ test('a stop declares afterOperation within the operation count in non-decreasin
       {
         participant: 'browser',
         source: {
-          path: 'app/ui/invoices/create-form.tsx',
+          path: 'app/view/bookings/create-form.tsx',
           hash: 'a'.repeat(64),
           line: 30,
           column: 5,
@@ -381,8 +381,8 @@ test('a version 3 configuration refuses a non-ASCII sign-in path declared again 
 test('a version 3 configuration refuses an entry path that is a listed sign-in path', () => {
   // Arrange, Act
   const issues = issuesOf((configuration) => {
-    configuration.entryPath = '/login/?next=%2Fdashboard'
-    configuration.signInPaths = ['/dashboard', '/login']
+    configuration.entryPath = '/login/?next=%2Freception'
+    configuration.signInPaths = ['/reception', '/login']
   })
   // Assert
   assert.deepEqual(issues, [

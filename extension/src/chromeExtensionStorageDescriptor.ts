@@ -22,6 +22,7 @@ import {
   CHROME_EXTENSION_HISTORY_DIRECTORY,
   CHROME_EXTENSION_HISTORY_HEADER_FORMATS,
   CHROME_EXTENSION_PROFILE,
+  EXTENSION_HISTORY_EARLY_STOP_LIMIT,
   EXTENSION_HISTORY_JOURNAL_LIMIT_BYTES,
   EXTENSION_HISTORY_REASON_CODES as CODES,
   EXTENSION_HISTORY_SEAL_LIMIT_BYTES,
@@ -119,6 +120,25 @@ function emptyExtensionSummary(
 }
 
 /**
+ * Picks the lowest header format that holds a run, so an older Codebook still opens every history it can read.
+ * @param header - The header before its format is stamped.
+ * @returns 4 for a project's own build or more stops than the first formats hold; else 3 for a `content-script` surface, 2 for a WXT build and 1 for an unpacked extension.
+ * @example headerFormatOf(header) // => 1 for an unpacked popup run with two stops
+ */
+function headerFormatOf(
+  header: Omit<ExtensionHistoryHeader, 'formatVersion'>,
+): ExtensionHistoryHeader['formatVersion'] {
+  const formats = CHROME_EXTENSION_HISTORY_HEADER_FORMATS
+  if (
+    header.build?.tool === 'project' ||
+    header.declaredStops.length > EXTENSION_HISTORY_EARLY_STOP_LIMIT
+  )
+    return formats.general
+  if (header.surface.kind === 'content-script') return formats.contentScript
+  return header.build === undefined ? formats.unpacked : formats.wxtBuild
+}
+
+/**
  * Makes the chrome-extension profile's storage descriptor: `chrome-extensions.v1/`, the extension header and entries, the structured seal and the shared journal rules. Give it to a {@link NodeHistoryStore} to read, write, list and delete extension histories.
  * @param options - `now` names the run clock the writers stamp entries with; a test passes its own.
  * @returns The descriptor.
@@ -156,16 +176,11 @@ export function createExtensionStorageDescriptor(options?: {
           withNearest: true,
         }),
     },
-    // Surface determines format 3 first (`content-script`, optional `build`); `popup`/`page` runs keep format 1 (unpacked) or format 2 (`wxt-build`).
-    stampHeader: (input) => {
-      const formatVersion =
-        input.surface.kind === 'content-script'
-          ? CHROME_EXTENSION_HISTORY_HEADER_FORMATS.contentScript
-          : input.build === undefined
-            ? CHROME_EXTENSION_HISTORY_HEADER_FORMATS.unpacked
-            : CHROME_EXTENSION_HISTORY_HEADER_FORMATS.wxtBuild
-      return parseExtensionHistoryHeader({ ...input, formatVersion })
-    },
+    stampHeader: (input) =>
+      parseExtensionHistoryHeader({
+        ...input,
+        formatVersion: headerFormatOf(input),
+      }),
     parseHeader: parseExtensionHistoryHeader,
     parseSeal: (value) => extensionHistorySealSchema.parse(value),
     parseIndex: (value) => value,

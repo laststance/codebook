@@ -111,7 +111,7 @@ test('the sealed server run resource and the history resource agree on coverage 
   assert.equal(before.nodeServer?.learningCoverage, 'none')
   assert.deepEqual(before.nodeServer?.captureMissing, [])
   assert.ok(before.nextActions.includes('save-node-learning'))
-  assert.equal(after.nodeServer?.learningCoverage, 'complete')
+  assert.equal(after.nodeServer?.learningCoverage, 'saved')
   assert.equal(after.nextActions.includes('save-node-learning'), false)
   assert.equal(history.learningCoverage, after.nodeServer?.learningCoverage)
 })

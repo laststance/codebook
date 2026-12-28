@@ -14,7 +14,7 @@ export interface TextRegion {
  * - `undefined` when the answer is the text shown
  * - the region of `shown` the answer replaced, never overlapping the common start and end; empty (`start === end`) when the answer only inserted text there
  * @example
- * changedRegionOf('/api/v1/invoices', '[masked]/invoices') // => { start: 0, end: 7 }
+ * changedRegionOf('/api/v1/orders', '[masked]/orders') // => { start: 0, end: 7 }
  * changedRegionOf('/users/hunter2/edit', '/users/[masked]/edit') // => { start: 7, end: 14 }
  * changedRegionOf('/users', '/users') // => undefined
  */

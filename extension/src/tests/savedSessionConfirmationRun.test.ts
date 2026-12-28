@@ -14,7 +14,7 @@ const OPERATION_ACTION = 'repository-operation'
 
 const OPERATIONS: RepositoryOperation[] = [
   { kind: 'text', title: 'Amount', selector: '#amount', text: '120' },
-  { kind: 'click', title: 'Create Invoice', selector: 'button[type=submit]' },
+  { kind: 'click', title: 'Create Booking', selector: 'button[type=submit]' },
 ]
 
 /**

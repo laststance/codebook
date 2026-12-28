@@ -22,14 +22,14 @@ import { startRustTestHistory } from '../../utils/startRustTestHistory'
 import { openServerRepository } from './nodeServerHistoryFixture'
 
 /** The `.rs` file every Rust history test declares its test and stops in. */
-export const RUST_SOURCE_PATH = 'src/levenshtein.rs'
+export const RUST_SOURCE_PATH = 'src/near_misses.rs'
 
 /** The text of {@link RUST_SOURCE_PATH}: a function with a unit test below it. */
 export const RUST_SOURCE_TEXT = [
-  "pub fn closest_match<'a>(word: &str, candidates: &[&'a str]) -> Option<&'a str> {",
+  "pub fn nearest_label<'a>(word: &str, candidates: &[&'a str]) -> Option<&'a str> {",
   '    let mut best = None;',
   '    for candidate in candidates {',
-  '        let distance = levenshtein(word, candidate);',
+  '        let distance = near_misses(word, candidate);',
   '        if distance <= 2 {',
   '            best = Some(*candidate);',
   '        }',
@@ -40,15 +40,15 @@ export const RUST_SOURCE_TEXT = [
   '#[cfg(test)]',
   'mod tests {',
   '    #[test]',
-  '    fn closest_match_finds_typo() {',
-  '        assert_eq!(super::closest_match("dta", &["data", "meta"]), Some("data"));',
+  '    fn nearest_label_finds_typo() {',
+  '        assert_eq!(super::nearest_label("dta", &["data", "meta"]), Some("data"));',
   '    }',
   '}',
   '',
 ].join('\n')
 
 /** The exact libtest path of the declared test. */
-export const RUST_TEST_NAME = 'tests::closest_match_finds_typo'
+export const RUST_TEST_NAME = 'tests::nearest_label_finds_typo'
 
 /** The line of each declared stop, by declared index: up to the eight stops a Rust run declares. */
 const RUST_STOP_LINES = [4, 6, 9, 16, 2, 3, 5, 8]
@@ -58,8 +58,8 @@ const RUST_STOP_COLUMN = 9
 
 /** What Cargo resolved for the fixture's run, with each tool's whole version line, as the run reports it. */
 export const RUST_TARGET_FACTS: RustTestTargetFacts = {
-  packageName: 'fallow-types',
-  target: { kind: 'lib', name: 'fallow_types' },
+  packageName: 'pantry-types',
+  target: { kind: 'lib', name: 'pantry_types' },
   toolchain: {
     cargoVersion: 'cargo 1.100.0 (5f3e1a2b4 2026-11-20)',
     rustcVersion: 'rustc 1.100.0 (8c1b2d3e4 2026-11-20)',
@@ -92,7 +92,7 @@ export function rustTestMaterialCiting(
   references: RustStepReference[],
 ): NodeScriptLearningMaterialContent {
   return {
-    question: 'How does closest_match pick the typo fix?',
+    question: 'How does nearest_label pick the typo fix?',
     title: 'Finding the closest match',
     summary: 'The test asks for the candidate nearest to a misspelled word.',
     participants: [{ id: 'test', label: 'Rust test' }],
@@ -121,7 +121,7 @@ export type RustStopScript = {
   facts?: NodeTestFact[]
   /** The required inspections the debugger could not read, as `<mode>:<path>`. */
   unavailable?: string[]
-  /** The paused function's name; `levenshtein::closest_match` by default. */
+  /** The paused function's name; `near_misses::nearest_label` by default. */
   frameName?: string
   /** The Locals of a whole snapshot, replacing the default three (with one level of fields under `candidates`). */
   locals?: ReplayDebugSnapshot['variables']
@@ -133,7 +133,7 @@ export type RustStopScript = {
  * Builds the snapshot a stop of the fixture's run carries in the shape the Rust capture builds it: the stopped frame with its verified source text and its Locals (one level of fields), a caller frame with its recorded location and no values.
  * @param options - The stop's line, the recorded path of its file, its function name, its Locals and its extra limitations.
  * @returns The snapshot.
- * @example rustStopSnapshot({ line: 4, path: 'src/levenshtein.rs' }).frames[0]?.source?.name // => 'src/levenshtein.rs'
+ * @example rustStopSnapshot({ line: 4, path: 'src/near_misses.rs' }).frames[0]?.source?.name // => 'src/near_misses.rs'
  */
 export function rustStopSnapshot(options: {
   line: number
@@ -163,7 +163,7 @@ export function rustStopSnapshot(options: {
     version: 1,
     frames: [
       {
-        name: options.frameName ?? 'levenshtein::closest_match',
+        name: options.frameName ?? 'near_misses::nearest_label',
         line: options.line,
         column: RUST_STOP_COLUMN,
         source: {
@@ -175,10 +175,10 @@ export function rustStopSnapshot(options: {
         scopes: [{ name: 'Locals', variables: locals }],
       },
       {
-        name: 'levenshtein::tests::closest_match_finds_typo',
+        name: 'near_misses::tests::nearest_label_finds_typo',
         line: 16,
         column: RUST_STOP_COLUMN,
-        recordedLocation: { name: 'levenshtein.rs', path: options.path },
+        recordedLocation: { name: 'near_misses.rs', path: options.path },
         scopes: [],
       },
     ],
@@ -194,7 +194,7 @@ export function rustStopSnapshot(options: {
  * Builds the snapshot of a stop whose Locals the debugger did not list in time: the stack and the source, the scope with its fixed reason and no variable.
  * @param options - The stop's line and the recorded path of its file.
  * @returns The snapshot.
- * @example rustLocalsNotListedSnapshot({ line: 4, path: 'src/levenshtein.rs' }).frames[0]?.scopes[0]?.variables // => []
+ * @example rustLocalsNotListedSnapshot({ line: 4, path: 'src/near_misses.rs' }).frames[0]?.scopes[0]?.variables // => []
  */
 function rustLocalsNotListedSnapshot(options: {
   line: number
@@ -241,7 +241,7 @@ export function rustStopCapture(
       column: RUST_STOP_COLUMN,
     },
     frame: {
-      name: stop.frameName ?? 'levenshtein::closest_match',
+      name: stop.frameName ?? 'near_misses::nearest_label',
       line,
       column: RUST_STOP_COLUMN,
     },
@@ -293,10 +293,10 @@ export function rustTestConfiguration(
     book: {
       bookId: 'rust-book',
       revision: 1,
-      nodeId: 'closest-match',
+      nodeId: 'nearest-label',
       anchorIndex: 0,
     },
-    package: 'fallow-types',
+    package: 'pantry-types',
     testFile: path,
     testHash: hash,
     testName: RUST_TEST_NAME,
@@ -416,7 +416,7 @@ export async function startRustTestRecorder(
       instanceId,
       runId,
       createdAtMs: Date.parse('2026-12-13T00:00:00.000Z'),
-      question: script.question ?? 'How does closest_match pick the typo fix?',
+      question: script.question ?? 'How does nearest_label pick the typo fix?',
       configuration,
       configurationHash: sha256(JSON.stringify(configuration)),
     },

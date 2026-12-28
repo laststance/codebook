@@ -187,14 +187,14 @@ function secretFlagOf(arg: string): string {
 /**
  * Picks the values among a program's arguments that are secrets by the name of their flag (`--token abc`, `--password=abc`, `API_KEY=abc`), also inside an argument (`--env=API_KEY=abc`, `run -- --token abc`), or by their shape ({@link hasSecretShape}).
  *
- * Why only these: what a program does depends on its arguments, and an argument is often what the learner asks about (`nub run gret`), so every other one stays readable in the confirmation, in values, output and replay. A value that is only an ordinary word, given in an ordinary place, cannot be told from a secret; the learner sees it in the confirmation.
+ * Why only these: what a program does depends on its arguments, and an argument is often what the learner asks about (`tool run job`), so every other one stays readable in the confirmation, in values, output and replay. A value that is only an ordinary word, given in an ordinary place, cannot be told from a secret; the learner sees it in the confirmation.
  * Called by {@link expandCliArgMaskValues} for the runs of `rust-bin`, `node-script` and `bash-script`.
  *
  * @param args - The declared arguments.
  * @returns The values to mask.
  * @example
  * ```ts
- * secretArgumentValues(['run', 'gret', '--token', 'tok-123', '--fast']) // => Set { 'tok-123' }
+ * secretArgumentValues(['run', 'plum', '--token', 'tok-123', '--fast']) // => Set { 'tok-123' }
  * ```
  */
 function secretArgumentValues(args: readonly string[]): ReadonlySet<string> {

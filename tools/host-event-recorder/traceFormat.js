@@ -12,7 +12,7 @@
 /**
  * The version of the line format; the replay parser (`extension/src/tests/utils/hostTraceReplay.ts`, the contract) refuses a header that names another.
  *
- * One format, written here and read there: a repository-relative `uri` is a plain string (`app/lib/data.ts`; a virtual document of the repository is `<scheme>:<file name>`), a tab input kind is one of `text`, `webview`, `diff`, `notebook`, `custom`, `terminal`, `unknown`, `tabsChanged` entries are `{ groupIndex, label, inputKind }`, `groupsChanged` entries are `{ groupIndex }` and every snapshot names its `activeGroupIndex`.
+ * One format, written here and read there: a repository-relative `uri` is a plain string (`app/server/stock.ts`; a virtual document of the repository is `<scheme>:<file name>`), a tab input kind is one of `text`, `webview`, `diff`, `notebook`, `custom`, `terminal`, `unknown`, `tabsChanged` entries are `{ groupIndex, label, inputKind }`, `groupsChanged` entries are `{ groupIndex }` and every snapshot names its `activeGroupIndex`.
  */
 const TRACE_FORMAT_VERSION = 1
 

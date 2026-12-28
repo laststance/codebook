@@ -15,8 +15,8 @@ import {
   servedViteLibraryModule,
 } from './utils/nestedViteWorkspace'
 
-/** The folder of the nested Vite app, shaped like P02's `examples/react/basic`. */
-const PACKAGE_ROOT = 'examples/react/basic'
+/** The folder of the nested Vite app, an example three folders below the repository root. */
+const PACKAGE_ROOT = 'examples/starter/basic'
 
 const OPERATION_ACTION = 'repository-operation'
 
@@ -89,7 +89,17 @@ test('a browser stop in a reachable workspace library is sealed from the served 
   await harness.run.stop()
   // Assert
   assert.deepEqual(plain(harness.viteLibrary?.walks), [
-    { entries: ['/@vite/client', '/src/main.tsx'], libraryFolder },
+    {
+      entries: ['/@vite/client', '/src/main.tsx'],
+      libraryFolder,
+      // The walk may end once the stop's own file was served.
+      stopFiles: [
+        join(
+          await realpath(harness.directory),
+          NESTED_VITE_LIBRARY_SOURCE_PATH,
+        ),
+      ],
+    },
   ])
   assert.equal(
     harness.viteRequests.sealed[0]?.sourcePath,

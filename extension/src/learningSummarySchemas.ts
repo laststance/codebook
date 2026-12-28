@@ -1,6 +1,8 @@
 import { z } from 'zod'
 
 import {
+  LEARNER_LANGUAGE_NOTE,
+  LEARNER_QUESTION_NOTE,
   MAX_EXPLANATION_CHARS,
   REFERENCE_LENGTH_LIMIT,
   REPOSITORY_OPERATION_LIMIT,
@@ -49,8 +51,16 @@ export function learningStepsSchema<
         id,
         from: id,
         to: id,
-        label: z.string().min(1).max(LEARNING_SUMMARY_LIMITS.stepLabelChars),
-        explanation: z.string().min(1).max(MAX_EXPLANATION_CHARS),
+        label: z
+          .string()
+          .min(1)
+          .max(LEARNING_SUMMARY_LIMITS.stepLabelChars)
+          .describe(LEARNER_LANGUAGE_NOTE),
+        explanation: z
+          .string()
+          .min(1)
+          .max(MAX_EXPLANATION_CHARS)
+          .describe(LEARNER_LANGUAGE_NOTE),
         evidence: z.enum(['observed', 'source-derived', 'unknown']),
         reference: referenceField,
         operationIndex: z
@@ -65,7 +75,6 @@ export function learningStepsSchema<
       }),
     )
     .min(1)
-    .max(LEARNING_SUMMARY_LIMITS.steps)
 }
 
 /**
@@ -87,13 +96,24 @@ export function learningParticipantsSchema<Id extends z.ZodType>(id: Id) {
       }),
     )
     .min(1)
-    .max(LEARNING_SUMMARY_LIMITS.participants)
 }
 export const learningSummarySchema = z
   .strictObject({
-    question: z.string().min(1).max(MAX_EXPLANATION_CHARS),
-    title: z.string().min(1).max(LEARNING_SUMMARY_LIMITS.titleChars),
-    summary: z.string().min(1).max(MAX_EXPLANATION_CHARS),
+    question: z
+      .string()
+      .min(1)
+      .max(MAX_EXPLANATION_CHARS)
+      .describe(LEARNER_QUESTION_NOTE),
+    title: z
+      .string()
+      .min(1)
+      .max(LEARNING_SUMMARY_LIMITS.titleChars)
+      .describe(LEARNER_LANGUAGE_NOTE),
+    summary: z
+      .string()
+      .min(1)
+      .max(MAX_EXPLANATION_CHARS)
+      .describe(LEARNER_LANGUAGE_NOTE),
     participants: learningParticipantsSchema(learningStepIdSchema),
     steps: learningStepsSchema(
       learningStepIdSchema,

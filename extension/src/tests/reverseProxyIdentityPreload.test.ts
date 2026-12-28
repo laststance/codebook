@@ -203,11 +203,11 @@ test('a request outside the proof path still reaches the application handler', a
   const { ask } = await startApplication(context, { secret: SECRET })
 
   // Act
-  const answer = await ask('/dashboard')
+  const answer = await ask('/reception')
 
   // Assert
   assert.equal(answer.status, 200)
-  assert.equal(answer.body, 'app answered GET /dashboard')
+  assert.equal(answer.body, 'app answered GET /reception')
 })
 
 // Value: protects=the preload being inert without the secret variable; fails_when=the proof path is answered, or the server patched, when CODEBOOK_PROOF_SECRET is absent; why_new=the preload is a Node option that may outlive a run; seam=real Node child; no_claim=none

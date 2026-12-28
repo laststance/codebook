@@ -31,7 +31,7 @@ const CODE_LOADING_NAME =
 /**
  * Says why a declared environment variable of a server is refused, without quoting its value.
  *
- * Why it exists: `devServer.env` and the `env` of a node-server run let a declaration say `HTTPS=0` as the learner would before the command; it must carry no secret (the configuration is saved and the chat reads it), replace nothing Codebook sets, and load no code. Called for each entry by {@link addEnvironmentIssues}.
+ * Why it exists: `devServer.env` and the `env` of a node-server run let a declaration set a variable as the learner would before the command; it must carry no secret (the configuration is saved and the chat reads it), replace nothing Codebook sets, and load no code. Called for each entry by {@link addEnvironmentIssues}.
  * @param name - The variable's name.
  * @param value - The variable's value; never part of the answer.
  * @param verb - What Codebook does with the variables it owns: it `sets` them for a dev server, and `keeps` them as they are for a node server.

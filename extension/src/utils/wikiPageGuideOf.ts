@@ -142,7 +142,7 @@ function explainerSourcesOf(explainers: unknown): string[] {
 }
 
 /**
- * The source paths an article cites with inline editor source links ({@link INLINE_SOURCE_LINK}), which the renderer counts as citations of the page beside its source list and diagrams (`render-wiki.mjs` `citedPathsOfPage`).
+ * The source paths an article cites with inline editor source links ({@link INLINE_SOURCE_LINK}), which the renderer counts as citations of the page beside its source list and diagrams (`render-wiki.mjs` `citedPathsOf`).
  *
  * Why: a page may explain a file only through links in its text; without them the guide a routed question lists would never offer that file (Cycle 0119 `/ship` pass 1, Codex outside voice).
  * Called by {@link citedSourcesOf}. The `&amp;` the publisher writes between parameters is read as `&`; the reader keeps only paths that match a published, unchanged source, so a path here is a hint of what the page explains, not a verified citation.
@@ -163,11 +163,11 @@ function inlineSourcePathsOf(contentHtml: string): string[] {
 /**
  * Builds the guide of a published Wiki's pages that a reader question routes through: each page's title (its first {@link WIKI_PAGE_GUIDE_TITLE_CHARS} characters), the start of its first paragraph and the source paths it cites (its source list, its diagrams' node and edge sources, the lines its figures cite and the paths its article links inline), each path once.
  *
- * Why: a question whose words match no path or line, such as a Japanese question about English code, ranks every source alike, so on a large repository the route request listed sources in path order and ended before the implementation (Cycle 0119, F1: 298 of TanStack/query's 2,483 sources, none of them its core). The Wiki's own pages say which files explain what.
+ * Why: a question whose words match no path or line, such as a Japanese question about English code, ranks every source alike, so on a large repository the route request listed sources in path order and ended before the implementation. The Wiki's own pages say which files explain what.
  * Called by the reader's question route in `deepWikiReader.ts` for each question, from the manifest it read for that question; other reader requests never build it. A page that is no object with a string `title`, or that cites no source, is left out; values that are not strings are skipped.
  * @param pages - The manifest's `pages` array, as published.
  * @returns One guide entry per page that has a title and cites a source, in page order.
- * @example wikiPageGuideOf([{ title: 'Query', contentHtml: '<p>Fetches &amp; caches.</p>', sources: [{ path: 'src/query.ts', line: 1 }] }]) // => [{ title: 'Query', summary: 'Fetches & caches.', sources: ['src/query.ts'] }]
+ * @example wikiPageGuideOf([{ title: 'Orders', contentHtml: '<p>Fetches &amp; caches.</p>', sources: [{ path: 'src/orders.ts', line: 1 }] }]) // => [{ title: 'Orders', summary: 'Fetches & caches.', sources: ['src/orders.ts'] }]
  */
 export function wikiPageGuideOf(pages: unknown[]): WikiPageGuide[] {
   return pages.flatMap((page: unknown) => {
@@ -200,7 +200,7 @@ function citedSourcesOf(page: object, contentHtml: string): string[] {
  * Called by {@link wikiPageGuideOf} for each page.
  * @param page - One entry of the manifest's `pages`, as published.
  * @returns The entry, or undefined for a page that is no object with a string `title` or that cites no source.
- * @example guideEntryOf({ title: 'Query', contentHtml: '<p>Fetches.</p>', sources: [{ path: 'src/query.ts', line: 1 }] }) // => { title: 'Query', summary: 'Fetches.', sources: ['src/query.ts'] }
+ * @example guideEntryOf({ title: 'Orders', contentHtml: '<p>Fetches.</p>', sources: [{ path: 'src/orders.ts', line: 1 }] }) // => { title: 'Orders', summary: 'Fetches.', sources: ['src/orders.ts'] }
  */
 function guideEntryOf(page: unknown): WikiPageGuide | undefined {
   if (

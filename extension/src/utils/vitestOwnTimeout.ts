@@ -104,7 +104,7 @@ function runnerFoldersOf(program: string): string[] {
  * Called by {@link OwnedNodeTestRun} for a `vitest-node` run, before Vitest loads anything. It reads regular files alone and {@link VITEST_SCAN_LIMIT_BYTES} at most, so a pipe or a huge file there holds no run.
  *
  * @param program - The run's `vitest.mjs`.
- * @param signal - Ends the scan between two files: the attach budget and the run's cancellation.
+ * @param signal - Ends the scan between two files: the run's cancellation.
  * @returns The place, or `undefined` when no file read declares the function as Vitest 3 to 5 do.
  * @throws The signal's reason once it aborted.
  * @example await findVitestOwnTimeoutPlace('/repo/node_modules/vitest/vitest.mjs', signal) // => { url: 'file:///repo/…/dist/chunks/run.zBhXlcZQ.js', lineNumber: 3333, condition: '…' }

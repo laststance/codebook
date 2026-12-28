@@ -79,7 +79,13 @@ test('each end of a run is summarized in Codebook’s own words: a refused start
       '/Users/learner',
     ),
     wikiRunRecord(
-      { ...shared, state: 'timed-out', timeoutMs: 3_300_000, site: 'kept' },
+      {
+        ...shared,
+        state: 'timed-out',
+        timeoutMs: 1_200_000,
+        wasSilent: true,
+        site: 'kept',
+      },
       {
         runKind: 'generate',
         startedAt: '2026-10-26T04:00:00.000Z',
@@ -132,7 +138,7 @@ test('each end of a run is summarized in Codebook’s own words: a refused start
     'LLM Wiki generate ended: host=vscode started=2026-10-26T04:00:00.000Z ended=2026-10-26T05:00:00.000Z end=succeeded summary="published; 2 source files changed while it ran" output=/elsewhere/wiki',
     'LLM Wiki update ended: host=vscode started=2026-10-26T04:00:00.000Z ended=2026-10-26T05:00:00.000Z end=conflict summary="stopped by files the publisher will not overwrite (learner-file)" output=/elsewhere/wiki',
     'LLM Wiki generate ended: host=vscode started=not started ended=2026-10-26T05:00:00.000Z end=failed summary="failed; the notice names the cause" output=/elsewhere/wiki',
-    'LLM Wiki generate ended: host=vscode started=2026-10-26T04:00:00.000Z ended=2026-10-26T05:00:00.000Z end=timed-out summary="stopped at its bound" exit=SIGTERM output=/elsewhere/wiki',
+    'LLM Wiki generate ended: host=vscode started=2026-10-26T04:00:00.000Z ended=2026-10-26T05:00:00.000Z end=timed-out summary="stopped because nothing was written" exit=SIGTERM output=/elsewhere/wiki',
     'LLM Wiki update ended: host=unknown started=not started ended=2026-10-26T05:00:00.000Z end=already-current summary="nothing to update: the Wiki matches the source" output=/elsewhere/wiki',
     'LLM Wiki update ended: host=vscode started=2026-10-26T04:00:00.000Z ended=2026-10-26T05:00:00.000Z end=failed summary="a publication appeared but failed a check" output=/elsewhere/wiki',
     'LLM Wiki generate ended: host=vscode started=2026-10-26T04:00:00.000Z ended=2026-10-26T05:00:00.000Z end=cancelled summary="stopped watching by the learner or the closing window" output=/elsewhere/wiki',

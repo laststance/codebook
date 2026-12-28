@@ -82,18 +82,31 @@ type CommandHistorySummary =
   | BashScriptHistorySummary
   | PhpTestHistorySummary
 
-/** The recorded words of a Rust binary history (package, binary, example and folder), a Swift test history (command, test file and name) a Bash script history (script and folder) or a PHP test history (folder, test file and name), beside its question, title and capture reasons. Called by {@link stripNodeHistorySummaryTexts}. */
+/** The recorded words of a Swift test history (the package's folder, or the command and the test's file, and the test's name), beside its question, title and capture reasons. Called by {@link stripCommandSummaryTexts}. */
+function stripSwiftSummaryTexts(
+  summary: SwiftTestHistorySummary,
+): SwiftTestHistorySummary {
+  if (summary.adapter === 'swift-package')
+    return {
+      ...summary,
+      ...stripRunSummaryTexts(summary),
+      packageRoot: stripTerminalControls(summary.packageRoot),
+      testName: stripTerminalControls(summary.testName),
+    }
+  return {
+    ...summary,
+    ...stripRunSummaryTexts(summary),
+    ...stripNamedTest(summary),
+    command: stripTerminalControls(summary.command),
+  }
+}
+
+/** The recorded words of a Rust binary history (package, binary, example and folder), a Swift test history, a Bash script history (script and folder) or a PHP test history (folder, test file and name), beside its question, title and capture reasons. Called by {@link stripNodeHistorySummaryTexts}. */
 function stripCommandSummaryTexts(
   summary: CommandHistorySummary,
 ): CommandHistorySummary {
   if (summary.profile === 'rust-bin') return stripRustBinSummaryTexts(summary)
-  if (summary.profile === 'swift-test')
-    return {
-      ...summary,
-      ...stripRunSummaryTexts(summary),
-      ...stripNamedTest(summary),
-      command: stripTerminalControls(summary.command),
-    }
+  if (summary.profile === 'swift-test') return stripSwiftSummaryTexts(summary)
   if (summary.profile === 'php-test')
     return {
       ...summary,

@@ -25,7 +25,7 @@ function displayOf(variable: ShownBashVariable): string {
  * Called by {@link OwnedBashScriptRun} at each declared stop, before the run reads as paused.
  * @param input - The paused script's values and stack, the stop, the cited text and, while a history records the run, `records: true`.
  * @returns The facts, the required ones without a value and why, and the replay's snapshot: the scopes that stand open in the editor, and what the article asks for beside them.
- * @example (await readBashStop(input)).facts // => [{ path: 'usage', mode: 'value', display: '"usage: dw effort"', type: 'text' }]
+ * @example (await readBashStop(input)).facts // => [{ path: 'usage', mode: 'value', display: '"usage: deploy target"', type: 'text' }]
  */
 export async function readBashStop(input: {
   values: BashStopValues

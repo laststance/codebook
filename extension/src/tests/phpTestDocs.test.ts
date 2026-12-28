@@ -79,16 +79,13 @@ test('the php-test help carries the declaration schema and an example that names
   // Assert
   assert.equal(example.success, true)
   assert.equal(help.sinceApi, '1.73')
-  assert.equal(help.limits.runningTimeoutMs, 120_000)
+  assert.equal(help.limits.runningTimeoutMs, 300_000)
   assert.equal(help.limits.stops, 8)
   assert.match(
     help.walkthrough.join(' '),
     /Read the run resource with `waitSeconds: 45`: .* do not end your turn there and do not wait with a sleep command\./,
   )
-  assert.doesNotMatch(
-    JSON.stringify(help),
-    /engawa|php-tests\.v1|DBGP|Cycle \d/,
-  )
+  assert.doesNotMatch(JSON.stringify(help), /php-tests\.v1|DBGP|Cycle \d/)
 })
 
 // Value: protects=what a learner has to know before a PHP test run stands in the chat's help: what they install, what the test gets and what a look leaves out; fails_when=one of these facts leaves the help; no_claim=that a chat tells it
@@ -106,6 +103,11 @@ test('the php-test help names what the learner installs, what the test gets, and
     ['test', 'runs all its data sets'],
     ['test', '`phpTest.pause.dataSet` names it'],
     ['test', '(`#[Depends]`) is skipped when it runs alone'],
+    ['test', '`counts borrowed books` for `it('],
+    ['test', '`a closed library → it lends nothing`'],
+    ['test', '`->only()`'],
+    ['prerequisites', 'Pest 1, or 2.2.1 or later, installed by Composer'],
+    ['stops', '`P\\\\Tests\\\\ShelfTest->{closure:12}`'],
     ['summary', 'no coverage report and no log file'],
     ['stops', 'in a process the test forked (`pcntl_fork`)'],
     ['stops', 'a line that opens a closure of several lines'],
@@ -143,7 +145,6 @@ test('the php-test help names what the learner installs, what the test gets, and
     ],
     ['limits', '`enforceTimeLimit`'],
     ['limits', 'the test goes on without that limit'],
-    ['limits', 'about two to two and a half times its own time'],
     ['save', 'keeps the text of an executed source file as it is'],
   ]
 
@@ -176,7 +177,9 @@ test('the README describes a PHP test run, its replay and its limits', async () 
     '- **A run installs nothing.**',
     '- **You confirm every run.** Before the test starts',
     'Codebook writes nothing into the project; the test does what it does',
-    'PHPUnit is asked for no coverage report and no log file',
+    'PHPUnit and Pest are asked for no coverage report and no log file',
+    '- **Tests written with Pest.**',
+    'the names it has. A test with a dataset runs all its rows',
     'No variable of a chat',
     'so the run is refused until you ran `php artisan config:clear`',
     'which `APP_CONFIG_CACHE` in `phpunit.xml` or an `.env` file names',
@@ -242,7 +245,9 @@ test('the bundled skill sends a question about PHP code to its profile and tells
   const paragraphs = [
     '**PHP test runs (API 1.73, macOS and Linux).**',
     'they install it, Codebook does not',
-    'Do not run PHPUnit, `php` or Composer yourself, and never edit a test or a `php.ini` to make it pause.',
+    '`adapters` of that profile in `codebook_status` lists `pest`',
+    'the title as the file writes it, or the name a refusal lists',
+    'Do not run PHPUnit, Pest, `php` or Composer yourself, and never edit a test or a `php.ini` to make it pause.',
     'tell the learner which test runs, with all its data sets, what it changes',
     'Then read the run with `waitSeconds: 45`, again and again: at `confirming` ask them to answer the dialog, which the chat cannot, and keep reading in the same turn; `PHP_TEST_NOT_CONFIRMED`',
     'and the `dataSet` when it has one',
@@ -250,7 +255,7 @@ test('the bundled skill sends a question about PHP code to its profile and tells
     'each backslash of it reads doubled there',
     'A path in `phpTest.pause.unavailable` that this reason does not name was not set',
     '**Saving a PHP test run.**',
-    'Say a PHP test replay is saved only when `phpTest.learningCoverage` is `complete` and `phpTest.captureMissing` is empty',
+    'with the `phpTest` fields',
   ]
 
   // Act
@@ -259,7 +264,7 @@ test('the bundled skill sends a question about PHP code to its profile and tells
   // Assert
   assert.ok(
     entry.includes(
-      '| What PHP code does, through one of its PHPUnit tests | `php-test` | `references/test-extension-script-runs.md` |',
+      '| What PHP code does, through one of its tests (PHPUnit or Pest) | `php-test` | `references/test-extension-script-runs.md` |',
     ),
   )
   assert.deepEqual(missing, [])

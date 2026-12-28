@@ -20,12 +20,12 @@ export const CITED_LINE = {
 /**
  * A flow diagram record of an invented project.
  *
- * Why it exists: a test of a drawing names only what it is about, the grid and the arrows. Called by the tests of the drawing and of the publisher's look at the figures.
+ * Why it exists: a test of a drawing names only what it is about, the parts and the arrows. Called by the tests of the drawing.
  * @param {string} id - The diagram's id.
- * @param {[string, number, number][]} nodes - Each node's name, which is its label too, with its row and its column.
+ * @param {[string, number?, number?][]} nodes - Each node's name, which is its label too, and where the record names them its row and its column.
  * @param {[string, string, string, string?][]} arrows - Each arrow's start, end, label and, for a branch, its condition.
  * @returns The record.
- * @example flowRecord('save', [['form', 0, 0], ['store', 0, 1]], [['form', 'store', 'sends the text']])
+ * @example flowRecord('save', [['form'], ['store']], [['form', 'store', 'sends the text']])
  */
 export function flowRecord(id, nodes, arrows) {
   return {
@@ -36,8 +36,7 @@ export function flowRecord(id, nodes, arrows) {
     nodes: nodes.map(([name, row, column]) => ({
       id: name,
       label: name,
-      row,
-      column,
+      ...(row === undefined ? {} : { row, column }),
       sources: [CITED_LINE],
     })),
     edges: arrows.map(([from, to, label, condition], index) => ({
@@ -55,7 +54,7 @@ export function flowRecord(id, nodes, arrows) {
 /**
  * Runs a test body with a project of one source file and removes it afterwards.
  *
- * Called by the tests that render or publish a whole small Wiki; the project is too small for the depth rules.
+ * Called by the tests that render or publish a whole small Wiki.
  * @param {(root: string, manifestOf: (pages: object[]) => object) => Promise<void>} body - The test's steps, given the project's folder and what makes a manifest of pages, each with a `path`, a `title`, its `contentHtml` and what else the test is about.
  * @returns What the body resolves with.
  * @example await inSmallProject(async (root, manifestOf) => { await renderWikiPages(manifestOf([{ path: 'index.html', title: 'Cache', contentHtml: '<h2 id="top">Limit</h2>' }]), { projectRoot: root, outputDirectory: join(root, 'wiki') }) })

@@ -14,7 +14,6 @@ import type {
   NextPagesChunkModules,
   NextPagesDiscoveryCache,
 } from './createNextPagesDiscoveryCache'
-import { selectEvaluatedModule } from './extractDevelopmentModule'
 import { parseNextManifest } from './parseNextManifest'
 import { spendOnAcceptedPagesSource } from './readAcceptedPagesSource'
 import type { readDevelopmentBundle } from './readDevelopmentBundle'
@@ -25,13 +24,15 @@ import {
   type ResolvedNextPackage,
 } from './resolveNextPackage'
 import type { NextPagesRoute } from './resolveNextPagesRoute'
+import { selectNextModule } from './selectNextModule'
 import { singleBundleOf } from './singleBundleOf'
 import type {
   NextPagesChunkFetcher,
   NextPagesDiscoveryStep,
 } from './spendNextPagesDiscovery'
 
-const BUILD_MANIFEST = '.next/dev/build-manifest.json'
+/** The build manifest, in the build folder. */
+const BUILD_MANIFEST = 'build-manifest.json'
 /** Where Next's per-page entry chunks live; `webpack.js` and `main.js` hold no application module. */
 const PAGES_CHUNK_PREFIX = 'static/chunks/pages/'
 
@@ -57,7 +58,7 @@ type PagesDevelopmentBundleRequest = {
   signal?: AbortSignal
   /** The run's discovery cache, shared by every stop of the run. */
   cache: NextPagesDiscoveryCache
-  /** Fetches a listed chunk from the owned server when no file of it exists in `.next/dev`. */
+  /** Fetches a listed chunk from the owned server when no file of it exists in the build folder. */
   fetchChunk?: NextPagesChunkFetcher
 }
 
@@ -116,7 +117,7 @@ export async function readPagesDevelopmentBundle(
  * Called by {@link sealFromChunks} for an app's own stop and by {@link sealLibraryStop} for a browser library stop.
  * @param step - The discovery step.
  * @param cache - The run's discovery cache.
- * @param chunkPath - The chunk's path in `.next/dev`, as the build manifest lists it.
+ * @param chunkPath - The chunk's path in the build folder, as the build manifest lists it.
  * @param fetchChunk - Fetches the chunk from the owned server when no file of it exists.
  * @returns The decoded chunk.
  * @throws `Declared chunk … is absent from the selected build` without a file and without a fetcher (the name is cleaned by {@link redactNextEntryPath}); read, budget and decoding failures.
@@ -149,13 +150,14 @@ export async function readInitialPageChunks(
   step: NextPagesDiscoveryStep,
   route: NextPagesRoute['route'],
 ): Promise<{ candidates: string[]; manifestHash: string }> {
+  const file = `${step.buildFolder}/${BUILD_MANIFEST}`
   const manifest = await step.readBuildText(
-    BUILD_MANIFEST,
+    file,
     REPOSITORY_JAVASCRIPT_LIMIT_BYTES,
   )
   return {
     candidates: initialPageChunksOf(
-      parseNextManifest(BUILD_MANIFEST, manifest, buildManifestSchema).pages,
+      parseNextManifest(file, manifest, buildManifestSchema).pages,
       route,
     ),
     manifestHash: sha256(manifest),
@@ -211,7 +213,10 @@ async function sealFromChunks(
   },
 ): Promise<BundleSource | undefined> {
   // Next names the module by its package-relative path, never by the repository-relative one.
-  const scriptUrl = `webpack-internal:///(pages-dir-browser)/./${original.packageRelative}`
+  const module = {
+    layer: 'pages-dir-browser',
+    modulePath: `./${original.packageRelative}`,
+  }
   const bundles: BundleSource[] = []
   for (const candidate of candidates) {
     const chunk = await readEntryChunk(
@@ -220,10 +225,10 @@ async function sealFromChunks(
       candidate,
       request.fetchChunk,
     )
-    const bundle = selectEvaluatedModule(
+    const bundle = selectNextModule(
       chunk.moduleTexts,
       { ...original, chunkPath: chunk.chunkPath, chunkHash: chunk.chunkHash },
-      scriptUrl,
+      module,
       step.deadline,
     )
     if (bundle) bundles.push(bundle)

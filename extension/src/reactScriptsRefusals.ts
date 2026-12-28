@@ -1,16 +1,15 @@
 import {
   MILLISECONDS_PER_SECOND,
   REACT_SCRIPTS_COMPILER_LINE_MAX_CHARS,
-  REPOSITORY_MAP_LIMIT_BYTES,
-  REPOSITORY_MAPPED_POSITION_MAX_GENERATED_LINES,
-  REPOSITORY_MAPPED_POSITION_MAX_SCANNED_CHARS,
-  REPOSITORY_MAPPED_POSITION_SEGMENT_LIMIT,
+  REACT_SCRIPTS_OTHER_MAJORS_REASON,
   REACT_SCRIPTS_SUPPORTED_MAJORS,
   REPOSITORY_SETUP_TIMEOUT_MS,
   START_OPTIONS_API,
 } from './constants'
 import type { OneBasedLine } from './domainTypes'
 import { StudyError, type ErrorCode } from './errors'
+import type { SourceMapLimitName } from './sourceMapLimits'
+import { majorRange } from './utils/majorRange'
 import { encodeViteLibraryVariant } from './utils/viteLibraryFailureIdentity'
 
 /**
@@ -120,13 +119,13 @@ export function reactScriptsNotInstalledRefusal(
   )
 }
 
-/** The supported majors as a sentence part: `4 and 5`. */
-const SUPPORTED_MAJORS_TEXT = REACT_SCRIPTS_SUPPORTED_MAJORS.join(' and ')
+/** The supported majors with the reason of the limit, as a sentence part. */
+const SUPPORTED_MAJORS_TEXT = `${majorRange(REACT_SCRIPTS_SUPPORTED_MAJORS)}: ${REACT_SCRIPTS_OTHER_MAJORS_REASON}`
 
 /**
- * Builds the `REACT_SCRIPTS_UNSUPPORTED` refusal of a react-scripts 4 app whose Node version cannot be read.
+ * Builds the `REACT_SCRIPTS_UNSUPPORTED` refusal of a react-scripts 3 or 4 app whose Node version cannot be read.
  *
- * Why it exists: react-scripts 4 needs `--openssl-legacy-provider` on Node 17 or later and Node 16 or older refuses that option, so a run that cannot tell which Node it has cannot pick safely. Called by {@link assessReactScriptsWorkspace} before anything starts.
+ * Why it exists: react-scripts 3 and 4 need `--openssl-legacy-provider` on Node 17 or later and Node 16 or older refuses that option, so a run that cannot tell which Node it has cannot pick safely. Called by {@link assessReactScriptsWorkspace} before anything starts.
  * @returns The refusal: `details.reason: "node-version-unreadable"` and `sideEffects: "none"`.
  * @example
  * reactScriptsNodeVersionRefusal().details?.reason // => 'node-version-unreadable'
@@ -134,7 +133,7 @@ const SUPPORTED_MAJORS_TEXT = REACT_SCRIPTS_SUPPORTED_MAJORS.join(' and ')
 export function reactScriptsNodeVersionRefusal(): StudyError {
   return reactScriptsRefusal(
     'REACT_SCRIPTS_UNSUPPORTED',
-    'The Node version that runs react-scripts 4 could not be read, so Codebook cannot tell whether it needs the OpenSSL legacy provider; nothing was started.',
+    'The Node version that runs the installed react-scripts could not be read, so Codebook cannot tell whether it needs the OpenSSL legacy provider; nothing was started.',
     `Ask the learner to point the setting Codebook uses for the external Node (codebook.nodeExecutable) at a Node that runs \`--version\`, or to install one; never edit the project. ${recoveryEnd('REACT_SCRIPTS_UNSUPPORTED')}`,
     { reason: 'node-version-unreadable', sideEffects: 'none' },
   )
@@ -143,9 +142,9 @@ export function reactScriptsNodeVersionRefusal(): StudyError {
 /**
  * Builds the `REACT_SCRIPTS_UNSUPPORTED` refusal of an installed react-scripts of another major.
  * @param installedVersion - The `version` of the installed react-scripts manifest, or `undefined` when the manifest holds no readable version.
- * @returns The refusal: `details.reason: "react-scripts-version"`, `installedVersion` (absent when unreadable), `requiredMajor` (5, kept for readers of the older field), `supportedMajors` (`[4, 5]`) and `sideEffects: "none"`.
+ * @returns The refusal: `details.reason: "react-scripts-version"`, `installedVersion` (absent when unreadable), `requiredMajor` (5, kept for readers of the older field), `supportedMajors` (`[3, 4, 5]`) and `sideEffects: "none"`.
  * @example
- * reactScriptsVersionRefusal('3.4.4').details?.supportedMajors // => [4, 5]
+ * reactScriptsVersionRefusal('2.1.8').details?.supportedMajors // => [3, 4, 5]
  * reactScriptsVersionRefusal(undefined).details?.installedVersion // => undefined
  */
 export function reactScriptsVersionRefusal(
@@ -218,7 +217,7 @@ export function reactScriptsPrestartRefusal(): StudyError {
  * @param packageRoot - The package root's canonical repository-relative path.
  * @returns The refusal: `details.reason: "not-a-react-scripts-app"`, `packageRoot` and `sideEffects: "none"`.
  * @example
- * reactScriptsNotAppRefusal('examples/react/basic').details?.packageRoot // => 'examples/react/basic'
+ * reactScriptsNotAppRefusal('examples/widgets-cra').details?.packageRoot // => 'examples/widgets-cra'
  */
 export function reactScriptsNotAppRefusal(packageRoot: string): StudyError {
   return reactScriptsRefusal(
@@ -616,35 +615,26 @@ export function reactScriptsUnmappedLineRefusal(
   )
 }
 
-/** The limits of reading the served source map, named as `details.limit` reads them, with the value of each. */
-const REACT_SCRIPTS_MAP_LIMITS = {
-  'map-bytes': REPOSITORY_MAP_LIMIT_BYTES,
-  'mapped-position-segments': REPOSITORY_MAPPED_POSITION_SEGMENT_LIMIT,
-  'mapped-generated-lines': REPOSITORY_MAPPED_POSITION_MAX_GENERATED_LINES,
-  'mapped-scanned-chars': REPOSITORY_MAPPED_POSITION_MAX_SCANNED_CHARS,
-} as const
-
-/** One limit of {@link REACT_SCRIPTS_MAP_LIMITS}. */
-type ReactScriptsMapLimit = keyof typeof REACT_SCRIPTS_MAP_LIMITS
-
 /**
  * Builds the `REACT_SCRIPTS_SEAL_FAILED` refusal of a served source map that exceeds a reading limit.
  * @param limit - Which limit was hit.
+ * @param limitValue - The value of that limit.
  * @returns The refusal: `details.reason: "map-limit"`, `limit`, `limitValue` and `sideEffects: "partial"`.
  * @example
- * reactScriptsMapLimitRefusal('map-bytes').details?.limitValue // => 16777216
+ * reactScriptsMapLimitRefusal('map-bytes', 67_108_864).details?.limitValue // => 67108864
  */
 export function reactScriptsMapLimitRefusal(
-  limit: ReactScriptsMapLimit,
+  limit: SourceMapLimitName,
+  limitValue: number,
 ): StudyError {
   return reactScriptsRefusal(
     'REACT_SCRIPTS_SEAL_FAILED',
-    `The served source map of the app exceeds Codebook's reading limit ${limit} (${REACT_SCRIPTS_MAP_LIMITS[limit]}), so the stops cannot be sealed.`,
+    `The served source map of the app exceeds Codebook's reading limit ${limit} (${limitValue}), so the stops cannot be sealed.`,
     `Tell the learner the app's bundle is too large for this version to seal (details.limit names the limit, details.limitValue its value); never edit the project. The owned server was stopped and no click was sent. ${recoveryEnd('REACT_SCRIPTS_SEAL_FAILED')}`,
     {
       reason: 'map-limit',
       limit,
-      limitValue: REACT_SCRIPTS_MAP_LIMITS[limit],
+      limitValue,
       sideEffects: 'partial',
     },
   )
@@ -742,7 +732,7 @@ const REACT_SCRIPTS_LIBRARY_SEAL_RECOVERIES: Record<
  * @param request - The reason, the stop's identity and, for `library-build-unmapped`, the cause.
  * @returns The refusal: `details.reason`, `details.library`, `details.file`, `details.packageRoot`, `details.sideEffects: "partial"` and `details.cause` where the reason has one.
  * @example
- * reactScriptsLibrarySealRefusal({ reason: 'library-build-stale', packageRoot: 'examples/counter', library: 'redux', file: 'src/createStore.ts' }).details?.reason // => 'library-build-stale'
+ * reactScriptsLibrarySealRefusal({ reason: 'library-build-stale', packageRoot: 'examples/widgets-cra', library: '@acme/widgets', file: 'src/list.ts' }).details?.reason // => 'library-build-stale'
  */
 export function reactScriptsLibrarySealRefusal(
   request: ReactScriptsLibraryStopIdentity & {
@@ -788,7 +778,7 @@ export const REACT_SCRIPTS_LIBRARY_BUILD_CHANGED_RECOVERY =
  * @param identity - The Example's package root, the library and the stop file.
  * @returns The `RUNTIME_FAILED` error: `details.reason: "library-build-changed"`, `details.library`, `details.file`, `details.packageRoot`, `details.sideEffects: "partial"`.
  * @example
- * throw reactScriptsLibraryBuildChangedFailure({ packageRoot: 'examples/counter', library: 'redux', file: 'src/createStore.ts' })
+ * throw reactScriptsLibraryBuildChangedFailure({ packageRoot: 'examples/widgets-cra', library: '@acme/widgets', file: 'src/list.ts' })
  */
 export function reactScriptsLibraryBuildChangedFailure(
   identity: ReactScriptsLibraryStopIdentity,

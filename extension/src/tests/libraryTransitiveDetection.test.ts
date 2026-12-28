@@ -11,7 +11,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 
-import { LIBRARY_LINK_DEPTH_LIMIT } from '../constants'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import {
   detectLibraryPackage,
@@ -61,7 +60,7 @@ async function link(
   await symlink(join(root, to), path)
 }
 
-/** Stages a P02-shaped repository: an app, `react-lib`, `core`, and an unrelated `other`; no link yet. */
+/** Stages a repository of a library with its example: an app, `react-lib`, `core`, and an unrelated `other`; no link yet. */
 async function createRepository() {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'library-chain-')))
   roots.push(root)
@@ -153,31 +152,12 @@ test('ends the walk when two workspace libraries link each other', async () => {
   assert.equal(library, undefined)
 })
 
-// protects=the link depth bound; fails_when=a chain longer than the limit is still detected; no_claim=the exact limit value (derived from LIBRARY_LINK_DEPTH_LIMIT)
-test('does not detect a library behind more links than the depth limit', async () => {
-  // Arrange: app -> hop1 -> ... -> hopN -> core needs limit + 1 links.
-  const { root, app } = await createRepository()
-  const hops = LIBRARY_LINK_DEPTH_LIMIT
-  let from = 'examples/app'
-  for (let index = 0; index < hops; index += 1) {
-    const folder = `packages/hop${index}`
-    await writePackage(root, folder, `@s/hop${index}`)
-    await link(root, from, `@s/hop${index}`, folder)
-    from = folder
-  }
-  await link(root, from, '@s/core', 'packages/core')
-  // Act
-  const library = await detectLibraryPackage(root, app, CORE_STOP)
-  // Assert
-  assert.equal(library, undefined)
-})
-
-// protects=a chain right at the depth limit still works; fails_when=the bound is off by one and drops a legal chain; no_claim=nothing
-test('detects a library behind exactly the depth limit of links', async () => {
-  // Arrange
+// Value: protects=a library is found however many workspace packages lie between the app and it; fails_when=the search ends after a number of links and the stop is refused as a file outside the app; no_claim=how long a very large workspace takes
+test('detects a library behind a long chain of workspace packages', async () => {
+  // Arrange: app -> hop0 -> … -> hop11 -> core
   const { root, app } = await createRepository()
   let from = 'examples/app'
-  for (let index = 0; index < LIBRARY_LINK_DEPTH_LIMIT - 1; index += 1) {
+  for (let index = 0; index < 12; index += 1) {
     const folder = `packages/hop${index}`
     await writePackage(root, folder, `@s/hop${index}`)
     await link(root, from, `@s/hop${index}`, folder)

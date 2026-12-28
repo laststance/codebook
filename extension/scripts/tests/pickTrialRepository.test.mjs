@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import {
+  chmod,
+  copyFile,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { delimiter, dirname, join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const PICKER = fileURLToPath(
+  new URL('../../../tools/trial-repositories/pick.mjs', import.meta.url),
+)
+// The stand-in for `gh` is a file that starts by its first line.
+const onlyWithScripts = { skip: process.platform === 'win32' }
+
+/**
+ * Sets up a picker with a ledger of its own and a stand-in for `gh`.
+ * @param context - The test, which removes the folder.
+ * @param gh - What the stand-in does with the asked address, as JavaScript that may use `address`.
+ * @returns `draw`, which runs the picker for one use, and `ledger`, which reads what it wrote.
+ */
+async function pickerOf(context, gh) {
+  const folder = await mkdtemp(join(tmpdir(), 'codebook-pick-'))
+  context.after(() => rm(folder, { recursive: true, force: true }))
+  await copyFile(PICKER, join(folder, 'pick.mjs'))
+  await writeFile(
+    join(folder, 'used.json'),
+    JSON.stringify({ forbidden: ['shop/closed'], used: [] }),
+  )
+  await writeFile(
+    join(folder, 'gh'),
+    `#!/usr/bin/env node\nconst address = process.argv[3]\n${gh}\n`,
+  )
+  await chmod(join(folder, 'gh'), 0o755)
+  const environment = {
+    ...process.env,
+    PATH: [folder, dirname(process.execPath), process.env.PATH].join(delimiter),
+  }
+  return {
+    folder,
+    draw: (use) =>
+      new Promise((resolve) => {
+        execFile(
+          process.execPath,
+          [
+            join(folder, 'pick.mjs'),
+            ...['--language', 'Go', '--cycle', '1', '--use', use],
+          ],
+          { env: environment, timeout: 50_000 },
+          (error, stdout, stderr) =>
+            resolve({ code: error?.code ?? 0, stdout, stderr }),
+        )
+      }),
+    ledger: async () =>
+      JSON.parse(await readFile(join(folder, 'used.json'), 'utf8')),
+  }
+}
+
+/** Answers every search with one of 1,000 repositories by its place, and every other address with a commit. */
+const GITHUB = `
+const place = /[?&]page=(\\d+)/.exec(address)?.[1]
+console.log(JSON.stringify(address.startsWith('search/')
+  ? { total_count: 1000, items: [{ full_name: 'shop/door-' + place, license: { key: 'mit' }, default_branch: 'main', stargazers_count: 200 }] }
+  : { sha: 'a'.repeat(40) }))`
+
+// Value: protects=each repository serves one trial: what two agents draw at the same moment both stands in the ledger; fails_when=the draw that writes last overwrites the other's entry, or leaves its lock behind; no_claim=GitHub's own answers
+test(
+  'three draws at once all stand in the ledger',
+  onlyWithScripts,
+  async (context) => {
+    // Arrange
+    const picker = await pickerOf(context, GITHUB)
+
+    // Act
+    const draws = await Promise.all(['one', 'two', 'three'].map(picker.draw))
+
+    // Assert
+    const { used } = await picker.ledger()
+    assert.deepEqual(
+      draws.map(({ code }) => code),
+      [0, 0, 0],
+    )
+    assert.deepEqual(used.map(({ use }) => use).sort(), ['one', 'three', 'two'])
+    assert.deepEqual((await readdir(picker.folder)).sort(), [
+      'gh',
+      'pick.mjs',
+      'used.json',
+    ])
+  },
+)
+
+// Value: protects=an agent that is signed out or over the rate limit: it learns that, and does not take the filters for the cause; fails_when=the failure of gh reads as nothing found; no_claim=the wording of gh
+test(
+  'a draw for which gh fails says what gh said',
+  onlyWithScripts,
+  async (context) => {
+    // Arrange
+    const picker = await pickerOf(
+      context,
+      "console.error('gh: API rate limit exceeded (HTTP 403)'); process.exit(1)",
+    )
+
+    // Act
+    const { code, stderr } = await picker.draw('one')
+
+    // Assert
+    assert.equal(code, 3)
+    assert.match(stderr, /API rate limit exceeded/)
+    assert.doesNotMatch(stderr, /finds no repository/)
+    assert.deepEqual((await picker.ledger()).used, [])
+  },
+)

@@ -104,7 +104,7 @@ function valuesOfText(text: string): Array<[name: string, value: string]> {
  * Reads every value that the `.env` files of a folder can give a PHP test: as it is written, as each reader of such files takes it, and with its references to other values resolved.
  *
  * Why it exists: a value that Codebook reads otherwise than the program would be shown. So the forms are collected, and a file that cannot be read refuses the run instead of leaving a hole. Which file a test loads is decided by a name (`APP_ENV`) that the program can set anywhere, so every `.env` file of the folder is read.
- * Called by {@link PhpRunSecrets} for the package's folder and the repository's root.
+ * Called by {@link PhpRunSecrets} for the folder the test starts in and each one above it, up to the repository's root.
  *
  * @param folder - The folder.
  * @param refusal - Words the refusal of a file that is there and cannot be read, is too large, or whose references do not end, and of a PHP file that is no plain array.

@@ -1,6 +1,7 @@
 import type { SwiftTestView } from '../swiftTestRuntimeTypes'
 
 import { projectRustCommonState } from './rustProjectionShared'
+import { swiftTestIdentityOf } from './swiftTestIdentityOf'
 
 /** What {@link projectSwiftTestState} reads of the service's record of the run. */
 type SwiftTestProjectionInput = Omit<
@@ -22,20 +23,16 @@ export function projectSwiftTestState(input: SwiftTestProjectionInput) {
     hasNaturalEnd: Boolean(view?.result),
   })
   if (!view || !commonBlock) return { ...common, swiftTest: undefined }
-  const { command, testFile, testName, testLine, testFunction, result } = view
   return {
     ...common,
     swiftTest: {
       ...commonBlock,
-      command,
-      testFile,
-      testName,
-      testLine,
-      /** Which function the debugger saw at `testLine`: the proof of the test that paused. */
-      testFunction,
+      ...swiftTestIdentityOf(view),
+      /** Which function the debugger saw at `testLine`: the proof of the test that paused. Absent for a package's test, which runs alone. */
+      testFunction: view.testFunction,
       /** Hits of declared stops that could be another test's: not recorded, and said so. */
       unattributedHits: view.unattributedHits,
-      result,
+      result: view.result,
     },
   }
 }

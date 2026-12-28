@@ -15,7 +15,7 @@ import type { RustRefusal } from './rustCargoShared'
  * @param refuse - Words the planner's refusal.
  * @returns The canonical folder.
  * @throws The refusal `cargo-folder-invalid` for a folder that is missing, holds no `Cargo.toml`, or leads out of the repository through a link.
- * @example await resolveCargoFolder('/repo', 'vendor/aube', refuse) // => '/repo/vendor/aube'
+ * @example await resolveCargoFolder('/repo', 'vendor/clay', refuse) // => '/repo/vendor/clay'
  */
 export async function resolveCargoFolder(
   workspaceRoot: string,

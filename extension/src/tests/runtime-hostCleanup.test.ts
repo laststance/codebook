@@ -2034,7 +2034,7 @@ test('a saved-session preparation refused because the folder is in use reaches t
   const saved = await savedSessionFolder(context, [])
   const refusal = new StudyError(
     'SIGN_IN_PROFILE_IN_USE',
-    'The saved session of dashboard is in use, so nothing was changed.',
+    'The saved session of reception is in use, so nothing was changed.',
   )
   const managed = await managedBrowser(context)
   managed.browser.useSavedProfile({

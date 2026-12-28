@@ -212,7 +212,7 @@ test('a citation with the right hash but the wrong context is refused', async (c
 })
 
 // protects=AC3: incomplete material keeps the history, lists what is missing and offers save-node-learning, and complete material clears both; fails_when=the coverage, the missing list or the next action do not follow the saved material; no_claim=the capture codes
-test('learning coverage follows the saved material and save-node-learning disappears once complete', async (context) => {
+test('save-node-learning disappears once an explanation is saved, and what it leaves out is only named', async (context) => {
   // Arrange
   const { service, studyId, record, events } = await sealedRun(context)
   const runUri = service.uri(record.id)
@@ -224,7 +224,7 @@ test('learning coverage follows the saved material and save-node-learning disapp
     expectedRevision: 0,
     content: extensionMaterial(events, { skipCaptures: [1], skipResult: true }),
   })
-  const partial = await readExtensionState(service, runUri)
+  const short = await readExtensionState(service, runUri)
   await service.explainNodeHistory({
     studyId,
     expectedRevision: 1,
@@ -235,9 +235,9 @@ test('learning coverage follows the saved material and save-node-learning disapp
   // Assert
   assert.equal(before.chromeExtension.learningCoverage, 'none')
   assert.equal(before.nextActions.includes('save-node-learning'), true)
-  assert.equal(partial.chromeExtension.learningCoverage, 'partial')
+  assert.equal(short.chromeExtension.learningCoverage, 'saved')
   assert.deepEqual(
-    partial.chromeExtension.learningMissing.map(
+    short.chromeExtension.learningMissing.map(
       (part: { type: string; context?: string }) => [part.type, part.context],
     ),
     [
@@ -245,8 +245,8 @@ test('learning coverage follows the saved material and save-node-learning disapp
       ['result', undefined],
     ],
   )
-  assert.equal(partial.nextActions.includes('save-node-learning'), true)
-  assert.equal(complete.chromeExtension.learningCoverage, 'complete')
+  assert.equal(short.nextActions.includes('save-node-learning'), false)
+  assert.equal(complete.chromeExtension.learningCoverage, 'saved')
   assert.deepEqual(complete.chromeExtension.learningMissing, [])
   assert.equal(complete.chromeExtension.materialRevision, 2)
   assert.equal(complete.nextActions.includes('save-node-learning'), false)

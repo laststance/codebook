@@ -1045,7 +1045,7 @@ test('a Cursor generation shows cursor-agent progress with Cancel and Show Outpu
       rowOf(project, 'last-attempt')?.description,
     ],
     [
-      'cursor-agent · 0 min of 55',
+      'cursor-agent · 0 min',
       '[cancel-run][show-output]',
       undefined,
       'cancelled',
@@ -1584,13 +1584,13 @@ test('a read that ends after the window closed creates no file watcher', async (
   assert.equal(project.liveWatcherCount(), 0)
 })
 
-// Value: protects=AC 2 row 3 (a generation that ran out of time); fails_when=the bound the run passed is not carried from the run state to the row, so a Cursor generation stopped at 55 minutes reads "stopped after 0 minutes" or no cause; no_claim=the end sentence's wording; seam=a Cursor agent that throws the timeout error; why_new=the pure-row table passes timeoutMs by hand, so only a host test proves the run state's bound reaches the row
-test('a Cursor generation that runs past its bound shows Last generation stopped after 55 minutes', async (context) => {
+// Value: protects=AC 2 row 3 (a generation that ran out of time); fails_when=the bound the run passed is not carried from the run state to the row, so a stopped Cursor generation reads "0 minutes" or no cause; no_claim=the end sentence's wording; seam=a Cursor agent that throws the timeout error; why_new=the pure-row table passes timeoutMs by hand, so only a host test proves the run state's bound reaches the row
+test('a Cursor generation that stood still shows that nothing was written for 20 minutes', async (context) => {
   // Arrange
   const project = await openEmptyProject(context, {
     cursor: true,
     cursorAgent: async () => {
-      throw new WikiUpdateTimeoutError('Cursor Agent timed out.')
+      throw new WikiUpdateTimeoutError('Cursor Agent timed out.', true)
     },
   })
 
@@ -1601,7 +1601,7 @@ test('a Cursor generation that runs past its bound shows Last generation stopped
   // Assert
   assert.deepEqual(
     [rowOf(project, 'last-attempt')?.description, idsOf(project)],
-    ['stopped after 55 minutes', ['last-attempt', 'output']],
+    ['nothing written for 20 minutes', ['last-attempt', 'output']],
   )
 })
 

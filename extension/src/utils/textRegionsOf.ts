@@ -11,7 +11,7 @@ import { phpRegionsOf } from './phpRegionsOf'
 
 /**
  * A part of a source that is read as one piece and not as code, from its first character to the one after its last: a comment, a text in quotes or a regular expression. A template literal is one such part, with the code in it; so is the page around PHP code, and the words between tags.
- * Made by {@link textRegionsOf}, for PHP by {@link phpRegionsOf}, and for the words between tags by {@link maskedSourceOf}.
+ * Made by {@link textRegionsOf}, for PHP by {@link phpRegionsOf}, and for the words between tags by {@link withWordsBetweenTags}.
  * @example { start: 0, end: 12, kind: 'comment' }
  */
 export type NonCodeRegion = {
@@ -31,7 +31,7 @@ const RUST_REGIONS =
 /** Those of Swift, whose raw texts carry `#` on both sides and whose backticks quote a name. */
 const SWIFT_REGIONS =
   /\/\*[^]*?(?:\*\/|$)|\/\/[^\n]*|(#*)"""[^]*?(?:"""\1|$)|(#+)"[^\n]*?"\2|"(?:\\.|[^"\\\n])*"/g
-/** Those of Python, Ruby and TOML; a `#` inside a word begins no comment. */
+/** Those of Python, Ruby, TOML and YAML; a `#` inside a word begins no comment. */
 const HASH_REGIONS =
   /(?<![^\s;])#[^\n]*|"""[^]*?(?:"""|$)|'''[^]*?(?:'''|$)|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g
 /** Those of shell code, whose texts run over lines and whose single quotes know no escape. */
@@ -44,6 +44,8 @@ const REGIONS_BY_EXTENSION: Readonly<Record<string, RegExp>> = {
   '.py': HASH_REGIONS,
   '.rb': HASH_REGIONS,
   '.toml': HASH_REGIONS,
+  '.yaml': HASH_REGIONS,
+  '.yml': HASH_REGIONS,
   '.sh': SHELL_REGIONS,
   '': SHELL_REGIONS,
 }

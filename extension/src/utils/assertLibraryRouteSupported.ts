@@ -4,13 +4,17 @@ import { delimiter, dirname, join, relative, sep } from 'node:path'
 import {
   LIBRARY_REACHED_THROUGH_LIMIT_PACKAGES,
   MIN_NODE_MAJOR_VERSION,
+  NODE_SCRIPT_LIBRARY_PACKAGE_MANAGERS,
 } from '../constants'
 import type { StudyError } from '../errors'
 
 import { createLibraryBuildError } from './createLibraryBuildError'
+import { findLibraryBuild, type LibraryBuild } from './findLibraryBuild'
 import { isAtOrInsideFolder } from './isAtOrInsideFolder'
+import { isFile } from './isFile'
 import { isNpmPackageName } from './isNpmPackageName'
 import { readInstalledPackageManifest } from './readInstalledPackageManifest'
+import { readPackageManifest } from './readPackageManifest'
 import {
   resolveRepositoryPackageManager,
   type RepositoryPackageManagerResult,
@@ -18,15 +22,6 @@ import {
 
 /** The field path the library refusals name when the declared folder is at fault. */
 const LIBRARY_PACKAGE_ROOT_FIELD = 'configuration.library.packageRoot'
-
-/**
- * How the Example must relate to the declared library (API 1.35, D4).
- * - `direct`: the Example's package.json lists the library in `dependencies`, `devDependencies` or `peerDependencies` (the `node-script` and `vite-dev` routes).
- * - `none`: the Example declares no dependency on the library at all, because it loads the library from a CDN (a plain page, Cycle 0105); neither the dependency nor the peers are checked.
- * - `direct-or-installed`: the same, or one of the Example's listed dependencies, as installed for the Example, itself lists the library in its `dependencies`, `optionalDependencies` or `peerDependencies` (one level, no version-range comparison; the `react-scripts-dev` route).
- */
-export type LibraryDependencyRelation =
-  'direct' | 'direct-or-installed' | 'none'
 
 /** What {@link assertLibraryRouteSupported} checks. */
 type LibraryRouteInputs = {
@@ -42,8 +37,8 @@ type LibraryRouteInputs = {
   pathText: string
   platform?: NodeJS.Platform
   isProgramFile?: (path: string) => Promise<boolean>
-  /** How the Example must depend on the library; `direct` when absent. */
-  dependencyRelation?: LibraryDependencyRelation
+  /** Set for a plain page, which loads the library from a CDN and so declares no dependency on it: neither the dependency nor the peers are checked. */
+  isLoadedFromCdn?: boolean
 }
 
 /** What the checks learned about a supported library. */
@@ -57,7 +52,9 @@ export type SupportedLibrary = {
   /** The names in the library's `peerDependencies` that are not optional. */
   peers: string[]
   packageManager: Extract<RepositoryPackageManagerResult, { ok: true }>
-  /** Only when the Example does not list the library itself and `direct-or-installed` found it through installed dependencies: their names, sorted, at most {@link LIBRARY_REACHED_THROUGH_LIMIT_PACKAGES}. */
+  /** What makes the package before the pack. */
+  build: LibraryBuild
+  /** Only when the Example does not list the library itself and reaches it through installed dependencies: the names of those it lists, sorted, at most {@link LIBRARY_REACHED_THROUGH_LIMIT_PACKAGES}. */
   reachedThrough?: string[]
   /** The number of all such dependencies (at least the length of `reachedThrough`); present with it. */
   reachedThroughCount?: number
@@ -65,9 +62,10 @@ export type SupportedLibrary = {
 
 /** The parts of a `package.json` the checks read. */
 type Manifest = {
+  /** The whole parsed file. */
+  value: unknown
   name: string | undefined
   version: string | undefined
-  scripts: Record<string, unknown>
   dependencies: string[]
   devDependencies: string[]
   peerDependencies: string[]
@@ -78,37 +76,31 @@ function namesOf(value: unknown): string[] {
   return typeof value === 'object' && value !== null ? Object.keys(value) : []
 }
 
+/** The names that a `peerDependenciesMeta` value marks as optional. @example optionalPeersOf({ react: { optional: true }, vue: {} }) // => ['react'] */
+function optionalPeersOf(peerMeta: unknown): string[] {
+  // `Object` turns a missing value into an empty object, so neither level needs a check of its own.
+  return Object.entries<unknown>(Object(peerMeta))
+    .filter(([, meta]) => Reflect.get(Object(meta), 'optional') === true)
+    .map(([peer]) => peer)
+}
+
 /** Reads a `package.json`; `undefined` when absent, unreadable or not a JSON object. */
 async function readManifest(folder: string): Promise<Manifest | undefined> {
   try {
-    const value: unknown = JSON.parse(
-      await readFile(join(folder, 'package.json'), 'utf8'),
-    )
+    const value = await readPackageManifest(folder)
     if (typeof value !== 'object' || value === null) return undefined
     const name: unknown = Reflect.get(value, 'name')
     const version: unknown = Reflect.get(value, 'version')
-    const scripts: unknown = Reflect.get(value, 'scripts')
-    const peerMeta: unknown = Reflect.get(value, 'peerDependenciesMeta')
     return {
       name: typeof name === 'string' && name !== '' ? name : undefined,
       version: typeof version === 'string' ? version : undefined,
-      scripts:
-        typeof scripts === 'object' && scripts !== null
-          ? Object.fromEntries(Object.entries(scripts))
-          : {},
+      value,
       dependencies: namesOf(Reflect.get(value, 'dependencies')),
       devDependencies: namesOf(Reflect.get(value, 'devDependencies')),
       peerDependencies: namesOf(Reflect.get(value, 'peerDependencies')),
-      optionalPeers: Object.entries(
-        typeof peerMeta === 'object' && peerMeta !== null ? peerMeta : {},
-      )
-        .filter(
-          ([, meta]) =>
-            typeof meta === 'object' &&
-            meta !== null &&
-            Reflect.get(meta, 'optional') === true,
-        )
-        .map(([peer]) => peer),
+      optionalPeers: optionalPeersOf(
+        Reflect.get(value, 'peerDependenciesMeta'),
+      ),
     }
   } catch {
     return undefined
@@ -137,45 +129,108 @@ async function declaredDependencyNames(
   }
 }
 
+/** One installed package on the way from the Example to the library. */
+type InstalledStep = {
+  /** The folder its name is resolved from, as module resolution does. */
+  from: string
+  name: string
+  /** The dependencies the Example itself lists through which this package is reached. */
+  through: Set<string>
+}
+
 /**
- * Finds which of the Example's listed dependencies declare the library in their installed manifest (one level, no version comparison).
- * Called by {@link readSupportedManifest} when the Example does not list the library and the relation is `direct-or-installed`.
+ * Reads one installed package: where it lies and what it depends on.
+ * Called by {@link installedDependentsOf} for each package of one step.
+ * @param step - The package's name and where it is looked for.
+ * @returns Its real folder with its declared dependency names, or `undefined` when it is not installed.
+ * @example await readInstalledStep({ from: '/repo/examples/app', name: 'mid', through: new Set(['mid']) }) // => { folder: '/repo/node_modules/mid', names: ['lib'], … }
+ */
+async function readInstalledStep(
+  step: InstalledStep,
+): Promise<
+  { folder: string; names: string[]; through: Set<string> } | undefined
+> {
+  const installed = await readInstalledPackageManifest(step.from, step.name)
+  if (installed === undefined) return undefined
+  // The real path follows a pnpm link to the package's own folder, whose neighbours are its dependencies.
+  const manifestPath = await realpath(installed.manifestPath).catch(
+    () => installed.manifestPath,
+  )
+  return {
+    folder: dirname(manifestPath),
+    names: await declaredDependencyNames(manifestPath),
+    through: step.through,
+  }
+}
+
+/** The packages one step further from the Example, by their real folders. */
+type InstalledLevel = Map<string, { names: string[]; through: Set<string> }>
+
+/**
+ * Reads the packages of one step, those that an earlier step met left out.
+ * Called by {@link installedDependentsOf} for each step away from the Example.
+ * @param steps - The names to read and where each is looked for.
+ * @param visited - The folders of earlier steps.
+ * @returns What each new package depends on, and through which of the Example's own dependencies it is reached.
+ * @example await readInstalledLevel([{ from: '/repo/examples/app', name: 'mid', through: new Set(['mid']) }], new Set()) // => Map { '/repo/node_modules/mid' => … }
+ */
+async function readInstalledLevel(
+  steps: readonly InstalledStep[],
+  visited: ReadonlySet<string>,
+): Promise<InstalledLevel> {
+  const level: InstalledLevel = new Map()
+  // Batches keep the number of open files small for an Example with hundreds of dependencies.
+  for (let start = 0; start < steps.length; start += INSTALLED_READ_BATCH) {
+    const batch = steps.slice(start, start + INSTALLED_READ_BATCH)
+    for (const found of await Promise.all(batch.map(readInstalledStep))) {
+      if (found === undefined || visited.has(found.folder)) continue
+      // Two listed dependencies may share the package on their way.
+      const earlier = level.get(found.folder)?.through ?? []
+      level.set(found.folder, {
+        names: found.names,
+        through: new Set([...earlier, ...found.through]),
+      })
+    }
+  }
+  return level
+}
+
+/**
+ * Finds through which of the Example's listed dependencies the library is reached, following the installed packages from one to the next, each once and without a depth.
+ *
+ * Why it exists: an Example often imports a package that builds on the library and never names the library itself. Called by {@link readSupportedManifest} when the Example does not list the library.
  * @param examplePackageRoot - The Example's package folder (a real path); each name is resolved from there as module resolution does.
  * @param listed - The names the Example's package.json lists.
  * @param libraryName - The library's package name.
- * @returns The qualifying names, sorted in code-unit order.
- * @example await installedDependentsOf('/repo/examples/app', ['@reduxjs/toolkit'], 'redux') // => ['@reduxjs/toolkit']
+ * @returns The listed names that reach the library in the fewest steps, sorted in code-unit order; versions are not compared.
+ * @example await installedDependentsOf('/repo/examples/app', ['widgets-react'], 'widgets') // => ['widgets-react']
  */
 async function installedDependentsOf(
   examplePackageRoot: string,
   listed: readonly string[],
   libraryName: string,
 ): Promise<string[]> {
-  const found: string[] = []
-  // Batches keep the number of open files small for an Example with hundreds of dependencies.
-  for (let start = 0; start < listed.length; start += INSTALLED_READ_BATCH) {
-    const batch = listed.slice(start, start + INSTALLED_READ_BATCH)
-    const results = await Promise.all(
-      batch.map(async (name) => {
-        const installed = await readInstalledPackageManifest(
-          examplePackageRoot,
-          name,
-        )
-        if (installed === undefined) return undefined
-        // The real path follows a pnpm link to the package's own folder.
-        const manifestPath = await realpath(installed.manifestPath).catch(
-          () => installed.manifestPath,
-        )
-        return (await declaredDependencyNames(manifestPath)).includes(
-          libraryName,
-        )
-          ? name
-          : undefined
-      }),
+  const visited = new Set<string>()
+  let steps: InstalledStep[] = listed.map((name) => ({
+    from: examplePackageRoot,
+    name,
+    through: new Set([name]),
+  }))
+  while (steps.length > 0) {
+    const level = await readInstalledLevel(steps, visited)
+    const through = [...level.values()]
+      .filter(({ names }) => names.includes(libraryName))
+      .flatMap((found) => [...found.through])
+    if (through.length > 0) return [...new Set(through)].sort()
+    for (const folder of level.keys()) visited.add(folder)
+    steps = [...level].flatMap(([from, found]) =>
+      // Only a plain package name may build a node_modules path.
+      found.names
+        .filter(isNpmPackageName)
+        .map((name) => ({ from, name, through: found.through })),
     )
-    for (const name of results) if (name !== undefined) found.push(name)
   }
-  return [...new Set(found)].sort()
+  return []
 }
 
 /** The real path of a folder, or `undefined` when it does not exist or is not a folder. */
@@ -231,7 +286,7 @@ async function locateLibraryFolder(
   return libraryRoot
 }
 
-/** Checks the manifests: a named package, a dependency of the Example, with a build script. */
+/** Checks the manifests: a named package that the Example depends on. */
 async function readSupportedManifest(
   inputs: LibraryRouteInputs,
   libraryRoot: string,
@@ -258,26 +313,17 @@ async function readSupportedManifest(
     ...(example?.peerDependencies ?? []),
   ]
   let relation: { reachedThrough?: string[]; reachedThroughCount?: number } = {}
-  if (
-    !exampleNames.includes(library.name) &&
-    inputs.dependencyRelation !== 'none'
-  ) {
-    const isTransitiveAllowed =
-      inputs.dependencyRelation === 'direct-or-installed'
-    const dependents = isTransitiveAllowed
-      ? await installedDependentsOf(
-          inputs.examplePackageRoot,
-          // Only a plain package name may build a node_modules path; a key such as "../x" would read a manifest outside node_modules.
-          [...new Set(exampleNames)].filter(isNpmPackageName),
-          library.name,
-        )
-      : []
+  if (!exampleNames.includes(library.name) && !inputs.isLoadedFromCdn) {
+    const dependents = await installedDependentsOf(
+      inputs.examplePackageRoot,
+      // Only a plain package name may build a node_modules path; a key such as "../x" would read a manifest outside node_modules.
+      [...new Set(exampleNames)].filter(isNpmPackageName),
+      library.name,
+    )
     if (dependents.length === 0)
       throw refuse(
         'not-a-dependency',
-        isTransitiveAllowed
-          ? `Neither the Example's package.json nor any of its installed direct dependencies depends on ${library.name}.`
-          : `The Example's package.json does not depend on ${library.name}.`,
+        `Neither the Example's package.json nor any package installed for it depends on ${library.name}.`,
         { package: library.name },
       )
     relation = {
@@ -288,10 +334,6 @@ async function readSupportedManifest(
       reachedThroughCount: dependents.length,
     }
   }
-  if (typeof library.scripts.build !== 'string')
-    throw refuse('no-build-script', `${library.name} has no build script.`, {
-      package: library.name,
-    })
   return { ...library, name: library.name, ...relation }
 }
 
@@ -314,12 +356,11 @@ async function assertInstalled(
         { package: dependency, installCommand, folder: inputs.repositoryRoot },
       )
   // A page that loads the library from a CDN supplies its peers the same way; none is resolved for it.
-  const peers =
-    inputs.dependencyRelation === 'none'
-      ? []
-      : library.peerDependencies.filter(
-          (peer) => !library.optionalPeers.includes(peer),
-        )
+  const peers = inputs.isLoadedFromCdn
+    ? []
+    : library.peerDependencies.filter(
+        (peer) => !library.optionalPeers.includes(peer),
+      )
   for (const peer of peers)
     if (
       (await readInstalledPackageManifest(inputs.examplePackageRoot, peer)) ===
@@ -336,12 +377,12 @@ async function assertInstalled(
 /**
  * Checks everything that can be known before the library build starts, and refuses with `LIBRARY_BUILD_UNSUPPORTED` and a `details.reason` when one fails.
  * Called first by {@link prepareLibraryPackage}; nothing is spawned or written when it throws.
- * @param inputs - The roots, the declared folder, the external Node, the `PATH` and (optionally) the {@link LibraryDependencyRelation}.
+ * @param inputs - The roots, the declared folder, the external Node, the `PATH` and whether a page loads the library from a CDN.
  * @returns The library's real folder, name, version, non-optional peers and the package manager found, and `reachedThrough` with `reachedThroughCount` when the Example reaches the library only through installed dependencies.
- * @throws `StudyError` `LIBRARY_BUILD_UNSUPPORTED` with reason `outside-repository`, `inside-example`, `not-a-package`, `not-a-dependency`, `no-build-script`, `package-manager-unsupported`, `package-manager-unknown`, `package-manager-missing`, `library-not-installed`, `peer-not-installed` or `node-version`, checked in that order.
+ * @throws `StudyError` `LIBRARY_BUILD_UNSUPPORTED` with reason `outside-repository`, `inside-example`, `not-a-package`, `not-a-dependency`, `package-manager-unsupported`, `package-manager-unknown`, `package-manager-missing`, `no-build-script`, `library-not-installed`, `peer-not-installed` or `node-version`, checked in that order.
  * @example
- * await assertLibraryRouteSupported({ repositoryRoot: '/repo', examplePackageRoot: '/repo/examples/node', declaredPackageRoot: 'packages/toolkit', node, pathText: '/node/bin:/usr/bin' })
- * // => { libraryRoot: '/repo/packages/toolkit', relativeRoot: 'packages/toolkit', name: '@reduxjs/toolkit', … }
+ * await assertLibraryRouteSupported({ repositoryRoot: '/repo', examplePackageRoot: '/repo/examples/node', declaredPackageRoot: 'packages/widgets', node, pathText: '/node/bin:/usr/bin' })
+ * // => { libraryRoot: '/repo/packages/widgets', relativeRoot: 'packages/widgets', name: '@acme/widgets', … }
  */
 export async function assertLibraryRouteSupported(
   inputs: LibraryRouteInputs,
@@ -361,6 +402,24 @@ export async function assertLibraryRouteSupported(
       {
         packageManager: packageManager.packageManager,
       },
+    )
+  if (await isFile(join(inputs.repositoryRoot, '.pnp.cjs')))
+    throw refuse(
+      'package-manager-unsupported',
+      "The repository is installed with Yarn Plug'n'Play, which has no node_modules folder; Codebook finds the library's and the Example's packages in node_modules only.",
+      { packageManager: "yarn Plug'n'Play" },
+    )
+  const build = await findLibraryBuild({
+    libraryRoot,
+    manifest: library.value,
+    repositoryRoot: inputs.repositoryRoot,
+    packsWithScripts: packageManager.packsWithScripts,
+  })
+  if (build === undefined)
+    throw refuse(
+      'no-build-script',
+      `Nothing builds ${library.name}: its package.json names files that are not in the repository, and neither it nor the repository's root has a script that writes them (build, one build:…, compile, bundle, dist, prepack, prepublishOnly or prepare; build at the root).`,
+      { package: library.name },
     )
   const peers = await assertInstalled(
     inputs,
@@ -383,6 +442,7 @@ export async function assertLibraryRouteSupported(
     version: library.version,
     peers,
     packageManager,
+    build,
     // Only a transitive Example states the relation, so every other result stays as it was.
     ...(library.reachedThrough === undefined
       ? {}
@@ -400,8 +460,8 @@ function packageManagerSentence(
   if (refusal.reason === 'package-manager-missing')
     return `The repository's package manager ${refusal.packageManager} was not found.`
   if (refusal.reason === 'package-manager-unknown')
-    return `The repository declares no packageManager and has ${refusal.packageManager === '' ? 'no lockfile' : `these lockfiles: ${refusal.packageManager}`}; add a packageManager field to the root package.json or keep one lockfile.`
-  return `This version builds with pnpm or npm only; the repository uses ${refusal.packageManager}.`
+    return `The repository declares no packageManager and has the files of several: ${refusal.packageManager}; add a packageManager field to the root package.json or keep the files of one.`
+  return `The root package.json names a package manager Codebook does not run: ${refusal.packageManager}. It runs ${NODE_SCRIPT_LIBRARY_PACKAGE_MANAGERS.join(', ')}.`
 }
 
 /**

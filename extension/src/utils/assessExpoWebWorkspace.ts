@@ -55,7 +55,7 @@ const EXPO_ENV_FILE_POLICY: EnvFileReadPolicy = {
  * @param repositoryRoot - The repository root the lockfile search stops at.
  * @param packageRootRelative - The app's canonical repository-relative folder.
  * @returns The refusal to throw.
- * @example await refusalOfGaps(judgement, '/repo/apps/app', 'apps/app') // => StudyError EXPO_WEB_UNSUPPORTED (reason "dynamic-config")
+ * @example await refusalOfGaps(judgement, '/repo/apps/mobile', 'apps/mobile') // => StudyError EXPO_WEB_UNSUPPORTED (reason "dynamic-config")
  */
 async function refusalOfGaps(
   judgement: ExpoWebPackageJudgement,

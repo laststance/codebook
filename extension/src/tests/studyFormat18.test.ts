@@ -38,7 +38,7 @@ type Observation = ConfiguredStudy['observations'][number]
 
 /** The facts of a library that was built, packed and completely observed. */
 const COMPLETE_FACTS: LibraryRunFacts = {
-  package: 'react-redux',
+  package: 'react-statebox',
   packageRoot: '.',
   prepared: true,
   version: '9.3.1',
@@ -64,8 +64,8 @@ const ROUTE_HANDLER = {
 
 const API_ROUTE = {
   method: 'GET',
-  route: '/api/data',
-  path: '/api/data',
+  route: '/api/items',
+  path: '/api/items',
 }
 
 /** The pause kinds a Next library study can hold. */
@@ -103,7 +103,7 @@ function nextLibraryStudy(
     additionalStops: hasEntryStop
       ? [{ ...serverStop!, afterOperation: 2 }]
       : [],
-    packageRoot: 'examples/publish-ci/rr-rsc-context',
+    packageRoot: 'examples/release-check/server-page',
     ...(declaresLibrary ? { library: { packageRoot: '.' } } : {}),
   } as ConfiguredStudy['configuration']
   const pauses: Record<PauseKind, Partial<Observation>> = {

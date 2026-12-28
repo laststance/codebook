@@ -1,5 +1,5 @@
 /**
- * Replays the four host takes of Antigravity IDE 2.10.0 (VS Code base 1.107.0, `vscode.env.appName` `Antigravity IDE`, URI scheme `antigravity-ide`), recorded in the macOS Space on `nextjs-dashboard` with Codebook 0.2.160 (Cycle 0165, Issue 417, experiments E2-1 and E2-2).
+ * Replays the four host takes of Antigravity IDE 2.10.0 (VS Code base 1.107.0, `vscode.env.appName` `Antigravity IDE`, URI scheme `antigravity-ide`), recorded on macOS with Codebook 0.2.160.
  *
  * The product is Antigravity IDE 2.10.0; 1.107.0 is the VS Code base it is built on, which the recorder writes into each take's header as `hostVersion` and which the fixture file names keep. The takes cannot tell 2.10.0 from a later Antigravity release on the same base, so this header and the test names carry the product version, and an Antigravity update means recording the takes again.
  *
@@ -57,7 +57,7 @@ const OPTIONS = {
 }
 
 /** The captured source of the take's study, the file name the harness's study and recorded study do not have. */
-const TAKE_CAPTURED_NAME = 'Captured-login-form.tsx'
+const TAKE_CAPTURED_NAME = 'Captured-order-form.tsx'
 /** The captured source tab of the harness's retained study. */
 const HARNESS_CAPTURED_NAME = 'Captured-overview.mts'
 /** The captured source tab of the harness's recorded study. */
@@ -566,7 +566,7 @@ test("the window state the harness builds for Reload Window with a replay open i
 test(
   "Codebook: Open Study Workspace beside a live run's captured source in Antigravity IDE 2.10.0 (VS Code 1.107.0) with the Agent panel open puts the Application in a new first group with no Study pane, as the take did",
   {
-    todo: "first divergence: the fake's open closes the leftover Captured-login-form.tsx, shows the retained study's own captured source (Captured-overview.mts) in the second group and opens a Study pane in a third, where the take (no Study pane at any point) opened the Application in a new first group (seq 26, groupsChanged opened with viewColumn 1) and kept the run's Captured-login-form.tsx in the third column; the replay therefore fails with trace-mapping-failed at seq 50 (tabsChanged names Captured-login-form.tsx, a tab the fake no longer has). Whether the take's open ran with no study to show, or in the live Study layout the agent's refused restore had named (the run log's PRESENTATION_UNAVAILABLE), is not recorded in the take",
+    todo: "first divergence: the fake's open closes the leftover Captured-order-form.tsx, shows the retained study's own captured source (Captured-overview.mts) in the second group and opens a Study pane in a third, where the take (no Study pane at any point) opened the Application in a new first group (seq 26, groupsChanged opened with viewColumn 1) and kept the run's Captured-order-form.tsx in the third column; the replay therefore fails with trace-mapping-failed at seq 50 (tabsChanged names Captured-order-form.tsx, a tab the fake no longer has). Whether the take's open ran with no study to show, or in the live Study layout the agent's refused restore had named (the run log's PRESENTATION_UNAVAILABLE), is not recorded in the take",
   },
   async () => {
     // Arrange

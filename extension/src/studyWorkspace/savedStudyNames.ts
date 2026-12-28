@@ -19,7 +19,7 @@ export type UnnamedStudy = {
  * const names = new SavedStudyNames(() => publishList())
  * names.want([{ key: 'browser:a_b', version: savedAt, read: () => nameOfArchive('a_b') }])
  * await names.settle()
- * names.nameOf('browser:a_b')?.label // => 'Adding an invoice'
+ * names.nameOf('browser:a_b')?.label // => 'Adding an order'
  */
 export class SavedStudyNames {
   private readonly known = new Map<
@@ -38,7 +38,7 @@ export class SavedStudyNames {
    * Gives the name read last for a study; called for each row of a list.
    * @param key - The study's key.
    * @returns The name, or `undefined` before its files were read and for a study that left the list.
-   * @example names.nameOf('browser:a_b')?.label // => 'Adding an invoice'
+   * @example names.nameOf('browser:a_b')?.label // => 'Adding an order'
    */
   nameOf(key: string): SavedStudyName | undefined {
     return this.known.get(key)

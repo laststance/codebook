@@ -61,30 +61,32 @@ function isWikiOutputPath(path: string, outputPath: string): boolean {
 /**
  * Decides whether a project file that the Wiki does not index is one it would have to index or exclude, so the freshness check and the watch for source changes draw the same line.
  *
- * Why: a file of the Wiki folder itself, of the publisher's backups, candidates, journal and run marker beside it, a generated or unsupported file and a path the manifest excludes can never make the Wiki stale.
+ * Why: a file of the Wiki folder itself, of the publisher's backups, candidates, journal and run marker beside it, a generated file, one of a kind the Wiki does not index and a path the manifest excludes can never make the Wiki stale.
  * Called by {@link inspectDeepWikiFreshness} for every path Git reports as added, and by the Wiki reader for every changed file its editor reports.
  *
  * @param path - Project-relative path with `/` separators.
  * @param outputPath - The Wiki output folder, project-relative with `/` separators; empty or starting with `..` when it lies outside the project, where no project path can be inside it.
  * @param excludedPaths - The `excludedPaths` entries of the Wiki manifest.
+ * @param sourceExtensions - The extensions of this Wiki's source ({@link wikiSourceExtensionsOf}).
  * @returns Whether the path counts as source the Wiki does not cover. The path alone decides: a link, a folder and a file without an extension that is no script are told apart by {@link isAddedWikiSource}.
  *
  * @example
  * ```ts
- * isWikiSourceCandidate('src/new.ts', '.codebook/wiki', ['examples']) // => true
- * isWikiSourceCandidate('.codebook/wiki.stage-3f6c/index.html', '.codebook/wiki', []) // => false
- * isWikiSourceCandidate('examples/demo.ts', '.codebook/wiki', ['examples']) // => false
+ * isWikiSourceCandidate('src/new.ts', '.codebook/wiki', ['examples'], extensions) // => true
+ * isWikiSourceCandidate('.codebook/wiki.stage-3f6c/index.html', '.codebook/wiki', [], extensions) // => false
+ * isWikiSourceCandidate('examples/demo.ts', '.codebook/wiki', ['examples'], extensions) // => false
  * ```
  */
 export function isWikiSourceCandidate(
   path: string,
   outputPath: string,
   excludedPaths: string[],
+  sourceExtensions: ReadonlySet<string>,
 ): boolean {
   // The Wiki folder, the backups the publisher keeps beside it, its candidates, its journal and a running update's marker are generated, never added source.
   const isWikiOutput = isWikiOutputPath(path, outputPath)
   return (
-    wikiSourceKindOf(path) !== 'excluded' &&
+    wikiSourceKindOf(path, sourceExtensions) !== 'excluded' &&
     !isWikiOutput &&
     !excludedPaths.some((exclusion) => matchesWikiExclusion(path, exclusion))
   )

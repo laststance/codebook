@@ -133,9 +133,6 @@ interface ComponentScriptLine {
   text: string
 }
 
-/** Optional SFC scope accepted by line-unit parsers: either a file path to inspect once or pre-extracted script blocks shared across anchors. */
-export type ComponentScriptScope = string | readonly ComponentScriptBlock[]
-
 type ComponentFileKind = 'svelte' | 'vue' | 'astro'
 
 type OpeningTagScan =
@@ -835,7 +832,7 @@ function isLineStartAstroFence(
 }
 
 /**
- * Finds the first non-blank physical line index in an Astro file, stripping an optional UTF-8 BOM on line 0 and skipping only ASCII horizontal-whitespace blank lines (matching `render-wiki.mjs`'s `ASTRO_OPEN_FENCE`).
+ * Finds the first non-blank physical line index in an Astro file, stripping an optional UTF-8 BOM on line 0 and skipping only ASCII horizontal-whitespace blank lines.
  * Called by {@link extractAstroFrontmatter}.
  *
  * @param lines - Physical source lines.
@@ -2185,31 +2182,6 @@ export function extractComponentScriptBlocks(
 }
 
 /**
- * Resolves an optional {@link ComponentScriptScope} into pre-extracted blocks for an SFC source, or `undefined` when the file is not an SFC.
- * Called by {@link codeUnitOfLine}, {@link longDeclarationHeadOfLine}, and {@link enclosingLongDeclarationOf}.
- *
- * @param lines - Complete physical source lines.
- * @param scope - Optional file path or pre-extracted blocks.
- * @returns Extracted script blocks for an SFC, or `undefined` for non-SFC sources.
- *
- * @example
- * ```ts
- * resolveComponentScriptBlocks(['<script>export const x = 1</script>'], 'App.svelte')
- * // => [{ kind: 'script', startLine: 0, endLine: 0, lines: ['export const x = 1'] }]
- * ```
- */
-export function resolveComponentScriptBlocks(
-  lines: readonly string[],
-  scope: ComponentScriptScope | undefined,
-): readonly ComponentScriptBlock[] | undefined {
-  if (scope === undefined) return undefined
-  if (typeof scope !== 'string') return scope
-  return isComponentSourcePath(scope)
-    ? extractComponentScriptBlocks(lines, scope)
-    : undefined
-}
-
-/**
  * Flattens extracted component script blocks into 1-based physical line records so callers can inspect declarations or imports without shifting citation line numbers.
  * Called by {@link declaredNamesOf} and tests verifying exact 1-based physical line alignment.
  *
@@ -2235,32 +2207,4 @@ export function componentScriptLines(
     }
   }
   return result
-}
-
-/**
- * Maps each 0-based physical line index belonging to an executable script block to its extracted script text segments (supporting multiple inline `<script>` elements on one physical line).
- * Called by {@link selectWikiSourceLines} so template lines never receive declaration priority bonuses while keeping exact physical indices.
- *
- * @param blocks - Pre-extracted script blocks from {@link extractComponentScriptBlocks}.
- * @returns Map from 0-based physical line index to script text segments on that line.
- *
- * @example
- * ```ts
- * componentScriptTextsByLine(extractComponentScriptBlocks(['<template>function fake() {}</template>', '<script>function real() {}</script>'], 'App.vue'))
- * // => Map { 1 => ['function real() {}'] }
- * ```
- */
-export function componentScriptTextsByLine(
-  blocks: readonly ComponentScriptBlock[],
-): ReadonlyMap<number, readonly string[]> {
-  const byLine = new Map<number, string[]>()
-  for (const block of blocks) {
-    for (let offset = 0; offset < block.lines.length; offset++) {
-      const index = block.startLine + offset
-      const existing = byLine.get(index)
-      if (existing) existing.push(block.lines[offset]!)
-      else byLine.set(index, [block.lines[offset]!])
-    }
-  }
-  return byLine
 }

@@ -60,7 +60,7 @@ test('a question about the checks on the host is answered from the workflow file
   assert.equal(citations[0]?.line, 5)
 })
 
-test('workflows, settings and build files of a Wiki are sources of a question, and files that can hold a credential are not', () => {
+test('every text file a Wiki indexes is a source of a question, and files that can hold a credential are not', () => {
   // Arrange
   const open = [
     '.github/workflows/publish.yaml',
@@ -81,6 +81,11 @@ test('workflows, settings and build files of a Wiki are sources of a question, a
     'Jenkinsfile',
     'prisma/schema.prisma',
     'go.mod',
+    '.vscode/settings.json',
+    '.devcontainer/setup.sh',
+    'dist/config.yml',
+    'db/schema.sql',
+    'LICENSE',
   ]
   const closed = [
     '.env',
@@ -88,16 +93,13 @@ test('workflows, settings and build files of a Wiki are sources of a question, a
     '.npmrc',
     '.yarnrc.yml',
     '.netrc',
-    '.aws/config.yml',
+    '.aws/config',
     '.ssh/config',
-    '.vscode/settings.json',
     '.github/.env',
-    '.hidden/workflows/test.yml',
     'config/secrets.yml',
     '.github/secrets.yml',
     'pnpm-lock.yaml',
     'node_modules/pkg/action.yml',
-    'dist/config.yml',
     '../outside.yml',
     'LICENSE.pdf',
   ]
@@ -149,7 +151,7 @@ test('a secret that a YAML file writes on the lines below its name, or beside it
     'services:',
     '  db:',
     '    image: postgres:17',
-    '    password[masked]',
+    '    password: |',
     '      [masked]',
     '      [masked]',
     '    ports:',
@@ -163,9 +165,9 @@ test('a secret that a YAML file writes on the lines below its name, or beside it
     '    name: API_TOKEN',
     // Nobody can tell that a key of the project's own holds something else.
     '    group: [masked]',
-    'tokens[masked]',
-    '[masked]',
-    '[masked]',
+    'tokens:',
+    '- [masked]',
+    '- [masked]',
     'region: eu',
   ])
 })
@@ -208,8 +210,7 @@ for (const [how, lines, kept] of [
   [
     'a text in quotes that goes on at the left edge',
     ['password: "first', 'orchard"', 'region: eu'],
-    // The parser refuses it, so nothing says where the value ends.
-    'region:[masked]',
+    'region: eu',
   ],
   [
     'an anchor that stands before the name',
@@ -265,8 +266,8 @@ for (const [how, lines, kept] of [
     assert.ok(masked.includes(kept), masked.join('\n'))
   })
 
-// protects=a file whose secrets nobody can tell apart keeps none of its values, and every key; fails_when=a template that no parser reads goes to the model as it stands; no_claim=a template that names no secret
-test('a YAML template that no parser reads and that names a secret goes to the model without the values of its lines', () => {
+// protects=a template of a settings file can be read, but for its secrets; fails_when=a template that no parser reads shows what stands below the name of a secret, or hides a line that names none; no_claim=a secret whose name does not say that it is one
+test('of a YAML template that no parser reads only what stands below the name of a secret is hidden', () => {
   // Arrange
   const lines = [
     '# The shop.',
@@ -285,15 +286,15 @@ test('a YAML template that no parser reads and that names a secret goes to the m
   assert.deepEqual(masked, [
     '# The shop.',
     'metadata:',
-    '  name:[masked]',
-    '[masked]',
-    '  password[masked]',
+    '  name: {{ .Values.name }}-db',
+    '{{- if .Values.password }}',
+    '  password:',
     '    [masked]',
-    '[masked]',
+    '{{- end }}',
   ])
 })
 
-// protects=what a text that no parser reads writes below a key; fails_when=a comment, a key or a text in quotes that is a part of a secret's value goes to the model as it stands; no_claim=a secret on a command's own line, which the rule for one line hides
+// protects=what a text that no parser reads writes below a key; fails_when=a comment, a key or a text in quotes that is a part of a secret's value goes to the model as it stands; no_claim=a secret on a command's own line, which the rule for commands hides
 for (const [how, lines, kept] of [
   [
     'a template with a block that begins with a number sign',
@@ -306,7 +307,7 @@ for (const [how, lines, kept] of [
       '  host: local',
       '{{- end }}',
     ],
-    '  host:[masked]',
+    '  host: local',
   ],
   [
     'a template with a line of its own inside the block',
@@ -318,7 +319,7 @@ for (const [how, lines, kept] of [
       '{{- end }}',
       '  host: local',
     ],
-    '  host:[masked]',
+    '  host: local',
   ],
   [
     'a template with a text in quotes that goes on at the left edge',
@@ -328,7 +329,7 @@ for (const [how, lines, kept] of [
       'orchard: second"',
       'host: local',
     ],
-    'host:[masked]',
+    'host: local',
   ],
   [
     'a template with items at the column of their key',
@@ -339,7 +340,7 @@ for (const [how, lines, kept] of [
       '# orchards are further down',
       'host: local',
     ],
-    'host:[masked]',
+    'host: local',
   ],
   [
     'a script that writes a settings file',
@@ -367,7 +368,7 @@ for (const [how, lines, kept] of [
   })
 
 // protects=a workflow stays readable; fails_when=a script inside a step is hidden because no parser reads it as YAML, or a step because its text mentions a token; no_claim=what the script's own lines hide
-test('a workflow whose steps name a token keeps its scripts, but for the lines that name it', () => {
+test('a workflow whose steps name a token stays as it stands, the script that only asks for the token among it', () => {
   // Arrange
   const lines = [
     'jobs:',
@@ -385,17 +386,7 @@ test('a workflow whose steps name a token keeps its scripts, but for the lines t
   const masked = maskSecretSourceValues(lines, '.github/workflows/release.yml')
 
   // Assert
-  assert.deepEqual(masked, [
-    'jobs:',
-    '  release:',
-    '    steps:',
-    '      - name: Check the token',
-    '        run: |',
-    '          if [ -z "$TOKEN[masked]',
-    '          node release.mjs: [',
-    '        env:',
-    '          NODE_ENV: production',
-  ])
+  assert.deepEqual(masked, lines)
 })
 
 test('a YAML file of a megabyte that names a secret on every line is masked at once', () => {

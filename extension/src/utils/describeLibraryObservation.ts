@@ -31,8 +31,8 @@ type LibraryObserver = 'script' | 'page'
  * @param observer - Whether a script or a page loaded the library; defaults to `script`.
  * @returns The sentence under the replay title.
  * @example
- * describeLibraryObservation({ package: '@reduxjs/toolkit', version: '2.14.0', revision: '7114787aaaa', dirty: false, packageManager: 'pnpm', observation: 'complete', loaded: true, publishedCopyLoaded: false })
- * // => 'Ran on the checked-out @reduxjs/toolkit 2.14.0 built from 7114787 (packed by pnpm)'
+ * describeLibraryObservation({ package: '@acme/widgets', version: '1.2.0', revision: '5c0e1f9aaaa', dirty: false, packageManager: 'pnpm', observation: 'complete', loaded: true, publishedCopyLoaded: false })
+ * // => 'Ran on the checked-out @acme/widgets 1.2.0 built from 5c0e1f9 (packed by pnpm)'
  * describeLibraryObservation({ ...input, observation: 'unreadable' }, 'page') // => 'What the page loaded was not fully observed.'
  */
 export function describeLibraryObservation(
@@ -59,5 +59,5 @@ export function describeLibraryObservation(
   if (input.reachedThrough === undefined) return base
   // The declared relation only, never an observed importer; the count says how many names the list leaves out.
   const more = (input.reachedThroughCount ?? 0) - input.reachedThrough.length
-  return `${base}, declared by ${input.reachedThrough.join(', ')}${more > 0 ? ` and ${more} more` : ''} in this Example`
+  return `${base}, which this Example reaches through ${input.reachedThrough.join(', ')}${more > 0 ? ` and ${more} more` : ''}`
 }

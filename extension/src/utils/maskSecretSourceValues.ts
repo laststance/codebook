@@ -1,25 +1,39 @@
 import { REDACTION_MASK } from '../constants'
 
-import { codeSecretRangesOf } from './codeSecretRangesOf'
+import { givenSecretRangesOf } from './givenSecretRangesOf'
 import { knownSecretRangesOf } from './knownSecretRangesOf'
 import {
-  languageOf,
   lineStartsOf,
-  maskedSourceOf,
-  type MaskedSource,
+  withWordsBetweenTags,
   type TextRange,
 } from './maskedSource'
-import { phpValueStartOf } from './phpValueStartOf'
-import { secretLineRangesOf } from './secretLineRangesOf'
-import { secretNamesIn } from './secretNamesIn'
-import { secretValueStartOf, type ValueStart } from './secretValueStartOf'
+import { secretNamesIn, type SecretNameRange } from './secretNamesIn'
 import { lineAt } from './sourcePlaces'
+import { textRegionsOf, type NonCodeRegion } from './textRegionsOf'
+import {
+  writtenSecretRangesOf,
+  type WritingForm,
+  type WrittenName,
+} from './writtenSecretRangesOf'
 import { yamlSecretRangesOf } from './yamlSecretRangesOf'
 
-/** Code in which `#` begins a comment, scripts without an extension among it. */
-const HASH_COMMENT_PATH = /(?:\.(?:py|rb|php)|(?:^|\/)[^./]+)$/i
 /** Settings whose values can stand on the lines below their name. */
 const YAML_PATH = /\.ya?ml$/i
+/** How a file without quote marks around its values gives them; every other one is code with writing in its comments and texts. */
+const FORMS: readonly [path: RegExp, form: WritingForm][] = [
+  [/\.(?:ini|cfg|cnf|properties|env|xml|plist)$|(?:^|\/)\.env/i, 'settings'],
+  [
+    /\.conf$|(?:^|\/)(?:Dockerfile|Containerfile|Caddyfile)[^/]*$/i,
+    'directives',
+  ],
+  [/\.(?:mdx?|rst|adoc|txt)$/i, 'prose'],
+  [/\.(?:sh|bash|zsh|fish|ya?ml)$|(?:^|\/)[^./]+$/i, 'commands'],
+]
+/** A line that is a comment in any settings file. */
+const COMMENT_LINE = /^\s*(?:[#;!]|\/\/|<!--)/
+/** Whatever can name a secret; a source without it is read no further. */
+const MAY_NAME_SECRET =
+  /pass|pwd|jwt|sid|secret|token|auth|cookie|credential|session|key|identified/i
 
 /** The mask of a hidden part, with the line ends the part held, so every line keeps its number. @example hiddenText('a\nb') // => '[masked]\n' */
 function hiddenText(hidden: string): string {
@@ -54,41 +68,36 @@ function maskRanges(text: string, ranges: readonly TextRange[]): string {
   return pieces.join('')
 }
 
-/** Makes the test whether a comment, a text or words between tags hold a name together with its value, for names in the order of the source: nothing there is code. Called by {@link valuesOnOtherLinesOf}. */
-function createWrittenTest({
-  written,
-}: MaskedSource): (name: TextRange, value: ValueStart | undefined) => boolean {
-  let index = 0
-  return (name, value) => {
-    while ((written[index]?.end ?? Infinity) <= name.start) index++
-    const region = written[index]
-    // The value of a key in quotes (`"apiKey": …`) begins after its quotes, so it is code.
-    return (
-      region !== undefined &&
-      region.start <= name.start &&
-      (value?.start ?? name.end) < region.end
-    )
-  }
+/** Reads the names of a file that holds no code: all of them stand in its own form, those of a comment in prose. Called by {@link writtenNamesOf}. */
+function namesOfSettings(
+  text: string,
+  form: WritingForm,
+  names: readonly SecretNameRange[],
+): WrittenName[] {
+  const lineStarts = lineStartsOf(text)
+  return names.map((name) => {
+    const lineStart = lineStarts[lineAt(lineStarts, name.start)]!
+    const isComment = COMMENT_LINE.test(text.slice(lineStart, name.start))
+    return { ...name, form: isComment ? 'prose' : form, textEnd: text.length }
+  })
 }
 
-/** Lists the values that the structure of code, JSON or TOML gives to a name of a secret on other lines than its own, as far as it can be read: the line of the name itself is hidden by {@link secretLineRangesOf}. Called by {@link maskSecretSourceValues}. */
-function valuesOnOtherLinesOf(
-  source: MaskedSource,
-  names: readonly TextRange[],
-): TextRange[] {
-  const { text, lineStarts } = source
-  const isWritten = createWrittenTest(source)
-  const codeRangesOf = codeSecretRangesOf(source)
-  return names.flatMap((name) => {
-    const value =
-      (source.isPhp ? phpValueStartOf(source, name) : undefined) ??
-      secretValueStartOf(text, name.end)
-    if (isWritten(name, value)) return []
-    const line = lineAt(lineStarts, name.start)
-    const lineEnd = (lineStarts[line + 1] ?? text.length + 1) - 1
-    return codeRangesOf(name, value).filter(
-      ({ start, end }) => start < lineStarts[line]! || end > lineEnd,
-    )
+/** Tells for each name of a secret that stands in writing how the text around it is written; a name of the code itself is left out. Called by {@link secretRangesOf}. */
+function writtenNamesOf(
+  text: string,
+  form: WritingForm | undefined,
+  names: readonly SecretNameRange[],
+  regions: readonly NonCodeRegion[],
+): WrittenName[] {
+  if (form && form !== 'commands') return namesOfSettings(text, form, names)
+  let index = 0
+  return names.flatMap((name): WrittenName[] => {
+    while ((regions[index]?.end ?? Infinity) <= name.start) index++
+    const region = regions[index]
+    if (!region || region.start > name.start)
+      return form ? [{ ...name, form, textEnd: text.length }] : []
+    const isPattern = region.kind === 'regex'
+    return isPattern ? [] : [{ ...name, form: 'prose', textEnd: region.end }]
   })
 }
 
@@ -98,40 +107,35 @@ function valuesOnOtherLinesOf(
  * @param lines - The source's lines.
  * @param path - Its path, whose extension says how values are written.
  * @returns The hidden parts of the lines joined by line feeds, in order; none overlaps another.
- * @example secretRangesOf(["login(token, 'abc', 5)"], 'src/a.ts') // => [{ start: 13, end: 22 }]
+ * @example secretRangesOf(["login('ann', password = 'plum')"], 'src/a.ts') // => [{ start: 24, end: 30 }]
  */
 export function secretRangesOf(
   lines: readonly string[],
   path: string,
 ): TextRange[] {
   const text = lines.join('\n')
-  const names = secretNamesIn(text, path)
   const known = knownSecretRangesOf(text)
-  // Only a source that names a secret is read further.
-  if (!names.length) return joinedRanges(known)
-  const language = languageOf(path, lines[0] ?? '')
-  const onNamedLines = secretLineRangesOf(text, lineStartsOf(text), names, {
-    isCode: language === 'names' || language === 'opaque',
-    hasHashComments: HASH_COMMENT_PATH.test(path),
-  })
-  if (YAML_PATH.test(path))
-    return joinedRanges([
-      ...known,
-      ...onNamedLines,
-      ...yamlSecretRangesOf(text, names),
-    ])
-  const onOtherLines =
-    language === 'writing'
+  if (!MAY_NAME_SECRET.test(text)) return joinedRanges(known)
+  const textRegions = textRegionsOf(text, path)
+  const regions = withWordsBetweenTags(text, path, textRegions)
+  const names = secretNamesIn(text, path)
+  const form = FORMS.find(([known]) => known.test(path))?.[1]
+  const written = writtenNamesOf(text, form, names, regions)
+  const inCode = (): TextRange[] =>
+    form === 'prose' || form === 'directives'
       ? []
-      : valuesOnOtherLinesOf(maskedSourceOf(text, path, language), names)
-  return joinedRanges([...known, ...onNamedLines, ...onOtherLines])
+      : givenSecretRangesOf(text, path, textRegions)
+  return joinedRanges([
+    ...known,
+    ...writtenSecretRangesOf(text, written),
+    ...(YAML_PATH.test(path) ? yamlSecretRangesOf(text, names) : inCode()),
+  ])
 }
 
 /**
- * Hides the secrets of a source before a Wiki question reads it. On a line that names a secret ({@link isSecretName}) everything from the first quote mark or digit is hidden, and in settings, scripts, comments and documents everything behind the name ({@link secretLineRangesOf}). Keys of a known shape under any name ({@link knownSecretRangesOf}) are hidden everywhere. Line numbers stay.
+ * Hides the secrets of a source before a Wiki question reads it or a figure shows it: the written values that could themselves be a credential, and nothing around them.
  *
- * Why by the line: which literal a name is given to can be written in more ways than any search knows, and each round of review found another one. A line holds nearly all of them, and the rule can be said in a sentence.
- * A value on another line than its name can still be sent; one the structure of code gives to the name is hidden there too, without a promise.
+ * Why by the value and not by the line: the code about a sign-in, a session or a token is what a learner asks about, and a line that names a secret nearly never holds one. Names, calls, types, paths, messages and comments are shown.
  * Every range is found in the text as it was read, and all are masked at once: a search in a text that is masked in part misses what the mask broke.
  * Called by {@link answerDeepWikiQuestionWithPrompt} for every source, right after it was read and checked, so what is hidden here reaches neither the model nor the page, whichever step picks the lines.
  *
@@ -141,9 +145,9 @@ export function secretRangesOf(
  * @returns As many lines, each at its own index.
  * @example
  * ```ts
- * maskSecretSourceValues(["login(token, 'abc', 5)"], 'src/a.ts')  // => ['login(token, [masked]']
- * maskSecretSourceValues(['const token = await read()'], 'a.ts')  // => ['const token = await read()']
- * maskSecretSourceValues(['TOKEN=abc'], 'run.sh')                 // => ['TOKEN[masked]']
+ * maskSecretSourceValues(["const password = 'plum' // old"], 'src/a.ts') // => ['const password = [masked] // old']
+ * maskSecretSourceValues(["form.get('password')"], 'src/a.ts')           // => ["form.get('password')"]
+ * maskSecretSourceValues(['TOKEN=plum ./run'], 'run.sh')                 // => ['TOKEN=[masked] ./run']
  * ```
  */
 export function maskSecretSourceValues(

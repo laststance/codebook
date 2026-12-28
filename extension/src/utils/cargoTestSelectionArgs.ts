@@ -13,13 +13,13 @@ const TARGET_FLAGS: Record<
 }
 
 /**
- * The `cargo test` arguments that select the planned test binary: the package, its one target, the declared features, and full, unstripped debug information for each package that owns the test file or a stop.
- * A repository may turn debug information off for its tests (`[profile.test] debug = false`, as `fallow-rs/fallow` does) or strip it (`strip`, or on macOS `split-debuginfo = "off"`), and a binary without it binds no source breakpoint. The overrides name those packages only, so Cargo keeps every other crate it already compiled; those packages, and the workspace crates of the build that depend on them, compile again once when the settings first apply.
+ * The `cargo test` arguments that select the planned test binary: the package, its one target, the declared features, and, for each package that owns the test file or a stop, full, unstripped debug information without optimization ({@link cargoDebugInfoArgs}).
+ * A repository may turn debug information off for its tests (`[profile.test] debug = false`, to build faster) or strip it (`strip`, or on macOS `split-debuginfo = "off"`), and a binary without it binds no source breakpoint; it may optimize them, and an optimized function has lost its variables. The overrides name those packages only, so Cargo keeps every other crate it already compiled; those packages, and the workspace crates of the build that depend on them, compile again once when the settings first apply.
  * Called by {@link buildAndVerifyRustTestBinary}, which passes the same list to the build and to {@link captureRustTestEnvironment}, so both select the same, already fresh, binary.
  * @param plan - The sealed plan; its package names passed {@link CARGO_NAME_PATTERN}, so each is a bare TOML key.
  * @param platform - The system Cargo builds on (`process.platform` of the extension host).
  * @returns The arguments after `cargo test` and its own flags.
- * @example cargoTestSelectionArgs(plan, 'linux') // => ['--package', 'fallow-types', '--lib', '--config', 'profile.test.package.fallow-types.debug=true', '--config', 'profile.test.package.fallow-types.strip="none"']
+ * @example cargoTestSelectionArgs(plan, 'linux') // => ['--package', 'pantry-types', '--lib', '--config', 'profile.test.package.pantry-types.debug=true', '--config', 'profile.test.package.pantry-types.strip="none"', '--config', 'profile.test.package.pantry-types.opt-level=0']
  */
 export function cargoTestSelectionArgs(
   plan: RustTestExecutionPlan,
@@ -30,6 +30,6 @@ export function cargoTestSelectionArgs(
     plan.packageName,
     ...TARGET_FLAGS[plan.target.kind](plan.target.name),
     ...cargoFeatureArgs(plan),
-    ...cargoDebugInfoArgs('test', plan, platform),
+    ...cargoDebugInfoArgs('test', plan.debugInfoPackages, platform),
   ]
 }

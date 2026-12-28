@@ -253,7 +253,7 @@ test('a fact string and a preview mask the value after an Authorization label wh
     `'Authorization: ${AWS_AUTHORIZATION}'`,
     `{ h: 'Authorization: ApiKey ${API_KEY_VALUE}', n: 1 }`,
     `{ h: 'Authorization=ApiKey ${API_KEY_VALUE}', n: 1 }`,
-    `{ authorization: undefined, n: 1 }`,
+    `{ authorization: 4711, n: 1 }`,
   ]
   // Act
   const masked = facts.map((fact) => maskFactString(fact))

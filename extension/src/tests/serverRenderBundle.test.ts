@@ -10,23 +10,22 @@ import { readDevelopmentBundle } from '../utils/readDevelopmentBundle'
 
 import { removeTestFolder } from './utils/removeTestFolder'
 
-/** The real `(rsc)` modules cut from the spike's chunks of two Next versions (Issue 179, version 2.1 comment). */
+/** Real `(rsc)` modules of a small application made up for them: `next dev --webpack` of two Next versions compiled it, and each file is one module as its route chunk held it. */
 const FIXTURES = join(__dirname, '../../src/tests/fixtures/next-rsc')
 
-/** A Next version's cut: a client component's stub and a server module, with the absolute prefix the spike's build wrote into the server module's map. */
+/** A Next version's modules: a client component's stub and a server module, with the absolute folder the build wrote into the server module's map. */
 const NEXT_VERSIONS = [
   {
     version: '16.1.4',
-    stubPath: 'app/ui/invoices/touch-button.tsx',
-    serverPath: 'app/lib/shared-helper.ts',
-    originalPrefix: '/Users/lume/qa/c71-spike/nextjs-dashboard/',
+    stubPath: 'components/return-button.tsx',
+    serverPath: 'lib/shelf-label.ts',
+    originalPrefix: '/private/tmp/reading-room/app-16.1.4/',
   },
   {
     version: '16.3.4',
-    stubPath: 'app/ClientThing.tsx',
+    stubPath: 'components/return-button.tsx',
     serverPath: 'app/layout.tsx',
-    originalPrefix:
-      '/Users/lume/qa/c71-spike/react-redux/examples/publish-ci/rr-rsc-context/',
+    originalPrefix: '/private/tmp/reading-room/app-16.3.4/',
   },
 ] as const
 
@@ -39,7 +38,7 @@ function originalOf(moduleText: string): string {
 /**
  * Points a cut module's map at the test workspace, as the build points it at the project folder.
  * @param moduleText - The real module text.
- * @param originalPrefix - The absolute project folder the spike's build wrote.
+ * @param originalPrefix - The absolute project folder the build wrote.
  * @param root - The test workspace.
  * @returns The module text whose inline map names the workspace file.
  */
@@ -205,13 +204,13 @@ test('a server stop in a file neither layer holds keeps the absent-module refusa
   )
   const workspace = await routeChunkWorkspace(
     context,
-    'app/lib/other.ts',
+    'lib/other.ts',
     'export const other = 1\n',
   )
   await workspace.writeChunk([raw])
   // Act / Assert
   await assert.rejects(
     sealServerStop(workspace),
-    /SSR reference is not a server implementation/,
+    /The server code of the entry page does not hold /,
   )
 })

@@ -20,7 +20,7 @@ export interface PhpEvaluator {
 export type ShownPhpVariable = {
   /** `$sum`, `['title']`, `[0]` or `total`; a property that is not public says so: `total:protected`, `total:private`, `total:App\Base:private` for one of a parent class. */
   name: string
-  /** As PHP writes it: `null`, `true`, `'tea'`, `2.0`, `array(2)`, `App\Models\Diary`, `App\Suit::Hearts`, `uninitialized`; or what stands for it. */
+  /** As PHP writes it: `null`, `true`, `'tea'`, `2.0`, `array(2)`, `App\Models\Order`, `App\Suit::Hearts`, `uninitialized`; or what stands for it. */
   value: string
   /** `null`, `bool`, `int`, `float`, `string`, `array`, `resource`, `uninitialized`, or the class of an object. */
   type: string
@@ -42,7 +42,7 @@ export type PhpRunningTest = {
   /** The class of the object PHPUnit runs, with its namespace; a test it inherits is written in another one. */
   testClass: string
   testName: string
-  /** `"one tea"` or `#0`; absent for a test without a data provider. */
+  /** `"one tea"` or `#0`, for a test of Pest as its report has it, `dataset "one tea"` or `(4, 8)`; absent for a test without a data provider. */
   dataSet?: string
 }
 
@@ -59,7 +59,7 @@ export interface PhpStopReader {
 /** One frame of a paused PHP, the paused one first. */
 export type PhpFrame = {
   level: number
-  /** `Illuminate\Pipeline\Pipeline->then`, `include`, `{main}`; a closure by its line: `App\Cart->{closure:12}`. */
+  /** `Shop\Cart->total`, `include`, `{main}`; a closure by its line: `App\Cart->{closure:12}`. */
   name: string
   /** The file's real path; absent for code without a file. */
   path?: string
@@ -144,7 +144,7 @@ export type PhpDebugTarget = {
   writeSettings(port: number): Promise<string>
   /** PHP was started; the run writes down which process it is, so a later run can tell it from another one of the same id. */
   onStarted(processId: number): void
-  /** How the editor names the process: `CartTest::testTotal`. */
+  /** How the editor names the process: `CartTest::testTotal`, or a test of Pest as Pest does: `it adds two prices`. */
   shownName: string
   /** The project's real folder, which tells its own frames from the others. */
   projectRoot: string
@@ -155,7 +155,9 @@ export type PhpDebugTarget = {
    * @param realPath - The stop's file.
    */
   hasChanged(realPath: string): boolean
-  test: Pick<PhpRunningTest, 'testClass' | 'testName'>
+  /** The chosen test. One of Pest has no class to name: Pest makes one for the file while it runs, and the file alone is loaded. */
+  test: Partial<Pick<PhpRunningTest, 'testClass'>> &
+    Pick<PhpRunningTest, 'testName'>
   /** Makes the reader of one pause. */
   createReader(evaluator: PhpEvaluator): PhpStopReader
   mask: PhpRunMask

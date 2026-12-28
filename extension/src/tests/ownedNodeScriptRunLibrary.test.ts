@@ -63,13 +63,13 @@ function endingStepsOf(libraryOrder: string[]): string[] {
   return libraryOrder.filter((step) => ENDING_STEPS.includes(step))
 }
 
-// protects=a run with library asks the learner before anything builds and the dialog names the package, its folder and the package manager; fails_when=the build starts before the answer or the dialog omits the build; no_claim=the dialog's wording (createNodeScriptRunAsker tests)
-test('a library run asks the confirmation with the package, folder and manager before it builds', async () => {
+// protects=a run with library asks the learner before anything builds and the dialog names the package, its folder and the command that builds it; fails_when=the build starts before the answer or the dialog omits the build; no_claim=the dialog's wording (createNodeScriptRunAsker tests)
+test('a library run asks the confirmation with the package, the folder and the build command before it builds', async () => {
   // Arrange
   const { harness } = libraryHarness({
     describeLibrary: async () => ({
       package: '@acme/widgets',
-      packageManager: 'pnpm',
+      buildCommand: 'pnpm run build in packages/widgets',
     }),
   })
 
@@ -80,7 +80,7 @@ test('a library run asks the confirmation with the package, folder and manager b
   assert.deepEqual(harness.questions[0]?.library, {
     package: '@acme/widgets',
     packageRoot: 'packages/widgets',
-    packageManager: 'pnpm',
+    buildCommand: 'pnpm run build in packages/widgets',
   })
   assert.ok(
     harness.order.indexOf('confirmRun') <
@@ -114,7 +114,7 @@ test('a library run reads building, reports library.prepared and launches with t
     history: history.sink,
     describeLibrary: async () => ({
       package: '@acme/widgets',
-      packageManager: 'pnpm',
+      buildCommand: 'pnpm run build in packages/widgets',
     }),
     prepareLibrary: () => build.promise,
   })
@@ -133,12 +133,12 @@ test('a library run reads building, reports library.prepared and launches with t
     'Building @acme/widgets for the Example…',
   )
   assert.equal(harness.run.view().library?.prepared, true)
-  assert.equal(harness.run.view().library?.version, '2.14.0')
+  assert.equal(harness.run.view().library?.version, '2.6.0')
   assert.deepEqual(history.told[0], {
     call: 'libraryPrepared',
     detail: {
       package: '@acme/widgets',
-      version: '2.14.0',
+      version: '2.6.0',
       packageRoot: 'packages/widgets',
       revision: FAKE_LIBRARY_FACTS.revision,
       dirty: false,
@@ -168,7 +168,7 @@ async function endingOf(
   await harness.run.prepare()
   if (ending === 'stop') await harness.run.stop()
   else if (ending === 'deadline') {
-    harness.clock.advance(60_000)
+    harness.clock.advance(300_000)
     await until(harness, (view) => view.end !== undefined)
   } else {
     harness.exits(CLEAN_EXIT)
@@ -581,8 +581,8 @@ test('a time limit during the library build is not reported as a stop', async ()
   const preparing = harness.run.prepare().catch((error: unknown) => error)
   await settle()
 
-  // Act
-  harness.clock.advance(11 * 60_000)
+  // Act: the limit every run has, and the longest build on top.
+  harness.clock.advance(31 * 60_000)
   const failure = await preparing
 
   // Assert

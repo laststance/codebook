@@ -6,12 +6,12 @@ import type { Protocol } from 'devtools-protocol'
 
 import { inspectConfiguredValues } from '../utils/inspectConfiguredValues'
 
-/** The rewrite {@link webpackImportPathOf} gives `useSelector…` in P04's compiled page. */
-const useSelectorRewrite = (path: string) =>
-  path.startsWith('useSelector')
+/** The rewrite {@link webpackImportPathOf} gives `useShelf…`, an import of the library `reading-store`, in a page that Next compiled. */
+const useShelfRewrite = (path: string) =>
+  path.startsWith('useShelf')
     ? {
-        name: 'useSelector',
-        compiledPath: `react_redux__WEBPACK_IMPORTED_MODULE_4__.useSelector${path.slice('useSelector'.length)}`,
+        name: 'useShelf',
+        compiledPath: `reading_store__WEBPACK_IMPORTED_MODULE_3__.useShelf${path.slice('useShelf'.length)}`,
       }
     : undefined
 
@@ -59,13 +59,13 @@ function pausedFrame(
   }
 }
 
-// Value: protects=C86-2 (AC 7): at the module evaluation of P04's page, a required `useSelector.name` the chat declares by its source name is read from the module object webpack bound the import to, and the fact keeps the declared path; fails_when=the source name is evaluated as written, throws ReferenceError and the required inspection fails the run (native C86-2 run 9006e94a); no_claim=V8's side-effect check of webpack's export getter
+// Value: protects=at the module evaluation of a page, a required `useShelf.name` the chat declares by its source name is read from the module object webpack bound the import to, and the fact keeps the declared path; fails_when=the source name is evaluated as written, throws ReferenceError and the required inspection fails the run; no_claim=V8's side-effect check of webpack's export getter
 test('a required import declared by its source name is read from the compiled module object when the pause lacks that name', async () => {
   // Arrange
   const requests: string[] = []
   const frame = {
-    react_redux__WEBPACK_IMPORTED_MODULE_4__: {
-      useSelector: function throwNotSupportedError(): void {},
+    reading_store__WEBPACK_IMPORTED_MODULE_3__: {
+      useShelf: function onlyInTheBrowser(): void {},
     },
   }
 
@@ -73,26 +73,26 @@ test('a required import declared by its source name is read from the compiled mo
   const facts = await inspectConfiguredValues(
     pausedFrame(frame, requests),
     'module-frame',
-    [{ path: 'useSelector.name', mode: 'value', required: true }],
+    [{ path: 'useShelf.name', mode: 'value', required: true }],
     () => {},
     (text) => text,
-    useSelectorRewrite,
+    useShelfRewrite,
   )
 
   // Assert
   assert.deepEqual(facts, {
-    values: { 'value:useSelector.name': 'throwNotSupportedError' },
+    values: { 'value:useShelf.name': 'onlyInTheBrowser' },
     unavailableValues: [],
   })
 })
 
-// Value: protects=a `type:` inspection of an import declared by its source name answers the import's type, never `undefined`: `typeof` of a name not in scope does not throw, so the rewrite must be chosen before the inspection runs; fails_when=`type:useSelector` is saved as "undefined" for a function the page imports; no_claim=types other than the captured ones
+// Value: protects=a `type:` inspection of an import declared by its source name answers the import's type, never `undefined`: `typeof` of a name not in scope does not throw, so the rewrite must be chosen before the inspection runs; fails_when=`type:useShelf` is saved as "undefined" for a function the page imports; no_claim=types other than the captured ones
 test('a type inspection of an import declared by its source name answers the type of the compiled binding', async () => {
   // Arrange
   const requests: string[] = []
   const frame = {
-    react_redux__WEBPACK_IMPORTED_MODULE_4__: {
-      useSelector: function throwNotSupportedError(): void {},
+    reading_store__WEBPACK_IMPORTED_MODULE_3__: {
+      useShelf: function onlyInTheBrowser(): void {},
     },
   }
 
@@ -100,15 +100,15 @@ test('a type inspection of an import declared by its source name answers the typ
   const facts = await inspectConfiguredValues(
     pausedFrame(frame, requests),
     'module-frame',
-    [{ path: 'useSelector', mode: 'type', required: true }],
+    [{ path: 'useShelf', mode: 'type', required: true }],
     () => {},
     (text) => text,
-    useSelectorRewrite,
+    useShelfRewrite,
   )
 
   // Assert
   assert.deepEqual(facts, {
-    values: { 'type:useSelector': 'function' },
+    values: { 'type:useShelf': 'function' },
     unavailableValues: [],
   })
 })
@@ -118,9 +118,9 @@ test('a name the paused frame holds is read as declared even when the module imp
   // Arrange
   const requests: string[] = []
   const frame = {
-    useSelector: function localSelector(): void {},
-    react_redux__WEBPACK_IMPORTED_MODULE_4__: {
-      useSelector: function throwNotSupportedError(): void {},
+    useShelf: function localShelf(): void {},
+    reading_store__WEBPACK_IMPORTED_MODULE_3__: {
+      useShelf: function onlyInTheBrowser(): void {},
     },
   }
 
@@ -128,15 +128,15 @@ test('a name the paused frame holds is read as declared even when the module imp
   const facts = await inspectConfiguredValues(
     pausedFrame(frame, requests),
     'function-frame',
-    [{ path: 'useSelector.name', mode: 'value', required: true }],
+    [{ path: 'useShelf.name', mode: 'value', required: true }],
     () => {},
     (text) => text,
-    useSelectorRewrite,
+    useShelfRewrite,
   )
 
   // Assert
   assert.deepEqual(facts, {
-    values: { 'value:useSelector.name': 'localSelector' },
+    values: { 'value:useShelf.name': 'localShelf' },
     unavailableValues: [],
   })
 })
@@ -153,7 +153,7 @@ test('a missing name that is no import stays unavailable without a probe', async
     [{ path: 'client', mode: 'value', required: false }],
     () => {},
     (text) => text,
-    useSelectorRewrite,
+    useShelfRewrite,
   )
 
   // Assert

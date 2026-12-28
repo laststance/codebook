@@ -5,13 +5,13 @@ import type { OperationRecord } from '../runtime'
 import { describeOperationStatus } from '../utils/describeOperationStatus'
 
 /**
- * Builds the four operation records of a create-invoice flow with the given states.
+ * Builds the four operation records of a create-booking flow with the given states.
  * @param states - One state per operation.
  * @returns The records, acknowledged and checked as the states imply.
  * @example recordsIn(['done', 'sending', 'not-run', 'not-run'])[1]?.title // => 'Amount'
  */
 function recordsIn(states: OperationRecord['state'][]): OperationRecord[] {
-  const titles = ['Customer', 'Amount', 'Pending', 'Create Invoice']
+  const titles = ['Attendee', 'Amount', 'Pending', 'Create Booking']
   const kinds = ['choose', 'text', 'click', 'click'] as const
   return states.map((state, position) => ({
     index: position + 1,
@@ -73,7 +73,7 @@ test('a finished run reads Done with its operation count', () => {
 test('a run that ended without its declared result reads that everything was sent, never Done', () => {
   // Arrange
   const records = recordsIn(['done', 'done', 'done', 'done'])
-  records[3]!.afterNotMet = 'Operation 4 (Create Invoice) was sent, but …'
+  records[3]!.afterNotMet = 'Operation 4 (Create Booking) was sent, but …'
   // Act
   const status = describeOperationStatus(records, 'completed', undefined)
   // Assert

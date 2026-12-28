@@ -31,7 +31,7 @@ import { removeTestFolder } from './utils/removeTestFolder'
 import { createRustSpawner } from './utils/rustCommandSpawner'
 import {
   createRustWorkspace,
-  LEVENSHTEIN_SOURCE,
+  NEAR_MISSES_SOURCE,
   rustConfiguration,
 } from './utils/rustWorkspaceFixture'
 
@@ -96,7 +96,7 @@ const LOCALS: Pick<FakeDapScript, 'scopes' | 'variables'> = {
       {
         name: 'module',
         value: '{path:"src/lib.rs"}',
-        type: 'fallow_core::Module',
+        type: 'pantry_core::Module',
         variablesReference: 7,
       },
     ],
@@ -166,7 +166,7 @@ async function launchHarness(options: {
     environment: { PATH: '/usr/bin:/bin' },
     adapterEnvironment: { PATH: '/usr/bin:/bin' },
     lldbDapExecutable: '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
-    executable: `${workspace}/target/debug/deps/fallow_core-1a2b3c`,
+    executable: `${workspace}/target/debug/deps/pantry_core-1a2b3c`,
     testName: 'analyze::tests::unused_export_is_reported',
     stops: options.stops,
     initCommands: [],
@@ -196,7 +196,7 @@ function pauseAt(
       path: stop.realPath,
       line: stop.line,
       column: 5,
-      name: 'fallow_core::analyze::unused_exports::find_unused_exports',
+      name: 'pantry_core::analyze::unused_exports::find_unused_exports',
     },
     'breakpoint',
     [harness.dap.breakpointId(stop.realPath, stop.line)],
@@ -240,13 +240,13 @@ test('a stop in a symlinked file is captured under the cited path the header dec
   // Arrange
   const workspace = await createRustWorkspace(context)
   await symlink(
-    workspace.file('crates/types/src/levenshtein.rs'),
+    workspace.file('crates/types/src/near_misses.rs'),
     workspace.file('crates/types/src/shared.rs'),
   )
   const configuration = rustConfiguration(workspace, {
     source: {
       path: 'crates/types/src/shared.rs',
-      hash: workspace.hash('crates/types/src/levenshtein.rs'),
+      hash: workspace.hash('crates/types/src/near_misses.rs'),
       line: 18,
       column: 9,
     },
@@ -281,13 +281,13 @@ test('a stop in a symlinked file is captured under the cited path the header dec
       variables: {
         1: [
           {
-            name: 'typo @ levenshtein.rs:3',
+            name: 'typo @ near_misses.rs:3',
             value: '"first"',
             type: '&str',
             variablesReference: 0,
           },
           {
-            name: 'typo @ levenshtein.rs:6',
+            name: 'typo @ near_misses.rs:6',
             value: '"lenght"',
             type: '&str',
             variablesReference: 0,
@@ -298,8 +298,8 @@ test('a stop in a symlinked file is captured under the cited path the header dec
     citedSources: [
       {
         path: 'crates/types/src/shared.rs',
-        hash: workspace.hash('crates/types/src/levenshtein.rs'),
-        text: LEVENSHTEIN_SOURCE,
+        hash: workspace.hash('crates/types/src/near_misses.rs'),
+        text: NEAR_MISSES_SOURCE,
         lineCount: 21,
       },
     ],
@@ -322,8 +322,8 @@ test('a stop in a symlinked file is captured under the cited path the header dec
     [['typo', '"lenght"']],
   )
   assert.deepEqual(plain(capture?.replaySnapshot?.frames[0]?.source), {
-    text: LEVENSHTEIN_SOURCE,
-    hash: workspace.hash('crates/types/src/levenshtein.rs'),
+    text: NEAR_MISSES_SOURCE,
+    hash: workspace.hash('crates/types/src/near_misses.rs'),
     line: 18,
     name: 'crates/types/src/shared.rs',
   })
@@ -550,7 +550,7 @@ test('a test binary written after the run checked it refuses the run as binary-c
     await mkdtemp(join(tmpdir(), 'codebook-rust-checked-')),
   )
   context.after(() => removeTestFolder(folder))
-  const path = join(folder, 'fallow_core-1a2b3c')
+  const path = join(folder, 'pantry_core-1a2b3c')
   await writeFile(path, CHECKED_BINARY_TEXT)
   const identity = await verifyRustBinaryForLaunch(path, CHECKED_BINARY_SHA256)
   // Another build writes the binary between the run's check and the launch gate.
@@ -576,7 +576,7 @@ test('a test binary rewritten while its hash is checked refuses the launch as bi
     await mkdtemp(join(tmpdir(), 'codebook-rust-checked-')),
   )
   context.after(() => removeTestFolder(folder))
-  const path = join(folder, 'fallow_core-1a2b3c')
+  const path = join(folder, 'pantry_core-1a2b3c')
   await writeFile(path, CHECKED_BINARY_TEXT)
   const verifyModule = await loadModule<typeof VerifyRustBinaryForLaunchModule>(
     resolve(__dirname, '../utils/verifyRustBinaryForLaunch.js'),
@@ -619,7 +619,7 @@ test('a test binary created only while its hash is checked refuses the launch as
     await mkdtemp(join(tmpdir(), 'codebook-rust-checked-')),
   )
   context.after(() => removeTestFolder(folder))
-  const path = join(folder, 'fallow_core-1a2b3c')
+  const path = join(folder, 'pantry_core-1a2b3c')
   const verifyModule = await loadModule<typeof VerifyRustBinaryForLaunchModule>(
     resolve(__dirname, '../utils/verifyRustBinaryForLaunch.js'),
     {

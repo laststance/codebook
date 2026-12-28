@@ -4,12 +4,13 @@ import { chromeExtensionConfigSchema } from './chromeExtensionConfigSchemas'
 import { chromeExtensionSaveHelp } from './chromeExtensionSaveHelp'
 import {
   ACTIVE_TIMEOUT_MS,
+  CHROME_EXTENSION_HISTORY_HEADER_FORMATS,
   CHROME_EXTENSION_MIN_VERSION,
   CHROME_EXTENSION_PROFILE,
   CONTENT_SCRIPT_MINIMUM_API,
   EXTENSION_ACKNOWLEDGED_API_PERMISSIONS,
+  EXTENSION_BUILD_ARGUMENT_LIMIT,
   EXTENSION_BUILD_OUTPUT_LINES,
-  EXTENSION_BUILD_TIMEOUT_MS,
   EXTENSION_BUNDLED_LINE_LIMIT_CHARS,
   EXTENSION_CLICK_ACTION,
   EXTENSION_CLICK_LIMIT,
@@ -19,24 +20,31 @@ import {
   EXTENSION_OBSERVE_SETTLE_MS,
   EXTENSION_OUTPUT_EVENT_LIMIT,
   EXTENSION_SEED_BOOKMARK_LIMIT,
+  EXTENSION_SEED_CALL_LIMIT,
   EXTENSION_SEED_DEPTH_LIMIT,
   EXTENSION_SEED_STORAGE_KEY_LIMIT,
   EXTENSION_SEED_STORAGE_LIMIT_BYTES,
   EXTENSION_SOURCE_MAP_LIMIT_BYTES,
-  EXTENSION_STATIC_LOAD_DEPTH_LIMIT,
   EXTENSION_STOP_LIMIT,
   EXTENSION_WAKE_BOUND_MS,
+  EXTENSION_WORKER_IDLE_BOUND_MS,
+  EXTENSION_WORKER_IDLE_QUIET_MS,
   EXTENSION_WORKER_INSTALL_BOUND_MS,
   EXTENSION_WORKER_PAUSE_HOLD_MS,
   MILLISECONDS_PER_SECOND,
   MIN_NODE_MAJOR_VERSION,
+  MS_PER_MINUTE,
+  NEXT_PACKAGE_DISCOVERY_APP_LIMIT,
+  PROJECT_BUILD_MINIMUM_API,
+  PROJECT_BUILD_SILENCE_TIMEOUT_MS,
+  PROJECT_BUILD_TIMEOUT_MS,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
   REPOSITORY_RUN_TIMEOUT_MS,
+  REPOSITORY_SETUP_TIMEOUT_MS,
   WXT_BUILD_MINIMUM_API,
-  WXT_PROJECT_LIMIT,
-  WXT_SUPPORTED_MAJOR_MINOR,
 } from './constants'
 import { ERROR_RECOVERY } from './errors'
+import { PROJECT_BUILD_LIMIT_HELP } from './libraryBuildHelp'
 import {
   CHROME_EXTENSION_EVENT_TYPES,
   chromeExtensionEventFieldNames,
@@ -76,7 +84,7 @@ const CHROME_EXTENSION_EVENT_WHEN: Record<string, string> = {
 }
 
 /**
- * The journal events a chrome-extension run writes (SR32, ER24), generated from the run's whitelist ({@link CHROME_EXTENSION_EVENT_TYPES}): each type with the fields its row publishes and when it is written; the help lists them so a reader of `events/<cursor>` knows what it sees.
+ * The journal events a chrome-extension run writes, generated from the run's whitelist ({@link CHROME_EXTENSION_EVENT_TYPES}): each type with the fields its row publishes and when it is written; the help lists them so a reader of `events/<cursor>` knows what it sees.
  */
 export const CHROME_EXTENSION_HELP_EVENTS: readonly {
   type: string
@@ -100,9 +108,9 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
       'This Chrome (<version>) does not offer the extension commands Codebook uses; set codebook.chromeExecutable to Google Chrome or Chrome for Testing 149 or later.',
   },
   MANIFEST_UNREADABLE: {
-    when: 'start: manifest.json is missing or not valid JSON, or its key is not a public key',
+    when: 'start: manifest.json is missing or not valid JSON, names no version, or its key is not a public key',
     sentence:
-      'The manifest.json could not be read. / The manifest key is not a valid public key.',
+      'The manifest.json could not be read. / The manifest.json names no version, and Chrome loads no extension without one. / The manifest key is not a valid public key.',
   },
   MANIFEST_NOT_V3: {
     when: 'start: manifest_version is not 3',
@@ -114,12 +122,12 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
       'The manifest declares no popup. / The manifest declares no service worker. / The manifest declares no content script that matches a local loopback page (http://127.0.0.1/* or http://localhost/*) on an ephemeral port.',
   },
   INVALID_CONFIGURATION: {
-    when: 'start: a path outside extensionRoot or the repository, an unknown key (such as inspections), a missing or long click title, duplicate input selectors or a string book',
+    when: 'start: a path outside extensionRoot or the repository, an unknown key (such as inspections), a missing or long click title, duplicate input selectors, an action whose fields do not fit its kind, build without adapter project-build or that adapter without build, or a string book',
     sentence:
       '<field> must stay inside the extension root. (other causes name the field)',
   },
   SEED_INVALID: {
-    when: 'start: a seed bookmark with both a url and children, a url that is not http or https, or another seed edge',
+    when: 'start: a seed bookmark with both a url and children, a bookmark url that is not http or https, a $call that names no earlier call of seed.calls, or a seed over its count or size',
     sentence:
       'Seed node <path> has both a url and children. / Seed node <path> needs an http or https url.',
   },
@@ -128,23 +136,24 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
     sentence: 'Stops <a> and <b> are the same.',
   },
   STOP_FILE_NOT_LOADED: {
-    when: 'start: a stop file the surface, matching content_scripts entry, or worker does not load statically, an unfollowed specifier form, or an inline script',
+    when: 'start: a stop file the surface, matching content_scripts entry, or worker does not load statically, an unfollowed specifier form, an inline script, or a built file without a source map or with another text of the source than the file on disk (details.reason names which)',
     sentence:
       'Stop <n> is in a file the <context> does not load. / Stop <n> is in an inline script; declare it in a script file.',
   },
   BUNDLED_EXTENSION_UNSUPPORTED: {
     when: 'start: a stop file with a sourceMappingURL comment, or a stop line over the bundled-line limit',
     sentence:
-      'Stop <n> is in a bundled file; this version explains unbundled extension sources only.',
+      "Stop <n> is in a file a build wrote (<rule>), not in the project's own source. Declare the original source file with the project-build adapter, which finds it through the build's source maps.",
   },
   EXTENSION_BUILD_UNSUPPORTED: {
-    when: `start (wxt-build): no WXT config, WXT not installed, a WXT other than ${WXT_SUPPORTED_MAJOR_MINOR}, a tracked .wxt folder, no external Node ${MIN_NODE_MAJOR_VERSION} or later, or a stop outside the project or in node_modules; details.reason names which; nothing started`,
-    sentence: `extensionRoot holds no wxt.config.ts, .mts, .js or .mjs. / This version builds WXT ${WXT_SUPPORTED_MAJOR_MINOR} only; the project has <version>.`,
+    when: `start (wxt-build, project-build): no WXT config, WXT not installed, a tracked .wxt folder, a build.script package.json does not declare, a build.folder or a stop outside the repository, a stop in node_modules, or no external Node ${MIN_NODE_MAJOR_VERSION} or later; details.reason names which; nothing started`,
+    sentence:
+      'extensionRoot holds no wxt.config.ts, .mts, .js or .mjs. / The package.json of extensionRoot declares no script "<name>"; its scripts are <list>.',
   },
   EXTENSION_BUILD_FAILED: {
-    when: 'start (wxt-build): the WXT build ended with an error, took over 120 seconds, changed a tracked file, left no Chrome build, or its tracked-file check could not be confirmed; details.reason names which; Chrome did not start',
+    when: `start (wxt-build, project-build): the build ended with an error, took over ${PROJECT_BUILD_TIMEOUT_MS / MS_PER_MINUTE} minutes or wrote nothing for ${PROJECT_BUILD_SILENCE_TIMEOUT_MS / MS_PER_MINUTE}, changed a tracked file, left no manifest.json, or its tracked-file check could not be confirmed; details.reason names which; Chrome did not start`,
     sentence:
-      'The WXT build failed: <last masked lines>. / The WXT build changed the tracked file <path>.',
+      'The build script <name> ended with an error. Last output lines: <masked lines> / The WXT build changed the tracked file <path>; Codebook did not restore it.',
   },
   PERMISSIONS_NEED_ACKNOWLEDGEMENT: {
     when: 'start: the manifest declares permissions that reach outside the test profile and acknowledgedPermissions does not list exactly those entries',
@@ -165,8 +174,9 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
     sentence: 'Chrome loaded the extension under another id than expected.',
   },
   SEED_NOT_APPLIED: {
-    when: 'start: the seeded storage read back differently (the extension overwrote it)',
-    sentence: 'The seeded storage was not applied: <key>.',
+    when: "start: Chrome refused a seed call, or the extension's page has no such API",
+    sentence:
+      "The seed was not applied: Chrome refused seed.calls[<n>] (<method>): <Chrome's reason>. / The seed was not applied: seed.bookmarks (<method>) is not there in the extension's page.",
   },
   SOURCE_CHANGED: {
     when: 'run: a pinned source file changed on disk or in an open editor after the run started',
@@ -385,7 +395,7 @@ function sampleStart(configuration: Record<string, unknown>) {
   }
 }
 
-/** The smallest valid declaration (SR27's generic shape): a popup, one titled click, one page stop and the popup observation. */
+/** The smallest valid declaration : a popup, one titled click, one page stop and the popup observation. */
 const QUICK_START_EXAMPLE = sampleStart({
   extensionRoot: '<folder holding manifest.json, from codebook_sources>',
   surface: { kind: 'popup' },
@@ -420,31 +430,25 @@ const WORKED_EXAMPLE_CONFIGURATION = sampleStart({
   observe: { kind: 'text', selector: '#status' },
 })
 
-/** The declaration of the `wxt-build` sample (a WXT project below the repository root): the Options page takes a pasted value, Connect checks and stores it, and one stop sits in a source file under `src/`. Values are placeholders: the typed text is a made-up test value, never a real token. */
+/** The declaration of the `wxt-build` sample (a WXT project below the repository root): one click in the popup, a stop in a source file the popup loads, and a storage value as the result. Every path, selector and key is a placeholder. */
 const WXT_BUILD_SAMPLE = sampleStart({
   adapter: 'wxt-build',
-  extensionRoot: 'browser-extension',
-  surface: { kind: 'page', path: 'options.html' },
+  extensionRoot: '<folder that holds wxt.config.ts>',
+  surface: { kind: 'popup' },
   clicks: [
     {
-      title: 'Connect',
-      selector: 'button[type=submit]',
-      inputs: [
-        {
-          selector: 'input',
-          text: '<a made-up test value of the shape the page accepts>',
-        },
-      ],
+      title: '<what the click does>',
+      selector: '<a selector from the popup source>',
     },
   ],
   stops: [
     {
-      path: 'src/lib/<a source file the page imports>.ts',
+      path: '<a source file the popup loads, relative to extensionRoot>',
       line: 12,
       context: 'page',
     },
   ],
-  observe: { kind: 'storage', key: '<a key the page writes>' },
+  observe: { kind: 'storage', key: '<a key the click writes>' },
 })
 
 /** The `wxt-build` section of the help (API 1.32): when to use the adapter, its shape, the build step and what it writes, the visible `building` phase, the stop rules on the build, `contextSources`, what is not included and the API gate. The refusal codes it names are in the code table. */
@@ -453,16 +457,16 @@ const WXT_BUILD_HELP = {
   shape: [
     'configuration.adapter is "wxt-build"; the rest of the declaration is the same as for chrome-mv3-unpacked (version 1, book, surface, clicks, seed, observe).',
     'extensionRoot is the WXT project folder (the one with the WXT config), relative to the repository root.',
-    'surface names a page of the built extension as its manifest lists it: popup, a page path such as options.html, or content-script (with optional repository-relative pagePath) for manifest content_scripts on a loopback host page.',
-    "Each stop path is a source file relative to extensionRoot (for example src/lib/storage.ts, src/entrypoints/content.ts or src/entrypoints/options/App.tsx, or entrypoints/options/App.tsx in a project without srcDir), never a file inside node_modules; the stop pauses in that source through the build's source maps, with the values in the native Variables.",
+    'surface names a page of the built extension as its manifest lists it: popup, a page path such as options.html (with its view when it has several: options.html#/general), or content-script (with optional repository-relative pagePath) for manifest content_scripts on a loopback host page.',
+    "Each stop path is a source file relative to extensionRoot (for example src/entrypoints/content.ts, entrypoints/content.ts in a project without srcDir, or ../shared/src/api.ts for a package of the same repository), never a file inside node_modules; the stop pauses in that source through the build's source maps, with the values in the native Variables.",
     'context is page, content-script or service-worker (since API 1.57; content-script requires surface.kind "content-script").',
   ],
   build: [
-    `Codebook builds the project with the project's own WXT (release ${WXT_SUPPORTED_MAJOR_MINOR}.x only; a prerelease or another line is refused) through its build API, in development mode with source maps and no minification. It never runs the project's own build script and never edits wxt.config.*. The build does run the project's own code: WXT loads wxt.config.* and the modules and Vite plugins it imports, in the external Node, before Chrome starts.`,
+    `Codebook builds the project with the project's own WXT, whatever its version, through its build API, in development mode with source maps and no minification. It never runs the project's own build script and never edits wxt.config.*. The build does run the project's own code: WXT loads wxt.config.* and the modules and Vite plugins it imports, in the external Node, before Chrome starts.`,
     "The build is written to the run's private folder beside the test Chrome profile, which is removed when the run ends, so no .output folder appears in the repository.",
     'WXT regenerates its own ignored .wxt folder inside the project, as any WXT build does. A tracked file under extensionRoot that the build changed is reported, never restored (EXTENSION_BUILD_FAILED with reason tracked-file-changed; do not retry, tell the learner). A tracked .wxt folder is refused before the build.',
-    `The build needs an external Node ${MIN_NODE_MAJOR_VERSION} or later (the setting codebook.nodeExecutable); codebook_status reports it beside wxtProjects (at most ${WXT_PROJECT_LIMIT} folders, up to two levels below the repository root; node_modules, .git and every dot-folder are skipped and linked folders are not followed; a project outside that search can still be named as extensionRoot). Codebook never installs packages: a project without installed dependencies is refused with wxt-not-installed.`,
-    `The build is limited to ${EXTENSION_BUILD_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s, and when it fails the last ${EXTENSION_BUILD_OUTPUT_LINES} output lines (masked) are quoted. The 90 s preparation bound of the run starts after the build.`,
+    `The build needs an external Node ${MIN_NODE_MAJOR_VERSION} or later (the setting codebook.nodeExecutable); codebook_status reports it beside wxtProjects (the folders of the WXT configs Git tracks, at any depth, at most ${NEXT_PACKAGE_DISCOVERY_APP_LIMIT}, nearest to the root first; wxtProjectsNote says when the list is incomplete, and a project that is not listed can still be named as extensionRoot). Codebook never installs packages: a project without installed dependencies is refused with wxt-not-installed.`,
+    `The build ${PROJECT_BUILD_LIMIT_HELP}, and when it fails the last ${EXTENSION_BUILD_OUTPUT_LINES} output lines (masked) are quoted. The time a run has until it is ready (${REPOSITORY_SETUP_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s) starts after the build.`,
   ],
   phase:
     'While WXT builds, the run resource reads chromeExtension.phase building and the status bar reads Building the extension (WXT <version>)…; a start still building after 40 s answers that phase, so read the run resource until it is ready. Once built, the start answer and the run resource carry build { tool: "wxt", version, durationMs }.',
@@ -473,9 +477,59 @@ const WXT_BUILD_HELP = {
   ],
   contextSources: `A STOP_FILE_NOT_LOADED refusal of a wxt-build run carries details.contextSources: up to ${EXTENSION_CONTEXT_SOURCES_LIMIT} project sources (relative to extensionRoot, the form a stop path takes; sorted) that the stop's context does load. Choose a stop path from it, or a file that context reaches statically; the sentence says how many sources there are.`,
   notIncluded:
-    'Content scripts with world "MAIN" or all_frames: true are not supported in this version. WXT\'s dev server, Firefox builds and other bundlers are not used.',
+    'Content scripts with world "MAIN" or all_frames: true are not supported in this version. WXT\'s dev server and Firefox builds are not used; for a WXT project that must build with its own script, use project-build.',
   apiGate: `The adapter needs MCP API ${WXT_BUILD_MINIMUM_API} or later (codebook_status apiVersion); an older Codebook refuses the adapter value as INVALID_CONFIGURATION. A popup or page run saves as an Extension replay of history format 2, which a Codebook older than API ${WXT_BUILD_MINIMUM_API} does not list and keeps on disk; a content-script run needs MCP API ${CONTENT_SCRIPT_MINIMUM_API} or later and saves as history format 3.`,
   sample: WXT_BUILD_SAMPLE,
+} as const
+
+/** The declaration of the `project-build` sample; every path, selector, script and folder is a placeholder. */
+const PROJECT_BUILD_SAMPLE = sampleStart({
+  adapter: 'project-build',
+  extensionRoot: "<folder of the project's package.json>",
+  build: {
+    folder: '<the folder the build writes, with its manifest.json>',
+    script: '<the build script of that package.json>',
+    arguments: ['--sourcemap'],
+  },
+  surface: { kind: 'popup' },
+  clicks: [
+    { title: '<what the action does>', selector: '<a selector of the popup>' },
+  ],
+  stops: [
+    {
+      path: '<a source file the popup loads, relative to extensionRoot>',
+      line: 12,
+      context: 'page',
+    },
+  ],
+  observe: { kind: 'popup' },
+})
+
+/** The `project-build` section of the help: an extension that any bundler builds, with the project's own script. The refusal codes it names are in the code table. */
+const PROJECT_BUILD_HELP = {
+  when: 'Chrome loads what a build of the project wrote, whatever does it (Vite, CRXJS, Plasmo, webpack, esbuild, Rollup, tsc or a script of its own). For a WXT project, wxt-build does the same without a declared script or folder.',
+  shape: [
+    'configuration.adapter is "project-build"; the rest of the declaration is the same as for chrome-mv3-unpacked.',
+    "extensionRoot is the folder of the project's package.json, relative to the repository root.",
+    'build.folder is the folder Chrome loads, relative to extensionRoot: the one the build writes its manifest.json into (dist, build, build/chrome-mv3-prod, or "." when the build writes beside the sources).',
+    `build.script names a script of that package.json; build.arguments (up to ${EXTENSION_BUILD_ARGUMENT_LIMIT}) are handed to it. Read both from the project, and tell the learner that its code runs. Leave script out to load the folder as the last build left it.`,
+    'Each stop path is an original source file relative to extensionRoot, anywhere in the repository except node_modules (../shared/src/api.ts for a package of a workspace).',
+  ],
+  build: [
+    `The script runs in extensionRoot through node --run, with its pre and post scripts, so the external Node must be ${MIN_NODE_MAJOR_VERSION} or later (the setting codebook.nodeExecutable); no package manager starts and Codebook never installs packages. The script gets the variables npm run would give it (npm_package_version and the like) and no CI.`,
+    `The build writes where the project's own build writes. A file Git tracks that it changed is reported, never restored (tracked-file-changed). The build ${PROJECT_BUILD_LIMIT_HELP}; when it fails, the last ${EXTENSION_BUILD_OUTPUT_LINES} output lines (masked) are quoted. A script that watches never ends: choose the one that builds once.`,
+    'While it builds, chromeExtension.phase reads building and the status bar names the script; afterwards the start answer and the run resource carry build { tool: "project", folder, script, durationMs }.',
+  ],
+  sourceMaps: [
+    'Codebook finds an original file through the source maps of the files Chrome loads, whatever wrote them: a .map file beside the script or a map inside it, with the source texts in it (sourcesContent).',
+    'A build that writes no maps is refused with STOP_FILE_NOT_LOADED (reason no-map). Switch them on: --sourcemap for Vite, Rollup and esbuild, --devtool source-map for webpack and Rspack, --source-maps for Plasmo, sourceMap with inlineSources in tsconfig.json for tsc, or the option in the configuration of the bundler.',
+    'Minified code can pause at a neighbouring line or show renamed variables. Prefer a development build, or switch minification off (--minify false for Vite, --mode development for webpack).',
+  ],
+  contextSources: `A STOP_FILE_NOT_LOADED refusal carries details.contextSources: up to ${EXTENSION_CONTEXT_SOURCES_LIMIT} sources the stop's context does load, in the form a stop path takes.`,
+  notIncluded:
+    'A source only a dynamic import() of a page reaches is refused with that reason, except the loader a bundler puts before a content script.',
+  apiGate: `The adapter needs MCP API ${PROJECT_BUILD_MINIMUM_API} or later (codebook_status apiVersion). Its run saves as an Extension replay of history format ${CHROME_EXTENSION_HISTORY_HEADER_FORMATS.general}, which an older Codebook does not list and keeps on disk.`,
+  sample: PROJECT_BUILD_SAMPLE,
 } as const
 
 /** Minimal schema-valid declaration for a `content-script` surface (API 1.57). */
@@ -495,7 +549,7 @@ const CONTENT_SCRIPT_SAMPLE = sampleStart({
 
 /** The `content-script` surface section of the help (API 1.57): loopback host page, reload trigger, open Shadow DOM, dual-attach service worker, permission acknowledgement, limits and history format 3. */
 const CONTENT_SCRIPT_HELP = {
-  when: `Use surface { kind: "content-script" } (with optional repository-relative pagePath ending in .html) when the question is about a Manifest V3 extension's content_scripts (both chrome-mv3-unpacked and wxt-build). Needs MCP API ${CONTENT_SCRIPT_MINIMUM_API} or later.`,
+  when: `Use surface { kind: "content-script" } (with optional repository-relative pagePath ending in .html) when the question is about a Manifest V3 extension's content_scripts (with any adapter). The host page is a local one: a content script whose patterns match only a website cannot run here, so explain it from source or through the part another surface reaches. Needs MCP API ${CONTENT_SCRIPT_MINIMUM_API} or later.`,
   hostPage: [
     'Codebook serves a local loopback host page on an ephemeral port (http://127.0.0.1:<port>/index.html by default, falling back to http://localhost:<port>/... with an IPv6 loopback forwarder when only localhost matches).',
     'Omit pagePath to serve Codebook’s built-in minimal zero-script HTML page; pass a repository-relative .html pagePath to serve that pinned HTML file and confined sibling assets without dotfiles or symlink escapes.',
@@ -503,19 +557,19 @@ const CONTENT_SCRIPT_HELP = {
     'Content scripts with world "MAIN" or all_frames: true are refused before launch so every captured pause belongs unambiguously to the top-frame isolated-world content script.',
   ],
   actionsAndObservation: [
-    'clicks accepts pointer actions (kind click or dblclick with selector and optional inputs) and host-page reloads ({ title, kind: "reload", dialog? } without selector or inputs) so entry-time document_idle / document_end / document_start content scripts can be paused deterministically.',
+    'clicks accepts every action of the other surfaces and, only here, host-page reloads ({ title, kind: "reload", dialog? } without selector or inputs) so entry-time document_idle / document_end / document_start content scripts can be paused deterministically.',
     'On a content-script surface, pointer selectors, inputs and observe { kind: "text" } traverse both the light DOM and open shadow roots (attachShadow({ mode: "open" }), such as WXT createShadowRootUi) and require one unique matching element. Each selector runs inside one root at a time, so target the inner control directly (for example "#save" or "button[data-action=save]") rather than writing a descendant selector crossing a shadow host boundary (such as "my-wxt-ui button").',
-    'observe { kind: "popup" } is unavailable on a content-script surface; use text or storage. Storage observation reads chrome.storage.local through an extension-origin helper session (TZ2) without leaving the loopback host page.',
+    'observe { kind: "popup" } is unavailable on a content-script surface; use text or storage. Storage observation reads chrome.storage.local through an extension-origin helper session without leaving the loopback host page.',
   ],
   serviceWorker:
     'When stops include both content-script and service-worker (or service-worker alone on a content-script surface), Codebook opens a background extension-origin manifest.json helper tab and attaches a second debugger session so Chrome auto-attaches the cross-origin service worker. Content-script-only runs skip service-worker debugger attachment even when the manifest declares background.service_worker.',
   permissions:
     'Manifest content_scripts[].matches patterns reaching all hosts (<all_urls>, *), file:///*, or private-network hosts count alongside host_permissions for acknowledgedPermissions (including CSS-only entries).',
-  replay: `A content-script run saves as an Extension replay of history format 3 (with optional build for wxt-build and documentGeneration tracking across reloads so pre-reload frames never replay on post-reload pauses); older Codebook builds skip format 3 on disk without deleting it.`,
+  replay: `A content-script run saves as an Extension replay of history format 3 (with optional build and documentGeneration tracking across reloads so pre-reload frames never replay on post-reload pauses); older Codebook builds skip format 3 on disk without deleting it.`,
   sample: CONTENT_SCRIPT_SAMPLE,
 } as const
 
-/** The three failure examples (DXR14): each with what the chat sent, the answer it got and the declaration that works. */
+/** The three failure examples: each with what the chat sent, the answer it got and the declaration that works. */
 const FAILURE_EXAMPLES = [
   {
     name: 'A stop in a bundled file',
@@ -525,11 +579,11 @@ const FAILURE_EXAMPLES = [
     answer: {
       code: 'BUNDLED_EXTENSION_UNSUPPORTED',
       message:
-        'Stop 1 is in a bundled file; this version explains unbundled extension sources only. (It names the rule that fired: a sourceMappingURL comment, or a stop line over the limit.)',
+        "Stop 1 is in a file a build wrote (a sourceMappingURL comment), not in the project's own source. Declare the original source file with the project-build adapter, which finds it through the build's source maps.",
       anchor: `${HELP_URI}#BUNDLED_EXTENSION_UNSUPPORTED`,
     },
     corrected:
-      'Point the stop at the unbundled source the extension is built from only when that source is the file the manifest and the popup load; otherwise choose another file the extension loads unbundled, or explain that part from source in the chat.',
+      'Start with adapter project-build, extensionRoot the project folder and the stop in the original source file.',
     correctedStops: [
       {
         path: 'popup.js',
@@ -606,16 +660,15 @@ export function chromeExtensionHelp() {
   return {
     profile: CHROME_EXTENSION_PROFILE,
     quickStart: {
-      summary:
-        "Use codebook_start with profile chrome-extension to load the repository's own Manifest V3 extension (unpacked or wxt-build) into a fresh test Chrome, perform up to three declared clicks or content-script host-page reloads in its popup, extension page or local content-script host page, stop in its page, content-script or service-worker source in the native debugger, and read the observed result. The run executes the repository's extension code with the permissions its manifest declares, against seeded test data.",
+      summary: `Use codebook_start with profile chrome-extension to load the repository's own Manifest V3 extension (as it is, or built by the project's own build) into a fresh test Chrome, perform the declared actions (at most ${EXTENSION_CLICK_LIMIT}) in its popup, extension page or local content-script host page, stop in its page, content-script or service-worker source in the native debugger, and read the observed result. The run executes the repository's extension code with the permissions its manifest declares, against seeded test data.`,
       callOrder: [
         'codebook_status: copy instanceId; chrome-extension is ready when Google Chrome or Chrome for Testing 149 or later is found (codebook.chromeExecutable names another), on macOS or Linux. A missing item is named with its fix.',
         `${HELP_URI} (this resource): the minimal declaration below, then the reference sections.`,
-        'codebook_sources, then codebook_source: find the folder that holds manifest.json (extensionRoot), then read the popup or page script, the service worker and the lines to stop at. Copy each path (relative to extensionRoot) and choose the 1-based stop lines from numberedText. Each stop is a line an event or a click runs after the page loaded.',
-        'codebook_publish_book: only the published book is needed, and only when the book object of the declaration has to name one: publish an article whose node cites the extension files, and copy bookId, revision and the node id into configuration.book (the same shared object and the same source discovery and publication steps as codebook://help/node-server).',
-        'codebook_start with the declaration and a new key: it answers after the extension was loaded, with the manifest name, permissions and host_permissions the run uses (tell the learner), or with the refusal and the run state; copy instanceId and runId from the answer. A preparation still under way after 40 s answers its phase without the manifest: read the run resource until chromeExtension.phase is ready (chromeExtension.manifest then names the same fields) or failed, before the first click.',
+        'codebook_sources, then codebook_source: find the folder that holds manifest.json (extensionRoot; when a build writes the manifest, the folder of the project and its build script, section projectBuild), then read the popup or page script, the service worker and the lines to stop at. Copy each path (relative to extensionRoot) and choose the 1-based stop lines from numberedText. Each stop is a line an event or a click runs after the page loaded.',
+        'codebook_publish_book: only the published book is needed, and only when the book object of the declaration has to name one: publish an article whose node cites the extension files (one short sentence of text is enough), and copy bookId, revision and the node id into configuration.book (the same shared object and the same source discovery and publication steps as codebook://help/node-server).',
+        'codebook_start with the declaration and a new key: it answers after the extension was loaded, with the manifest name, permissions and host_permissions the run uses (tell the learner), or with the refusal and the run state; copy instanceId and runId from the answer. A preparation still under way after 40 s, or one that waits for the learner (whileAsking then holds what to tell them), answers its phase without the manifest: read the run resource until chromeExtension.phase is ready (chromeExtension.manifest then names the same fields) or failed, before the first click.',
         `codebook_action with action ${EXTENSION_CLICK_ACTION} and a new key per click: it performs the next declared click and answers clickIndex, outcome, inputsApplied, clickDispatched, inputEffects and clickEffect. clickDispatched is true once Chrome answered the press; clickEffect unknown with clickDispatched false means the press was sent and is not answered yet, as when a stop paused inside the click's handler. Reuse the same key if the answer is lost.`,
-        "Read the run resource (runUri): while chromeExtension.phase is paused, explain each entry of chromeExtension.pauses from its captured values in the chat and in the native debugger, then codebook_continue with that entry's continueArguments copied exactly (participant extension, sessionId, threadId, generation). After outcome running, read the run resource instead of continuing.",
+        "Read the run resource (runUri): while chromeExtension.phase is paused, explain each entry of chromeExtension.pauses in the chat from its captured values: what this place is for in the learner's question, and which value decides what happens next. Then codebook_continue with that entry's continueArguments copied exactly (participant extension, sessionId, threadId, generation). After outcome running, read the run resource instead of continuing.",
         'When chromeExtension.phase is completed, report the result from chromeExtension.observed, as observed only when claimable is true; codebook_stop releases a run that is still live.',
       ],
       copiedFrom: {
@@ -646,7 +699,7 @@ export function chromeExtensionHelp() {
       {
         term: 'adapter',
         meaning:
-          'chrome-mv3-unpacked, or wxt-build for a WXT project built with source maps',
+          "chrome-mv3-unpacked (the folder as it is), wxt-build (a WXT project) or project-build (the project's own build script, any bundler)",
       },
       {
         term: 'surface',
@@ -715,26 +768,32 @@ export function chromeExtensionHelp() {
     stopRules: [
       'A page stop must be in a file the surface HTML loads with a static <script src>, or that such a file loads with a static import.',
       'A service-worker stop must be in the manifest background.service_worker file or a file it loads: string-literal importScripts for a classic worker, a static import for "type": "module".',
-      `Static loads are followed to depth ${EXTENSION_STATIC_LOAD_DEPTH_LIMIT} through <script src>, import, export … from and literal importScripts, resolving relative and root-absolute specifiers, chrome-extension:// URLs of the run's own id and a <base href> inside the extension.`,
+      "Static loads are followed through <script src>, import, export … from and literal importScripts, resolving relative and root-absolute specifiers, chrome-extension:// URLs of the run's own id and a <base href> inside the extension.",
       'Not followed: import.meta.url paths, import maps, conditional or computed imports, dynamic imports and bare package specifiers. A stop reached only through them is refused with STOP_FILE_NOT_LOADED naming the form.',
       'A stop in an inline <script> is refused with STOP_FILE_NOT_LOADED; declare it in a script file.',
       'No worker startup code: a worker stop on a top-level line never pauses after ready and is reported in stopsNotReached. Codebook stops and starts the worker before the clicks, so startup code runs before the run is ready.',
       'No page startup code: a page stop on a top-level or DOMContentLoaded line runs before the debugger attaches and is reported in stopsNotReached.',
       'A worker stop works only while an extension page is open, so the worker is reachable: the popup or page surface of the run keeps it open, and on a content-script surface Codebook opens a hidden extension-origin manifest.json helper tab automatically.',
-      `For adapter chrome-mv3-unpacked, a bundled file is refused with BUNDLED_EXTENSION_UNSUPPORTED: a stop file with a sourceMappingURL comment, or whose stop line is over ${EXTENSION_BUNDLED_LINE_LIMIT_CHARS} characters. A long line elsewhere in the file does not refuse it.`,
-      'A content-script stop (API 1.57, on surface.kind "content-script") must lie in a script listed by a matching manifest.content_scripts[].js entry (or, for wxt-build, a project source mapped by that chunk). Entry-time content-script code can be paused after ready using a { kind: "reload" } action.',
+      `For adapter chrome-mv3-unpacked, a bundled file is refused with BUNDLED_EXTENSION_UNSUPPORTED (project-build reads it through its maps): a stop file with a sourceMappingURL comment, or whose stop line is over ${EXTENSION_BUNDLED_LINE_LIMIT_CHARS} characters. A long line elsewhere in the file does not refuse it.`,
+      'A content-script stop (API 1.57, on surface.kind "content-script") must lie in a script listed by a matching manifest.content_scripts[].js entry (or, for a built extension, a source its map lists). Entry-time content-script code can be paused after ready using a { kind: "reload" } action.',
       'No content scripts with world "MAIN" or all_frames: true, no stop in a page of another origin, and no stop in code another extension runs.',
     ],
+    projectBuild: PROJECT_BUILD_HELP,
     wxtBuild: WXT_BUILD_HELP,
     contentScript: CONTENT_SCRIPT_HELP,
     seedRules: [
-      `seed.bookmarks: up to ${EXTENSION_SEED_BOOKMARK_LIMIT} nodes in total and depth ${EXTENSION_SEED_DEPTH_LIMIT}; a node is { title, url? , children? }; a node with neither url nor children is an empty folder; a node with both is SEED_INVALID; a url must be http or https.`,
-      `seed.storage: up to ${EXTENSION_SEED_STORAGE_KEY_LIMIT} keys and ${EXTENSION_SEED_STORAGE_LIMIT_BYTES} bytes as JSON, written to the extension's local storage before the surface opens and read back (SEED_NOT_APPLIED when the extension overwrote it).`,
+      `seed.bookmarks: up to ${EXTENSION_SEED_BOOKMARK_LIMIT} nodes in total and depth ${EXTENSION_SEED_DEPTH_LIMIT}; a node is { title, url? , children? }; a node with neither url nor children is an empty folder; a node with both is SEED_INVALID; a url must be http or https. Each node is one chrome.bookmarks.create, so the manifest needs the bookmarks permission.`,
+      `seed.storage: up to ${EXTENSION_SEED_STORAGE_KEY_LIMIT} keys, written with one chrome.storage.local.set.`,
+      `seed.calls (MCP API ${PROJECT_BUILD_MINIMUM_API}): up to ${EXTENSION_SEED_CALL_LIMIT} calls { method, arguments } of any chrome.* function the manifest permits, for example { method: "chrome.tabs.create", arguments: [{ url: "about:blank", active: false }] }, chrome.history.addUrl or chrome.storage.sync.set. A later call takes an earlier call's answer with { "$call": <1-based number of that call>, "field": "id" }, for example the id of a tab. A call Chrome refuses ends the start with SEED_NOT_APPLIED and its reason.`,
+      `The order is bookmarks, storage, calls; storage and calls each hold at most ${EXTENSION_SEED_STORAGE_LIMIT_BYTES} bytes as JSON. The calls run in the extension's own page after its install handler ended and before the surface opens, so they stand over what that handler wrote, and the extension's own listeners for tabs, bookmarks or storage hear them.`,
+      'A tab seeded with a web address loads that address from the network; prefer about:blank or a page of the extension when only the tab matters.',
     ],
     limits: [
-      `At most ${EXTENSION_CLICK_LIMIT} actions (each with a title of 1 to 80 characters: either a pointer click/dblclick with a selector, optional dialog accept or dismiss and optional inputs, or on a content-script surface a host-page reload { title, kind: "reload", dialog? } without selector or inputs) and ${EXTENSION_STOP_LIMIT} stops.`,
+      `At most ${EXTENSION_CLICK_LIMIT} actions (clicks), each with a title of 1 to 80 characters and an optional dialog (accept or dismiss), and ${EXTENSION_STOP_LIMIT} stops.`,
+      'The kinds of an action are the page run\'s: click (the default) or dblclick { selector, inputs? }, text { selector, text } (replaces the content of one text control), choose { selector, value } (a select or radio), press { key, selector? } (for example "Enter" or "Control+k"), and on a content-script surface reload.',
+      'A password or one-time code is never typed from the chat (SECRET_INPUT_FROM_CHAT): choose an action that needs none.',
       `The run deadline is ${REPOSITORY_RUN_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s; a pause longer than ${PAUSE_HOLD_SECONDS} s ends the run (${EXTENSION_WORKER_PAUSE_HOLD_MS / MILLISECONDS_PER_SECOND} s for a service-worker stop); a continuation answer waits about ${(ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND).toFixed(0)} s and then reports the latest state without next.`,
-      `The service worker is awaited ${EXTENSION_WAKE_BOUND_MS / MILLISECONDS_PER_SECOND} s before each click; Codebook sends the worker start again every second within that bound, because Chrome can drop one start without an error.`,
+      `Before the popup opens, Codebook waits until the service worker has been idle for ${EXTENSION_WORKER_IDLE_QUIET_MS / MILLISECONDS_PER_SECOND} s, at most ${EXTENSION_WORKER_IDLE_BOUND_MS / MILLISECONDS_PER_SECOND} s, so the popup finds what the worker sets up. The worker is awaited ${EXTENSION_WAKE_BOUND_MS / MILLISECONDS_PER_SECOND} s before each click; Codebook sends the worker start again every second within that bound, because Chrome can drop one start without an error.`,
       `At the start, Codebook waits until Chrome has finished installing the extension's service worker, for up to ${EXTENSION_WORKER_INSTALL_BOUND_MS / MILLISECONDS_PER_SECOND} s, before it stops the worker, so that stop does not make the install fail and leave the run without a worker. If the install has not finished after ${EXTENSION_WORKER_INSTALL_BOUND_MS / MILLISECONDS_PER_SECOND} s, the run ends with RUNTIME_FAILED, whose message names the worker's last reported state, rather than stopping a worker Chrome is still installing.`,
       `An observed read is at most ${EXTENSION_OBSERVE_READ_LIMIT_BYTES} bytes; a larger value reads unavailable.`,
       `At most ${EXTENSION_OUTPUT_EVENT_LIMIT} console lines are journaled per run.`,
@@ -752,7 +811,9 @@ export function chromeExtensionHelp() {
       workerRestart:
         "Codebook restarts the extension's service worker before the clicks when the manifest declares one (and again before a click when the worker idled out), and lists each such step in chromeExtension.interventions. Worker startup, idle shutdown and wake timing are therefore not observed by the run: explain them as source reasoning, labeled so.",
       duplicateSurface:
-        "When the extension opened its own copy of the surface page (an install handler's tab in the fresh test profile), Codebook closes that copy right after it opens its own surface, which loads after the seed, and lists close-duplicate-surface-page in chromeExtension.interventions. Explain the extension's install-time tab as source reasoning; the run did not keep it.",
+        "When the extension opened its own copy of the surface page (an install handler's tab in the fresh test profile), Codebook closes that copy right after it opens its own surface, which loads after the seed, and lists close-duplicate-surface-page in chromeExtension.interventions; so does a popup run when such a page of any address stood in the tab the popup opens from. Explain the extension's install-time tab as source reasoning; the run did not keep it.",
+      reconnectingPage:
+        'A page that connects to its service worker again whenever the connection ends never lets the worker stay stopped, and the debugger can stop only in a worker that starts after it attached. Codebook then opens such a page a second time, under the debugger, and lists open-surface-under-debugger in chromeExtension.interventions: what the page does once at its opening has happened twice. A popup of this kind is refused with the same page as a page surface, which works.',
       debuggingPort:
         "The test browser's debugging port is random and bound to 127.0.0.1; web pages cannot reach it, but any local process of the same user can reach it while the run lives, the same trust boundary as the profile folder.",
       chromeExecutable: `Chrome 149 or later is needed. Set the VS Code setting codebook.chromeExecutable to Google Chrome or to Chrome for Testing ${CHROME_EXTENSION_MIN_VERSION} or later when the default Chrome is older or missing (CHROME_VERSION_UNSUPPORTED, CHROME_COMMAND_UNAVAILABLE).`,

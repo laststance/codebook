@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { after } from 'node:test'
 
 import type {
@@ -132,10 +132,11 @@ export function createRouteSpawner(
     if (handler) handler(control)
     else if (isBuild) control.exit({ code: 0, signal: null })
     else {
-      const destination = request.arguments[2] ?? ''
+      // Yarn is given the file to write, the other managers its folder.
+      const target = request.arguments.find(isAbsolute) ?? ''
       writeTestTarball(
         readLibraryPackFiles(libraryRoot),
-        join(destination, 'lib-2.0.0.tgz'),
+        target.endsWith('.tgz') ? target : join(target, 'lib-2.0.0.tgz'),
       )
       control.exit({ code: 0, signal: null })
     }

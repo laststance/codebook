@@ -8,8 +8,8 @@ import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import { configuredRuntimeHarness } from './utils/configuredRuntimeHarness'
 
-/** The folder of the nested Vite app, shaped like P02's `examples/react/basic`. */
-const PACKAGE_ROOT = 'examples/react/basic'
+/** The folder of the nested Vite app, an example three folders below the repository root. */
+const PACKAGE_ROOT = 'examples/starter/basic'
 
 const OPERATION_ACTION = 'repository-operation'
 

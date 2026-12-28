@@ -16,7 +16,7 @@ test('accepts scoped, dotted and 214-character package names and rejects 215', (
   const longest = 'a'.repeat(214)
   // Act
   const results = [
-    isNpmPackageName('@reduxjs/toolkit'),
+    isNpmPackageName('@statebox/toolkit'),
     isNpmPackageName('lodash.merge'),
     isNpmPackageName(longest),
     isNpmPackageName(`${longest}a`),

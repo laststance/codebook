@@ -35,8 +35,8 @@ const COMPLETE_FACTS: LibraryRunFacts = {
   package: '@acme/widgets',
   packageRoot: 'packages/widgets',
   prepared: true,
-  version: '2.14.0',
-  revision: '7114787aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  version: '2.6.0',
+  revision: '5e1f00daaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
   dirty: false,
   packageManager: { name: 'pnpm', version: '11.23.0' },
   buildMs: 7000,
@@ -67,7 +67,7 @@ async function libraryStudy(
   const configuration = {
     ...study.configuration,
     adapter: 'react-scripts-dev',
-    packageRoot: 'examples/counter',
+    packageRoot: 'examples/clicker',
     library: { packageRoot: 'packages/widgets' },
   }
   return {

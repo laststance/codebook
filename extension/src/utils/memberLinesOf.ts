@@ -115,7 +115,7 @@ function memberLinesAt(
 
 /**
  * Lists the lines that declare a member of a type, an enum or an object of constants: a declaration, or a field such as `ROWS: 5` or `case low = 1`, directly in the body of the owner.
- * Called by {@link definitionsOfQuotedNames} for a name written after its owner (`ActingRule.notchMargin`). A line of the same name behind the owner's end, or inside one of its methods, is another name.
+ * Called by {@link definitionsOfQuotedNames} for a name written after its owner (`LayoutRule.sideMargin`). A line of the same name behind the owner's end, or inside one of its methods, is another name.
  * @param source - The source as {@link declarationSourceOf} reads it.
  * @param owner - The name before the dot.
  * @param name - The name after it.

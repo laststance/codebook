@@ -51,7 +51,7 @@ test('pages, _document, files outside the pages api folder and node_modules are 
     'src/pages/index.tsx',
     'src/pages/_document.tsx',
     'src/pages/apiary/list.ts',
-    'src/lib/api/data.ts',
+    'src/lib/api/items.ts',
     'src/pages/api/node_modules/x/y.ts',
   ]
   // Act

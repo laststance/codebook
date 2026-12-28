@@ -35,7 +35,7 @@ const EDITED_FORM = `
     document.querySelector('#pin').value = 'hunter22'
   </script>`
 
-// Value: protects=a learner whose chat checks a typed text, a ticked box or a chosen option with an attribute selector (Solid's todos, 2026-12-25: input[value="…"] after typing ended the run): the condition reads what the field holds now; fails_when=the attribute is read, a cleared or changed field still counts as its first value, or a selector without such a state changes its meaning; no_claim=a comparison inside :has() or in another element's part of the selector, which stays the attribute's
+// Value: protects=a learner whose chat checks a typed text, a ticked box or a chosen option with an attribute selector (input[value="…"] after typing): the condition reads what the field holds now; fails_when=the attribute is read, a cleared or changed field still counts as its first value, or a selector without such a state changes its meaning; no_claim=a comparison inside :has() or in another element's part of the selector, which stays the attribute's
 test('conditions on value, checked and selected are judged by what the field holds now', async (context) => {
   const page = await launchRealHeadlessPage(context)
   if (!page) return

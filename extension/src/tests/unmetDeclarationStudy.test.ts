@@ -382,7 +382,7 @@ test('a run whose declared result was not seen is saved, reopens as not demonstr
   assert.equal(reopened.operation?.afterVerified, false)
   assert.match(
     unmetNoteOf(reopened.observations.at(-1)!, reopened).unmetSentence ?? '',
-    /^Operation 1 \(Create Invoice\) was sent, but the declared result was not seen: /,
+    /^Operation 1 \(Create Booking\) was sent, but the declared result was not seen: /,
   )
   assert.equal(
     reopened.captures.find(({ phase }) => phase === 'after')?.status,

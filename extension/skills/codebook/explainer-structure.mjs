@@ -2,41 +2,28 @@
  * The family of Explainer Patterns that show how a project is built: Annotated File Tree, Component Tree, Call Tree, Stack Diagram, Dependency Structure Matrix, UI → Code Map and Semantic Zoom.
  *
  * A record says what to show and why; what the source tells, Codebook reads itself: where a function is called and a component is drawn, which props go to it, which version a line names, and every number of the matrix.
- * What the source does not show needs a reason in `inferred`, which is labelled as reasoning.
+ * What the source does not show is labelled as reasoning: an item says why in `inferred`, and a file tree names the roles without a line.
  * All seven are operated by two things: a row with rows below it folds, and something chosen lights what belongs to it and shows its panel.
  * Listed in `explainer-families.mjs`.
  */
-import { checkCitation, checkDistinctIds, checkRange, CITED_FIELDS, CODE_LIMITS, codeAround, drawnEnd, elementWith, excerptOf, holdsParts, identifier, INFERRED_FIELD, isCounted, lineNumber, listForm, listOf, objectOf, optional, pageScriptOf, placeLink, reasoningOf, TEXT_LIMITS, textOf, toButton, wrappable } from './explainer-kit.mjs';
+import { ANY_NUMBER, checkCitation, checkDistinctIds, checkPlace, checkRange, CITED_FIELDS, CODE_LIMITS, codeAround, drawnEnd, elementWith, excerptOf, holdsParts, identifier, INFERRED_FIELD, isCited, isCounted, lineNumber, listForm, listOf, marked, newerField, objectOf, optional, pageScriptOf, PLACE_FIELDS, placeLink, reasoningOf, TEXT_LIMITS, textOf, toButton, wrappable } from './explainer-kit.mjs';
 
 const element = elementWith(['ul'], ['aria-expanded', 'data-fold', 'data-lit']);
 
-/** Bounds of this family: the rows of a tree, the files of a file tree, the names of props, the parts of a stack, the modules of a matrix, the areas of a sketch, the boxes of a level, the lines a map may light, the imports a cell lists, the places named of what a matrix misses, and the boxes that stand in one row with their arrows between them. */
-const LIMITS = { rows: 30, files: 40, props: 6, parts: 20, modules: 10, areas: 14, boxes: 8, lines: 8, listed: 6, missing: 3, chained: 4 };
-/** Bounds of this family's texts, in characters. */
-const WORDS = { name: 60, label: 40, role: 120, version: 24 };
-
-// ---- What several kinds share: a place that may be left out, and words about places ----
-
-/** The fields of a cited line an item may leave out; it then needs `inferred` ({@link checkPlace}). */
-const PLACE_FIELDS = Object.fromEntries(Object.entries(CITED_FIELDS).map(([name, check]) => [name, optional(check)]));
-/** Checks a mark that is either there or left out. Used for the fields of a kind. @example marked('yes', 'opens', report) // notes "opens: must be true, or left out." */
-const marked = (value, place, report) => { if (value !== true) report.add(place, 'must be true, or left out.'); };
-/** Whether an item cites a line. Called by {@link checkPlace} and the drawings. @example isCited({ path: 'a.ts', line: 3, has: 'save' }) // => true */
-const isCited = item => item.path !== undefined && item.line !== undefined && item.has !== undefined;
 /**
- * Checks the place of an item whose cited line may be left out: all three fields or none, and where none stands, how its author knows it.
- * Called by the checks of the kinds.
- * @param needsReason - Whether an item without a line has to say `inferred`.
- * @returns The source, or undefined for an item without a line or with a wrong one.
- * @example checkPlace({ label: 'Reader' }, 'boxes[0]', read, report) // notes "boxes[0]: needs a cited line (path, line, has), or “inferred” with how you know it."
+ * Bounds of this family. Trees, sketches and levels have none of their own: the elements of a page end them.
+ * - `modules`: the parts of a matrix, which has a cell for each two of them. Forty make 1,600 cells, about what a page holds beside the lines behind them. A record with more is refused with this number; folders that belong together are one part then.
+ * - `tried`: the parts of a matrix of which every order is tried ({@link fewestBackOrder}). Each further one doubles the time; twelve take a moment, twenty-four would take minutes. Of a larger circle the figure says that a better order may exist ({@link orderOf}).
+ * - `listed`, `few`, `many`: the imports listed for a pressed cell, and the fewer ones in a matrix with so `many` cells to press, which else would fill the page. The figure counts the rest.
+ * - `missing`: the places named of what a matrix could not follow; the figure counts them all.
+ * - `chained`: the boxes that stand in one row with their arrows between them; more of them stand in a grid with the arrows in words.
  */
-function checkPlace(item, place, read, report, needsReason = true) {
-  if (isCited(item)) return checkCitation(item, place, read, report);
-  const hasPart = item.path !== undefined || item.line !== undefined || item.has !== undefined;
-  if (hasPart) report.add(place, 'needs path, line and has together, or none of them.');
-  else if (needsReason && item.inferred === undefined) report.add(place, 'needs a cited line (path, line, has), or “inferred” with how you know it.');
-  return undefined;
-}
+const LIMITS = { modules: 40, tried: 12, listed: 6, few: 2, many: 60, missing: 3, chained: 4 };
+/** The characters of a name that stands in a box or beside an arrow, where a longer one would run over its neighbour. */
+const LABEL = 40;
+
+// ---- What several kinds share ----
+
 /** Joins names for a sentence. @example listedAs(['a', 'b', 'c']) // => 'a, b and c' */
 const listedAs = names => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 /** Names a number of things. @example countOf(1, 'import') // => '1 import' */
@@ -69,7 +56,7 @@ const treeOf = rows => element('ul', { class: 'xp-tree' }, rows.map(row => eleme
 
 /** Whether a path of a record names a folder. @example isFolder('src/ui/') // => true */
 const isFolder = path => path.endsWith('/');
-/** Checks the files of a tree: each is indexed, stands once, and says its role by a line or by reasoning. Called for the records of this kind. @example checkFileTree({ files: [{ path: 'src/no.ts', role: 'x' }] }, read, report) */
+/** Checks the files of a tree: each is indexed and stands once, and a line that is cited for a role holds. Called for the records of this kind. @example checkFileTree({ files: [{ path: 'src/no.ts', role: 'x' }] }, read, report) */
 function checkFileTree({ files }, read, report) {
   const seen = new Set();
   files.forEach((file, index) => {
@@ -79,19 +66,16 @@ function checkFileTree({ files }, read, report) {
     checkFile(file, place, read, report);
   });
 }
-/** Checks one file or folder of a tree. Called by {@link checkFileTree}. @example checkFile({ path: 'src/ui/', role: 'What is seen' }, 'files[0]', read, report) // notes "files[0]: needs “inferred”, …" */
+/** Checks one file or folder of a tree. Its role may be shown by a line of the file itself, or by one of any indexed file, such as a README that describes a folder; the figure says which roles have none ({@link drawUnproven}). Called by {@link checkFileTree}. @example checkFile({ path: 'src/ui/', role: 'What is seen', line: 3 }, 'files[0]', read, report) // notes "files[0]: is a folder, …" */
 function checkFile(file, place, read, report) {
-  const hasLine = file.line !== undefined || file.has !== undefined;
-  if (isFolder(file.path)) return checkFolder(file, hasLine, place, read, report);
+  const { path, source } = file, hasLine = file.line !== undefined || file.has !== undefined;
+  if (isFolder(path)) {
+    if (!read.paths.some(held => held.startsWith(path))) report.add(`${place}.path`, `no file of the source index stands in “${excerptOf(path)}”.`);
+    if (hasLine) report.add(place, 'is a folder, which has no lines; cite the line of a file that tells its role in “source”, and leave “line” and “has” out.');
+  } else if (!read.paths.includes(path)) report.add(`${place}.path`, `“${excerptOf(path)}” is no file of the source index (includedSources); a folder ends with “/”.`);
   // Its path names it; only a line or what it holds makes a citation of it.
-  if (read.paths.includes(file.path)) checkPlace(hasLine ? file : { inferred: file.inferred }, place, read, report);
-  else report.add(`${place}.path`, `“${excerptOf(file.path)}” is no file of the source index (includedSources); a folder ends with “/”.`);
-}
-/** Checks a folder of a tree: it holds an indexed file, and its role is reasoning, because a folder has no line. Called by {@link checkFile}. @example checkFolder({ path: 'docs/', role: 'Words' }, false, 'files[0]', read, report) */
-function checkFolder({ path: folder, inferred }, hasLine, place, read, report) {
-  if (!read.paths.some(path => path.startsWith(folder))) report.add(`${place}.path`, `no file of the source index stands in “${excerptOf(folder)}”.`);
-  if (hasLine) report.add(place, 'is a folder, which has no lines; leave “line” and “has” out.');
-  else if (inferred === undefined) report.add(place, 'is a folder; say in “inferred” what in it shows its role.');
+  else if (hasLine) checkPlace(file, place, read, report);
+  if (source) checkCitation(source, `${place}.source`, read, report);
 }
 /** Puts a file into the folders of a tree, each made when it is first met. Called by {@link foldersOf}. @example addFile({ rows: [] }, { path: 'src/a.ts' }) // the tree holds src/ with a.ts in it */
 function addFile(root, file) {
@@ -119,17 +103,23 @@ function foldersOf(files, paths) {
 }
 /** The number of indexed files a folder holds that no row below it stands for. Called by {@link drawFileTree} and {@link joined}. @example leftOutOf({ path: 'src/', rows: [{ path: 'src/a.ts' }] }, ['src/a.ts', 'src/b.ts']) // => 1 */
 const leftOutOf = ({ path, rows }, paths) => paths.filter(held => held.startsWith(path) && !rows.some(row => held === row.path || (isFolder(row.path) && held.startsWith(row.path)))).length;
+/** Names once, for the whole figure, the roles that no line shows and that give no reason of their own: they are how the author reads the names and the code. Called by {@link drawFileTree}. @returns The sentence, or undefined when every role has its line or its reason. @example drawUnproven([{ path: 'ui/', role: 'What is seen' }]) // draws "Reasoning No line is cited for these roles." */
+function drawUnproven(files) {
+  const unproven = files.filter(({ line, source, inferred }) => [line, source, inferred].every(proof => proof === undefined));
+  if (!unproven.length) return undefined;
+  return noteOf(element('b', {}, 'Reasoning'), ` No line is cited for ${unproven.length === files.length ? 'these roles' : `the role of ${listedAs(unproven.map(({ path }) => path))}`}.`);
+}
 /** Draws an Annotated File Tree: folders with their files, each with its role, and how many files a folder holds that are not named. Called for its records. @example drawFileTree(record, read) */
 function drawFileTree({ files }, read) {
   const rowOf = row => {
     const { name, path, file, rows } = row, others = isFolder(path) ? leftOutOf(row, read.paths) : 0;
     const label = element('code', { class: 'xp-label' }, isFolder(path) ? wrappable(name) : placeLink(read, { path, line: file.line ?? 1 }, wrappable(name)));
     const count = others ? element('span', { class: 'xp-use' }, ` ${countOf(others, rows.length ? 'more file' : 'file')}`) : undefined;
-    return { name, rows: rows.map(rowOf), line: [label, count, file && [' ', element('span', {}, file.role), reasoningOf(file)]] };
+    return { name, rows: rows.map(rowOf), line: [label, count, file && [' ', element('span', {}, file.role), file.source && element('span', { class: 'xp-use' }, ' ', placeLink(read, file.source)), reasoningOf(file)].filter(Boolean)] };
   };
   const rows = foldersOf(files, read.paths);
   const hasCounts = some => some.some(row => isFolder(row.path) && (leftOutOf(row, read.paths) > 0 || hasCounts(row.rows)));
-  return [treeOf(rows.map(rowOf)), hasCounts(rows) ? noteOf('The numbers count the files this Wiki has read, so a folder can hold more, such as pictures.') : undefined];
+  return [treeOf(rows.map(rowOf)), drawUnproven(files), hasCounts(rows) ? noteOf('The numbers count the files this Wiki has read, so a folder can hold more, such as pictures.') : undefined];
 }
 
 // ---- Component Tree and Call Tree: rows of code, each found in the code of the row above it ----
@@ -310,7 +300,7 @@ function lineOfRow(entry, read, ...marks) {
   ];
 }
 /** The fields of a row of code. */
-const ROW_FIELDS = { id: identifier, name: textOf(WORDS.name), in: optional(identifier), ...PLACE_FIELDS, text: optional(textOf(WORDS.role)), ...INFERRED_FIELD };
+const ROW_FIELDS = { id: identifier, name: textOf(TEXT_LIMITS.name), in: optional(identifier), ...PLACE_FIELDS, text: optional(textOf(TEXT_LIMITS.text)), ...INFERRED_FIELD };
 
 /** Checks a Call Tree. Called for its records. @example checkCallTree(record, read, report) // notes "calls[1].in: no line of “save” (src/a.ts:3–9) calls “load”. …" */
 const checkCallTree = ({ calls }, read, report) => { checkRows(calls, 'calls', { order: CALLS, does: 'calls' }, read, report); };
@@ -396,7 +386,7 @@ function drawStackDiagram({ places, parts, links = [] }, read) {
     return element('div', litBy([...new Set([index, ...neighboursOf(part.id)])], 'xp-part'),
       pressOf(index, element('b', {}, part.name), shown === undefined ? undefined : element('span', { class: 'xp-use' }, ` ${shown}`)),
       part.role === undefined ? undefined : element('span', { class: 'xp-says' }, part.role),
-      isForDevelopment ? element('i', {}, 'development only') : undefined);
+      isForDevelopment ? element('i', {}, 'listed for development') : undefined);
   };
   return [
     element('div', { class: 'xp-places' }, places.map(({ id, label }) => element('div', { class: 'xp-place' }, element('p', {}, label), element('div', { class: 'xp-parts' }, parts.filter(part => part.in === id).map(drawnPart))))),
@@ -442,7 +432,7 @@ function importsBetween(modules, read) {
 }
 /**
  * Orders the modules so that as few imports as possible lead from a later one to an earlier one; where two orders do as well, the record's own stays. What still leads back belongs to a circle, which no order removes.
- * Called by {@link drawMatrix}. It tries each set of modules once, so ten of them need a thousand steps and not three million orders.
+ * Called by {@link orderOf}. It tries each set of modules once, so ten of them need a thousand steps and not three million orders.
  * @param counts - The imports from each module to each.
  * @returns The places of the modules in their new order.
  * @example fewestBackOrder([[0, 0], [3, 0]]) // => [1, 0]
@@ -461,6 +451,41 @@ function fewestBackOrder(counts) {
 }
 /** Whether an order is nearer to that of the record than another. Called by {@link fewestBackOrder}. @example isEarlier([0, 2, 1], [1, 0, 2]) // => true */
 const isEarlier = (one, other) => { const at = one.findIndex((index, place) => index !== other[place]); return at !== -1 && one[at] < other[at]; };
+/** Orders the modules of a large circle: the one that imports most from those left, beyond what they import from it, comes next. Quick, and mostly near the best order, which nobody proves. Called by {@link orderOf}. @example fewBackOrder([[0, 1], [5, 0]]) // => [1, 0] */
+function fewBackOrder(counts) {
+  const left = new Set(counts.keys()), order = [];
+  const leadOf = index => [...left].reduce((sum, other) => sum + counts[index][other] - counts[other][index], 0);
+  while (left.size) {
+    const next = [...left].reduce((best, index) => leadOf(index) > leadOf(best) ? index : best);
+    order.push(next);
+    left.delete(next);
+  }
+  return order;
+}
+/** Tells for each module which ones its imports lead to, also through others. Called by {@link circlesOf}. @example reachOf([[0, 1, 0], [0, 0, 1], [0, 0, 0]])[0] // => [false, true, true] */
+function reachOf(counts) {
+  const reach = counts.map(row => row.map(count => count > 0));
+  for (const by of counts.keys()) for (const from of reach) if (from[by]) reach[by].forEach((isReached, to) => { from[to] ||= isReached; });
+  return reach;
+}
+/** Groups the modules by the circles they form, whoever imports before what is imported, so that nothing leads back from one group to an earlier one; a module in no circle is a group of its own. Called by {@link orderOf}. @example circlesOf([[0, 1, 0], [1, 0, 1], [0, 0, 0]]) // => [[0, 1], [2]] */
+function circlesOf(counts) {
+  const reach = reachOf(counts), left = new Set(counts.keys()), groups = [];
+  while (left.size) {
+    const isFree = index => [...left].every(other => !reach[other][index] || reach[index][other]), first = [...left].find(isFree);
+    const group = [...left].filter(index => index === first || (reach[first][index] && reach[index][first]));
+    groups.push(group);
+    group.forEach(index => left.delete(index));
+  }
+  return groups;
+}
+/** Orders the modules of a matrix ({@link fewestBackOrder}). Where they are too many to try every order, each circle among them is ordered by itself, so what leads back still belongs to one. Called by {@link drawMatrix}. @returns The `order`, and `isBest`, whether no other one has fewer imports that lead back. @example orderOf([[0, 0], [3, 0]]) // => { order: [1, 0], isBest: true } */
+function orderOf(counts) {
+  const isTried = ({ length }) => length <= LIMITS.tried;
+  if (isTried(counts)) return { order: fewestBackOrder(counts), isBest: true };
+  const groups = circlesOf(counts), within = group => group.map(row => group.map(column => counts[row][column]));
+  return { order: groups.flatMap(group => (isTried(group) ? fewestBackOrder : fewBackOrder)(within(group)).map(at => group[at])), isBest: groups.every(isTried) };
+}
 /** Checks a Dependency Structure Matrix: each path holds code whose imports can be counted and belongs to one module, no name stands twice, and there is something to count. Called for its records. @example checkMatrix({ modules }, read, report) */
 function checkMatrix({ modules }, read, report) {
   const before = report.problems.length, seen = new Set(), labels = new Set();
@@ -494,18 +519,18 @@ function verdictOf(back, isWhole) {
   const count = back.reduce((sum, { held }) => sum + held.length, 0), ending = count === 1 ? 's' : '';
   return `${countOf(count, 'import')} lead${ending} back and close${ending} a circle: ${listedAs(back.map(({ from, to, held }) => `${from} → ${to} (${held.length})`))}.`;
 }
-/** Draws the imports of one cell. Called by {@link drawMatrix}. @example drawCell({ from: 'ui', to: 'lib', held }, 0, read) */
-function drawCell({ from, to, held }, index, read) {
+/** Draws the imports of one cell. Called by {@link drawMatrix}. @param most - How many of them are listed; the rest is counted. @example drawCell({ from: 'ui', to: 'lib', held }, 0, 6, read) */
+function drawCell({ from, to, held }, index, most, read) {
   // The folder as well: a project can have a page.tsx or an index.ts in each of them.
   const nameOf = path => path.split('/').slice(-2).join('/');
   return panelOf(index, element('p', {}, element('b', {}, `${from} → ${to}`), `: ${countOf(held.length, 'import')}`),
-    element('ul', { class: 'xp-links' }, held.slice(0, LIMITS.listed).map(({ path, line, to: target }) => element('li', {}, placeLink(read, { path, line }, `${nameOf(path)}:${line}`), ` imports ${nameOf(target)}`)),
-      held.length > LIMITS.listed ? element('li', {}, `and ${held.length - LIMITS.listed} more`) : undefined));
+    element('ul', { class: 'xp-links' }, held.slice(0, most).map(({ path, line, to: target }) => element('li', {}, placeLink(read, { path, line }, `${nameOf(path)}:${line}`), ` imports ${nameOf(target)}`)),
+      held.length > most ? element('li', {}, `and ${held.length - most} more`) : undefined));
 }
 /** Draws a Dependency Structure Matrix: how many imports lead from the part of a row to that of a column, in the order in which the fewest lead back, and the lines of the cell a reader chooses. Called for its records. @example drawMatrix(record, read) */
 function drawMatrix({ modules }, read) {
   const { cells, files, unread, outside, lost } = importsBetween(modules, read), missing = missingWords(unread, lost);
-  const order = fewestBackOrder(cells.map(row => row.map(held => held.length))), labels = order.map(index => modules[index].label);
+  const { order, isBest } = orderOf(cells.map(row => row.map(held => held.length))), labels = order.map(index => modules[index].label);
   const held = order.flatMap((row, at) => order.map((column, to) => ({ at, to: labels[to], column: to, from: labels[at], held: cells[row][column], isBack: to < at })));
   const back = held.filter(({ isBack, held: { length } }) => isBack && length);
   // What leads back comes first, so it is what a reader sees without pressing anything.
@@ -523,8 +548,9 @@ function drawMatrix({ modules }, read) {
       element('thead', {}, element('tr', {}, element('th', { scope: 'col' }, 'from ↓ to →'), labels.map((label, index) => element('th', { scope: 'col', ...litBy(lightsOf(({ column }) => column === index)) }, index + 1, element('span', { class: 'sr-only' }, ` ${label}`))))),
       element('tbody', {}, labels.map((label, row) => element('tr', {}, element('th', { scope: 'row', ...litBy(lightsOf(({ at }) => at === row)) }, `${row + 1} `, wrappable(label)), held.filter(({ at }) => at === row).map(cellOf)))))),
     noteOf(`Counted: import and export … from statements, require() and import() in ${countOf(files.length, 'file')}, those of types included and tests left out. The diagonal counts those inside a part.`,
-      outside ? ` ${countOf(outside, 'import')} of the project lead${outside === 1 ? 's' : ''} to files of no part here.` : '', missing ? ` ${missing}.` : ''),
-    element('div', { class: 'xp-below' }, choices.map((cell, index) => drawCell(cell, index, read))),
+      outside ? ` ${countOf(outside, 'import')} of the project lead${outside === 1 ? 's' : ''} to files of no part here.` : '', missing ? ` ${missing}.` : '',
+      isBest ? '' : ' These parts are too many to try every order: in another one, fewer imports may lead back.'),
+    element('div', { class: 'xp-below' }, choices.map((cell, index) => drawCell(cell, index, choices.length > LIMITS.many ? LIMITS.few : LIMITS.listed, read))),
   ];
 }
 
@@ -542,7 +568,7 @@ function checkCodeMap({ areas }, read, report) {
 function checkArea(area, place, read, report) {
   const source = checkCitation(area, place, read, report), { path, line, endLine = line, label, inferred } = area;
   if (!source) return;
-  if (area.endLine !== undefined) checkRange(area, place, { lineCount: source.raw.length, most: LIMITS.lines }, report);
+  if (area.endLine !== undefined) checkRange(area, place, { lineCount: source.raw.length, most: CODE_LIMITS.lit }, report);
   if (inferred === undefined && source.drawsIn(line, endLine) === false) report.add(`${place}.line`, `no element of the page stands on ${path}:${line}. Cite the line that draws “${label}”, or say in “inferred” how this one does.`);
 }
 /** Groups the areas of one box into rows: an area marked `beside` joins the row of the one before it. Called by {@link drawCodeMap}. @example sketchRowsOf([{ id: 'a' }, { id: 'b', beside: true }, { id: 'c' }]).length // => 2 */
@@ -597,7 +623,7 @@ function checkZoom({ levels }, read, report) {
   const { code } = levels.at(-1), opened = levels.at(-2).boxes?.find(({ opens }) => opens), source = code && read.sourceOf(code.path);
   if (!code) return;
   if (!source) report.add(`levels[${levels.length - 1}].code.path`, `“${excerptOf(code.path)}” is no file of the source index (includedSources).`);
-  else checkRange(code, `levels[${levels.length - 1}].code`, { lineCount: source.raw.length, most: CODE_LIMITS.callouts }, report);
+  else checkRange(code, `levels[${levels.length - 1}].code`, { lineCount: source.raw.length, most: CODE_LIMITS.shown }, report);
   if (opened && isCited(opened) && opened.path !== code.path) report.add(`levels[${levels.length - 1}].code.path`, `is not the file of “${opened.label}”, the box this level shows from inside: ${opened.path}.`);
 }
 /** Draws one box of a level; the one that opens is pressed to go further in. Called by {@link drawLevel}. @example drawBox(box, 0, read) */
@@ -618,7 +644,7 @@ function drawLevel({ label, boxes = [], arrows = [], code }, index, opened, read
     boxes.length ? element('div', { class: isChain ? 'xp-chain' : 'xp-grid' }, drawnBoxes) : undefined, drawLinks(arrows.filter(arrow => !(joints.includes(arrow) && isTold(arrow))), nameOf, () => [], read),
     code && [element('p', { class: 'xp-at' }, placeLink(read, code)), codeAround(read, code)]);
 }
-/** Draws a Semantic Zoom: one thing at three or four distances, one of them seen at a time. Called for its records. @example drawZoom(record, read) */
+/** Draws a Semantic Zoom: one thing at several distances, one of them seen at a time. Called for its records. @example drawZoom(record, read) */
 const drawZoom = ({ levels }, read) => [
   element('p', { class: 'xp-tabs' }, levels.map(({ label }, index) => pressOf(index, `${index + 1} ${label}`))),
   element('div', { class: 'xp-below' }, levels.map((level, index) => drawLevel(level, index, levels[index - 1]?.boxes.find(({ opens }) => opens), read))),
@@ -697,50 +723,48 @@ const STRUCTURE_STYLES = `
 
 /** Ends the drawing of a kind with the sentence for a page without its script and the place where the script speaks. Used in {@link STRUCTURE_KINDS}. @example withEnd(drawCallTree)(record, read) */
 const withEnd = draw => (record, read) => [...draw(record, read), ...drawnEnd()];
-/** What the texts of items explain, for the depth rule. @example saidIn('calls', 'text')({ calls: [{ text: 'It asks once.' }] }) // => ['It asks once.'] */
-const saidIn = (list, name) => record => record[list].map(item => item[name]);
 /** The fields of an arrow. */
-const LINK_FIELDS = { from: identifier, to: identifier, label: optional(textOf(WORDS.label)), ...PLACE_FIELDS, ...INFERRED_FIELD };
+const LINK_FIELDS = { from: identifier, to: identifier, label: optional(textOf(LABEL)), ...PLACE_FIELDS, ...INFERRED_FIELD };
 /** The kinds of this family by their name on the Explainer Pattern page. */
 const STRUCTURE_KINDS = new Map([
   ['annotated-file-tree', {
-    fields: { files: listOf(2, LIMITS.files, { path: textOf(TEXT_LIMITS.path), role: textOf(WORDS.role), line: optional(lineNumber), has: optional(textOf(TEXT_LIMITS.piece)), ...INFERRED_FIELD }) },
-    check: checkFileTree, draw: withEnd(drawFileTree), explanationOf: saidIn('files', 'role'),
+    fields: { files: listOf(1, ANY_NUMBER, { path: textOf(TEXT_LIMITS.path), role: textOf(TEXT_LIMITS.text), line: optional(lineNumber), has: optional(textOf(TEXT_LIMITS.piece)), source: newerField(4, objectOf(CITED_FIELDS)), ...INFERRED_FIELD }) },
+    check: checkFileTree, draw: withEnd(drawFileTree),
   }],
   ['component-tree', {
-    fields: { components: listOf(2, LIMITS.rows, ROW_FIELDS), props: optional(listForm(1, LIMITS.props, textOf(WORDS.label))) },
-    check: checkComponentTree, draw: withEnd(drawComponentTree), explanationOf: saidIn('components', 'text'), filesOf: filesOfRows('components', ELEMENTS),
+    fields: { components: listOf(2, ANY_NUMBER, ROW_FIELDS), props: optional(listForm(1, ANY_NUMBER, textOf(TEXT_LIMITS.name))) },
+    check: checkComponentTree, draw: withEnd(drawComponentTree), filesOf: filesOfRows('components', ELEMENTS),
   }],
   ['call-tree', {
-    fields: { calls: listOf(2, LIMITS.rows, ROW_FIELDS) },
-    check: checkCallTree, draw: withEnd(drawCallTree), explanationOf: saidIn('calls', 'text'), filesOf: filesOfRows('calls', CALLS),
+    fields: { calls: listOf(2, ANY_NUMBER, ROW_FIELDS) },
+    check: checkCallTree, draw: withEnd(drawCallTree), filesOf: filesOfRows('calls', CALLS),
   }],
   ['stack-diagram', {
     fields: {
-      places: listOf(1, 6, { id: identifier, label: textOf(WORDS.label) }),
-      parts: listOf(2, LIMITS.parts, { id: identifier, name: textOf(WORDS.label), in: identifier, role: optional(textOf(WORDS.label)), ...CITED_FIELDS }),
-      links: optional(listOf(1, 12, LINK_FIELDS)),
+      places: listOf(1, ANY_NUMBER, { id: identifier, label: textOf(LABEL) }),
+      parts: listOf(1, ANY_NUMBER, { id: identifier, name: textOf(TEXT_LIMITS.name), in: identifier, role: optional(textOf(TEXT_LIMITS.text)), ...CITED_FIELDS }),
+      links: optional(listOf(1, ANY_NUMBER, LINK_FIELDS)),
     },
-    check: checkStackDiagram, draw: withEnd(drawStackDiagram), explanationOf: saidIn('parts', 'role'),
+    check: checkStackDiagram, draw: withEnd(drawStackDiagram),
   }],
   ['dependency-structure-matrix', {
-    fields: { modules: listOf(2, LIMITS.modules, { label: textOf(TEXT_LIMITS.part), paths: listForm(1, 8, textOf(TEXT_LIMITS.path)) }) },
-    check: checkMatrix, draw: withEnd(drawMatrix), explanationOf: () => [], filesOf: ({ modules }, paths) => [...countedFiles(modules, paths), ...manifestsOf(paths)],
+    fields: { modules: listOf(2, LIMITS.modules, { label: textOf(TEXT_LIMITS.name), paths: listForm(1, ANY_NUMBER, textOf(TEXT_LIMITS.path)) }) },
+    check: checkMatrix, draw: withEnd(drawMatrix), filesOf: ({ modules }, paths) => [...countedFiles(modules, paths), ...manifestsOf(paths)],
   }],
   ['ui-to-code-map', {
-    fields: { areas: listOf(2, LIMITS.areas, { id: identifier, label: textOf(WORDS.label), in: optional(identifier), beside: optional(marked), ...CITED_FIELDS, endLine: optional(lineNumber), text: optional(textOf(TEXT_LIMITS.note)), ...INFERRED_FIELD }) },
-    check: checkCodeMap, draw: withEnd(drawCodeMap), explanationOf: saidIn('areas', 'text'),
+    fields: { areas: listOf(1, ANY_NUMBER, { id: identifier, label: textOf(LABEL), in: optional(identifier), beside: optional(marked), ...CITED_FIELDS, endLine: optional(lineNumber), text: optional(textOf(TEXT_LIMITS.text)), ...INFERRED_FIELD }) },
+    check: checkCodeMap, draw: withEnd(drawCodeMap),
   }],
   ['semantic-zoom', {
     fields: {
-      levels: listOf(3, 4, {
-        label: textOf(TEXT_LIMITS.part),
-        boxes: optional(listOf(1, LIMITS.boxes, { id: identifier, label: textOf(WORDS.label), text: optional(textOf(WORDS.role)), ...PLACE_FIELDS, opens: optional(marked), ...INFERRED_FIELD })),
-        arrows: optional(listOf(1, 10, LINK_FIELDS)),
+      levels: listOf(2, ANY_NUMBER, {
+        label: textOf(LABEL),
+        boxes: optional(listOf(1, ANY_NUMBER, { id: identifier, label: textOf(LABEL), text: optional(textOf(TEXT_LIMITS.text)), ...PLACE_FIELDS, opens: optional(marked), ...INFERRED_FIELD })),
+        arrows: optional(listOf(1, ANY_NUMBER, LINK_FIELDS)),
         code: optional(objectOf({ path: textOf(TEXT_LIMITS.path), line: lineNumber, endLine: lineNumber })),
       }),
     },
-    check: checkZoom, draw: withEnd(drawZoom), explanationOf: ({ levels }) => levels.flatMap(({ boxes = [] }) => boxes.map(({ text }) => text)),
+    check: checkZoom, draw: withEnd(drawZoom),
   }],
 ]);
 /** The family as `explainer-families.mjs` lists it. */

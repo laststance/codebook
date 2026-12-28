@@ -235,12 +235,14 @@ test('the summary bound command is one line carrying the verified Python source'
   assert.equal(decoded, RUST_SUMMARY_BOUND_SOURCE)
   assert.equal(
     createHash('sha256').update(RUST_SUMMARY_BOUND_SOURCE).digest('hex'),
-    'c7233d540f725ec502cfefe0e3b9f2c497e0d4d0db6fda1e3815e281ab20be02',
+    '4a3e254b2852c41ee42ba589155a873a55c1fadf40f7f06af172ccf1caee5269',
   )
   assert.match(RUST_SUMMARY_BOUND_SOURCE, /^[\x20-\x7e\n]*$/)
   assert.equal(RUST_SUMMARY_BOUND_SOURCE.includes('"'), false)
   assert.ok(
-    RUST_SUMMARY_BOUND_SOURCE.endsWith('_codebook_bound_rust_summaries(3)\n'),
+    RUST_SUMMARY_BOUND_SOURCE.endsWith(
+      '_codebook_bound_rust_summaries(3)\n_codebook_bound_rust_texts(65536)\n_codebook_bound_rust_lists(4096)\n_codebook_check_rust_tables()\n',
+    ),
   )
 })
 
@@ -307,4 +309,170 @@ test('running the summary bound twice wraps the formatter once', async (context)
     hasFunction: true,
     wrappedOnce: true,
   })
+})
+
+/**
+ * Stand-ins for the debugger's `lldb` module and for the readers of rustc's `lldb_providers`, over a program whose memory holds 100,000 bytes of `あ` at address 1000 and nothing elsewhere. `SBProcess.read` keeps the size of every read, so a test sees how much a formatter asked for.
+ */
+const MEMORY_LLDB = `class SBError:
+    failed = False
+    def Success(self):
+        return not self.failed
+
+class SBProcess:
+    read = []
+    def ReadMemory(self, address, size, error):
+        SBProcess.read.append(size)
+        memory = 'あ'.encode('utf-8') * 33334
+        if address != 1000 or size > len(memory):
+            error.failed = True
+            return None
+        return memory[:size]
+`
+const MEMORY_PROVIDERS = `from lldb import SBProcess, SBError
+
+def vec_to_string(vec):
+    return 'element by element: %d' % vec.GetNumChildren()
+
+def read_string(process, address, length):
+    error = SBError()
+    data = process.ReadMemory(address, length, error)
+    return '"' + data.decode('utf-8') + '"' if error.Success() else '<error>'
+
+class StdHashMapSyntheticProvider:
+    def __init__(self, inner):
+        self.inner = inner
+        self.update()
+    def table(self):
+        return self.inner
+    def update(self):
+        self.size = self.inner.items
+        self.valid_indices = list(range(min(self.inner.bucket_mask + 1, 100)))
+`
+
+/** Runs the bound, then one Python expression over the stand-ins, and gives what it evaluates to. `Vec(count, address)` is a list of bytes in the program; `Table(bucket_mask, items)` a hash table's counts. */
+async function readUnderBound<Reading>(
+  context: TestContext,
+  expression: string,
+): Promise<Reading> {
+  const folder = await mkdtemp(join(tmpdir(), 'codebook-rust-reads-'))
+  context.after(() => removeTestFolder(folder))
+  await writeFile(join(folder, 'lldb.py'), MEMORY_LLDB)
+  await writeFile(join(folder, 'lldb_providers.py'), MEMORY_PROVIDERS)
+  await writeFile(join(folder, 'command.txt'), rustSummaryBoundCommand())
+  await writeFile(
+    join(folder, 'driver.py'),
+    `import json
+import sys
+sys.path.insert(0, sys.argv[1])
+import lldb
+import lldb_providers as providers
+
+class Vec:
+    def __init__(self, count, address):
+        self.count, self.address = count, address
+    def GetNumChildren(self):
+        return self.count
+    def GetChildAtIndex(self, index):
+        return self
+    def GetLoadAddress(self):
+        return self.address
+    def GetProcess(self):
+        return lldb.SBProcess()
+
+class Table:
+    def __init__(self, bucket_mask, items):
+        self.bucket_mask, self.items = bucket_mask, items
+    def GetChildMemberWithName(self, name):
+        if name == 'table':
+            return self
+        value = getattr(self, name)
+        return type('Count', (), {'GetValueAsUnsigned': lambda _: value})()
+
+exec(open(sys.argv[2]).read()[len('script '):])
+print(json.dumps(eval(sys.argv[3])))
+`,
+  )
+  const stdout = await runPython([
+    join(folder, 'driver.py'),
+    folder,
+    join(folder, 'command.txt'),
+    expression,
+  ])
+  return JSON.parse(stdout) as Reading
+}
+
+// protects=at a stop whose scope holds a variable the program has not assigned yet, the learner still sees every other value at once: a path whose length reads as billions is not read element by element; fails_when=the debugger answers nothing for minutes and the run ends without values (seen natively on 2026-12-28: no answer in 20 s, 0.02 s with the bound).
+test('a path without a value yet, whose length reads as billions, costs one short read', async (context) => {
+  // Arrange
+  if (!(await hasPython())) return context.skip('python3 is not on PATH')
+
+  // Act
+  const reading = await readUnderBound(
+    context,
+    '[providers.vec_to_string(Vec(140732920755984, 77)), providers.vec_to_string(Vec(12, 1000)), lldb.SBProcess.read]',
+  )
+
+  // Assert
+  assert.deepEqual(reading, [
+    '<error: invalid length>',
+    'element by element: 12',
+    [4096],
+  ])
+})
+
+// protects=a text longer than the bound shows its beginning in whole characters and says by its end that more follows; fails_when=the text is read whole, a character is cut in two (rustc's formatter then shows nothing), or a cut text passes for the whole.
+test('a text longer than the bound reads as its beginning and an ellipsis', async (context) => {
+  // Arrange
+  if (!(await hasPython())) return context.skip('python3 is not on PATH')
+
+  // Act
+  const [length, end, whole, asked] = await readUnderBound<
+    [number, string, string, number[]]
+  >(
+    context,
+    '(lambda text: [len(text), text[-3:], providers.read_string(lldb.SBProcess(), 1000, 6), lldb.SBProcess.read])(providers.read_string(lldb.SBProcess(), 1000, 90000))',
+  )
+
+  // Assert
+  // 65,536 bytes hold 21,845 whole characters of three bytes; the quotes and the ellipsis come to them.
+  assert.equal(length, 21_848)
+  assert.equal(end, 'あ…"')
+  assert.equal(whole, '"ああ"')
+  assert.deepEqual(asked, [65_536, 6])
+})
+
+// protects=another script of the learner's debugger that reads a program's memory gets every byte it asks for; fails_when=the bound cuts reads that rustc's formatters did not make.
+test('a read of memory by any other script is not bounded', async (context) => {
+  // Arrange
+  if (!(await hasPython())) return context.skip('python3 is not on PATH')
+
+  // Act
+  const length = await readUnderBound(
+    context,
+    'len(lldb.SBProcess().ReadMemory(1000, 90000, lldb.SBError()))',
+  )
+
+  // Assert
+  assert.equal(length, 90_000)
+})
+
+// protects=a hash map the program has not assigned yet does not hold the debugger, and a real one keeps its entries; fails_when=the formatter walks billions of buckets that are not there, or a real map loses entries.
+test('a hash map whose counts no real map can have reads as empty, and a real one keeps its entries', async (context) => {
+  // Arrange
+  if (!(await hasPython())) return context.skip('python3 is not on PATH')
+
+  // Act
+  const sizes = await readUnderBound(
+    context,
+    '[[map.size, len(map.valid_indices)] for map in [providers.StdHashMapSyntheticProvider(Table(*counts)) for counts in [(7, 5), (0, 0), (6171996216, 3), (7, 4368001280)]]]',
+  )
+
+  // Assert
+  assert.deepEqual(sizes, [
+    [5, 8],
+    [0, 1],
+    [0, 0],
+    [0, 0],
+  ])
 })

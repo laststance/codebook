@@ -574,7 +574,7 @@ async function wikiFolder(
 
 // Value: protects=the running Wiki update of a Windows window whose process start could not be read, beside a WSL window on the same project folder: only one of the two updates the Wiki; fails_when=the marker, which names its machine by digests and no start, is judged by a probe of its process id in the WSL window's space, counts as nobody's and is removed, so a second update starts beside the running one (Cycle 0046 row 103); why_new=no marker test had digests without a start; seam=the injected identity and the clock handed to the look
 test('the update marker of a window whose process start could not be read counts until its run marker expires, although no process has its process id here', async (context) => {
-  // Arrange: the marker of a Cursor run, written by a window of this computer whose own start could not be read; a Cursor run counts for 15 minutes, 60 s and the clock tolerance of 5 minutes.
+  // Arrange: the marker of a Cursor run, written by a window of this computer whose own start could not be read; a run counts for 30 s, 4 hours, 60 s and the clock tolerance of 5 minutes.
   const wiki = await wikiFolder(context)
   await writeFile(
     wiki.markerPath,
@@ -598,8 +598,8 @@ test('the update marker of a window whose process start could not be read counts
   // Act
   const looks = {
     aMinuteIntoTheRun: await lookAt(1_790_000_060_000),
-    atItsBound: await lookAt(1_790_001_260_000),
-    pastItsBound: await lookAt(1_790_001_260_001),
+    atItsBound: await lookAt(1_790_014_790_000),
+    pastItsBound: await lookAt(1_790_014_790_001),
   }
   // Assert
   assert.deepEqual(looks, {

@@ -20,7 +20,7 @@ test('a pause of the learner breakpoint at another column is not recorded as the
   harness.answerBindingWithoutColumn()
   const prepared = harness.run.prepare().catch((error: unknown) => error)
   await armedBrowserEntry(harness, { withoutPlace: true })
-  harness.commitMainFrame('/dashboard')
+  harness.commitMainFrame('/reception')
   // Act: the pause on line 1 at column 5 names no breakpoint of the run
   harness.emitPause(5, 1)
   await waitUntil(
@@ -46,7 +46,7 @@ test('a pause that names the owned breakpoint is recorded as the entry-load brow
   harness.answerBindingWithoutColumn()
   const prepared = harness.run.prepare()
   await armedBrowserEntry(harness, { withoutPlace: true })
-  harness.commitMainFrame('/dashboard')
+  harness.commitMainFrame('/reception')
   // The page adapter numbers the acknowledged registration 101.
   const [ownedBreakpointId] = [101]
   // Act: the debugger pauses at line 1 column 5 and names the owned breakpoint's id

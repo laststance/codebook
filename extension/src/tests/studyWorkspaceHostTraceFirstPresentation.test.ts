@@ -43,7 +43,7 @@ const PRESENTATION_MARK = 'presentation'
  * - `markBeforeSeq`: the `seq` of the presentation's first event, to place a mark before it over the snapshot recorded before it; `undefined` starts at the take's `question` mark.
  * - `capturedName`: the captured source tab of the take's Study, renamed to {@link HARNESS_CAPTURED_NAME} in labels and document names alike.
  * @returns The window.
- * @example firstPresentationWindow('devin-first-presentation-chat-open-devin-1.141.2.jsonl', { lastSeq: 70, capturedName: 'Captured-edit-form.tsx' })
+ * @example firstPresentationWindow('devin-first-presentation-chat-open-devin-1.141.2.jsonl', { lastSeq: 70, capturedName: 'Captured-product-form.tsx' })
  */
 function firstPresentationWindow(
   fileName: string,
@@ -162,7 +162,7 @@ const VIEW_CHAT_TAKES = [
     host: 'VS Code 1.149.0 with the chat open',
     appName: 'Visual Studio Code',
     fileName: 'vscode-first-presentation-chat-open-vscode-1.149.0.jsonl',
-    capturedName: 'Captured-nav-links.tsx',
+    capturedName: 'Captured-menu-bar.tsx',
     lastSeq: 70,
     layout: { orientation: 1, groups: [{ size: 342 }, { size: 343 }] },
     arranged: {
@@ -176,7 +176,7 @@ const VIEW_CHAT_TAKES = [
     host: 'VS Code 1.149.0 with the chat closed',
     appName: 'Visual Studio Code',
     fileName: 'vscode-first-presentation-chat-closed-vscode-1.149.0.jsonl',
-    capturedName: 'Captured-nav-links.tsx',
+    capturedName: 'Captured-menu-bar.tsx',
     lastSeq: 76,
     layout: { orientation: 1, groups: [{ size: 342 }, { size: 343 }] },
     arranged: {
@@ -190,7 +190,7 @@ const VIEW_CHAT_TAKES = [
     host: 'Devin Desktop 3.16.11 (API 1.141.2) with the Devin panel open',
     appName: 'Devin',
     fileName: 'devin-first-presentation-chat-open-devin-1.141.2.jsonl',
-    capturedName: 'Captured-edit-form.tsx',
+    capturedName: 'Captured-product-form.tsx',
     lastSeq: 70,
     layout: { orientation: 1, groups: [{ size: 344 }, { size: 344 }] },
     arranged: {
@@ -204,7 +204,7 @@ const VIEW_CHAT_TAKES = [
     host: 'Devin Desktop 3.16.11 (API 1.141.2) with the Devin panel closed',
     appName: 'Devin',
     fileName: 'devin-first-presentation-chat-closed-devin-1.141.2.jsonl',
-    capturedName: 'Captured-edit-form.tsx',
+    capturedName: 'Captured-product-form.tsx',
     lastSeq: 68,
     layout: { orientation: 1, groups: [{ size: 344 }, { size: 344 }] },
     arranged: {
@@ -300,7 +300,7 @@ for (const take of CURSOR_TAKES)
       // Arrange
       const window = firstPresentationWindow(take.fileName, {
         ...take,
-        capturedName: 'Captured-latest-invoices.tsx',
+        capturedName: 'Captured-recent-orders.tsx',
       })
       const harness = await harnessForWindow(window)
       const replay = harness.hostOrder!

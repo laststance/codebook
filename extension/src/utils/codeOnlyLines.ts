@@ -13,7 +13,7 @@ function codeInText(text: string): string {
 }
 
 /**
- * Gives a source's lines without their comments and texts in quotes, so a name in them is taken for no code. The quotes stay, and so does the code inside a text (`${OUTPUT_ROWS}`).
+ * Gives a source's lines without their comments and texts in quotes, so a name in them is taken for no code. The quotes stay, and so does the code inside a text (`${VISIBLE_ROWS}`).
  * Called by {@link quotedNamesOf} and {@link declarationSourceOf}, which look for the names a line of code uses.
  * @param lines - The source's lines.
  * @param path - Its path, which names the language.

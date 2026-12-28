@@ -123,7 +123,7 @@ export class RunStopFiles {
   /**
    * Notes the preview the editor's debugger opened for a stop ({@link RunStopPreviews.noteFrame}), so a replay opened after the run can take away its column ({@link StudyWorkspace.closeRunPreviewColumn}); called by the stop tracker ({@link PresentationGuards}) when the editor reports a frame, which it does after it opened the file.
    * @param stoppedSession - The session whose frame the editor reported.
-   * @example this.noteStopPreview(stoppedSession) // scripts/dw, open nowhere before the stop
+   * @example this.noteStopPreview(stoppedSession) // scripts/deploy, open nowhere before the stop
    */
   noteStopPreview(stoppedSession: Pick<vscode.DebugSession, 'id'>): void {
     this.host.runStopPreviews.noteFrame(

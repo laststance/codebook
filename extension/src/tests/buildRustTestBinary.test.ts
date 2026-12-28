@@ -106,12 +106,12 @@ async function exists(path: string): Promise<boolean> {
   )
 }
 
-// protects=the build is `cargo test --no-run --message-format=json` for the package and its target, with one `profile.test.package.<name>.debug=true` and one `strip="none"` override per package that owns a stop, run in the workspace with the allowlisted environment; fails_when=an override, the target flag or the allowlist is lost; no_claim=that Cargo applies the override (E1 measured it)
+// protects=the build is `cargo test --no-run --message-format=json` for the package and its target, with one `profile.test.package.<name>.debug=true`, one `strip="none"` and one `opt-level=0` override per package that owns a stop, run in the workspace with the allowlisted environment; fails_when=an override, the target flag or the allowlist is lost; no_claim=that Cargo applies the override (E1 measured it)
 test('the build compiles the planned target with debug information for each package that owns a stop', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
   const plan = rustPlan(workspace, {
-    debugInfoPackages: ['fallow-types', 'fallow-core'],
+    debugInfoPackages: ['pantry-types', 'pantry-core'],
   })
 
   // Act
@@ -125,16 +125,20 @@ test('the build compiles the planned target with debug information for each pack
     '--no-run',
     '--message-format=json',
     '--package',
-    'fallow-types',
+    'pantry-types',
     '--lib',
     '--config',
-    'profile.test.package.fallow-types.debug=true',
+    'profile.test.package.pantry-types.debug=true',
     '--config',
-    'profile.test.package.fallow-types.strip="none"',
+    'profile.test.package.pantry-types.strip="none"',
     '--config',
-    'profile.test.package.fallow-core.debug=true',
+    'profile.test.package.pantry-types.opt-level=0',
     '--config',
-    'profile.test.package.fallow-core.strip="none"',
+    'profile.test.package.pantry-core.debug=true',
+    '--config',
+    'profile.test.package.pantry-core.strip="none"',
+    '--config',
+    'profile.test.package.pantry-core.opt-level=0',
     '--config',
     'term.progress.when="always"',
     '--config',
@@ -155,15 +159,15 @@ test('the binary of the planned package is chosen among same-named targets of ot
   const coreBinary = await writeBinary(workspace, 'api-c0ffee')
   const cliBinary = await writeBinary(workspace, 'api-beef01')
   const plan = rustPlan(workspace, {
-    packageId: workspace.packageIds['fallow-core'],
-    packageName: 'fallow-core',
-    packageRoot: workspace.packageRoots['fallow-core'],
+    packageId: workspace.packageIds['pantry-core'],
+    packageName: 'pantry-core',
+    packageRoot: workspace.packageRoots['pantry-core'],
     target: {
       kind: 'test',
       name: 'api',
       srcRealPath: workspace.file('crates/core/tests/api.rs'),
     },
-    debugInfoPackages: ['fallow-core'],
+    debugInfoPackages: ['pantry-core'],
   })
 
   // Act
@@ -171,7 +175,7 @@ test('the binary of the planned package is chosen among same-named targets of ot
     build: (control) => {
       control.stdout(
         artifactLine({
-          packageId: workspace.packageIds['fallow-cli'] ?? '',
+          packageId: workspace.packageIds['pantry-cli'] ?? '',
           name: 'api',
           kind: 'test',
           srcPath: workspace.file('crates/cli/tests/api.rs'),
@@ -180,7 +184,7 @@ test('the binary of the planned package is chosen among same-named targets of ot
       )
       control.stdout(
         artifactLine({
-          packageId: workspace.packageIds['fallow-core'] ?? '',
+          packageId: workspace.packageIds['pantry-core'] ?? '',
           name: 'api',
           kind: 'test',
           srcPath: workspace.file('crates/core/tests/api.rs'),
@@ -208,18 +212,18 @@ test('the binary of the planned package is chosen among same-named targets of ot
 test('a binary or integration test target is selected by its own Cargo flag and name', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
-  const mainBinary = await writeBinary(workspace, 'fallow-5e5e5e')
+  const mainBinary = await writeBinary(workspace, 'pantry-5e5e5e')
   const corePlan = {
-    packageId: workspace.packageIds['fallow-core'],
-    packageName: 'fallow-core',
-    packageRoot: workspace.packageRoots['fallow-core'],
-    debugInfoPackages: ['fallow-core'],
+    packageId: workspace.packageIds['pantry-core'],
+    packageName: 'pantry-core',
+    packageRoot: workspace.packageRoots['pantry-core'],
+    debugInfoPackages: ['pantry-core'],
   }
   const binPlan = rustPlan(workspace, {
     ...corePlan,
     target: {
       kind: 'bin',
-      name: 'fallow',
+      name: 'pantry',
       srcRealPath: workspace.file('crates/core/src/main.rs'),
     },
   })
@@ -237,8 +241,8 @@ test('a binary or integration test target is selected by its own Cargo flag and 
     build: (control) => {
       control.stdout(
         artifactLine({
-          packageId: workspace.packageIds['fallow-core'] ?? '',
-          name: 'fallow',
+          packageId: workspace.packageIds['pantry-core'] ?? '',
+          name: 'pantry',
           kind: 'bin',
           srcPath: workspace.file('crates/core/src/main.rs'),
           executable: mainBinary,
@@ -266,13 +270,15 @@ test('a binary or integration test target is selected by its own Cargo flag and 
     '--no-run',
     '--message-format=json',
     '--package',
-    'fallow-core',
+    'pantry-core',
     '--bin',
-    'fallow',
+    'pantry',
     '--config',
-    'profile.test.package.fallow-core.debug=true',
+    'profile.test.package.pantry-core.debug=true',
     '--config',
-    'profile.test.package.fallow-core.strip="none"',
+    'profile.test.package.pantry-core.strip="none"',
+    '--config',
+    'profile.test.package.pantry-core.opt-level=0',
     '--config',
     'term.progress.when="always"',
     '--config',
@@ -280,11 +286,11 @@ test('a binary or integration test target is selected by its own Cargo flag and 
   ])
   assert.deepEqual(
     binBuild.cargo.requestsOf('capture')[0]?.arguments.slice(1, 5),
-    ['--package', 'fallow-core', '--bin', 'fallow'],
+    ['--package', 'pantry-core', '--bin', 'pantry'],
   )
   assert.deepEqual(
     testBuild.cargo.requestsOf('build')[0]?.arguments.slice(3, 7),
-    ['--package', 'fallow-core', '--test', 'api'],
+    ['--package', 'pantry-core', '--test', 'api'],
   )
 })
 
@@ -298,8 +304,8 @@ test('a build that emits no matching test binary fails as artifact-missing', asy
     build: (control) => {
       control.stdout(
         artifactLine({
-          packageId: workspace.packageIds['fallow-types'] ?? '',
-          name: 'fallow_types',
+          packageId: workspace.packageIds['pantry-types'] ?? '',
+          name: 'pantry_types',
           kind: 'lib',
           srcPath: workspace.file('crates/types/src/lib.rs'),
           executable: null,
@@ -320,11 +326,11 @@ test('a build that emits no matching test binary fails as artifact-missing', asy
 test('a build that emits two matching test binaries fails as artifact-ambiguous', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
-  const secondBinary = await writeBinary(workspace, 'fallow_types-9f8e7d')
+  const secondBinary = await writeBinary(workspace, 'pantry_types-9f8e7d')
   const typesArtifact = (executable: string) =>
     artifactLine({
-      packageId: workspace.packageIds['fallow-types'] ?? '',
-      name: 'fallow_types',
+      packageId: workspace.packageIds['pantry-types'] ?? '',
+      name: 'pantry_types',
       kind: 'lib',
       srcPath: workspace.file('crates/types/src/lib.rs'),
       executable,
@@ -349,8 +355,8 @@ test('an artifact message split across output chunks is still found', async (con
   // Arrange
   const workspace = await createRustWorkspace(context)
   const line = artifactLine({
-    packageId: workspace.packageIds['fallow-types'] ?? '',
-    name: 'fallow_types',
+    packageId: workspace.packageIds['pantry-types'] ?? '',
+    name: 'pantry_types',
     kind: 'lib',
     srcPath: workspace.file('crates/types/src/lib.rs'),
     executable: workspace.binary,
@@ -387,7 +393,7 @@ test('a Cargo message over the line bound ends the build and says so', async (co
   assert.equal(failure.code, 'RUST_TEST_BUILD_FAILED')
   assert.match(
     failure.message,
-    /^Cargo wrote more build messages for fallow-types/,
+    /^Cargo wrote more build messages for pantry-types/,
   )
 })
 
@@ -400,7 +406,7 @@ test('a compile error is reported with the compiler lines and the exit code', as
   const { failure } = await buildWith(workspace, rustPlan(workspace), {
     build: (control) => {
       control.stderr('error[E0425]: cannot find value `typo` in this scope\n')
-      control.stderr('error: could not compile `fallow-types` (lib test)\n')
+      control.stderr('error: could not compile `pantry-types` (lib test)\n')
       control.exit(101)
     },
   })
@@ -409,7 +415,7 @@ test('a compile error is reported with the compiler lines and the exit code', as
   assert.ok(failure instanceof StudyError)
   assert.equal(
     failure.message,
-    'Cargo failed to compile fallow-types (lib:fallow_types): error[E0425]: cannot find value `typo` in this scope | error: could not compile `fallow-types` (lib test)',
+    'Cargo failed to compile pantry-types (lib:pantry_types): error[E0425]: cannot find value `typo` in this scope | error: could not compile `pantry-types` (lib test)',
   )
   assert.deepEqual(failure.details, {
     reason: 'build-error',
@@ -518,7 +524,7 @@ test('an executable outside the target folder is refused', async (context) => {
     await mkdtemp(join(tmpdir(), 'codebook-rust-outside-')),
   )
   context.after(() => removeTestFolder(outsideFolder))
-  const outsideBinary = join(outsideFolder, 'fallow_types-1a2b3c')
+  const outsideBinary = join(outsideFolder, 'pantry_types-1a2b3c')
   await writeFile(outsideBinary, '#!/bin/sh\nexit 0\n')
   await chmod(outsideBinary, 0o755)
 
@@ -527,8 +533,8 @@ test('an executable outside the target folder is refused', async (context) => {
     build: (control) => {
       control.stdout(
         artifactLine({
-          packageId: workspace.packageIds['fallow-types'] ?? '',
-          name: 'fallow_types',
+          packageId: workspace.packageIds['pantry-types'] ?? '',
+          name: 'pantry_types',
           kind: 'lib',
           srcPath: workspace.file('crates/types/src/lib.rs'),
           executable: outsideBinary,
@@ -553,13 +559,13 @@ test('a source changed while Cargo compiled fails the build', async (context) =>
   const { failure } = await buildWith(workspace, rustPlan(workspace), {
     build: async (control) => {
       await writeFile(
-        workspace.file('crates/types/src/levenshtein.rs'),
+        workspace.file('crates/types/src/near_misses.rs'),
         '// edited during the build\n',
       )
       control.stdout(
         artifactLine({
-          packageId: workspace.packageIds['fallow-types'] ?? '',
-          name: 'fallow_types',
+          packageId: workspace.packageIds['pantry-types'] ?? '',
+          name: 'pantry_types',
           kind: 'lib',
           srcPath: workspace.file('crates/types/src/lib.rs'),
           executable: workspace.binary,
@@ -573,7 +579,7 @@ test('a source changed while Cargo compiled fails the build', async (context) =>
   assert.ok(failure instanceof StudyError)
   assert.deepEqual(failure.details, {
     reason: 'source-changed',
-    path: 'crates/types/src/levenshtein.rs',
+    path: 'crates/types/src/near_misses.rs',
   })
 })
 
@@ -586,7 +592,7 @@ test('a test the binary does not list fails as not found with close candidates',
   const { failure } = await buildWith(workspace, rustPlan(workspace), {
     list: (control) => {
       control.stdout(
-        'levenshtein::tests::closest_match_finds_typo_twice: test\nlevenshtein::tests::keeps_case: test\nlevenshtein::bench_closest: benchmark\n',
+        'near_misses::tests::nearest_label_finds_typo_twice: test\nnear_misses::tests::keeps_case: test\nnear_misses::bench_closest: benchmark\n',
       )
       control.exit(0)
     },
@@ -597,7 +603,7 @@ test('a test the binary does not list fails as not found with close candidates',
   assert.equal(failure.code, 'RUST_TEST_NOT_FOUND')
   assert.deepEqual(failure.details, {
     testName: RUST_TEST_NAME,
-    candidates: ['levenshtein::tests::closest_match_finds_typo_twice'],
+    candidates: ['near_misses::tests::nearest_label_finds_typo_twice'],
   })
 })
 
@@ -615,12 +621,12 @@ test(
   async (context) => {
     // Arrange
     const workspace = await createRustWorkspace(context)
-    const packageRoot = workspace.packageRoots['fallow-types'] ?? ''
+    const packageRoot = workspace.packageRoots['pantry-types'] ?? ''
     const cargoVariables = {
       CARGO_MANIFEST_DIR: packageRoot,
-      CARGO_PKG_NAME: 'fallow-types',
+      CARGO_PKG_NAME: 'pantry-types',
       RUST_MIN_STACK: '16777216',
-      FALLOW_NOTE: 'first line\nsecond line',
+      PANTRY_NOTE: 'first line\nsecond line',
       SHLVL: '7',
     }
 
@@ -647,35 +653,37 @@ test(
           PATH: '/usr/bin:/bin',
           HOME: '/Users/learner',
           CARGO_MANIFEST_DIR: packageRoot,
-          CARGO_PKG_NAME: 'fallow-types',
+          CARGO_PKG_NAME: 'pantry-types',
           RUST_MIN_STACK: '16777216',
-          FALLOW_NOTE: 'first line\nsecond line',
+          PANTRY_NOTE: 'first line\nsecond line',
           SHLVL: '7',
         },
         cwd: packageRoot,
       },
     )
     const [capture] = cargo.requestsOf('capture')
-    assert.deepEqual(capture?.arguments.slice(0, 9), [
+    assert.deepEqual(capture?.arguments.slice(0, 11), [
       'test',
       '--package',
-      'fallow-types',
+      'pantry-types',
       '--lib',
       '--config',
-      'profile.test.package.fallow-types.debug=true',
+      'profile.test.package.pantry-types.debug=true',
       '--config',
-      'profile.test.package.fallow-types.strip="none"',
+      'profile.test.package.pantry-types.strip="none"',
+      '--config',
+      'profile.test.package.pantry-types.opt-level=0',
       '--config',
     ])
     assert.match(
-      capture?.arguments[9] ?? '',
+      capture?.arguments[11] ?? '',
       /^target\.'cfg\(all\(\)\)'\.runner=\["[^"]*\/codebook-rust-recorder","[^"]*\/record"\]$/,
     )
     assert.deepEqual(capture?.environment, {
       PATH: '/usr/bin:/bin',
       HOME: '/Users/learner',
     })
-    assert.deepEqual(capture?.arguments.slice(10), [
+    assert.deepEqual(capture?.arguments.slice(12), [
       '--',
       '--exact',
       RUST_TEST_NAME,
@@ -692,7 +700,7 @@ test(
 test('a capture naming another program than the built binary fails as artifact-ambiguous', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
-  const otherBinary = await writeBinary(workspace, 'fallow_types-0d0d0d')
+  const otherBinary = await writeBinary(workspace, 'pantry_types-0d0d0d')
 
   // Act
   const { failure } = await buildWith(workspace, rustPlan(workspace), {
@@ -726,7 +734,7 @@ test('a failed capture fails the run with Cargo last line and removes its folder
     capture: (control) => {
       captureFolder = dirname(captureRecordFile(control.request))
       control.stderr(
-        'error: test failed, to rerun pass `-p fallow-types --lib`\n',
+        'error: test failed, to rerun pass `-p pantry-types --lib`\n',
       )
       control.exit(101)
     },
@@ -738,7 +746,7 @@ test('a failed capture fails the run with Cargo last line and removes its folder
   assert.equal(failure.details?.reason, 'environment-capture-failed')
   assert.match(
     failure.message,
-    /^`cargo test` could not report the environment Cargo gives the test \(exit code 101\)\. The test may have run once, outside Codebook's debugger, through another runner\. Cargo's last line: error: test failed, to rerun pass `-p fallow-types --lib`/,
+    /^`cargo test` could not report the environment Cargo gives the test \(exit code 101\)\. The test may have run once, outside Codebook's debugger, through another runner\. Cargo's last line: error: test failed, to rerun pass `-p pantry-types --lib`/,
   )
   assert.doesNotMatch(failure.message, /The test did not run/)
   assert.notEqual(captureFolder, '')

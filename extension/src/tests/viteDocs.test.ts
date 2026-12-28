@@ -62,7 +62,9 @@ test('the repository-browser help has one anchor section for every Vite refusal 
 test('the Vite quick start gives the call order, the copy sources and the limits', () => {
   // Arrange / Act
   const help = viteHelp()
-  const order = help.viteQuickStart.callOrder.map((step) => step.split(':')[0])
+  const order = help.viteQuickStart.callOrder.map(
+    (step) => step.split(/:| and say in the chat/)[0],
+  )
   const limits = help.viteSupport.unsupported.concat(help.viteSupport.supported)
   // Assert
   assert.deepEqual(order, [
@@ -72,9 +74,9 @@ test('the Vite quick start gives the call order, the copy sources and the limits
     'codebook_start',
     'Poll the run resource it names until the run reads ready, paused (read inspectionUri and sourceUri, then codebook_continue) or an error',
     'codebook_action repository-click',
-    "At each pause read inspectionUri and sourceUri, explain the values in the chat, then codebook_continue with the continueArguments of the current run resource. A stop declared with hold set to record (API 1.43) is never paused, so do not wait for it and do not call codebook_continue for it; after the operation's result read recordedStops and the recorded observations, then explain them.",
+    'At each pause read inspectionUri and sourceUri',
   ])
-  assert.ok(limits.some((line) => line.includes('Vite major 6, 7, 8')))
+  assert.ok(limits.some((line) => line.includes('Vite major 4 to 8')))
   assert.ok(limits.some((line) => line.includes('not honored')))
   assert.ok(limits.some((line) => line.includes('packageRoot')))
   assert.ok(help.viteFirstRun.includes('pre-bundles dependencies'))

@@ -28,7 +28,7 @@ function hasIndexHtmlFile(folder: string): Promise<boolean> {
  * @param folder - The folder's path, where `index.html` is looked for and the `dev` script's `--config` must stay.
  * @returns `true` for a Vite app; `false` otherwise.
  * @example
- * await isViteAppManifest({ devDependencies: { vite: '^8.3.5' }, scripts: { dev: 'vite' } }, '/repo/examples/react/basic') // => true
+ * await isViteAppManifest({ devDependencies: { vite: '^8.3.5' }, scripts: { dev: 'vite' } }, '/repo/examples/widgets-vite') // => true
  * await isViteAppManifest({ devDependencies: { 'vite-plus': '1.11.0' }, scripts: { test: 'vp test run' } }, '/repo') // => false
  */
 export async function isViteAppManifest(

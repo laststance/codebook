@@ -949,7 +949,7 @@ test('the saved learning resource of a stop the debugger moved to the next line 
       .observations[0]
     assert.equal(
       observation.place,
-      'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); the debugger paused at its breakpoint on line 2. Name line 2 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner.',
+      'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); the debugger paused at its breakpoint on line 2. Explain line 2, where the program stands.',
     )
     assert.equal(
       JSON.stringify(observation.declaredSource),
@@ -1084,7 +1084,7 @@ test('the saved learning resource of a stop Codebook requested after its declare
       .observations[0]
     assert.equal(
       observation.place,
-      'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); Codebook requested the breakpoint on line 2 and the debugger paused at it on line 2. Name line 2 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner.',
+      'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); Codebook requested the breakpoint on line 2 and the debugger paused at it on line 2. Explain line 2, where the program stands.',
     )
     assert.equal(
       JSON.stringify(observation.declaredSource),

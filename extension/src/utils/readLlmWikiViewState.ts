@@ -114,8 +114,10 @@ export type LlmWikiFreshness =
 export type LlmWikiStoppedGeneration = {
   state: 'cancelled' | 'timed-out' | 'failed' | 'conflict'
   host: WikiUpdateHost
-  /** The bound a `timed-out` end passed (ms). */
+  /** The limit a `timed-out` end passed (ms). */
   timeoutMs?: number
+  /** Whether it was the limit of a silence. */
+  wasSilent?: true
   /** The exit code of the Cursor agent's process, where it ended on its own. */
   agentExitCode?: number
   /** The full sentence the editor told ({@link wikiGenerateNotice}). */
@@ -149,7 +151,6 @@ export type LlmWikiViewFacts =
         host?: WikiUpdateHost
         kind: WikiRunKind
         startedAtMs: number
-        timeoutMs: number
         isAwaitingChat: boolean
       }
       /** A live marker of another window; `kind` is absent while the marker is being written. */
@@ -444,7 +445,7 @@ function runRow(
   const isCursor = facts.host === 'cursor'
   // A start that could not be read leaves the minutes out rather than showing NaN.
   const progress = Number.isFinite(run.startedAtMs)
-    ? ` · ${wholeMinutes(facts.nowMs - run.startedAtMs)} min of ${wholeMinutes(run.timeoutMs)}`
+    ? ` · ${wholeMinutes(facts.nowMs - run.startedAtMs)} min`
     : ''
   const chatHost = run.host ?? facts.host
   const { description, tooltip } = runRowCopy(
@@ -571,12 +572,12 @@ function reservationRow(
   }
 }
 
-/** Says in a few words how a generation ended without a publication. @example describeStoppedCause({ state: 'timed-out', host: 'cursor', timeoutMs: 3_300_000, sentence: '' }) // => 'stopped after 55 minutes' */
+/** Says in a few words how a generation ended without a publication. @example describeStoppedCause({ state: 'timed-out', host: 'cursor', timeoutMs: 1_200_000, wasSilent: true, sentence: '' }) // => 'nothing written for 20 minutes' */
 function describeStoppedCause(stopped: LlmWikiStoppedGeneration): string {
   if (stopped.state === 'cancelled')
     return stopped.host === 'cursor' ? 'cancelled' : 'stopped watching'
   if (stopped.state === 'timed-out')
-    return `stopped after ${describeMinutes(stopped.timeoutMs ?? 0)}`
+    return `${stopped.wasSilent ? 'nothing written for' : 'stopped after'} ${describeMinutes(stopped.timeoutMs ?? 0)}`
   if (stopped.state === 'conflict') return 'files in the way'
   return stopped.agentExitCode === undefined
     ? 'no Wiki published'

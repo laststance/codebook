@@ -1,6 +1,9 @@
 import { posix } from 'node:path'
 
-import { WIKI_READING_NOTE_NAME_LIMIT } from '../constants'
+import {
+  WIKI_READING_NOTE_NAME_LIMIT,
+  WIKI_SOURCE_LIMIT_BYTES,
+} from '../constants'
 
 /** One file an answer was written from: how many of its lines the model saw. */
 export type WikiReadSource = {
@@ -10,13 +13,15 @@ export type WikiReadSource = {
   total: number
 }
 
-/** What an answer was written without: names whose definition was not read, constants named for a secret, indexed files that changed since the Wiki was made, and how many of its citations named lines the model was not sent. */
+/** What an answer was written without: names whose definition was not read, constants named for a secret, indexed files that changed since the Wiki was made or are too large, and how many of its citations named lines the model was not sent. */
 export type WikiNotSeen = {
   names: string[]
   withheldNames: string[]
   /** The first of the files that changed; `changedCount` says how many there are when these are not all. */
   changedPaths: string[]
   changedCount?: number
+  /** The first of the files above {@link WIKI_SOURCE_LIMIT_BYTES}, and how many there are; not set when there is none, and in turns stored before it was told. */
+  tooLarge?: { paths: string[]; count: number }
   droppedMarks: number
 }
 
@@ -46,8 +51,16 @@ export function describeChangedSources({
     : []
 }
 
+/** Names the indexed files that are too large for a question. Called by {@link describeWikiReading} and, when nothing else could be read, by {@link answerDeepWikiQuestionWithPrompt}. @example describeTooLargeSources({ paths: ['db/seed.sql'], count: 1 }) // => 'Not read, because a question reads files of up to 1 MiB: db/seed.sql.' */
+export function describeTooLargeSources({
+  paths,
+  count,
+}: NonNullable<WikiNotSeen['tooLarge']>): string {
+  return `Not read, because a question reads files of up to ${WIKI_SOURCE_LIMIT_BYTES / 1024 / 1024} MiB: ${listOf(paths, count)}.`
+}
+
 /**
- * Says what an answer was written without: the lines of its files the model was not sent, the names it did not see defined, the values that are withheld and the citations that were taken out.
+ * Says what an answer was written without: the lines of its files the model was not sent, the files that are too large, the names it did not see defined, the values that are withheld and the citations that were taken out.
  *
  * Why: the model sees a part of a long file, and a learner can judge an answer only when they can find out which part.
  * Called by {@link wikiTurnViewOf} for each answer; the page shows these sentences on demand.
@@ -56,8 +69,8 @@ export function describeChangedSources({
  * @param notSeen - What it was written without.
  * @returns One sentence per thing; an empty list for an answer from whole files.
  * @example
- * describeWikiReading([{ path: 'src/BashResult.tsx', sha256, shown: 82, total: 131 }], { names: ['LIMIT'], withheldNames: [], changedPaths: [], droppedMarks: 0 })
- * // => ['Read in part: BashResult.tsx, 82 of 131 lines.', 'No definition read for: LIMIT.']
+ * describeWikiReading([{ path: 'src/ResultList.tsx', sha256, shown: 82, total: 131 }], { names: ['LIMIT'], withheldNames: [], changedPaths: [], droppedMarks: 0 })
+ * // => ['Read in part: ResultList.tsx, 82 of 131 lines.', 'No definition read for: LIMIT.']
  */
 export function describeWikiReading(
   readSources: readonly WikiReadSource[],
@@ -76,13 +89,14 @@ export function describeWikiReading(
       (source) =>
         `${nameOf(source.path)}, ${source.shown} of ${source.total} lines`,
     )
-  const { names, withheldNames, droppedMarks } = notSeen
+  const { names, withheldNames, tooLarge, droppedMarks } = notSeen
   return [
     ...(partly.length ? [`Read in part: ${partly.join('; ')}.`] : []),
+    ...(tooLarge ? [describeTooLargeSources(tooLarge)] : []),
     ...(names.length ? [`No definition read for: ${listOf(names)}.`] : []),
     ...(withheldNames.length
       ? [
-          `Not sent, because the line names a secret: the values on the line of ${listOf(withheldNames)}. A value on another line than its name can still be sent.`,
+          `Not sent, because it can be a secret: the value of ${listOf(withheldNames)}. A secret whose name does not say so can still be sent.`,
         ]
       : []),
     ...(droppedMarks > 0

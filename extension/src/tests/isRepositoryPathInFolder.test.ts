@@ -10,7 +10,7 @@ test('a folder contains its own paths by segment, the root contains all and a na
   const cases: [string, string][] = [
     ['apps/api', 'apps/api/src/server.ts'],
     ['apps/api/', 'apps/api'],
-    ['.', 'apps/app/App.tsx'],
+    ['.', 'apps/mobile/App.tsx'],
     ['apps/api', 'apps/api2/src/server.ts'],
     ['apps/api', 'apps'],
   ]

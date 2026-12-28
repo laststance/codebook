@@ -17,7 +17,7 @@ import { readRepositoryBuildText } from './readRepositoryBuildText'
  * @param signal - Ends the read with the run.
  * @returns The repository-relative path of the first missing, unreadable, oversized or changed file, or `undefined` when every file is as frozen.
  * @throws `Module discovery deadline exceeded`; the signal's reason when the run aborts.
- * @example await changedFrozenFileOf(frozen, '/repo', step.deadline, signal) // => 'packages/lib/build/modern/core.js.map'
+ * @example await changedFrozenFileOf(frozen, '/repo', step.deadline, signal) // => 'packages/lib/dist/esm/core.js.map'
  */
 export async function changedFrozenFileOf(
   frozen: FrozenLibraryBuild,

@@ -32,11 +32,11 @@ const SOURCE_HASH = sha256(RUST_FIXTURE_SOURCE)
 
 /** The harness's declared stops: line and column of each, as the run would pause there. */
 const DECLARED_STOPS = [
-  { line: 3, column: 5, frameName: 'fixture::closest_match' },
+  { line: 3, column: 5, frameName: 'fixture::nearest_label' },
   {
     line: 10,
     column: 9,
-    frameName: 'fixture::tests::closest_match_finds_typo',
+    frameName: 'fixture::tests::nearest_label_finds_typo',
   },
 ]
 
@@ -365,7 +365,7 @@ test('Save on a Rust test run holding its verdict saves without a question while
   assert.equal(record.rustTest?.history?.status, 'sealed')
   assert.deepEqual(notified, [
     {
-      severity: 'warning',
+      severity: 'information',
       text: "Rust test replay saved; the chat's explanation is not saved yet.",
     },
   ])
@@ -403,8 +403,8 @@ test('a failing Rust test explained in full is saved as a whole Rust test replay
   )
 })
 
-// protects=the same failing Rust test whose chat explanation cites only one stop saves as partial and says the explanation does not cover the run yet; fails_when=it reads saved, or names another replay; no_claim=which entry the explanation misses
-test('a failing Rust test explained in part is saved as partial', async (context) => {
+// Protects: a chat told of a worse replay because its explanation leaves out a stop.
+test('a failing Rust test whose explanation leaves out a stop and the end is saved as a whole Rust test replay', async (context) => {
   // Arrange
   const started = await saveOverRustRun(context)
   const { save, record, run, service, repository, studyId, notified } = started
@@ -425,14 +425,11 @@ test('a failing Rust test explained in part is saved as partial', async (context
 
   // Assert
   assert.deepEqual(notified, [
-    {
-      severity: 'warning',
-      text: "Rust test replay saved; the chat's explanation is not saved yet.",
-    },
+    { severity: 'information', text: 'Rust test replay saved.' },
   ])
   assert.equal(
     save.item(record, describeRustTestViewStatus(run.view()))?.text,
-    '$(warning) Learning partially saved · Open replay',
+    '$(check) Learning saved · Open replay',
   )
 })
 

@@ -106,11 +106,11 @@ test('a passing Rust test run with two stops is sealed at its verdict and offers
   )
   assert.deepEqual(state.rustTest.captureMissing, [])
   assert.equal(state.rustTest.captureMissingCount, 0)
-  assert.equal(state.rustTest.learningCoverage === 'complete', false)
+  assert.equal(state.rustTest.learningCoverage === 'saved', false)
   assert.deepEqual(state.nextActions, ['stop', 'save-node-learning'])
   assert.deepEqual(codes, [])
   assert.equal(summary.status, 'complete')
-  assert.equal(summary.testName, 'tests::closest_match_finds_typo')
+  assert.equal(summary.testName, 'tests::nearest_label_finds_typo')
   assert.equal(summary.packageName, 'fixture-crate')
   assert.equal(summary.outcome, 'passed')
   assert.equal(summary.reachedStopCount, 2)
@@ -407,7 +407,7 @@ test('codebook_explain_node_history saves a Rust test explanation citing a stop,
 
   // Assert
   assert.equal(saved.revision, 1)
-  assert.equal(state.rustTest.learningCoverage, 'complete')
+  assert.equal(state.rustTest.learningCoverage, 'saved')
   assert.deepEqual(state.rustTest.learningMissing, [])
   assert.equal(state.rustTest.materialRevision, 1)
   assert.deepEqual(state.nextActions, ['stop'])
@@ -893,7 +893,7 @@ test('the rust-test help ends with the saved explanation and its save section st
   )
   assert.match(
     help.walkthrough[7] ?? '',
-    /^8\. Explain the recorded run with `codebook_explain_node_history` \(see save\): its steps cite only what the history lists/,
+    /^8\. Explain the recorded run with `codebook_explain_node_history` \(see save\): its steps [^.]*cite only what the history lists/,
   )
   assert.match(
     help.walkthrough[7] ?? '',
@@ -977,14 +977,14 @@ test('the server instructions and the explain tools route a Rust test explanatio
     instructions.includes(
       // pregate-literal: API_VERSION=1.52 names API 1.52, the last API that saves nothing of a Rust test, which stays 1.52 after the current API moved on
       // pregate-literal: API_VERSION=1.53 names API 1.53, the API that added Rust test replays, which stays 1.53 after the current API moved on
-      'since API 1.53 the run is saved as a Rust test replay: after the run ends, read codebook://help/rust-test (section save), save its explanation through codebook_explain_node_history and claim it saved only when rustTest.learningCoverage is complete and rustTest.captureMissing is empty (API 1.52 saves nothing of it)',
+      'since API 1.53 the run is saved as a Rust test replay: after the run ends, read codebook://help/rust-test (section save), and save its explanation through codebook_explain_node_history (API 1.52 saves nothing of it)',
     ),
   )
   // pregate-literal: API_VERSION=1.52 the retired sentence named API 1.52, which must be gone from the instructions
   assert.equal(instructions.includes('saves no history in API 1.52'), false)
   assert.match(
     describe('codebook_explain'),
-    /a stop of a rust-test run is explained in chat from rustTest\.pause in the run resource and saved after the run ends through codebook_explain_node_history \(codebook:\/\/help\/rust-test, section save; this tool refuses it\)/,
+    /A stop of any other profile is explained in chat from the run resource and saved after the run ends through codebook_explain_node_history \(codebook:\/\/help\/<profile>, section save\); this tool refuses it/,
   )
   assert.match(
     describe('codebook_explain_node_history'),
@@ -992,6 +992,6 @@ test('the server instructions and the explain tools route a Rust test explanatio
   )
   assert.match(
     describe('codebook_explain_node_history'),
-    /rust-test steps cite type stop \(with the stop's sourceHash\), output \(with its channel\) or end, as node-script steps do; save once the run reads ended, stopped or failed, cite only entries the history's events list, and claim a saved Rust test replay only when rustTest\.learningCoverage is complete and rustTest\.captureMissing is empty/,
+    /rust-test steps cite type stop \(with the stop's sourceHash\), output \(with its channel\) or end, as node-script steps do; save once the run reads ended, stopped or failed, and cite only entries the history's events list/,
   )
 })

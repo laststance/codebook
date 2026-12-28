@@ -16,24 +16,24 @@ test('a late poll of the click URL and a poll of another query are resumed and t
   // Arrange
   const harness = await apiRouteRunHarness(context)
   await harness.run.prepare()
-  sendRequest(harness, '7', 'GET', '/api/data')
+  sendRequest(harness, '7', 'GET', '/api/items')
   await sendOperation(harness, 1)
-  sendRequest(harness, '9', 'GET', '/api/data?clear=1')
+  sendRequest(harness, '9', 'GET', '/api/items?page=2')
   // Act
-  apiRouteHit(harness, { apiRequest: { method: 'GET', url: '/api/data' } })
+  apiRouteHit(harness, { apiRequest: { method: 'GET', url: '/api/items' } })
   await waitUntil(
     () => harness.server!.continues.length === 1,
     'the late poll resumed',
   )
   apiRouteHit(harness, {
-    apiRequest: { method: 'GET', url: '/api/data?poll=2' },
+    apiRequest: { method: 'GET', url: '/api/items?poll=2' },
   })
   await waitUntil(
     () => harness.server!.continues.length === 2,
     'the other-query poll resumed',
   )
   apiRouteHit(harness, {
-    apiRequest: { method: 'GET', url: '/api/data?clear=1' },
+    apiRequest: { method: 'GET', url: '/api/items?page=2' },
   })
   const snapshot = await publishedPause(harness)
   // Assert
@@ -49,7 +49,7 @@ test('a late poll of the click URL and a poll of another query are resumed and t
       snapshots: harness.run.view().snapshots.length,
     },
     {
-      path: '/api/data',
+      path: '/api/items',
       resumedReasons: ['before-operation', 'other-path'],
       snapshots: 1,
     },
@@ -63,11 +63,11 @@ test('two requests of the window with the same method and URL are attributed to 
   await harness.run.prepare()
   await sendOperation(harness, 1)
   const startedAtSeconds = Date.now() / 1000 + 0.05
-  sendRequest(harness, '9', 'GET', '/api/data?clear=1', startedAtSeconds)
-  sendRequest(harness, '10', 'GET', '/api/data?clear=1', startedAtSeconds + 0.2)
+  sendRequest(harness, '9', 'GET', '/api/items?page=2', startedAtSeconds)
+  sendRequest(harness, '10', 'GET', '/api/items?page=2', startedAtSeconds + 0.2)
   // Act
   apiRouteHit(harness, {
-    apiRequest: { method: 'GET', url: '/api/data?clear=1' },
+    apiRequest: { method: 'GET', url: '/api/items?page=2' },
   })
   await publishedPause(harness)
   // Assert
@@ -88,7 +88,7 @@ test('an API-route hit with no browser request is resumed and the stop is named 
   await sendOperation(harness, 1)
   // Act
   apiRouteHit(harness, {
-    apiRequest: { method: 'GET', url: '/api/data?clear=1' },
+    apiRequest: { method: 'GET', url: '/api/items?page=2' },
   })
   await waitUntil(
     () => harness.server!.continues.length === 1,
@@ -110,9 +110,9 @@ test('an API-route hit with no browser request is resumed and the stop is named 
     },
     {
       phase: 'after-operation',
-      stop: 'src/pages/api/data.ts:1',
+      stop: 'src/pages/api/items.ts:1',
       apiRoute: {
-        route: '/api/data',
+        route: '/api/items',
         resumedHits: [{ reason: 'no-browser-request', count: 1 }],
       },
       routeHandler: undefined,
@@ -130,7 +130,7 @@ test("a hit in the API route file without Next's apiResolver frame is resumed as
   const harness = await apiRouteRunHarness(context)
   await harness.run.prepare()
   await sendOperation(harness, 1)
-  sendRequest(harness, '9', 'GET', '/api/data?clear=1')
+  sendRequest(harness, '9', 'GET', '/api/items?page=2')
   // Act
   apiRouteHit(harness, { stack: 'call' })
   await waitUntil(

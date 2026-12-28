@@ -8,7 +8,14 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readdir, realpath, stat } from 'node:fs/promises'
+import {
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -43,6 +50,7 @@ import {
 import { listProcesses } from '../runtimeSupport/utils/listProcesses'
 import { readChromeExecutableVersion } from '../runtimeSupport/utils/readChromeExecutableVersion'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import { extensionSeedCalls } from '../utils/extensionSeedCalls'
 import { resolveChromeExecutable } from '../utils/resolveChromeExecutable'
 
 import { removeTestFolder } from './utils/removeTestFolder'
@@ -312,7 +320,7 @@ async function runOf(
     surfaceUrl: `chrome-extension://${extensionId}/popup.html`,
     stops: [],
     clicks: [],
-    seed: { bookmarks: [], storage: {} },
+    seed: [],
     observe: { kind: 'popup' },
     pinnedHashes: {},
     ...overrides,
@@ -572,7 +580,7 @@ test(
     if (!chrome) return
     // Arrange
     const run = await runOf(FIXTURE, {
-      seed: { bookmarks: [], storage: { viewMode: 'popup' } },
+      seed: extensionSeedCalls({ storage: { viewMode: 'popup' } }),
     })
     // Act
     const { browser } = await launch(context, chrome, run)
@@ -625,7 +633,7 @@ test(
     // Arrange
     const run = await runOf(FIXTURE, {
       surface: { kind: 'page', path: 'page.html' },
-      seed: {
+      seed: extensionSeedCalls({
         bookmarks: [
           {
             title: 'Reading ノート',
@@ -641,8 +649,7 @@ test(
           { title: 'Home', url: 'https://home.example/' },
           { title: 'Empty folder' },
         ],
-        storage: {},
-      },
+      }),
     })
     const { browser } = await launch(context, chrome, run)
     // Act
@@ -715,6 +722,212 @@ test(
       [`chrome-extension://${run.extensionId}/worker.js`],
     )
     assert.equal(after.length, 0)
+  },
+)
+
+/** Writes a small extension that opens its own settings page as soon as it is installed, as extensions with a welcome or settings page do; Chrome shows that page in the blank tab it finds. */
+async function extensionWithInstallPage(context: TestContext): Promise<string> {
+  const folder = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-install-page-')),
+  )
+  context.after(() => removeTestFolder(folder))
+  await writeFile(
+    join(folder, 'manifest.json'),
+    JSON.stringify({
+      manifest_version: 3,
+      name: 'Reading list',
+      version: '1.0',
+      permissions: ['storage'],
+      action: { default_popup: 'popup.html' },
+      options_ui: { page: 'settings.html', open_in_tab: true },
+      background: { service_worker: 'worker.js' },
+    }),
+  )
+  await writeFile(
+    join(folder, 'worker.js'),
+    'chrome.runtime.onInstalled.addListener(() => chrome.runtime.openOptionsPage())\n',
+  )
+  await writeFile(join(folder, 'settings.html'), '<h1>Settings</h1>\n')
+  await writeFile(join(folder, 'popup.html'), '<h1>Popup</h1>\n')
+  return folder
+}
+
+// Value: protects=an extension that opens its settings page at its install can be run: Chrome shows that page in Codebook's own blank tab, and closing it as a copy ended Codebook's session with it; fails_when=the launch ends with "Session with given id not found", two pages stay at the surface url, or Codebook's session is gone afterwards; no_claim=js-debug attach
+test(
+  'real Chrome: an extension that opens its own settings page when it is installed runs on that page',
+  { timeout: START_TEST_TIMEOUT_MS },
+  async (context) => {
+    const chrome = await requireChrome(context)
+    if (!chrome) return
+    // Arrange
+    const folder = await extensionWithInstallPage(context)
+    const surfaceUrl = `chrome-extension://${idOfPath(folder)}/settings.html`
+    const run = await runOf(folder, {
+      workerPath: 'worker.js',
+      surface: { kind: 'page', path: 'settings.html' },
+      surfaceUrl,
+      seed: [],
+    })
+    // Act
+    const { browser, record } = await launchRecording(context, chrome, run)
+    await assertWorkerActivated(browser, record)
+    // A start goes over the session of Codebook's own tab.
+    const start = await browser.startWorker(
+      performance.now() + WORKER_LISTED_WAIT_MS,
+    )
+    // Assert
+    const pages = (await targetsOf(browser)).filter(
+      ({ type }) => type === 'page',
+    )
+    assert.deepEqual(
+      pages.map(({ url }) => url),
+      [surfaceUrl],
+    )
+    assert.equal(browser.closedDuplicateSurfacePages, 1)
+    assert.equal(start.listed, true)
+  },
+)
+
+// Value: protects=the popup of an extension that opens another page at its install still opens: the action needs a blank tab, and the extension's page had taken the only one; fails_when=the launch ends with POPUP_NOT_OPENED; no_claim=js-debug attach
+test(
+  'real Chrome: the popup of an extension that opens its settings page when it is installed still opens',
+  { timeout: START_TEST_TIMEOUT_MS },
+  async (context) => {
+    const chrome = await requireChrome(context)
+    if (!chrome) return
+    // Arrange
+    const folder = await extensionWithInstallPage(context)
+    const surfaceUrl = `chrome-extension://${idOfPath(folder)}/popup.html`
+    const run = await runOf(folder, {
+      workerPath: 'worker.js',
+      surface: { kind: 'popup', path: 'popup.html' },
+      surfaceUrl,
+      seed: [],
+    })
+    // Act
+    const { browser } = await launchRecording(context, chrome, run)
+    // Assert
+    const pages = (await targetsOf(browser)).filter(
+      ({ type }) => type === 'page',
+    )
+    assert.deepEqual(
+      pages.map(({ url }) => url),
+      [surfaceUrl],
+    )
+    assert.equal(browser.closedDuplicateSurfacePages, 1)
+  },
+)
+
+// Value: protects=a popup whose manifest names a view behind ? and # opens and is found by that address; fails_when=the launch ends with POPUP_NOT_OPENED because Chrome names the page otherwise; no_claim=js-debug attach
+test(
+  'real Chrome: a popup that the manifest opens at a view of its page is found at that view',
+  { timeout: START_TEST_TIMEOUT_MS },
+  async (context) => {
+    const chrome = await requireChrome(context)
+    if (!chrome) return
+    // Arrange
+    const folder = await extensionWithInstallPage(context)
+    const manifestPath = join(folder, 'manifest.json')
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
+    manifest.action = { default_popup: 'popup.html?view=popup#/home' }
+    await writeFile(manifestPath, JSON.stringify(manifest))
+    const surfaceUrl = `chrome-extension://${idOfPath(folder)}/popup.html?view=popup#/home`
+    const run = await runOf(folder, {
+      workerPath: 'worker.js',
+      surface: { kind: 'popup', path: 'popup.html' },
+      surfaceUrl,
+      seed: [],
+    })
+    // Act
+    const { browser } = await launchRecording(context, chrome, run)
+    // Assert
+    const popup = (await targetsOf(browser)).find(
+      ({ targetId }) => targetId === browser.surfaceTargetId,
+    )
+    assert.equal(popup?.url, surfaceUrl)
+  },
+)
+
+/** Writes a small extension whose page connects to its worker again whenever the connection ends, as a side panel with a live status does. */
+async function extensionWithReconnectingPage(
+  context: TestContext,
+): Promise<string> {
+  const folder = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-reconnecting-page-')),
+  )
+  context.after(() => removeTestFolder(folder))
+  await writeFile(
+    join(folder, 'manifest.json'),
+    JSON.stringify({
+      manifest_version: 3,
+      name: 'Reading list',
+      version: '1.0',
+      action: { default_popup: 'panel.html' },
+      background: { service_worker: 'worker.js' },
+    }),
+  )
+  await writeFile(
+    join(folder, 'worker.js'),
+    'chrome.runtime.onConnect.addListener((port) => port.postMessage("here"))\n',
+  )
+  await writeFile(
+    join(folder, 'panel.html'),
+    '<h1>Panel</h1><script src="panel.js"></script>\n',
+  )
+  await writeFile(
+    join(folder, 'panel.js'),
+    'function connect() { chrome.runtime.connect().onDisconnect.addListener(connect) }\nconnect()\n',
+  )
+  return folder
+}
+
+// Value: protects=a page that connects to its worker again whenever the connection ends can be run: the worker never stayed stopped beside it, and the launch gave up after 10 s; fails_when=the launch ends with "did not stop in time", or a worker still runs when the debugger would attach; no_claim=js-debug attach
+test(
+  'real Chrome: a page that connects to its worker again and again waits at an empty page until the debugger is attached',
+  { timeout: START_TEST_TIMEOUT_MS },
+  async (context) => {
+    const chrome = await requireChrome(context)
+    if (!chrome) return
+    // Arrange
+    const folder = await extensionWithReconnectingPage(context)
+    const run = await runOf(folder, {
+      workerPath: 'worker.js',
+      surface: { kind: 'page', path: 'panel.html' },
+      surfaceUrl: `chrome-extension://${idOfPath(folder)}/panel.html`,
+      seed: [],
+    })
+    // Act
+    const { browser } = await launchRecording(context, chrome, run)
+    // Assert
+    const waitingUrl = `chrome-extension://${browser.extensionId}/manifest.json`
+    assert.equal(browser.waitingSurfaceUrl, waitingUrl)
+    assert.deepEqual(
+      (await targetsOf(browser)).map(({ type, url }) => `${type} ${url}`),
+      [`page ${waitingUrl}`],
+    )
+  },
+)
+
+// Value: protects=a truthful way out for the popup of such an extension; fails_when=the refusal blames time or names no other surface; no_claim=the page surface itself (the test above)
+test(
+  'real Chrome: a popup that connects to its worker again and again is refused with the surface that works',
+  { timeout: START_TEST_TIMEOUT_MS },
+  async (context) => {
+    const chrome = await requireChrome(context)
+    if (!chrome) return
+    // Arrange
+    const folder = await extensionWithReconnectingPage(context)
+    const run = await runOf(folder, {
+      workerPath: 'worker.js',
+      surface: { kind: 'popup', path: 'panel.html' },
+      surfaceUrl: `chrome-extension://${idOfPath(folder)}/panel.html`,
+      seed: [],
+    })
+    // Act and Assert
+    await assert.rejects(
+      launchRecording(context, chrome, run),
+      /surface \{ kind: "page", path: "panel\.html" \}/,
+    )
   },
 )
 
@@ -900,7 +1113,7 @@ test(
     if (!chrome) return
     // Arrange
     const run = await runOf(FIXTURE, {
-      seed: { bookmarks: [], storage: { seeded: 'yes' } },
+      seed: extensionSeedCalls({ storage: { seeded: 'yes' } }),
     })
     const { browser } = await launch(context, chrome, run)
     const surfaceSession = await browser.attachSurface()
@@ -932,7 +1145,7 @@ test(
     if (!chrome) return
     // Arrange
     const run = await runOf(FIXTURE, {
-      seed: { bookmarks: [], storage: { seeded: 'yes' } },
+      seed: extensionSeedCalls({ storage: { seeded: 'yes' } }),
     })
     const { browser } = await launch(context, chrome, run)
     const surfaceSession = await browser.attachSurface()

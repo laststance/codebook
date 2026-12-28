@@ -136,8 +136,12 @@ test('nodeOptions is refused on a Bun server, a Bun script, a Vitest test and a 
     [
       'nodeOptions: expected no nodeOptions with loader "bun": they are start options of Node.',
     ],
-    ['nodeOptions: nodeOptions is only supported with adapter "node-native".'],
-    ['nodeOptions: nodeOptions is only supported with adapter "node-native".'],
+    [
+      'nodeOptions: nodeOptions is only supported with adapter "node-native", "jest" or "mocha".',
+    ],
+    [
+      'nodeOptions: nodeOptions is only supported with adapter "node-native", "jest" or "mocha".',
+    ],
   ])
 })
 

@@ -11,7 +11,7 @@ import { removeTestFolder } from './removeTestFolder'
 export const PACKAGE_ROOT = 'examples/web'
 export const ORIGIN = 'http://localhost:4321'
 export const PAGE_ASSET = 'static/chunks/main-app.js'
-export const SERVER_ASSET = 'vendor-chunks/react-redux.js'
+export const SERVER_ASSET = 'vendor-chunks/react-statebox.js'
 export const PAGE_HASH = 'a'.repeat(64)
 export const SERVER_HASH = 'b'.repeat(64)
 
@@ -31,7 +31,7 @@ export async function libraryDependencies(
     await mkdtemp(join(tmpdir(), 'codebook-next-run-')),
   )
   context.after(() => removeTestFolder(privateFolder))
-  const packedRoot = join(privateFolder, 'node_modules', 'react-redux')
+  const packedRoot = join(privateFolder, 'node_modules', 'react-statebox')
   const calls: string[] = []
   const dependencies: ViteLibraryRouteDependencies = {
     confirm: async () => {
@@ -45,7 +45,7 @@ export async function libraryDependencies(
     assertSupported: async () => ({
       libraryRoot: join(privateFolder, 'library'),
       relativeRoot: '.',
-      name: 'react-redux',
+      name: 'react-statebox',
       version: '9.3.1',
       peers: [],
       packageManager: {
@@ -53,7 +53,9 @@ export async function libraryDependencies(
         name: 'pnpm',
         version: '11.23.0',
         executable: '/bin/pnpm',
+        packsWithScripts: false,
       },
+      build: { script: 'build', owner: 'library' },
     }),
     readManifest: async () => ({ peers: [] }),
     allocatePrivateFolder: async () => privateFolder,
@@ -62,7 +64,7 @@ export async function libraryDependencies(
       await mkdir(packedRoot, { recursive: true })
       return {
         facts: {
-          package: 'react-redux',
+          package: 'react-statebox',
           version: '9.3.1',
           packageRoot: '.',
           revision: 'a'.repeat(40),

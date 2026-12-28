@@ -51,8 +51,8 @@ async function refusalOfWorkspace(
   }
 }
 
-// Value: protects=AC 1: the shape of P08's app (Expo 57 installed, app.json with web.output single and no platforms, web script expo start --web --port 4101) passes the static check, and its readiness lists the script and port without a gap; fails_when=a gap is invented for P08's shape or the readiness loses the script, port or version; why_new=Cycle 0089 adds the Expo adapter; seam=temporary repository, real files, nothing executed; no_claim=that Metro serves the app (adapter tests)
-test('the shape of P08 passes the static workspace check and reads ready with its script and port', async (context) => {
+// Value: protects=an ordinary Expo web app (Expo 57 installed, app.json with web.output single and no platforms, web script expo start --web --port 4101) passes the static check, and its readiness lists the script and port without a gap; fails_when=a gap is invented for it or the readiness loses the script, port or version; seam=temporary repository, real files, nothing executed; no_claim=that Metro serves the app (adapter tests)
+test('an ordinary Expo web app passes the static workspace check and reads ready with its script and port', async (context) => {
   // Arrange
   const options: ExpoWebFixtureOptions = {
     webScript: () => 'expo start --web --port 4101',
@@ -62,7 +62,7 @@ test('the shape of P08 passes the static workspace check and reads ready with it
   const refusal = await refusalOfWorkspace(context, options)
   const judgement = await readExpoWebPackageReadiness(
     repository.root,
-    'apps/app',
+    'apps/mobile',
   )
   // Assert
   assert.equal(refusal, undefined)
@@ -85,9 +85,10 @@ test('a folder that does not declare expo is refused as not-an-expo-app', async 
     JSON.stringify({ name: 'plain', dependencies: { react: '19.0.0' } }),
   )
   // Act
-  const thrown = await resolveExpoWebPackage(repository.root, 'apps/app').catch(
-    (error: unknown) => error,
-  )
+  const thrown = await resolveExpoWebPackage(
+    repository.root,
+    'apps/mobile',
+  ).catch((error: unknown) => error)
   // Assert
   assert.ok(thrown instanceof StudyError)
   assert.equal(thrown.code, 'EXPO_WEB_UNSUPPORTED')
@@ -109,17 +110,17 @@ test('an app without node_modules/expo is refused as not-installed with an insta
   )
 })
 
-// Value: protects=E-17: Expo SDK 57 only, judged from the installed package; fails_when=SDK 56 starts; why_new=version gate; seam=temporary repository; no_claim=other majors' behavior
-test('an installed Expo SDK 56 is refused as expo-version with its version and the supported major', async (context) => {
+// Value: protects=an SDK whose maps do not fit its bundle is refused, judged from the installed package; fails_when=SDK 50 starts; why_new=version gate; seam=temporary repository; no_claim=other majors' behavior
+test('an installed Expo SDK 50 is refused as expo-version with its version and the supported major', async (context) => {
   // Arrange
-  const options: ExpoWebFixtureOptions = { expoVersion: '56.0.3' }
+  const options: ExpoWebFixtureOptions = { expoVersion: '50.0.21' }
   // Act
   const refusal = await refusalOfWorkspace(context, options)
   // Assert
   assert.equal(refusal?.reason, 'expo-version')
   assert.equal(
     (refusal?.details as { installedVersion: string }).installedVersion,
-    '56.0.3',
+    '50.0.21',
   )
   assert.equal(
     (refusal?.details as { supportedMajor: number }).supportedMajor,
@@ -140,7 +141,7 @@ test('an app.config.js is refused as dynamic-config although app.json allows web
   assert.equal((refusal?.details as { file: string }).file, 'app.config.js')
 })
 
-// Value: protects=E-5: a platform list without web, or a bundler other than metro, is refused as no-web-platform; fails_when=either starts; why_new=static app.json check; seam=temporary repository; no_claim=an omitted platform list (accepted in the P08 test)
+// Value: protects=a platform list without web, or a bundler other than metro, is refused as no-web-platform; fails_when=either starts; why_new=static app.json check; seam=temporary repository; no_claim=an omitted platform list (accepted in the test of an ordinary app)
 test('app.json without web in platforms, or with a webpack bundler, is refused as no-web-platform', async (context) => {
   // Arrange
   const withoutWeb: ExpoWebFixtureOptions = {
@@ -216,7 +217,10 @@ test('a preweb script, and a prestart script beside start, are refused as pre-sc
   )
   // Act
   const first = await refusalOfWorkspace(context, withPreweb)
-  const second = await readExpoWebPackageReadiness(startUsed.root, 'apps/app')
+  const second = await readExpoWebPackageReadiness(
+    startUsed.root,
+    'apps/mobile',
+  )
   // Assert
   assert.equal(first?.reason, 'pre-script')
   assert.deepEqual(second.readiness.missing, ['pre-script'])
@@ -237,7 +241,7 @@ test('a .env that is a directory is refused as env-file-unreadable and a missing
     undefined,
     undefined,
     undefined,
-    await resolveExpoWebPackage(unreadable.root, 'apps/app'),
+    await resolveExpoWebPackage(unreadable.root, 'apps/mobile'),
   ).catch((error: unknown) => error)
   // Assert
   assert.equal(withoutEnvFile, undefined)
@@ -323,7 +327,10 @@ async function environmentOfEnvFile(
   const repository = await createExpoWebRepository(context, {
     files: { '.env': envText },
   })
-  const expoPackage = await resolveExpoWebPackage(repository.root, 'apps/app')
+  const expoPackage = await resolveExpoWebPackage(
+    repository.root,
+    'apps/mobile',
+  )
   return (await assessExpoWebWorkspace(expoPackage)).environment
 }
 
@@ -362,7 +369,10 @@ test('a nested app without its own lockfile is told the install command of the r
     join(repository.root, 'pnpm-lock.yaml'),
     'lockfileVersion: 9\n',
   )
-  const expoPackage = await resolveExpoWebPackage(repository.root, 'apps/app')
+  const expoPackage = await resolveExpoWebPackage(
+    repository.root,
+    'apps/mobile',
+  )
   // Act
   const thrown = await assessExpoWebWorkspace(expoPackage).catch(
     (error: unknown) => error,
@@ -379,7 +389,10 @@ async function environmentOfEnvFiles(
   files: Record<string, string>,
 ): Promise<Record<string, string>> {
   const repository = await createExpoWebRepository(context, { files })
-  const expoPackage = await resolveExpoWebPackage(repository.root, 'apps/app')
+  const expoPackage = await resolveExpoWebPackage(
+    repository.root,
+    'apps/mobile',
+  )
   return (await assessExpoWebWorkspace(expoPackage)).environment
 }
 

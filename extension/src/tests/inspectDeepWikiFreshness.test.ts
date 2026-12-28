@@ -15,7 +15,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join, resolve, win32 } from 'node:path'
+import { dirname, isAbsolute, join, resolve, win32 } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 
@@ -215,7 +215,7 @@ test('a Wiki generated from dirty source reports current until another source fi
     join(tmpdir(), 'codebook-wiki-freshness-dirty-'),
   )
   const root = await realpath(directory)
-  await writeFile(join(root, 'README.md'), 'Database client uses Drizzle.\n')
+  await writeFile(join(root, 'README.md'), 'Database client keeps rows.\n')
   await runGit('git', ['init', '-q'], { cwd: root })
   await runGit('git', ['add', 'README.md'], { cwd: root })
   await runGit(
@@ -238,13 +238,13 @@ test('a Wiki generated from dirty source reports current until another source fi
   )
   await writeFile(
     join(root, 'README.md'),
-    'Database client uses postgres-js and Drizzle.\n',
+    'Database client keeps one row for each seat.\n',
   )
   const includedSources = [
     {
       path: 'README.md',
       sha256: createHash('sha256')
-        .update('Database client uses postgres-js and Drizzle.\n')
+        .update('Database client keeps one row for each seat.\n')
         .digest('hex'),
     },
   ]
@@ -554,8 +554,8 @@ test('a file added under a directory glob exclusion keeps the Wiki current', asy
   ]
   await mkdir(join(root, 'src', 'fixtures'), { recursive: true })
   await writeFile(
-    join(root, 'src', 'fixtures', 'invoice.ts'),
-    'export const invoice = {};\n',
+    join(root, 'src', 'fixtures', 'booking.ts'),
+    'export const booking = {};\n',
   )
   await mkdir(join(root, 'packages', 'web', 'dist'), { recursive: true })
   await writeFile(
@@ -707,7 +707,7 @@ test('the backup the publisher keeps beside a visible Wiki folder is not counted
   }
 })
 
-// Value: protects=the freshness label and the Update button of a project that does not ignore the files the publisher keeps beside its Wiki folder: a stopped publish, preview or recovery leaves its publish lock (row 172), the journal's side file, its list of copies, the files through which a record gets its name, clock files and recovery claims, all named after the journal or the lock, and none of them is source; fails_when=a rule that tells them from source is lost: the journal's own name (isWikiSourceCandidate), the lockfile rule that takes every name with `-lock.` (sourceExclusion), or the extension rule that takes every name with a suffix after `.json`, so such a leftover reads as a file added since the generation and the Wiki looks outdated; why_new=Cycle 0047 row 249 (found while fixing row 237): no test named these files, which the check already leaves out; seam=none (a real Git repository and the real check); no_claim=the names a real stopped publish leaves together (the publisher's own tests make them)
+// Value: protects=the freshness label and the Update button of a project that does not ignore the files the publisher keeps beside its Wiki folder: a stopped publish, preview or recovery leaves its publish lock (row 172), the journal's side file, its list of copies, the files through which a record gets its name, clock files and recovery claims, all named after the journal or the lock, and none of them is source; fails_when=a rule that tells them from source is lost: the journal's own name (isWikiSourceCandidate), the lockfile rule that takes a data file named `-lock` (sourceExclusion), or the extension rule that takes every name with a suffix after `.json`, so such a leftover reads as a file added since the generation and the Wiki looks outdated; why_new=Cycle 0047 row 249 (found while fixing row 237): no test named these files, which the check already leaves out; seam=none (a real Git repository and the real check); no_claim=the names a real stopped publish leaves together (the publisher's own tests make them)
 test('the files the publisher keeps beside a visible Wiki folder, named after its journal or its publish lock, are not counted as added source', async () => {
   // Arrange: one file of each name the publisher gives beside docs/wiki, and one source file added since the generation.
   const directory = await mkdtemp(
@@ -1143,100 +1143,58 @@ test('the Wiki freshness check runs no clean filter, textconv driver or external
   )
 })
 
-// Value: protects=a Rust workspace's Wiki freshness after `cargo test` or `cargo build`: generated `.rs` files under Cargo's `target/` directory never trigger false Wiki staleness, while an added source file under `crates/` still marks the Wiki changed; fails_when=`target` is not excluded by `isWikiSourceCandidate`, so `target/debug/build/*/out/*.rs` shows up in `addedPaths`; why_new=Cycle 0178 (Rust LLM Wiki); seam=none (real Git); no_claim=repositories that rename Cargo's target dir via `CARGO_TARGET_DIR`
-test('Wiki freshness ignores generated Rust files under Cargo target directories while detecting real added Rust source', async (context) => {
+// Protects: the label of a Wiki after a build. Git knows the build's output, installed packages and generated files; a new source file counts wherever it lies.
+test('Wiki freshness counts no build output, installed package or generated file, and counts new source in a folder called build', async (context) => {
   // Arrange
-  const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-rust-target-'))
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-built-'))
   context.after(() => removeTestFolder(directory))
   const root = await realpath(directory)
-  const libSource = 'pub fn analyze() -> usize { 1 }\n'
-  await mkdir(join(root, 'crates', 'core', 'src'), { recursive: true })
-  await writeFile(join(root, 'crates', 'core', 'src', 'lib.rs'), libSource)
-  await runGit('git', ['init', '-q'], { cwd: root })
-  await runGit('git', ['add', 'crates/core/src/lib.rs'], { cwd: root })
-  await runGit(
-    'git',
-    [
-      '-c',
-      'user.name=Codebook',
-      '-c',
-      'user.email=codebook@example.invalid',
-      'commit',
-      '-qm',
-      'baseline',
-    ],
-    { cwd: root },
-  )
-  const { stdout: revisionOutput } = await runGit(
-    'git',
-    ['rev-parse', 'HEAD'],
-    { cwd: root },
-  )
-  const revision = revisionOutput.trim()
-  const included = [
-    {
-      path: 'crates/core/src/lib.rs',
-      sha256: createHash('sha256').update(libSource).digest('hex'),
-    },
-  ]
+  const write = async (path: string, text: string): Promise<void> => {
+    await mkdir(dirname(join(root, path)), { recursive: true })
+    await writeFile(join(root, path), text)
+  }
+  const source = 'export const answer = 1;\n'
+  await write('source.ts', source)
+  await write('composer.json', '{}\n')
+  await write('.gitignore', 'dist/\n/target\n')
+  await write('.gitattributes', '*.client.ts linguist-generated\n')
+  const revision = await commitAll(root)
+  const inspect = () =>
+    inspectDeepWikiFreshness(
+      root,
+      [
+        {
+          path: 'source.ts',
+          sha256: createHash('sha256').update(source).digest('hex'),
+        },
+      ],
+      revision,
+      [],
+    )
 
-  // Act: populate root and crate-local Cargo target directories without touching real source.
-  await mkdir(join(root, 'target', 'debug', 'deps'), {
-    recursive: true,
-  })
-  await writeFile(
-    join(root, 'target', 'debug', 'deps', 'generated.rs'),
-    'pub const GENERATED: &str = "ok";\n',
-  )
-  await mkdir(join(root, 'crates', 'cli', 'target', 'release'), {
-    recursive: true,
-  })
-  await writeFile(
-    join(root, 'crates', 'cli', 'target', 'release', 'bindings.rs'),
-    'pub fn binding() {}\n',
-  )
-  const withTargetArtifacts = await inspectDeepWikiFreshness(
-    root,
-    included,
-    revision,
-    [],
-  )
-
-  // Act: add a real Rust source file under crates/core/src AND under src/target/.
-  await writeFile(
-    join(root, 'crates', 'core', 'src', 'extra.rs'),
-    'pub fn extra() {}\n',
-  )
-  await mkdir(join(root, 'src', 'target'), { recursive: true })
-  await writeFile(
-    join(root, 'src', 'target', 'linux.rs'),
-    'pub fn target_os() {}\n',
-  )
-  const withAddedRustSource = await inspectDeepWikiFreshness(
-    root,
-    included,
-    revision,
-    [],
-  )
+  // Act
+  await write('dist/main.js', 'export {}\n')
+  await write('target/debug/deps/part.rs', 'pub fn part() {}\n')
+  await write('vendor/acme/time/Day.php', '<?php\n')
+  await write('src/api.client.ts', 'export {}\n')
+  await write('src/messages.ts', '// @generated by a tool\nexport {}\n')
+  const afterTheBuild = await inspect()
+  await write('src/build/plan.ts', 'export {}\n')
+  await write('src/target/linux.rs', 'pub fn linux() {}\n')
+  const afterNewSource = await inspect()
 
   // Assert
   assert.deepEqual(
-    {
-      withTargetStatus: withTargetArtifacts.status,
-      withTargetAdded: withTargetArtifacts.addedPaths,
-      withAddedStatus: withAddedRustSource.status,
-      withAddedPaths: withAddedRustSource.addedPaths,
-    },
-    {
-      withTargetStatus: 'current',
-      withTargetAdded: [],
-      withAddedStatus: 'changed',
-      withAddedPaths: ['crates/core/src/extra.rs', 'src/target/linux.rs'],
-    },
+    [afterTheBuild.status, afterTheBuild.addedPaths],
+    ['current', []],
+  )
+  assert.deepEqual(
+    [afterNewSource.status, afterNewSource.addedPaths],
+    ['changed', ['src/build/plan.ts', 'src/target/linux.rs']],
   )
 })
 
-// Value: protects=LLM Wiki freshness detection for `.svelte`, `.vue`, and `.astro` single-file components across additions, edits, and deletions while ignoring generated `.svelte-kit/` and `dist/` outputs; fails_when=`isWikiSourceCandidate` drops SFC extensions so added `.svelte`/`.vue`/`.astro` files never mark the Wiki stale; why_new=Cycle 0183 Part 2; seam=none (real Git); no_claim=live editor file-watch debounce timing
+// Value: protects=LLM Wiki freshness detection for `.svelte`, `.vue`, and `.astro` single-file components across additions, edits, and deletions while ignoring hidden folders and installed packages; fails_when=`isWikiSourceCandidate` drops SFC extensions so added `.svelte`/`.vue`/`.astro` files never mark the Wiki stale; why_new=Cycle 0183 Part 2; seam=none (real Git); no_claim=live editor file-watch debounce timing
 test('Wiki freshness detects additions, edits, and deletions of .svelte, .vue, and .astro components while ignoring generated SFC outputs', async (context) => {
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-sfc-fresh-'))
@@ -1264,8 +1222,8 @@ test('Wiki freshness detects additions, edits, and deletions of .svelte, .vue, a
   )
   await mkdir(join(root, '.nuxt'), { recursive: true })
   await writeFile(join(root, '.nuxt', 'App.vue'), '<template />')
-  await mkdir(join(root, 'dist'), { recursive: true })
-  await writeFile(join(root, 'dist', 'Bundle.vue'), '<template />')
+  await mkdir(join(root, 'node_modules', 'ui'), { recursive: true })
+  await writeFile(join(root, 'node_modules', 'ui', 'Tab.vue'), '<template />')
   await mkdir(join(root, 'config', 'secrets'), { recursive: true })
   await writeFile(
     join(root, 'config', 'secrets', 'Auth.astro'),

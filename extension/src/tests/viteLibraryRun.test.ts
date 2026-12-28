@@ -63,7 +63,9 @@ async function libraryDependencies(
         name: 'pnpm',
         version: '10.0.0',
         executable: '/bin/pnpm',
+        packsWithScripts: false,
       },
+      build: { script: 'build', owner: 'library' },
     }),
     readManifest: async () => ({ peers: ['react'] }),
     allocatePrivateFolder: async () => privateFolder,
@@ -402,7 +404,7 @@ test('a failed build closes the server and removes the private folder', async (c
   await assert.rejects(access(library.privateFolder))
 })
 
-// protects=the setup deadline does not run while the library builds: a build that outlasts the setup budget still lets the run become ready; fails_when=the budget expires during the build and fails the run; no_claim=the build bound LIBRARY_BUILD_TIMEOUT_MS (the core's tests)
+// protects=the setup deadline does not run while the library builds: a build that outlasts the setup budget still lets the run become ready; fails_when=the budget expires during the build and fails the run; no_claim=the build bound PROJECT_BUILD_TIMEOUT_MS (the core's tests)
 test('the setup deadline does not run during the build', async (context) => {
   // Arrange
   let releaseBuild: () => void = () => undefined

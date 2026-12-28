@@ -1,7 +1,7 @@
 import {
-  WIKI_DEFINITION_FILE_LIMIT,
-  WIKI_DEFINITION_LIMIT,
-  WIKI_DEFINITION_UNIT_LIMIT,
+  REDACTION_MASK,
+  WIKI_BLOCK_ROOM_SHARE,
+  WIKI_DEFINITIONS_LIMIT_BYTES,
 } from '../constants'
 import type { ZeroBasedLine } from '../domainTypes'
 
@@ -15,12 +15,11 @@ import {
   type DefinitionLines,
 } from './definitionLinesOf'
 import { importedModulePath } from './importedModulePath'
-import { isSecretName } from './isSecretName'
+import { importStatementsOf } from './importStatementsOf'
 import { lexicalPlaceOf } from './lexicalPlaceOf'
 import { memberLinesOf, ownMemberLinesOf } from './memberLinesOf'
 import { moduleBindingsOf, type ModuleBinding } from './moduleBindingsOf'
 import {
-  IMPORT_LINE,
   isConstantName,
   namesOfLine,
   quotedNamesOf,
@@ -28,6 +27,7 @@ import {
   type QuotedName,
   type QuotedSource,
 } from './quotedNamesOf'
+import { bytesOfLines } from './withLinesInRoom'
 
 /** Where a name is declared. */
 type Place<Source> = { source: Source; line: ZeroBasedLine }
@@ -44,6 +44,8 @@ type DefinitionInput<Source extends QuotedSource> = {
   words: QuestionWords
   /** The indexed sources a source imports: the one a specifier names, or all of them without one. */
   importsOf: (source: Source, specifier?: string) => readonly Source[]
+  /** The most bytes of all definitions; {@link WIKI_DEFINITIONS_LIMIT_BYTES} when omitted. */
+  limitBytes?: number
 }
 
 /** What the definitions add to a question. */
@@ -78,14 +80,14 @@ type Search<Source extends QuotedSource> = DefinitionInput<Source> & {
   quotedDefinitions: Map<string, QuotedDefinition>
   unseenNames: Set<string>
   withheldNames: Set<string>
-  additions: number
-  units: number
+  /** The bytes that are left for definitions. */
+  roomBytes: number
 }
 
 const JAVASCRIPT_PATH = /\.(?:[cm]?[jt]sx?|svelte|vue|astro)$/i
 /** `export default ROWS` with nothing behind the name on its line, `export default function show` and `export default class Table`. */
 const DEFAULT_NAME =
-  /^[ \t]*export\s+default\s+(?:(?:async\s+)?function\b\s*\*?\s*([A-Za-z_$][\w$]*)|(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)|([A-Za-z_$][\w$]*)[ \t]*(?:;|$))/m
+  /^[ \t]*export\s+default\s+(?:(?:async\s+)?function\b\s*\*?\s*([\p{ID_Start}_$][\p{ID_Continue}$]*)|(?:abstract\s+)?class\s+([\p{ID_Start}_$][\p{ID_Continue}$]*)|([\p{ID_Start}_$][\p{ID_Continue}$]*)[ \t]*(?:;|$))/mu
 /** What a line begins with that goes on with an expression of the line before. */
 const GOES_ON = /^\s*(?:[.,([`?*/%+\-<>=&|^]|(?:as|satisfies|in|instanceof)\b)/
 /** `export { ROWS as default }`, unless it passes the name of another module on. */
@@ -94,7 +96,7 @@ const DEFAULT_ALIAS =
 /** Names before a dot that mean the type the line stands in. */
 const OWN_TYPE_NAMES: ReadonlySet<string> = new Set(['this', 'self', 'Self'])
 
-/** Reads a source for its declarations, once per search. @example declarationsIn(search, source).ruleLines */
+/** Reads a source for its declarations, once per search. @example declarationsIn(search, source).codeLines */
 function declarationsIn<Source extends QuotedSource>(
   search: Search<Source>,
   source: Source,
@@ -113,7 +115,7 @@ function bindingsIn<Source extends QuotedSource>(
 ): ModuleBinding[] {
   const known = search.bindings.get(source.path)
   if (known) return known
-  const read = source.imports?.bindings ?? moduleBindingsOf(source)
+  const read = moduleBindingsOf(source)
   search.bindings.set(source.path, read)
   return read
 }
@@ -126,7 +128,7 @@ function outerPlaceOf<Source extends QuotedSource>(
 ): Place<Source> | undefined {
   // Most sources do not hold the name, so none of them is read further.
   if (!source.lines.some((line) => line.includes(name))) return undefined
-  const [line, ...others] = declarationLinesOf(
+  const places = declarationLinesOf(
     declarationsIn(search, source),
     name,
   ).filter(
@@ -134,8 +136,11 @@ function outerPlaceOf<Source extends QuotedSource>(
       isComponentSourcePath(source.path) ||
       indentationOf(source.lines[candidate]!) === 0,
   )
-  if (line === undefined) return undefined
-  const isOneName = others.every((other, index) => other === line + index + 1)
+  const [first] = places
+  const line = places.at(-1)
+  if (first === undefined || line === undefined) return undefined
+  const isOneName = places.every((place, index) => place === first + index)
+  // The last of the lines of an overloaded function opens its body.
   return isOneName ? { source, line } : undefined
 }
 
@@ -203,8 +208,8 @@ function defaultNameOf<Source extends QuotedSource>(
 ): string | undefined {
   const code = declarationsIn(search, module).codeLines.join('\n')
   const found = DEFAULT_NAME.exec(code)
-  const [statement, ofFunction, ofClass, value] = found ?? []
-  if (!found || statement === undefined) return DEFAULT_ALIAS.exec(code)?.[1]
+  if (!found) return DEFAULT_ALIAS.exec(code)?.[1]
+  const [statement, ofFunction, ofClass, value] = found
   const behind = code.slice(found.index + statement.length).trimStart()
   const isWhole = statement.endsWith(';') || !GOES_ON.test(behind)
   return ofFunction ?? ofClass ?? (isWhole ? value : undefined)
@@ -347,29 +352,11 @@ function importStatementsIn<Source extends QuotedSource>(
 ): string[] {
   const known = search.importStatements.get(source.path)
   if (known) return known
-  const { codeLines } = declarationsIn(search, source)
-  const statements = codeLines.flatMap((code, index) =>
-    IMPORT_LINE.test(code) ? [importStatementAt(codeLines, index)] : [],
+  const statements = importStatementsOf(
+    declarationsIn(search, source).codeLines,
   )
   search.importStatements.set(source.path, statements)
   return statements
-}
-
-/** Joins the lines of an import that lists its names in brackets. Called by {@link importStatementsIn}. @example importStatementAt(['from a import (', '  ROWS,', ')'], 0) // => 'from a import (   ROWS, )' */
-function importStatementAt(
-  codeLines: readonly string[],
-  first: number,
-): string {
-  let statement = codeLines[first]!
-  for (
-    let line = first + 1;
-    line < codeLines.length &&
-    (statement.match(/[({]/g) ?? []).length >
-      (statement.match(/[)}]/g) ?? []).length;
-    line++
-  )
-    statement += ` ${codeLines[line]!}`
-  return statement
 }
 
 /** Makes the test that tells whether a source says it takes a name from another place than a module: its import names a path the module's own does not hold. The import is read once, before every source is looked at. Called by {@link typeMemberPlacesOf} and {@link outsidePlacesOf}. */
@@ -413,21 +400,29 @@ function outsidePlacesOf<Source extends QuotedSource>(
   quoted: QuotedName<Source>,
 ): Found<Source> {
   const { source, name } = quoted
-  const isConstant = isConstantName(name)
   const binding = bindingOf(search, source, name)
   // In a module every name is declared or imported: one that is neither is a parameter.
-  if (JAVASCRIPT_PATH.test(source.path) && !binding && !isConstant)
+  if (JAVASCRIPT_PATH.test(source.path) && !binding && !isConstantName(name))
     return 'foreign'
   const imported = importedPlaceOf(search, quoted, binding)
   if (imported) return [imported]
   if (binding) return unfollowedBinding(search, source, name, binding)
+  return unboundPlaceOf(search, source, name)
+}
+
+/** Finds a name that no import names in the one source of the index that declares it. Called by {@link outsidePlacesOf}. */
+function unboundPlaceOf<Source extends QuotedSource>(
+  search: Search<Source>,
+  source: Source,
+  name: string,
+): Found<Source> {
   const isElsewhere = elsewhereTestOf(search, source, name)
   const only = onlyPlaceIn(search, (module) =>
     isElsewhere(module) ? undefined : outerPlaceOf(search, module, name),
   )
   if (typeof only !== 'string') return only
   // A small word such as `label` is a variable of its function more often than a name several files declare.
-  return isConstant || (only === 'several' && /^[A-Z]/.test(name))
+  return isConstantName(name) || (only === 'several' && /^[A-Z]/.test(name))
     ? 'unseen'
     : 'foreign'
 }
@@ -443,7 +438,7 @@ function originalNameOf(
 
 /** Tells whether a binding names a file of the repository, not a package. @example isLocalSpecifier({ specifier: './limits', … }) // => true */
 function isLocalSpecifier(binding: ModuleBinding | undefined): boolean {
-  return Boolean(binding && /^(?:\.|@\/|~\/|#)/.test(binding.specifier))
+  return Boolean(binding && /^(?:\.|@\/|~\/|\$|#)/.test(binding.specifier))
 }
 
 /** Finds where a quoted name is declared: in its own source, in what that source imports, or in the only source that declares it. Called by {@link addDefinitionOf}. */
@@ -460,21 +455,6 @@ function placesOf<Source extends QuotedSource>(
   return owner === undefined ? outsidePlacesOf(search, quoted) : 'foreign'
 }
 
-/** Finds or opens the set of quoted lines of a source. @returns `undefined` when the source is no chosen one and {@link WIKI_DEFINITION_FILE_LIMIT} further ones are in. @example quotedLinesOf(search, constants)?.add(12) */
-function quotedLinesOf<Source extends QuotedSource>(
-  search: Search<Source>,
-  source: Source,
-): Set<number> | undefined {
-  const known = search.linesByPath.get(source.path)
-  if (known) return known
-  if (search.furtherSources.length >= WIKI_DEFINITION_FILE_LIMIT)
-    return undefined
-  search.furtherSources.push(source)
-  const opened = new Set<number>()
-  search.linesByPath.set(source.path, opened)
-  return opened
-}
-
 /** Tells whether every line of a definition is quoted already. Called by {@link addPlace}. @example isQuoted(search, 'src/a.ts', [3]) // => true */
 function isQuoted<Source extends QuotedSource>(
   search: Search<Source>,
@@ -485,28 +465,34 @@ function isQuoted<Source extends QuotedSource>(
   return known !== undefined && lines.every((line) => known.has(line))
 }
 
-/** Adds the lines of a definition to the quoted ones, unless too many definitions, functions or files are in. Called by {@link addPlace}. @returns Whether they were added. */
+/** Adds the lines of a definition to the quoted ones, unless they take more than their share of the room left. Called by {@link addPlace}. @returns Whether they were added. */
 function quoteDefinition<Source extends QuotedSource>(
   search: Search<Source>,
   name: string,
   source: Source,
-  { lines, neededLines, isUnit }: DefinitionLines,
+  { lines, neededLines }: DefinitionLines,
 ): boolean {
-  const isFull =
-    search.additions >= WIKI_DEFINITION_LIMIT ||
-    (isUnit && search.units >= WIKI_DEFINITION_UNIT_LIMIT)
-  const quotedLines = isFull ? undefined : quotedLinesOf(search, source)
-  if (!quotedLines) return false
-  for (const line of lines) quotedLines.add(line)
+  const known = search.linesByPath.get(source.path)
+  const added = lines.filter((line) => !known?.has(line))
+  const bytes = bytesOfLines(source.lines, added)
+  if (bytes > search.roomBytes / WIKI_BLOCK_ROOM_SHARE) return false
+  search.roomBytes -= bytes
+  if (!known) search.furtherSources.push(source)
+  search.linesByPath.set(source.path, new Set([...(known ?? []), ...added]))
   search.quotedDefinitions.set(name, {
     name,
     path: source.path,
     lines: neededLines,
   })
-  search.additions += 1
-  if (isUnit) search.units += 1
   return true
 }
+
+/** Whether the definition of a value goes along without it, because it can be a secret. Called by {@link addPlace}. @example isMasked({ lines: ['const KEY = [masked]'], … }, { isUnit: false, lines: [0], … }) // => true */
+const isMasked = (
+  source: QuotedSource,
+  { isUnit, lines }: DefinitionLines,
+): boolean =>
+  !isUnit && lines.some((line) => source.lines[line]?.includes(REDACTION_MASK))
 
 /**
  * Puts the lines of one definition among the quoted ones.
@@ -520,11 +506,8 @@ function addPlace<Source extends QuotedSource>(
 ): number[] {
   const definition = definitionLinesOf(declarationsIn(search, source), line)
   const isValue = !definition.isUnit
-  // The value of a constant named for a secret is not sent, whatever its form.
-  if (isValue && isSecretName(name)) {
-    if (isOnMatchingLine) search.withheldNames.add(name)
-    return []
-  }
+  if (isOnMatchingLine && isMasked(source, definition))
+    search.withheldNames.add(name)
   if (isQuoted(search, source.path, definition.lines)) {
     search.quotedDefinitions.set(name, {
       name,
@@ -578,14 +561,14 @@ function addDefinitionOf<Source extends QuotedSource>(
 /**
  * Brings the definitions of the names a question's quoted lines use, so a value is answered from the line that sets it.
  *
- * Why: the excerpt of a use (`limit={OUTPUT_ROWS}`) does not show the value, and the model took it from a comment that was out of date.
+ * Why: the excerpt of a use (`limit={VISIBLE_ROWS}`) does not show the value, and the model took it from a comment that was out of date.
  * Called by {@link answerDeepWikiQuestionWithPrompt} after the files and lines are chosen and before the prompt is written. It asks no model and opens no file: it reads only sources that passed every check of the question.
  *
  * @param input - The chosen sources, all sources that may be quoted, the question's words and the import rules.
- * @returns The chosen sources with the definitions' lines on top of their own, at most {@link WIKI_DEFINITION_FILE_LIMIT} further sources with definitions alone, and the names that stay without one.
+ * @returns The chosen sources with the definitions' lines on top of their own, further sources with definitions alone, and the names that stay without one, those included that had no room.
  * @example
- * definitionsOfQuotedNames({ selected: [bashResult], candidates, words: { terms: ['rows'], identifiers: [] }, importsOf })
- * // => bashResult gains the lines of `const OUTPUT_ROWS = 5` and its comment
+ * definitionsOfQuotedNames({ selected: [resultList], candidates, words: { terms: ['rows'], identifiers: [] }, importsOf })
+ * // => resultList gains the lines of `const VISIBLE_ROWS = 5` and its comment
  */
 export function definitionsOfQuotedNames<Source extends QuotedSource>(
   input: DefinitionInput<Source>,
@@ -605,8 +588,7 @@ export function definitionsOfQuotedNames<Source extends QuotedSource>(
     quotedDefinitions: new Map(),
     unseenNames: new Set(),
     withheldNames: new Set(),
-    additions: 0,
-    units: 0,
+    roomBytes: input.limitBytes ?? WIKI_DEFINITIONS_LIMIT_BYTES,
   }
   for (const { otherUses, ...quoted } of quotedNamesOf(
     input.selected,

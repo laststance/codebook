@@ -57,7 +57,7 @@ const SERVER_MODULE_URL = 'webpack-internal:///(action-browser)/./src/mode.ts'
 /** A function whose head spans lines 1 to 3 and whose first statement begins at 4:3; the sealed map puts generated 3:2 at source 4:3. */
 const FUNCTION_HEAD_MODULE = {
   source:
-    'export async function authenticate(\n  mode,\n) {\n  return mode\n}\n',
+    'export async function checkInGuest(\n  mode,\n) {\n  return mode\n}\n',
   mappings: 'AAAA;AACA;AACA;EACE;AACF',
 }
 
@@ -67,9 +67,9 @@ const FUNCTION_HEAD_MODULE = {
  */
 const APPENDED_REGISTRATION_MODULE = {
   source:
-    '/**\n * Authenticates.\n */\nexport async function authenticate(\n  mode,\n) {\n  return mode\n}\n',
+    '/**\n * Takes a guest.\n */\nexport async function checkInGuest(\n  mode,\n) {\n  return mode\n}\n',
   javascript:
-    '/**\n * Authenticates.\n */\nexport async function authenticate(\n  mode,\n) {\n  return mode\n}\nregisterServerReference(authenticate)\n',
+    '/**\n * Takes a guest.\n */\nexport async function checkInGuest(\n  mode,\n) {\n  return mode\n}\nregisterServerReference(checkInGuest)\n',
   mappings: ';;CAEC;OACM,eAAe;EACpB;AACF;EACE;AACF;AAJsB',
 }
 
@@ -599,9 +599,9 @@ test('a server stop judged from its reported place before the pause is judged on
     fixture: {
       server: {
         source:
-          'export async function authenticate(\n  mode = fallback(),\n) {\n  return mode\n}\n',
+          'export async function checkInGuest(\n  mode = fallback(),\n) {\n  return mode\n}\n',
         javascript:
-          'export async function authenticate(\n  mode,\n) {\n  return mode\n}\nmode = fallback()\n  return mode\n',
+          'export async function checkInGuest(\n  mode,\n) {\n  return mode\n}\nmode = fallback()\n  return mode\n',
         citationEndLine: 5,
       },
     },
@@ -2388,13 +2388,13 @@ test('a server stop paused at another column of its bound line whose stopped eve
 })
 
 /**
- * A Server Component's return of nested element calls, as its JSX is built: the `return (` of line 17 holds the calls of lines 18 to 21, whose innermost child on line 22 is an `invoices?.map(…)` call, and a second child on line 23. The module is its own executed text, so generated line n is source line n + 1.
+ * A Server Component's return of nested element calls, as its JSX is built: the `return (` of line 17 holds the calls of lines 18 to 21, whose innermost child on line 22 is a `bookings?.map(…)` call, and a second child on line 23. The module is its own executed text, so generated line n is source line n + 1.
  * The sealed map has a position at the start of each of lines 16 to 23 and at the `map` call of line 22 (22:24), and none on lines 1 to 15: generated 16:2 is the `return` at 17:3, 17:4 the call at 18:5, 21:23 the `map` at 22:24, 22:12 the `label` at 23:13 and 15:2 the `var` at 16:3.
  */
 const NESTED_CALLS_MODULE = {
   source: [
     '/**',
-    ' * Builds the invoice table of one mode.',
+    ' * Builds the booking table of one mode.',
     ' */',
     'export var mode = "display";',
     '',
@@ -2402,19 +2402,19 @@ const NESTED_CALLS_MODULE = {
     '  return { tag, props, children };',
     '}',
     '',
-    'function fetchInvoices(query) {',
+    'function fetchBookings(query) {',
     '  return [query];',
     '}',
     '',
-    'export function InvoicesTable(query) {',
-    '  var invoices = fetchInvoices(query);',
+    'export function BookingsTable(query) {',
+    '  var bookings = fetchBookings(query);',
     '  var label = mode;',
     '  return (',
     '    h("div", { className: "mt-6" },',
     '      h("div", { className: "inline-block" },',
     '        h("div", { className: "rounded-lg" },',
     '          h("div", { className: "md:hidden" },',
-    '            [invoices?.map((invoice) => h("p", null, invoice))],',
+    '            [bookings?.map((booking) => h("p", null, booking))],',
     '            label,',
     '          ),',
     '        ),',
@@ -2544,7 +2544,7 @@ test('the place sentence of a server stop recorded at the earlier line it pauses
   assert.deepEqual([facts.source.line, facts.source.column], [18, 5])
   assert.equal(
     facts.place,
-    'src/mode.ts: this stop paused on line 18, column 5. You declared line 17 (configuration.source); the debugger paused at its breakpoint on line 18. Name line 18 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner.',
+    'src/mode.ts: this stop paused on line 18, column 5. You declared line 17 (configuration.source); the debugger paused at its breakpoint on line 18. Explain line 18, where the program stands.',
   )
   assert.doesNotMatch(facts.place, /bound the breakpoint on line 18/)
 })

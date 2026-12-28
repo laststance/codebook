@@ -475,7 +475,7 @@ test('the replay model of a Node server history saved with a callback code holds
   const model = buildServerReplayModel(stored, {
     saved: true,
     captureComplete: true,
-    learningCoverage: 'complete',
+    learningCoverage: 'saved',
   })
 
   // Assert

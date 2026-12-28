@@ -275,16 +275,17 @@ test('a Component Tree that is refused lists the props of a template and never t
       '</template>',
     ]),
     refusedTree('Page.vue', [
-      '  <i title="low-entropy">{{ token }}</i><Cover size="1" />',
+      // The second line repeats what the first one hides, so nothing of it is shown.
+      `  <i ${attributeOf('=', '"low-entropy"')}></i>`,
+      '  <b title="low-entropy"></b><Cover size="1" />',
       '</template>',
     ]),
   ])
 
   // Assert
-  // On one line the name of the second prop stands behind the first quote mark, where nothing is shown.
-  assert.match(refusals[0], /the rows are given size\.$/)
+  assert.match(refusals[0], /the rows are given size, password\.$/)
   assert.match(refusals[1], /the rows are given size, password\.$/)
-  assert.match(refusals[2], /the rows are given size\.$/)
+  assert.match(refusals[2], /the rows are given size, password\.$/)
   assert.match(refusals[3], /props are hidden, because they can hold a secret/)
   assert.doesNotMatch(refusals.join('\n'), /entropy/)
 })

@@ -18,6 +18,7 @@ import {
   RUST_LLDB_LAUNCH_TOKEN_TTL_MS,
 } from './constants'
 import type { DebugSessionId, StopIndex } from './domainTypes'
+import { addModuleCommand } from './utils/addModuleCommand'
 import type { ProcessTreeSignal } from './utils/buildProcessTypes'
 import { isProcessGroupGone } from './utils/isProcessGroupGone'
 import { isUnchangedFile } from './utils/isUnchangedFile'
@@ -38,6 +39,7 @@ import {
 } from './utils/verifyRustBinCwd'
 import { watchBuildTree } from './utils/watchBuildTree'
 import { windowsSystemProgramPath } from './utils/windowsSystemProgramPath'
+import { withLocatedBreakpoints } from './utils/withLocatedBreakpoints'
 
 /** The refusal of a `codebook-lldb` session no pending launch token names: a `launch.json` entry, or a token Codebook never registered. */
 const NOT_FROM_LAUNCH_JSON =
@@ -101,6 +103,8 @@ export type ExpectedLldbLaunch = {
   initCommands: readonly string[]
   /** The stops Codebook declared: the editor's `configurationDone`, which lets the test run, reaches `lldb-dap` only once each is bound in its own file on its own line ({@link LldbSessionGate.launchVerdict}); none by default. */
   declaredStops?: readonly LldbGateStop[]
+  /** The library with the code to pause in, for a program that loads it only once it runs (a test runner and its bundle). `lldb-dap` learns of it before the breakpoints are set, so each one's line is known before the program is released; with a changed file nothing starts. */
+  testBundle?: { path: string; identity: FileIdentity }
   /** Keeps the declared stops to one test of a program that runs many ({@link LldbTestScope}); without it every declared stop is armed from the start. */
   testScope?: {
     entry: LldbTestEntry
@@ -379,26 +383,17 @@ function editorMessageOf(
     (message as DebugProtocol.Event).event !== 'output'
   )
     return message
-  const output = message as DebugProtocol.OutputEvent
-  const body: DebugProtocol.OutputEvent['body'] | undefined = output.body
+  const event = message as DebugProtocol.OutputEvent
+  const body: DebugProtocol.OutputEvent['body'] | undefined = event.body
   if (!body) return message
-  const nextCategory = body.category === 'important' ? 'console' : body.category
-  const nextOutput = sanitizedEditorOutputText(
-    body.output,
-    sanitizeEditorOutput,
-  )
-  if (nextOutput === undefined) return undefined
-  if (nextCategory === body.category && nextOutput === body.output)
-    return message
-  const nextEvent: DebugProtocol.OutputEvent = {
-    ...output,
-    body: {
-      ...body,
-      ...(nextCategory !== undefined ? { category: nextCategory } : {}),
-      output: nextOutput,
-    },
+  const output = sanitizedEditorOutputText(body.output, sanitizeEditorOutput)
+  if (output === undefined) return undefined
+  const shown: DebugProtocol.OutputEvent = {
+    ...event,
+    body: { ...body, output },
   }
-  return nextEvent
+  if (body.category === 'important') shown.body.category = 'console'
+  return shown
 }
 
 /**
@@ -624,28 +619,40 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
     else this.answerWithError(request, refusal)
   }
 
-  /** Defense-in-depth: the `launch` that reaches `lldb-dap` carries the immutable registered launch, whatever the editor's request held, and re-verifies both `programIdentity` and `cwdIdentity` synchronously before forwarding. */
+  /** Compares the program, the test bundle and the folder of the registered launch with what Codebook checked. Called by {@link InlineLldbDebugAdapter.forwardSealedLaunch}. @returns What the owner and the editor are told of the first one that changed; `undefined` while none did. */
+  private changeSinceCheck():
+    { notice: LldbGateNotice; refusal: string } | undefined {
+    const { program, programIdentity, testBundle, cwd, cwdIdentity } =
+      this.expected
+    const checkedFiles = [
+      programIdentity && { path: program, identity: programIdentity },
+      testBundle,
+    ]
+    if (
+      checkedFiles.some(
+        (file) => file && !isUnchangedFile(file.path, file.identity),
+      )
+    )
+      return {
+        notice: { kind: 'binary-changed' },
+        refusal:
+          'The program changed after it was checked; Codebook did not start it.',
+      }
+    if (cwdIdentity && !isUnchangedDirectory(cwd, cwdIdentity))
+      return {
+        notice: { kind: 'cwd-changed' },
+        refusal:
+          'Working folder changed after it was approved; Codebook did not start the program.',
+      }
+    return undefined
+  }
+
+  /** Defense-in-depth: the `launch` that reaches `lldb-dap` carries the immutable registered launch, whatever the editor's request held, and nothing is forwarded once a part of it changed ({@link InlineLldbDebugAdapter.changeSinceCheck}, in the same synchronous step). */
   private forwardSealedLaunch(request: DebugProtocol.Request): void {
-    if (
-      this.expected.programIdentity &&
-      !isUnchangedFile(this.expected.program, this.expected.programIdentity)
-    ) {
-      this.expected.onGateNotice?.({ kind: 'binary-changed' })
-      this.answerWithError(
-        request,
-        'The program changed after it was checked; Codebook did not start it.',
-      )
-      return
-    }
-    if (
-      this.expected.cwdIdentity &&
-      !isUnchangedDirectory(this.expected.cwd, this.expected.cwdIdentity)
-    ) {
-      this.expected.onGateNotice?.({ kind: 'cwd-changed' })
-      this.answerWithError(
-        request,
-        'Working folder changed after it was approved; Codebook did not start the program.',
-      )
+    const change = this.changeSinceCheck()
+    if (change) {
+      this.expected.onGateNotice?.(change.notice)
+      this.answerWithError(request, change.refusal)
       return
     }
     const sealed: DebugProtocol.Request = {
@@ -658,6 +665,14 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
         cwd: this.expected.cwd,
         env: { ...this.expected.env },
         initCommands: [...this.expected.initCommands],
+        // After the process exists and before the editor sends its breakpoints: a module named earlier is dropped at the start.
+        ...(this.expected.testBundle
+          ? {
+              postRunCommands: [
+                addModuleCommand(this.expected.testBundle.path),
+              ],
+            }
+          : {}),
       },
     }
     this.gate.forwardLaunch(sealed)
@@ -967,9 +982,12 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
       this.failStream(parsed)
       return
     }
-    const readable = this.expected.readableValue
-      ? withReadableValues(parsed, this.expected.readableValue)
+    const located = this.expected.testBundle
+      ? withLocatedBreakpoints(parsed)
       : parsed
+    const readable = this.expected.readableValue
+      ? withReadableValues(located, this.expected.readableValue)
+      : located
     if (this.testScope) this.testScope.receive(readable)
     else this.deliverMessage(readable)
   }

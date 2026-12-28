@@ -63,7 +63,7 @@ const SAVED_SESSION_WARM_UP: Parameters<typeof entryRenderHarness>[1] = {
   holdNavigation: true,
   savedSession: { admission: 'saved' },
   entryAnswer: { status: 307, location: '/login' },
-  navigationLandings: ['/dashboard', '/dashboard'],
+  navigationLandings: ['/reception', '/reception'],
   documentReadyState: 'complete',
   loadingFromNavigation: 2,
   operations: {
@@ -206,7 +206,7 @@ test('a browser pause before the page sends its request reports that no request 
   )
   harness.pageRequest.start(
     '9',
-    `${APP_ORIGIN}/dashboard/invoices`,
+    `${APP_ORIGIN}/reception/bookings`,
     'Fetch',
     'main',
     'GET',
@@ -227,7 +227,7 @@ test('a browser pause before the page sends its request reports that no request 
       >
       return [method, path, type, window]
     }),
-    [['GET', '/dashboard/invoices', 'fetch', 1]],
+    [['GET', '/reception/bookings', 'fetch', 1]],
   )
 })
 
@@ -411,14 +411,14 @@ test('a server pause that holds the entry page’s navigation confirms its list 
   await armedServerThenBrowser(harness)
   harness.pageRequest.start(
     '1',
-    `${APP_ORIGIN}/dashboard`,
+    `${APP_ORIGIN}/reception`,
     'Document',
     'main',
     'GET',
     Date.now() / 1000,
   )
   // Act: the server's render pauses before it answers the page
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   const serverPause = await waitUntil(
     () => harness.run.view().participants.server?.snapshot,
     'the published server pause',
@@ -442,14 +442,14 @@ test('a server pause that holds the entry page’s navigation confirms its list 
     },
     {
       sinceOperation: 0,
-      requests: [['GET', '/dashboard', 'document', 'unanswered']],
+      requests: [['GET', '/reception', 'document', 'unanswered']],
       omitted: 0,
       settled: true,
     },
   )
   assert.match(
     fact.sentence,
-    /^Between the start of the entry load and this pause, Codebook observed the page send 1 request to the application: GET \/dashboard \(\d+ ms after the start of the entry load, no answer yet\)\.$/,
+    /^Between the start of the entry load and this pause, Codebook observed the page send 1 request to the application: GET \/reception \(\d+ ms after the start of the entry load, no answer yet\)\.$/,
   )
   assert.deepEqual(harness.pageRequestFlushTimeouts, [1_000])
 })
@@ -578,7 +578,7 @@ test('a request the page sends while a server stop waits for its classification 
   const stoppedSentAtMs = Date.now()
   harness.pageRequest.start(
     'late',
-    `${APP_ORIGIN}/dashboard/invoices`,
+    `${APP_ORIGIN}/reception/bookings`,
     'Fetch',
     'main',
     'GET',
@@ -588,7 +588,7 @@ test('a request the page sends while a server stop waits for its classification 
     () => Date.now() > stoppedSentAtMs + 20,
     'the stop waited for its classification',
   )
-  harness.server!.pauseCdp({ route: '/dashboard' })
+  harness.server!.pauseCdp({ route: '/reception' })
   const serverPause = await waitUntil(
     () => harness.run.view().participants.server?.snapshot,
     'the published server pause',
@@ -615,7 +615,7 @@ test('a request the page sends while a server stop waits for its classification 
       >
       return [method, path, window]
     }),
-    [['GET', '/dashboard/invoices', 0]],
+    [['GET', '/reception/bookings', 0]],
   )
 })
 
@@ -630,7 +630,7 @@ test('at the entry render after a saved-session warm-up load, the fact lists onl
   )
   harness.pageRequest.start(
     'warm',
-    `${APP_ORIGIN}/dashboard`,
+    `${APP_ORIGIN}/reception`,
     'Document',
     'main',
     'GET',
@@ -645,13 +645,13 @@ test('at the entry render after a saved-session warm-up load, the fact lists onl
   // Act: the real load sends its document request, and the server's render pauses before it answers
   harness.pageRequest.start(
     'entry',
-    `${APP_ORIGIN}/dashboard`,
+    `${APP_ORIGIN}/reception`,
     'Document',
     'main',
     'GET',
     Date.now() / 1000,
   )
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   const entryPause = await waitUntil(
     () => harness.run.view().participants.server?.snapshot,
     'the published entry-render pause',
@@ -678,7 +678,7 @@ test('at the entry render after a saved-session warm-up load, the fact lists onl
     {
       attribution: 'entry-load',
       sinceOperation: 0,
-      requests: [['GET', '/dashboard', 'document', 'unanswered']],
+      requests: [['GET', '/reception', 'document', 'unanswered']],
       omitted: 0,
     },
   )
@@ -711,7 +711,7 @@ test('at the entry render after a saved-session warm-up load, a late request of 
   )
   sendOfLoader(
     'warm',
-    '/dashboard',
+    '/reception',
     'Document',
     'warm-loader',
     Date.now() / 1000,
@@ -732,12 +732,12 @@ test('at the entry render after a saved-session warm-up load, a late request of 
   )
   sendOfLoader(
     'entry',
-    '/dashboard',
+    '/reception',
     'Document',
     'entry-loader',
     Date.now() / 1000,
   )
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   const entryPause = await waitUntil(
     () => harness.run.view().participants.server?.snapshot,
     'the published entry-render pause',
@@ -754,7 +754,7 @@ test('at the entry render after a saved-session warm-up load, a late request of 
       fact.requests.map((request) => [request.method, request.path]),
       fact.omitted,
     ],
-    [[['GET', '/dashboard']], 0],
+    [[['GET', '/reception']], 0],
   )
 })
 
@@ -916,7 +916,7 @@ test('a request event that arrives while the flush is held is listed at the brow
   )
   harness.pageRequest.start(
     '9',
-    `${APP_ORIGIN}/dashboard/invoices`,
+    `${APP_ORIGIN}/reception/bookings`,
     'Fetch',
     'main',
     'GET',
@@ -941,7 +941,7 @@ test('a request event that arrives while the flush is held is listed at the brow
     },
     {
       sinceOperation: 1,
-      requests: [['GET', '/dashboard/invoices', 'fetch', 'unanswered']],
+      requests: [['GET', '/reception/bookings', 'fetch', 'unanswered']],
       omitted: 0,
       settled: true,
     },
@@ -1202,11 +1202,11 @@ test('a request the page sends after the inspector reported a server pause and b
   const prepared = harness.run.prepare().catch((error: unknown) => error)
   await armedEntry(harness)
   // Act: the inspector's pause comes first; the page sends a request before the adapter's stopped arrives
-  harness.server!.pauseCdp({ route: '/dashboard' })
+  harness.server!.pauseCdp({ route: '/reception' })
   const inspectorPausedByMs = Date.now()
   harness.pageRequest.start(
     'late',
-    `${APP_ORIGIN}/dashboard/invoices`,
+    `${APP_ORIGIN}/reception/bookings`,
     'Fetch',
     'main',
     'GET',
@@ -1240,7 +1240,7 @@ test('a request the page sends after the inspector reported a server pause and b
       const { path, window } = plain(event.detail) as Record<string, unknown>
       return [path, window]
     }),
-    [['/dashboard/invoices', 0]],
+    [['/reception/bookings', 0]],
   )
 })
 
@@ -1263,7 +1263,7 @@ test('a pause whose fact is built after the next operation’s input was sent ke
   )
   harness.pageRequest.start(
     '9',
-    `${APP_ORIGIN}/dashboard/invoices`,
+    `${APP_ORIGIN}/reception/bookings`,
     'Fetch',
     'main',
     'GET',
@@ -1290,7 +1290,7 @@ test('a pause whose fact is built after the next operation’s input was sent ke
     },
     {
       sinceOperation: 1,
-      requests: [['GET', '/dashboard/invoices']],
+      requests: [['GET', '/reception/bookings']],
       dispatched: [1, 2],
     },
   )

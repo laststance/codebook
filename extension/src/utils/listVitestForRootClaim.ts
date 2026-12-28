@@ -1,14 +1,16 @@
-import { VITEST_FILE_LIST_TIMEOUT_MS } from '../constants'
+import { PROGRAM_RUNNING_TIMEOUT_MS } from '../constants'
 
 import {
   listVitestTestFiles,
-  VitestListingDeadlineError,
-  VitestListingFailedError,
   type ListVitestTestFilesRequest,
-  type RetryVitestListingRelease,
   type VitestListedFile,
-  type VitestListingReleaseFailure,
 } from './listVitestTestFiles'
+import {
+  RunnerListingDeadlineError,
+  RunnerListingFailedError,
+  type RetryRunnerListingRelease,
+  type RunnerListingReleaseFailure,
+} from './listWithTestRunner'
 
 /** How a root claim's listing ended: the files Vitest reported, or why there are none, with the error a refusal carries. */
 export type RootClaimListing =
@@ -25,7 +27,7 @@ export type RootClaimListing =
  * @example deadlinePassed('packages/a/src/a.test.ts').message // => "node-test's preparation deadline passed before Vitest could list packages/a/src/a.test.ts from the repository root."
  */
 const deadlinePassed = (filter: string) =>
-  new VitestListingDeadlineError(
+  new RunnerListingDeadlineError(
     `node-test's preparation deadline passed before Vitest could list ${filter} from the repository root.`,
   )
 
@@ -36,11 +38,11 @@ const deadlinePassed = (filter: string) =>
  * @param releaseFailure - The listing's failed release, if its process group could not be confirmed as ended.
  * @param context - The start's cancellation, whether its deadline has passed by now, and the cited file.
  * @returns The listing's outcome other than `listed`.
- * @example classifyFailedListing(new VitestListingFailedError('exit code 1'), undefined, { cancellation, deadlinePassedNow: false, filter }) // => { outcome: 'failed', error }
+ * @example classifyFailedListing(new RunnerListingFailedError('exit code 1'), undefined, { cancellation, deadlinePassedNow: false, filter }) // => { outcome: 'failed', error }
  */
 function classifyFailedListing(
   error: unknown,
-  releaseFailure: VitestListingReleaseFailure | undefined,
+  releaseFailure: RunnerListingReleaseFailure | undefined,
   context: {
     cancellation: AbortSignal
     deadlinePassedNow: boolean
@@ -57,12 +59,12 @@ function classifyFailedListing(
       ),
     }
   if (context.cancellation.aborted) return { outcome: 'cancelled', error }
-  if (error instanceof VitestListingDeadlineError)
+  if (error instanceof RunnerListingDeadlineError)
     return { outcome: 'deadline', error }
   // A deadline that passed while the listing ended and released refuses as one that passed before it.
   if (context.deadlinePassedNow)
     return { outcome: 'deadline', error: deadlinePassed(context.filter) }
-  if (error instanceof VitestListingFailedError)
+  if (error instanceof RunnerListingFailedError)
     return { outcome: 'failed', error }
   return {
     outcome: 'error',
@@ -75,13 +77,13 @@ function classifyFailedListing(
 
 /**
  * Lists the cited test from the opened root with the root's Vitest, for a root claim made before the run's history begins, and tells a clean failure Vitest itself reported apart from a cancelled start, a passed deadline, a listing whose process group could not be confirmed as ended and a listing Codebook could not run.
- * Called by the study environment's pre-history check through {@link planNodeTestExecution}; the listing runs within {@link VITEST_FILE_LIST_TIMEOUT_MS} and the start's preparation deadline, whichever ends first, and the deadline is read again once the listing ended.
+ * Called by the study environment's pre-history check through {@link planNodeTestExecution}; the listing runs within {@link PROGRAM_RUNNING_TIMEOUT_MS} and the start's preparation deadline, whichever ends first, and the deadline is read again once the listing ended.
  * @param request - The root's Vitest program, the opened root, the cited repository-relative file and no excludes.
  * @param run - The Node executable, the start's cancellation, its preparation deadline (epoch milliseconds on the clock `now`, `Date.now` by default), and who hears of a listing whose process group could not be confirmed as ended, before the run's history (or its journal) exists, with the retry that releases it at the run's stop.
  * @param list - The listing to run; tests replace it.
  * @returns
  * - `listed` with Vitest's entries.
- * - `failed`: Vitest ended with an error or wrote no readable list ({@link VitestListingFailedError}), and its process group ended.
+ * - `failed`: Vitest ended with an error or wrote no readable list ({@link RunnerListingFailedError}), and its process group ended.
  * - `unconfirmed`: the listing's process group could not be confirmed as ended, also when the start was cancelled meanwhile; its error names the group and the folder that was kept.
  * - `cancelled`: the start was cancelled.
  * - `deadline`: the deadline passed before, during or by the end of the listing.
@@ -98,8 +100,8 @@ export async function listVitestForRootClaim(
     deadlineAt: number
     now?: () => number
     onReleaseFailed?: (
-      failure: VitestListingReleaseFailure,
-      retryRelease: RetryVitestListingRelease,
+      failure: RunnerListingReleaseFailure,
+      retryRelease: RetryRunnerListingRelease,
     ) => void
   },
   list: typeof listVitestTestFiles = listVitestTestFiles,
@@ -109,13 +111,13 @@ export async function listVitestForRootClaim(
   const remainingMs = run.deadlineAt - now()
   if (remainingMs <= 0)
     return { outcome: 'deadline', error: deadlinePassed(request.filter) }
-  let releaseFailure: VitestListingReleaseFailure | undefined
+  let releaseFailure: RunnerListingReleaseFailure | undefined
   try {
     const files = await list({
       ...request,
       node: run.node,
       signal: run.cancellation,
-      timeoutMs: Math.min(VITEST_FILE_LIST_TIMEOUT_MS, remainingMs),
+      timeoutMs: Math.min(PROGRAM_RUNNING_TIMEOUT_MS, remainingMs),
       onReleaseFailed: (failure, retryRelease) => {
         releaseFailure = failure
         run.onReleaseFailed?.(failure, retryRelease)

@@ -43,8 +43,8 @@
     "operations": [
       {
         "kind": "choose",
-        "title": "Customer",
-        "selector": "#customer",
+        "title": "Attendee",
+        "selector": "#attendee",
         "value": "c1"
       },
       {
@@ -60,7 +60,7 @@
       },
       {
         "kind": "click",
-        "title": "Create Invoice",
+        "title": "Create Booking",
         "selector": "#create"
       }
     ],
@@ -149,9 +149,9 @@
         "afterOperation": 4
       }
     ],
-    "entryPath": "/dashboard/invoices/create"
+    "entryPath": "/reception/bookings/create"
   },
-  "configurationHash": "ef96fa4ada641b8d95647b68c2411048cf723544f100378ba36daa4cc8d9140d",
+  "configurationHash": "86e35eb87a2e92859f807dae3139375382821c3b64b75e233a0d7c3f43893ce7",
   "descriptor": {
     "itemId": "repository/interface/theme",
     "bookTitle": "Interface",
@@ -477,7 +477,7 @@
     {
       "index": 1,
       "kind": "choose",
-      "title": "Customer",
+      "title": "Attendee",
       "atMs": 1000,
       "state": "done",
       "ack": "yes",
@@ -507,7 +507,7 @@
     {
       "index": 4,
       "kind": "click",
-      "title": "Create Invoice",
+      "title": "Create Booking",
       "atMs": 3800,
       "state": "done",
       "ack": "yes",

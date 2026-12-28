@@ -3,13 +3,13 @@ import type { BundleSource } from '../repositoryBundle'
 
 import type { NextPagesDiscoveryCache } from './createNextPagesDiscoveryCache'
 import { DiscoveryBudgetError } from './discoveryBudgetError'
-import { selectEvaluatedModule } from './extractDevelopmentModule'
 import type { NextRouteFolder } from './findNextRouteFolder'
 import { lineMappingOf } from './lineMappingOf'
 import { nextServerOnlyFileReasonOfStop } from './nextServerOnlyFileReason'
 import { readNextChunkModules } from './readNextChunkModules'
 import type { ResolvedNextPackage } from './resolveNextPackage'
 import type { NextPagesRoute } from './resolveNextPagesRoute'
+import { selectNextModule } from './selectNextModule'
 import { spendNextPagesDiscovery } from './spendNextPagesDiscovery'
 
 /** Why a declared Pages line runs only on the server, or `unknown` when that is not established. */
@@ -19,7 +19,7 @@ export type NextServerOnlyReason =
 
 /** What {@link readNextServerOnlyReason} needs about one declared stop that the browser run could not seal or map. */
 type NextServerOnlyRequest = {
-  /** The run's Next app: its package root holds the server compile (`.next`), and it maps the stop's repository-relative source to the package-relative module path Next names. */
+  /** The run's Next app: its build folder holds the server compile, and it maps the stop's repository-relative source to the package-relative module path Next names. */
   nextPackage: ResolvedNextPackage
   /** The stop's source, repository-relative as a book cites it, e.g. `examples/app/src/pages/index.tsx` (`src/pages/index.tsx` for the root app). */
   path: string
@@ -27,7 +27,7 @@ type NextServerOnlyRequest = {
   line: OneBasedLine
   /** The Pages folder Next reads ({@link findNextPagesSource}). */
   folder: NextRouteFolder<'pages'>
-  /** The route's compiled page, e.g. `pages/index.js`; its server compile is `.next/dev/server/<compiledPath>`. */
+  /** The route's compiled page, e.g. `pages/index.js`; its server compile is `server/<compiledPath>` in the build folder. */
   compiledPath: NextPagesRoute['compiledPath']
   /** The stop's sealed browser module, when it was sealed; without it no evidence is read. */
   clientBundle?: BundleSource
@@ -67,7 +67,7 @@ export async function readNextServerOnlyReason(
     return { kind: 'unknown' }
   const serverMapsLine = await spendNextPagesDiscovery(
     request.cache,
-    request.nextPackage.packageRoot,
+    request.nextPackage,
     request.signal,
     async (step) => {
       try {
@@ -78,7 +78,7 @@ export async function readNextServerOnlyReason(
           `server/${request.compiledPath}`,
         )
         if (!chunk) return false
-        const serverBundle = selectEvaluatedModule(
+        const serverBundle = selectNextModule(
           chunk.moduleTexts,
           {
             sourcePath: clientBundle.sourcePath,
@@ -86,7 +86,7 @@ export async function readNextServerOnlyReason(
             chunkPath: chunk.chunkPath,
             chunkHash: chunk.chunkHash,
           },
-          `webpack-internal:///(pages-dir-node)/./${packagePath}`,
+          { layer: 'pages-dir-node', modulePath: `./${packagePath}` },
           step.deadline,
         )
         return Boolean(

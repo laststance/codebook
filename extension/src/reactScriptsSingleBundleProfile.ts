@@ -10,7 +10,6 @@ import {
   reactScriptsUnmappedLineRefusal,
 } from './reactScriptsRefusals'
 import type { SingleBundleProfile } from './singleBundleProfile'
-import { DEFAULT_SOURCE_MAP_LIMITS } from './sourceMapLimits'
 
 /**
  * Builds the `SOURCE_CHANGED` refusal of a stop file that is no longer the text react-scripts compiled.
@@ -26,7 +25,7 @@ function reactScriptsSourceChangedRefusal(path: string): StudyError {
 }
 
 /**
- * The react-scripts adapter's single-bundle profile: its refusals and messages, today's limits, the first entry-page script that ends in the bundle path, and a map named by the bundle's `sourceMappingURL` on the owned origin.
+ * The react-scripts adapter's single-bundle profile: its refusals and messages, the first entry-page script that ends in the bundle path, and a map named by the bundle's `sourceMappingURL` on the owned origin.
  * Used by {@link readReactScriptsServedBundle} and {@link sealReactScriptsStop}; its behavior is pinned by the react-scripts suite.
  */
 export const REACT_SCRIPTS_SINGLE_BUNDLE_PROFILE: SingleBundleProfile =
@@ -36,14 +35,12 @@ export const REACT_SCRIPTS_SINGLE_BUNDLE_PROFILE: SingleBundleProfile =
       ambiguousSource: reactScriptsAmbiguousSourceRefusal,
       nodeModules: reactScriptsSealedNodeModulesRefusal,
       unmappedLine: reactScriptsUnmappedLineRefusal,
-      // react-scripts words the value of each limit itself.
-      mapLimit: (limit) => reactScriptsMapLimitRefusal(limit),
+      mapLimit: reactScriptsMapLimitRefusal,
       mapUnreadable: reactScriptsMapUnreadableRefusal,
       sourceChanged: reactScriptsSourceChangedRefusal,
       // A map that names no file of the app is a map of another folder.
       notInEntryBundle: reactScriptsSealedOutsidePackageRefusal,
     },
-    limits: DEFAULT_SOURCE_MAP_LIMITS,
     selectBundleScript(scripts) {
       for (const candidate of scripts)
         if (candidate.pathname.endsWith(REACT_SCRIPTS_BUNDLE_PATH))

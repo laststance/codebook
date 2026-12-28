@@ -344,8 +344,8 @@ test('proxyPaths on expo-web-dev is refused with the vite-dev-only sentence', ()
   // Arrange
   const input = configuration({
     adapter: 'expo-web-dev',
-    packageRoot: 'apps/app',
-    source: { ...API_STOP.source, path: 'apps/app/src/App.tsx' },
+    packageRoot: 'apps/mobile',
+    source: { ...API_STOP.source, path: 'apps/mobile/src/App.tsx' },
     apiServer: {
       ...API_SERVER,
       packageRoot: 'apps/api',
@@ -388,22 +388,22 @@ test('expo-web-dev keeps refusing an API folder nested in the app folder and equ
   const expo = (apiRoot: string) =>
     configuration({
       adapter: 'expo-web-dev',
-      packageRoot: 'apps/app',
-      source: { ...API_STOP.source, path: 'apps/app/src/App.tsx' },
+      packageRoot: 'apps/mobile',
+      source: { ...API_STOP.source, path: 'apps/mobile/src/App.tsx' },
       apiServer: { ...API_SERVER, packageRoot: apiRoot },
       additionalStops: undefined,
     })
   // Act
-  const issues = ['apps/app/api', 'apps/app'].map((root) =>
+  const issues = ['apps/mobile/api', 'apps/mobile'].map((root) =>
     issuesOf(expo(root)),
   )
   // Assert
   assert.match(
     issues[0]!,
-    /^apiServer\.packageRoot: apiServer\.packageRoot "apps\/app\/api" and the app's packageRoot "apps\/app" must not contain one another/m,
+    /^apiServer\.packageRoot: apiServer\.packageRoot "apps\/mobile\/api" and the app's packageRoot "apps\/mobile" must not contain one another/m,
   )
   assert.match(
     issues[1]!,
-    /^apiServer\.packageRoot: apiServer\.packageRoot "apps\/app" and the app's packageRoot "apps\/app" must not contain one another/m,
+    /^apiServer\.packageRoot: apiServer\.packageRoot "apps\/mobile" and the app's packageRoot "apps\/mobile" must not contain one another/m,
   )
 })

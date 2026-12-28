@@ -109,90 +109,84 @@ export function describeWikiUpdate(
    * Words the running line of a Cursor update; called by {@link describeRunning}.
    * @param running - The running state.
    * @param since - When the run started, as the learner's local time.
-   * @param bound - The run's bound in whole minutes, for example "15 minutes".
+   * @param limit - How long nothing may be written, for example "20 minutes".
    * @returns The description: preparing a new site once a candidate is staged, started and bounded before that.
-   * @example describeRunningInCursor(running, '21:00', '15 minutes').lead // => 'Updating LLM Wiki…'
+   * @example describeRunningInCursor(running, '21:00', '20 minutes').lead // => 'Updating LLM Wiki…'
    */
   const describeRunningInCursor = (
     running: WikiUpdateStatusOf<'running'>,
     since: string,
-    bound: string,
+    limit: string,
   ): WikiUpdateDescription =>
     describe(
       'Updating LLM Wiki…',
       (running.candidateStaged
-        ? ' Cursor Agent is preparing a new site (started ' +
-          since +
-          ', up to ' +
-          bound +
-          ').'
-        : ' Cursor Agent started at ' +
-          since +
-          ' and may take up to ' +
-          bound +
-          '.') +
-        ' Cancel it from the notification in Cursor. This site stays readable.',
+        ? ' Cursor Agent is preparing a new site (started ' + since + ').'
+        : ' Cursor Agent started at ' + since + '.') +
+        ' Codebook stops it when it writes nothing for ' +
+        limit +
+        '. Cancel it from the notification in Cursor. This site stays readable.',
     )
   /**
    * Words the running line of a VS Code update, whose request went to the chat; called by {@link describeRunning}.
    * @param running - The running state.
    * @param since - When the request was sent, as the learner's local time.
-   * @param bound - The watch's bound in whole minutes, for example "15 minutes".
+   * @param limit - How long nothing may be written, for example "20 minutes".
    * @returns The description: the chat is preparing a new site once a candidate is staged, the request and where to follow it before that; an output outside the project adds why the chat asks to approve each step; the line ends with what to do after a refused step, which the editor's short notification does not say.
-   * @example describeRunningInVsCode(running, '21:00', '15 minutes').lead // => 'Updating LLM Wiki…'
+   * @example describeRunningInVsCode(running, '21:00', '20 minutes').lead // => 'Updating LLM Wiki…'
    */
   const describeRunningInVsCode = (
     running: WikiUpdateStatusOf<'running'>,
     since: string,
-    bound: string,
+    limit: string,
   ): WikiUpdateDescription =>
     describe(
       'Updating LLM Wiki…',
       (running.candidateStaged
         ? ' The VS Code chat is preparing a new site (request sent ' +
           since +
-          '). Approve the steps it asks for. Codebook watches for the publish for up to '
+          '). Approve the steps it asks for. Codebook watches for the publish until nothing is written for '
         : ' The request went to the VS Code chat at ' +
           since +
-          '. Follow it there and approve the steps it asks for. Codebook watches for the new site for up to ') +
-        bound +
+          '. Follow it there and approve the steps it asks for. Codebook watches for the new site until nothing is written for ') +
+        limit +
         '. This site stays readable.' +
         // The chat asks for each step outside the workspace; the learner should know why and how to avoid it.
         (running.isOutputOutsideProject
           ? ' ' + wording.outsideOutputApprovalsNote
           : '') +
-        // Once the chat asked for an approval Codebook does not see it stop: a learner who refused a step and stays on this page would wait out the bound. The watch's Stop watching is its entry in the status bar.
+        // Once the chat asked for an approval Codebook does not see it stop: a learner who refused a step and stays on this page would wait out the limit. The watch's Stop watching is its entry in the status bar.
         ' ' +
         wording.refusedStepAdvice +
-        ' in the editor’s status bar; otherwise Codebook keeps watching for the whole ' +
-        bound +
+        ' in the editor’s status bar; otherwise Codebook keeps watching until nothing is written for ' +
+        limit +
         '.',
     )
   /**
    * Words the running line of an Antigravity update, whose request went to Antigravity's Agent panel; called by {@link describeRunning}.
    * @param running - The running state.
    * @param since - When the request was sent, as the learner's local time.
-   * @param bound - The watch's bound in whole minutes, for example "15 minutes".
+   * @param limit - How long nothing may be written, for example "20 minutes".
    * @returns The description naming Antigravity's Agent panel and Stop watching.
-   * @example describeRunningInAntigravity(running, '21:00', '15 minutes').lead // => 'Updating LLM Wiki…'
+   * @example describeRunningInAntigravity(running, '21:00', '20 minutes').lead // => 'Updating LLM Wiki…'
    */
   const describeRunningInAntigravity = (
     running: WikiUpdateStatusOf<'running'>,
     since: string,
-    bound: string,
+    limit: string,
   ): WikiUpdateDescription =>
     describe(
       'Updating LLM Wiki…',
       (running.candidateStaged
         ? ' Antigravity’s Agent panel is preparing a new site (request sent ' +
           since +
-          '). Codebook watches for the publish for up to '
+          '). Codebook watches for the publish until nothing is written for '
         : ' The request went to Antigravity’s Agent panel at ' +
           since +
-          '. Follow it there in case it asks for confirmation. Codebook watches for the new site for up to ') +
-        bound +
-        '. This site stays readable. If you stop the request in the Agent panel, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching for the whole ' +
-        bound +
+          '. Follow it there in case it asks for confirmation. Codebook watches for the new site until nothing is written for ') +
+        limit +
+        '. This site stays readable. If you stop the request in the Agent panel, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching until nothing is written for ' +
+        limit +
         '.',
     )
   /** Names the chat that only gets a draft, as {@link wikiDraftChatOf} does; the browser page runs this function alone, so it can call nothing outside itself. */
@@ -206,15 +200,15 @@ export function describeWikiUpdate(
    * Words the running line of an update whose request was placed in Devin Local or Claude Code for the learner to send; called by {@link describeRunning}.
    * @param running - The running state.
    * @param since - When the request was placed, as the learner's local time.
-   * @param bound - The watch's bound in whole minutes, for example "15 minutes".
+   * @param limit - How long nothing may be written, for example "20 minutes".
    * @param chat - The chat's name.
    * @returns The description naming the chat, pressing Enter there, and Stop watching.
-   * @example describeRunningAsDraft(running, '21:00', '15 minutes', 'Devin Local').lead // => 'Updating LLM Wiki…'
+   * @example describeRunningAsDraft(running, '21:00', '20 minutes', 'Devin Local').lead // => 'Updating LLM Wiki…'
    */
   const describeRunningAsDraft = (
     running: WikiUpdateStatusOf<'running'>,
     since: string,
-    bound: string,
+    limit: string,
     chat: string,
   ): WikiUpdateDescription => {
     if (running.isAwaitingPlacement)
@@ -235,19 +229,19 @@ export function describeWikiUpdate(
           chat +
           ' at ' +
           since +
-          '). Codebook watches for the publish for up to '
+          '). Codebook watches for the publish until nothing is written for '
         : ' Ready in ' +
           chat +
           ' (placed at ' +
           since +
           ') — if the request is still a draft, press Enter in ' +
           chat +
-          ' to start it; if you already sent it, Codebook watches for the new site for up to ') +
-        bound +
+          ' to start it; if you already sent it, Codebook watches for the new site until nothing is written for ') +
+        limit +
         '. This site stays readable. If you do not send it or stop it in ' +
         chat +
-        ', press Stop watching in the editor’s status bar; otherwise Codebook keeps watching for the whole ' +
-        bound +
+        ', press Stop watching in the editor’s status bar; otherwise Codebook keeps watching until nothing is written for ' +
+        limit +
         '.',
     )
   }
@@ -261,15 +255,15 @@ export function describeWikiUpdate(
     running: WikiUpdateStatusOf<'running'>,
   ): WikiUpdateDescription => {
     const since = wording.formatTime(running.startedAt)
-    const bound = minutes(running.timeoutMs)
+    const limit = minutes(running.timeoutMs)
     if (running.host === 'cursor')
-      return describeRunningInCursor(running, since, bound)
+      return describeRunningInCursor(running, since, limit)
     if (running.host === 'antigravity')
-      return describeRunningInAntigravity(running, since, bound)
+      return describeRunningInAntigravity(running, since, limit)
     const draftChat = draftChatName(running.host)
     if (draftChat !== undefined)
-      return describeRunningAsDraft(running, since, bound, draftChat)
-    return describeRunningInVsCode(running, since, bound)
+      return describeRunningAsDraft(running, since, limit, draftChat)
+    return describeRunningInVsCode(running, since, limit)
   }
   /**
    * Words a successful update with what it was checked against; called by {@link describeEnded} for the state `succeeded`.
@@ -461,11 +455,39 @@ export function describeWikiUpdate(
     )
   }
   /**
-   * Words an update that passed its bound, by its host; called by {@link describeStoppedRun} for the state `timed-out`.
+   * Says what to do about a chat that Codebook no longer watches and did not stop; called by {@link describeTimedOut}.
+   * Why no "now": the editor keeps the notice on screen and the chat goes on, so each state the chat can be in gets a step that works (a press is refused while Codebook waits for that chat).
+   * @param host - The editor whose chat had the update.
+   * @returns The sentences.
+   * @example stepAfterWatch('vscode') // => 'Check the VS Code chat: answer it if it waits for you; …'
+   */
+  const stepAfterWatch = (
+    host: WikiUpdateStatusOf<'timed-out'>['host'],
+  ): string => {
+    const draftChat = draftChatName(host)
+    if (draftChat !== undefined)
+      return (
+        'Check ' +
+        draftChat +
+        ': press Enter if you have not sent the request yet, answer it if it waits for you, or let it finish if it is still working (it can still publish, and the Wiki page says when it has). If you cleared or stopped it, or it reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for ' +
+        draftChat +
+        '.'
+      )
+    const isAntigravity = host === 'antigravity'
+    return (
+      'Check ' +
+      (isAntigravity ? 'Antigravity’s Agent panel' : 'the VS Code chat') +
+      ': answer it if it waits for you; let it finish if it is still working (it can still publish, and the Wiki page says when it has). If it stopped or reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for ' +
+      (isAntigravity ? 'that agent' : 'that chat') +
+      '.'
+    )
+  }
+  /**
+   * Words an update that passed a limit, by its host; called by {@link describeStoppedRun} for the state `timed-out`.
    * @param timedOut - The timed-out state.
    * @param at - When the run was stopped, as the learner's local time.
    * @param replaced - Whether the site on disk was replaced before the stop.
-   * @returns The description: "Update timed out" for Cursor, whose agent was stopped, with the bound in minutes and the next step; "No new site appeared" for VS Code, whose chat was not stopped with the watch and can still publish: what held when the watch stopped, in words that stay true after a later publish, and a step for a chat that waits for the learner, one that still works and one that stopped (the press that Codebook refuses while it waits for that chat, and the override the refusal offers).
+   * @returns The description: "Update timed out" for Cursor, whose agent was stopped, with the limit in minutes and the next step; "No new site appeared" for VS Code, whose chat was not stopped with the watch and can still publish: what held when the watch stopped, in words that stay true after a later publish, and a step for a chat that waits for the learner, one that still works and one that stopped (the press that Codebook refuses while it waits for that chat, and the override the refusal offers).
    * @example describeTimedOut(timedOut, '21:15', false).lead // => 'Update timed out'
    */
   const describeTimedOut = (
@@ -473,54 +495,31 @@ export function describeWikiUpdate(
     at: string,
     replaced: boolean,
   ): WikiUpdateDescription => {
-    const bound = minutes(timedOut.timeoutMs)
+    const limit = minutes(timedOut.timeoutMs)
     if (timedOut.host === 'cursor')
       return describe(
         'Update timed out',
-        ': Cursor Agent did not finish within ' +
-          bound +
+        ': Cursor Agent ' +
+          (timedOut.wasSilent
+            ? 'wrote nothing for '
+            : 'did not finish within ') +
+          limit +
           ' and was stopped at ' +
           at +
           (replaced
             ? ' after it replaced the site on disk; ' + freshnessStep
             : '. The last usable site is kept. Press Update LLM Wiki to try again.'),
       )
-    const draftChat = draftChatName(timedOut.host)
-    if (draftChat !== undefined)
-      return describe(
-        'No new site appeared',
-        ' within ' +
-          bound +
-          ', so Codebook stopped watching at ' +
-          at +
-          (replaced
-            ? '. The site on disk changed during the watch; ' + freshnessStep
-            : '. Nothing had been replaced by then. Check ' +
-              draftChat +
-              ': press Enter if you have not sent the request yet, answer it if it waits for you, or let it finish if it is still working (it can still publish, and the Wiki page says when it has). If you cleared or stopped it, or it reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for ' +
-              draftChat +
-              '.'),
-      )
-    const checkTarget =
-      timedOut.host === 'antigravity'
-        ? 'Antigravity’s Agent panel'
-        : 'the VS Code chat'
-    const waitedSubject =
-      timedOut.host === 'antigravity' ? 'that agent' : 'that chat'
     return describe(
       'No new site appeared',
-      ' within ' +
-        bound +
+      (timedOut.wasSilent ? ': nothing was written for ' : ' within ') +
+        limit +
         ', so Codebook stopped watching at ' +
         at +
         (replaced
           ? '. The site on disk changed during the watch; ' + freshnessStep
-          : // The editor keeps this notice on screen and the chat goes on: nothing here may say "now", and each state the chat can be in gets a step that works (a press is refused while Codebook waits for that chat).
-            '. Nothing had been replaced by then. Check ' +
-            checkTarget +
-            ': answer it if it waits for you; let it finish if it is still working (it can still publish, and the Wiki page says when it has). If it stopped or reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for ' +
-            waitedSubject +
-            '.'),
+          : '. Nothing had been replaced by then. ' +
+            stepAfterWatch(timedOut.host)),
     )
   }
   /**

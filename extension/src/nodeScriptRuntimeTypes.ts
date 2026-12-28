@@ -1,3 +1,4 @@
+import type { LibraryPackageManagerName } from './constants'
 import type { StudyError } from './errors'
 import type { NodeScriptEnd } from './nodeScriptHistorySchemas'
 import type {
@@ -45,7 +46,7 @@ export type LibraryRunView = {
   /** The repository's HEAD before the build. */
   revision?: string
   dirty?: boolean
-  packageManager?: { name: 'pnpm' | 'npm'; version: string | null }
+  packageManager?: { name: LibraryPackageManagerName; version: string | null }
   buildMs?: number
   packMs?: number
   tarballSha256?: string

@@ -51,18 +51,13 @@ test('every kind this version draws in a replay stands in the reference with an 
   })
 })
 
-// Value: protects=a chat that plans the figures of a long run; fails_when=the reference leaves out how many figures and values a replay takes, or names others than a save checks, so the chat learns them from a refusal; why_new=0.2.196 review; seam=none
-test('the reference names how many figures and values a replay takes', async () => {
+// Value: protects=a chat that plans the figures of a long run; fails_when=the reference leaves out how many values the figures of a replay may hold, or names another number than a save checks, so the chat learns it from a refusal; why_new=0.2.196 review; seam=none
+test('the reference names how many values the figures of a replay hold at most', async () => {
   // Act
   const text = await readBundledSkillFile('references/explainer-recorded.md')
 
   // Assert
-  assert.ok(
-    text.includes(
-      'A replay takes at most 24 figures, with at most 600 values and gaps together.',
-    ),
-  )
-  assert.equal(REPLAY_FIGURE_LIMITS.records, 24)
+  assert.match(text, /at most 600 values and gaps together/)
   assert.equal(REPLAY_FIGURE_LIMITS.cells, 600)
 })
 
@@ -78,7 +73,6 @@ test('both save tools describe their figures as a list of records and no more', 
   assert.deepEqual(schema, {
     description:
       "Optional figures of the saved explanation (Explainer Patterns), drawn from the recorded values of this run: a list of records. Read references/explainer-recorded.md in Codebook's skill folder for the kinds and their fields. They are saved with the content or the learningSummary of the same call. Leave the field out to keep the figures the replay has; [] takes them away.",
-    maxItems: 24,
     type: 'array',
     items: {
       type: 'object',

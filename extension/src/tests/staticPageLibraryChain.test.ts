@@ -9,9 +9,10 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import {
   staticPageLibraryPathAbsentFailureText,
   staticPageLibraryPathAbsentRefusal,
+  staticPageLibrarySealRefusal,
 } from '../staticPageRefusals'
 import { CdnImportRedirect } from '../utils/cdnImportRedirect'
-import { findCdnPackageImports } from '../utils/findCdnPackageImports'
+import { findCdnPackageAddresses } from '../utils/findCdnAddresses'
 import { followPackedRelativeImports } from '../utils/followPackedRelativeImports'
 import { SingleBundleCache } from '../utils/readSingleServedBundle'
 import { readStaticPageScriptTexts } from '../utils/readStaticPageScriptTexts'
@@ -44,20 +45,15 @@ test('a CDN import of the library written in a same-origin script file is found'
   const html =
     '<script src="main.js"></script><script src="https://other.example.test/x.js"></script><script src="//other.example.test/y.js"></script><script src="%E0%A4%A.js"></script><script src="missing.js"></script>'
   // Act
-  const texts = await readStaticPageScriptTexts(
+  const { texts } = await readStaticPageScriptTexts(
     repository.pageFolder,
     'index.html',
     html,
   )
-  const imports = findCdnPackageImports(html, 'lib', texts)
+  const addresses = findCdnPackageAddresses(html, 'lib', texts)
   // Assert
-  assert.deepEqual(imports, [
-    {
-      url: 'https://unpkg.com/lib@latest/dist/lib.mjs',
-      path: 'dist/lib.mjs',
-    },
-  ])
-  assert.deepEqual(findCdnPackageImports(html, 'lib'), [])
+  assert.deepEqual(addresses, ['https://unpkg.com/lib@latest/dist/lib.mjs'])
+  assert.deepEqual(findCdnPackageAddresses(html, 'lib'), [])
 })
 
 // Value: protects=a same-origin app.js that imports the library from a CDN is still read when many remote script references precede it; fails_when=the script read budget is spent on remote references before they are filtered out; why_new=Cycle 0105 hosted review (budget counted remote scripts); seam=none; no_claim=more same-origin scripts than the budget
@@ -75,7 +71,7 @@ test('a same-origin script after many remote script references is still read', a
   ).join('')
   const html = `${remoteScripts}<script src="app.js"></script>`
   // Act
-  const texts = await readStaticPageScriptTexts(
+  const { texts } = await readStaticPageScriptTexts(
     repository.pageFolder,
     'index.html',
     html,
@@ -141,12 +137,8 @@ test('a stop in a chunk the packed entry file imports is sealed', async (context
       examplePackageRoot: 'examples/page',
       packedRoot: library.packedRoot,
       files: library.files,
-      imports: [
-        {
-          url: 'https://unpkg.com/lib@latest/dist/lib.mjs',
-          path: 'dist/lib.mjs',
-        },
-      ],
+      addresses: ['https://unpkg.com/lib@latest/dist/lib.mjs'],
+      unreadScripts: [],
     },
   )
   // Assert
@@ -172,31 +164,52 @@ function textFiles(texts: Record<string, string>): PackedLibraryFiles {
   }
 }
 
-// Value: protects=following relative imports stops at three levels and sixteen files, so a deep or wide chunk graph cannot make the seal read without bound; fails_when=the limits are removed or off by one; no_claim=which chunk a stop lives in
-test('relative imports are followed three levels deep and sixteen files wide', async () => {
+// Value: protects=a stop in a file that the library reaches through many others is found: every file is followed, each once, also when two import each other; fails_when=the search ends at a level or a number of files, or never ends; no_claim=the bound in bytes
+test('relative imports are followed to the end, each file once', async () => {
   // Arrange
-  const deep = textFiles({
-    'a.mjs': "import './b.mjs'",
-    'b.mjs': "import './c.mjs'",
-    'c.mjs': "export * from './d.mjs'",
-    'd.mjs': "import('./e.mjs')",
-    'e.mjs': '',
+  const chain = Array.from({ length: 40 }, (_, index) => [
+    `f${index}.mjs`,
+    `import './f${index + 1}.mjs'\nimport './f0.mjs'`,
+  ])
+  const files = textFiles({
+    ...Object.fromEntries(chain),
+    'f40.mjs': 'export const last = 1',
   })
-  const wide = textFiles({
-    'a.mjs': Array.from(
-      { length: 30 },
-      (_, index) => `import './w${index}.mjs'`,
-    ).join('\n'),
-  })
-  const entry = [{ url: 'https://unpkg.com/lib@1/a.mjs', path: 'a.mjs' }]
   // Act
-  const deepPaths = (await followPackedRelativeImports(deep, 'lib', entry)).map(
-    (file) => file.path,
+  const { files: found, isWhole } = await followPackedRelativeImports(
+    files,
+    'lib',
+    ['https://unpkg.com/lib@1/f0.mjs'],
   )
-  const widePaths = await followPackedRelativeImports(wide, 'lib', entry)
   // Assert
-  assert.deepEqual(deepPaths, ['a.mjs', 'b.mjs', 'c.mjs', 'd.mjs'])
-  assert.equal(widePaths.length, 16)
+  assert.equal(found.length, 41)
+  assert.equal(found.at(-1)?.url, 'https://unpkg.com/lib@1/f40.mjs')
+  assert.equal(isWhole, true)
+})
+
+// Value: protects=a stop that was not found in a search that left something out says what was not looked at, so nobody reads it as "the page does not load this file"; fails_when=the refusal names no script or no limit; no_claim=the search itself
+test('a stop that a cut search did not find is refused with what was not looked at', () => {
+  // Arrange
+  const identity = {
+    reason: 'library-not-in-build' as const,
+    packageRoot: 'examples/page',
+    library: 'lib',
+    file: 'src/a.ts',
+  }
+  // Act
+  const whole = staticPageLibrarySealRefusal({ ...identity, unreadScripts: [] })
+  const cut = staticPageLibrarySealRefusal({
+    ...identity,
+    unreadScripts: ['vendor/big.js'],
+    isLibraryCut: true,
+  })
+  // Assert
+  assert.equal(whole.details?.notLookedAt, undefined)
+  assert.deepEqual(cut.details?.notLookedAt, [
+    "the page's script vendor/big.js",
+    "the library's files past 128 MiB",
+  ])
+  assert.match(cut.message, /Not looked at: the page's script vendor\/big\.js/)
 })
 
 // Value: protects=a malformed percent-encoding in a sourceMappingURL serves the script unchanged instead of throwing, and a map source written as file:// is named by its path while webpack:// stays as written; fails_when=decodeURI throws out of read, or a URL source is resolved into a bogus path below the packed folder; no_claim=maps with sourceRoot
@@ -277,6 +290,7 @@ test('a packed file that fails to serve fails the paused request instead of hang
       absenceCause: async () => 'absent',
     },
     record: () => undefined,
+    importMapKeys: [],
     onPathAbsent: () => undefined,
   })
   await redirect.enable()
@@ -309,6 +323,7 @@ test('an oversized file and a directory are told apart from an absent path', asy
     packageName: 'lib',
     files: library.files,
     record: () => undefined,
+    importMapKeys: [],
     onPathAbsent: (path, cause) => causes.push(`${path}:${cause}`),
   })
   await redirect.enable()
@@ -424,12 +439,8 @@ test('a library stop in a build with an inline map is sealed', async (context) =
       examplePackageRoot: 'examples/page',
       packedRoot: library.packedRoot,
       files: library.files,
-      imports: [
-        {
-          url: 'https://unpkg.com/lib@latest/dist/lib.mjs',
-          path: 'dist/lib.mjs',
-        },
-      ],
+      addresses: ['https://unpkg.com/lib@latest/dist/lib.mjs'],
+      unreadScripts: [],
     },
   )
   // Assert

@@ -40,21 +40,21 @@ test('lists the specifiers of import and export-from statements and skips look-a
   ])
 })
 
-// Value: protects=a script with a huge white space run is scanned in linear time and past the scan limit nothing is read; fails_when=the clause walk backtracks or the scan limit is dropped, freezing codebook_status; why_new=no test names listStaticImportSpecifiers; seam=none; no_claim=exact limit value (only that it is bounded)
-test('scans a script made of a million spaces after import without stalling and ignores imports past the scan limit', () => {
+// Value: protects=a script with a huge white space run is scanned in linear time, and an import far into a long script is found; fails_when=the clause walk backtracks and freezes codebook_status, or the end of a script goes unread; no_claim=scripts past the size limit
+test('scans a script made of a million spaces after import without stalling and finds an import after a million characters', () => {
   // Arrange
   const hostile = `import${' '.repeat(1_000_000)}x`
-  const pastLimit = `${' '.repeat(1_048_576)}\nimport y from 'late'`
+  const long = `${' '.repeat(1_048_576)}\nimport y from 'late'`
 
   // Act
   const startedAt = Date.now()
   const hostileSpecifiers = listStaticImportSpecifiers(hostile)
-  const pastLimitSpecifiers = listStaticImportSpecifiers(pastLimit)
+  const longSpecifiers = listStaticImportSpecifiers(long)
   const elapsedMs = Date.now() - startedAt
 
   // Assert
   assert.deepEqual(hostileSpecifiers, [])
-  assert.deepEqual(pastLimitSpecifiers, [])
+  assert.deepEqual(longSpecifiers, ['late'])
   // gstack-timing-ok: the bound is the contract (no host freeze); a backtracking walk never finishes on a million spaces, a linear one takes milliseconds, so 2 s leaves room for coverage and a loaded runner
   assert.ok(elapsedMs < 2000, `scan took ${elapsedMs} ms`)
 })
@@ -101,14 +101,8 @@ test('lists relative packed imports once each and drops those leaving the packag
 
   // Assert
   assert.deepEqual(imports, [
-    {
-      url: 'https://unpkg.com/lib@1.0.0/dist/chunk.mjs',
-      path: 'dist/chunk.mjs',
-    },
-    {
-      url: 'https://unpkg.com/lib@1.0.0/extra/util.mjs',
-      path: 'extra/util.mjs',
-    },
+    'https://unpkg.com/lib@1.0.0/dist/chunk.mjs',
+    'https://unpkg.com/lib@1.0.0/extra/util.mjs',
   ])
 })
 

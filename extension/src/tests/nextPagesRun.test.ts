@@ -25,7 +25,6 @@ const NO_STOPS: never[] = []
 
 /** The answer of route manifests that do not list the entry path while the Pages manifest exists. */
 const UNRESOLVED_WITH_PAGES = {
-  settings: {},
   kind: 'unresolved',
   manifests: { pages: true, app: false },
 } as const
@@ -141,27 +140,6 @@ async function startThroughService(
 
 // --- The run sequence table ---
 
-// Value: protects=a basePath setting is refused first, before the redirect the same entry answered, with the Next version and before any browser opens; fails_when=the redirect wins, the version is missing or a browser opens; why_new=Cycle 0065 sequence table (setting + redirect); seam=scripted entry answer and route manifests; no_claim=reading routes-manifest.json (readNextRouteManifests tests)
-test('a Pages run whose project sets basePath and whose entry redirects is refused for the setting before any browser opens', async (context) => {
-  // Arrange
-  const harness = await configuredRuntimeHarness(context, undefined, NO_STOPS, {
-    nextPages: {
-      entry: { status: 307, location: '/docs' },
-      manifests: { ...UNRESOLVED_WITH_PAGES, settings: { basePath: '/docs' } },
-    },
-  })
-  // Act
-  const failure = await preparationFailure(harness)
-  // Assert
-  assert.ok(failure instanceof StudyError, String(failure))
-  assert.equal(failure.code, 'NEXT_UNSUPPORTED_SETTING')
-  assert.match(
-    failure.message,
-    /^This Next 16\.4\.3 project sets basePath \(\/docs\)/,
-  )
-  assert.equal(harness.launchConfigurations.length, 0)
-})
-
 // Value: protects=an entry path no manifest lists, on a page with no router, is refused as not found before the browser opens; fails_when=the run opens the browser and waits for a router; why_new=Cycle 0065 sequence table (no route + no router); seam=scripted manifests and router states; no_claim=none
 test('a Pages run whose entry path no manifest lists and whose page has no router is refused as not found before any browser opens', async (context) => {
   // Arrange
@@ -206,7 +184,7 @@ test('a Pages run whose entry redirects on the same origin is refused naming the
   // Arrange
   const harness = await configuredRuntimeHarness(context, undefined, NO_STOPS, {
     nextPages: {
-      entryPath: '/dashboard',
+      entryPath: '/reception',
       entry: { status: 307, location: '/login?token=SECRET#frag' },
       manifests: UNRESOLVED_WITH_PAGES,
     },
@@ -218,7 +196,7 @@ test('a Pages run whose entry redirects on the same origin is refused naming the
   assert.equal(failure.code, 'NEXT_ENTRY_REDIRECTED')
   assert.equal(
     failure.message,
-    'The entry path /dashboard answered HTTP 307 and redirects to /login?token=<redacted>#<redacted> on the same origin. Codebook observes only the page the entry path itself renders, so it stopped before opening the browser.',
+    'The entry path /reception answered HTTP 307 and redirects to /login?token=<redacted>#<redacted> on the same origin. Codebook observes only the page the entry path itself renders, so it stopped before opening the browser.',
   )
 })
 
@@ -251,8 +229,8 @@ test('a Pages run whose entry redirects to itself is refused naming a redirect l
   // Arrange
   const harness = await configuredRuntimeHarness(context, undefined, NO_STOPS, {
     nextPages: {
-      entryPath: '/dashboard',
-      entry: { status: 308, location: '/dashboard' },
+      entryPath: '/reception',
+      entry: { status: 308, location: '/reception' },
       manifests: UNRESOLVED_WITH_PAGES,
     },
   })
@@ -263,7 +241,7 @@ test('a Pages run whose entry redirects to itself is refused naming a redirect l
   assert.equal(failure.code, 'NEXT_ENTRY_REDIRECTED')
   assert.match(
     failure.message,
-    /redirects to \/dashboard on the same origin: a redirect loop, since it redirects to itself\./,
+    /redirects to \/reception on the same origin: a redirect loop, since it redirects to itself\./,
   )
 })
 
@@ -510,7 +488,6 @@ test('an entry path resolved as an App route in a workspace with both routers co
     nextPages: {
       withAppFolder: true,
       manifests: {
-        settings: {},
         kind: 'app',
         route: {
           key: '/page',
@@ -767,7 +744,7 @@ test('a Pages-capable run whose server exits before listening adds the preparati
   // The run lives in its own module realm, so its error is read by its message.
   assert.equal(
     Reflect.get(Object(failure), 'message'),
-    'Application exited: 1: boom. Codebook starts Next with --webpack and could not read package.json scripts.dev; whether it runs preparation before `next dev` has not been checked. Codebook runs your Next app with webpack (`next dev --webpack`) even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run. Codebook ran Next 16.4.3 as `next dev --webpack --hostname 127.0.0.1 --port 4321`.',
+    'Application exited: 1: boom. Codebook starts Next itself, with webpack, and could not read package.json scripts.dev; whether it runs preparation before `next dev`, or a server of its own, has not been checked. Codebook runs your Next app with webpack even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run. Codebook ran Next 16.4.3 as `next dev --webpack --hostname localhost --port 4321`.',
   )
 })
 
@@ -1279,18 +1256,6 @@ test('every Pages refusal before input releases the owned server and the browser
   // Arrange
   const cases = [
     {
-      name: 'setting',
-      options: {
-        nextPages: {
-          manifests: {
-            ...UNRESOLVED_WITH_PAGES,
-            settings: { i18n: true as const },
-          },
-        },
-      },
-      browserOpened: false,
-    },
-    {
       name: 'redirect',
       options: {
         nextPages: {
@@ -1386,14 +1351,14 @@ test('every Pages refusal before input releases the owned server and the browser
 
 // --- Secrets ---
 
-// Value: protects=a seeded SECRET in a redirect target, in the dev server's output (Set-Cookie, Authorization) and in a routes-manifest redirect source reaches neither the agent's error (message, cause, recovery), the run resource nor the run's journal; fails_when=SECRET appears in any of them; why_new=Cycle 0065 secrets requirement (Issue 166); seam=scripted entry answer and output tail, real routes-manifest reading for the redirect source; no_claim=a real dev server's output (nextEntryReadiness tests cover the launcher's mask)
-test('a seeded SECRET in a redirect, the server output or a routes-manifest redirect source reaches no error, run resource or journal', async (context) => {
+// Value: protects=a seeded SECRET in a redirect target and in the dev server's output (Set-Cookie, Authorization) reaches neither the agent's error (message, cause, recovery), the run resource nor the run's journal; fails_when=SECRET appears in any of them; why_new=Cycle 0065 secrets requirement (Issue 166); seam=scripted entry answer and output tail, real routes-manifest reading for the redirect source; no_claim=a real dev server's output (nextEntryReadiness tests cover the launcher's mask)
+test('a seeded SECRET in a redirect or the server output reaches no error, run resource or journal', async (context) => {
   // Arrange
   const cases = [
     {
       code: 'NEXT_ENTRY_REDIRECTED',
       nextPages: {
-        entryPath: '/dashboard',
+        entryPath: '/reception',
         entry: { status: 307, location: '/login?token=SECRET#frag' },
         manifests: UNRESOLVED_WITH_PAGES,
       },
@@ -1402,23 +1367,11 @@ test('a seeded SECRET in a redirect, the server output or a routes-manifest redi
       code: 'NEXT_ROUTE_NOT_COMPILED',
       nextPages: {
         manifests: {
-          settings: {},
           kind: 'unresolved' as const,
           manifests: { pages: false, app: false },
         },
         outputTail:
           'Set-Cookie: s=SECRET; Path=/\nAuthorization: Bearer SECRET\n',
-      },
-    },
-    {
-      code: 'NEXT_UNSUPPORTED_SETTING',
-      nextPages: {
-        routesManifest: {
-          basePath: '/docs',
-          redirects: [
-            { source: '/old/SECRET', destination: '/', permanent: false },
-          ],
-        },
       },
     },
   ]

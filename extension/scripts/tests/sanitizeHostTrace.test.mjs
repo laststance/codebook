@@ -142,12 +142,12 @@ test('a raw take whose group event carries absolute tab paths is written without
           isActive: true,
           tabs: [
             {
-              label: 'data.ts',
+              label: 'stock.ts',
               isActive: true,
               isPreview: false,
               input: {
                 kind: 'text',
-                uri: { scheme: 'file', path: '/work/repo/app/lib/data.ts' },
+                uri: { scheme: 'file', path: '/work/repo/app/server/stock.ts' },
               },
             },
           ],
@@ -159,7 +159,7 @@ test('a raw take whose group event carries absolute tab paths is written without
     seq: 2,
     tMs: 5,
     kind: 'activeTextEditor',
-    data: { uri: '/work/repo/app/lib/data.ts', viewColumn: 2 },
+    data: { uri: '/work/repo/app/server/stock.ts', viewColumn: 2 },
   })
 
   // Act
@@ -181,7 +181,7 @@ test('a raw take whose group event carries absolute tab paths is written without
       seq: 2,
       tMs: 5,
       kind: 'activeTextEditor',
-      data: { uri: 'app/lib/data.ts', viewColumn: 2 },
+      data: { uri: 'app/server/stock.ts', viewColumn: 2 },
     },
   ])
 })

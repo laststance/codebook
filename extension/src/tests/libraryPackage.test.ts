@@ -9,7 +9,7 @@ import {
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { LIBRARY_BUILD_TIMEOUT_MS } from '../constants'
+import { PROJECT_BUILD_TIMEOUT_MS } from '../constants'
 import { StudyError } from '../errors'
 import {
   LibraryPackageCancelled,
@@ -158,8 +158,8 @@ test('refuses a library that the Example does not depend on', async () => {
   assert.equal(route.requests.length, 0)
 })
 
-// protects=a library without a build script is refused; fails_when=a build is attempted with no script; no_claim=none beyond protects
-test('refuses a library with no build script', async () => {
+// protects=a library whose built files nothing writes is refused; fails_when=a build is attempted with no script; no_claim=none beyond protects
+test('refuses a library whose built files no script writes', async () => {
   // Arrange
   const { route, prepare } = setUp({ hasBuildScript: false })
   // Act
@@ -169,15 +169,18 @@ test('refuses a library with no build script', async () => {
   assert.equal(route.requests.length, 0)
 })
 
-// protects=Yarn declared in packageManager is refused as unsupported; fails_when=the build runs with another manager; no_claim=none beyond protects
-test('refuses a repository whose packageManager field names Yarn', async () => {
+// Value: protects=a repository installed with Yarn Plug'n'Play is refused before anything starts, with that reason; fails_when=its packages read as not installed, and the learner is told to install what is installed; no_claim=none beyond protects
+test("refuses a repository installed with Yarn Plug'n'Play and says why", async () => {
   // Arrange
-  const { route, prepare } = setUp({ packageManagerField: 'yarn@4.1.0' })
+  const { fixture, route, prepare } = setUp({
+    packageManagerField: 'yarn@4.1.0',
+  })
+  writeFileSync(join(fixture.repositoryRoot, '.pnp.cjs'), '')
   // Act
   const error = await errorOf(prepare())
   // Assert
   assert.equal(error.details?.reason, 'package-manager-unsupported')
-  assert.equal(error.details?.packageManager, 'yarn@4.1.0')
+  assert.match(error.message, /Plug'n'Play/)
   assert.equal(route.requests.length, 0)
 })
 
@@ -308,26 +311,87 @@ test('builds then packs with scripts off and starts exactly two processes', asyn
   await library.dispose()
 })
 
-// protects=npm packs with --ignore-scripts; fails_when=the pnpm flag is sent to npm; no_claim=none beyond protects
-test('packs with npm using its own ignore-scripts flag', async () => {
+// Value: protects=each package manager gets its own pack command, into the run's private folder and without the package's scripts where it can leave them out; fails_when=one is given another's options, so its library never packs; no_claim=what the managers do with the options
+test('packs with the options of the package manager the repository uses', async () => {
+  for (const [field, expected] of [
+    [
+      'npm@10.9.0',
+      ['pack', '--pack-destination', '<folder>', '--ignore-scripts'],
+    ],
+    [
+      'yarn@1.22.22',
+      ['pack', '--filename', '<folder>/library.tgz', '--ignore-scripts'],
+    ],
+    ['yarn@4.9.1', ['pack', '--out', '<folder>/library.tgz']],
+    [
+      'bun@1.5.0',
+      ['pm', 'pack', '--destination', '<folder>', '--ignore-scripts'],
+    ],
+  ] as const) {
+    // Arrange
+    const { fixture, route, prepare } = setUp({ packageManagerField: field })
+    // Act
+    const library = await prepare()
+    // Assert
+    assert.deepEqual(
+      route.requests[1]?.arguments.map((argument) =>
+        argument.replace(fixture.privateFolder, '<folder>'),
+      ),
+      expected,
+    )
+    assert.equal(
+      `${library.facts.packageManager.name}@${library.facts.packageManager.version}`,
+      field,
+    )
+    await library.dispose()
+  }
+})
+
+// Value: protects=a library without a build of its own is built by the script of the repository's root, at the root; fails_when=it is refused, or the script runs in the library's folder; no_claim=what that script builds
+test("builds a library through the repository root's build script", async () => {
   // Arrange
-  const { fixture, route, prepare } = setUp({
-    packageManagerField: 'npm@10.9.0',
-  })
+  const { fixture, route, prepare } = setUp({ hasBuildScript: false })
+  writeFileSync(
+    join(fixture.repositoryRoot, 'package.json'),
+    JSON.stringify({
+      name: 'root',
+      private: true,
+      packageManager: 'pnpm@11.23.0',
+      scripts: { build: 'tsc -b' },
+    }),
+  )
   // Act
   const library = await prepare()
   // Assert
-  assert.deepEqual(route.requests[1]?.arguments, [
-    'pack',
-    '--pack-destination',
-    fixture.privateFolder,
-    '--ignore-scripts',
-  ])
-  assert.deepEqual(library.facts.packageManager, {
-    name: 'npm',
-    version: '10.9.0',
-  })
+  assert.deepEqual(route.requests[0]?.arguments, ['run', 'build'])
+  assert.equal(route.requests[0]?.cwd, fixture.repositoryRoot)
   await library.dispose()
+})
+
+// Value: protects=a pack without the files its package.json names ends with that reason; fails_when=the Example starts on a package that cannot load, and its error looks like a fault of the project; no_claim=a pack that holds one of them
+test('reports a pack that holds none of the files its package.json names', async () => {
+  // Arrange
+  const { fixture, prepare } = setUp(
+    {},
+    {
+      onPack: (control) => {
+        writeTestTarball(
+          {
+            'package.json':
+              '{"name":"lib","version":"2.0.0","main":"./out/index.js"}',
+          },
+          join(fixture.privateFolder, 'lib-2.0.0.tgz'),
+        )
+        control.exit({ code: 0, signal: null })
+      },
+    },
+  )
+  // Act
+  const error = await errorOf(prepare())
+  // Assert
+  assert.equal(error.details?.reason, 'pack-error')
+  assert.equal(error.details?.step, 'metadata')
+  assert.match(error.message, /\.\/out\/index\.js/)
 })
 
 // protects=a library folder with uncommitted changes is reported dirty; fails_when=dirty stays false; no_claim=ignored files
@@ -390,10 +454,36 @@ test('ends a build past the library time limit and reports timeout', async () =>
   // Act
   const pending = errorOf(prepare())
   await untilSpawned(route)
-  await clock.advance(LIBRARY_BUILD_TIMEOUT_MS)
+  await clock.advance(PROJECT_BUILD_TIMEOUT_MS)
   const error = await pending
   // Assert
   assert.equal(error.details?.reason, 'timeout')
+  assert.deepEqual(route.signals, ['SIGTERM'])
+})
+
+// Value: protects=a build that keeps writing runs on past the time a silent one is given, and one that falls silent is ended with that reason; fails_when=a long build with output is ended, or a hanging one holds the run for the whole limit; no_claim=real elapsed time
+test('ends a build that fell silent, not one that keeps writing', async () => {
+  // Arrange
+  let write = (_text: string): void => undefined
+  const { route, clock, prepare } = setUp(
+    {},
+    { onBuild: (control) => (write = control.output) },
+  )
+  const pending = errorOf(prepare())
+  await untilSpawned(route)
+  // Act: it writes a line every four minutes for twelve, then nothing for five.
+  for (let line = 0; line < 3; line++) {
+    await clock.advance(240_000)
+    write(`step ${line}\n`)
+  }
+  assert.deepEqual(route.signals, [])
+  await clock.advance(240_000)
+  assert.deepEqual(route.signals, [])
+  await clock.advance(60_000)
+  const error = await pending
+  // Assert
+  assert.equal(error.details?.reason, 'timeout')
+  assert.match(error.message, /wrote nothing for 5 minutes/)
   assert.deepEqual(route.signals, ['SIGTERM'])
 })
 
@@ -801,7 +891,7 @@ test('starts the build budget after the snapshot is taken', async () => {
     {
       readRevision: () => {
         // The snapshot step uses all but one second of the budget.
-        if (++reads === 1) slow.clock.tick(LIBRARY_BUILD_TIMEOUT_MS - 1000)
+        if (++reads === 1) slow.clock.tick(PROJECT_BUILD_TIMEOUT_MS - 1000)
         return Promise.resolve('a'.repeat(40))
       },
     },
@@ -880,7 +970,7 @@ test('reports source-changed before timeout when both happened', async () => {
   // Act
   const pending = errorOf(slow.prepare())
   await untilSpawned(slow.route)
-  await slow.clock.advance(LIBRARY_BUILD_TIMEOUT_MS)
+  await slow.clock.advance(PROJECT_BUILD_TIMEOUT_MS)
   const error = await pending
   // Assert
   assert.equal(error.details?.reason, 'source-changed')

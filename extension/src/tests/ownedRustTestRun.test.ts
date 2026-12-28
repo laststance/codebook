@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import {
   EXTENSION_BUILD_KILL_GRACE_MS,
   NODE_SERVER_STOP_DEADLINE_MS,
-  RUST_TEST_RUN_TIMEOUT_MS,
+  PROGRAM_RUNNING_TIMEOUT_MS,
 } from '../constants'
 import { StudyError } from '../errors'
 import type * as OwnedRustTestRunModule from '../ownedRustTestRun'
@@ -81,11 +81,11 @@ test('the launch gets the recorded environment, the allowlisted adapter environm
 
   // Assert
   const input = harness.debug.input
-  assert.equal(input?.cwd, workspace.packageRoots['fallow-types'])
+  assert.equal(input?.cwd, workspace.packageRoots['pantry-types'])
   assert.equal(input?.environment.RUST_MIN_STACK, '16777216')
   assert.equal(
     input?.environment.CARGO_MANIFEST_DIR,
-    workspace.packageRoots['fallow-types'],
+    workspace.packageRoots['pantry-types'],
   )
   assert.deepEqual(input?.adapterEnvironment, {
     PATH: '/usr/bin:/bin',
@@ -130,7 +130,7 @@ const FAILING_STAGES: Array<{
     arrange: () => ({
       scripts: {
         list: (control) => {
-          control.stdout('levenshtein::tests::other: test\n')
+          control.stdout('near_misses::tests::other: test\n')
           control.exit(0)
         },
       } satisfies RustCommandScripts,
@@ -303,15 +303,15 @@ test('a continue of a pause that is not the current one is refused as stale', as
   assert.deepEqual(harness.debug.continued, [])
 })
 
-// protects=the running-time limit fails a run that runs too long with run-timeout, and the time paused at a stop does not count; fails_when=paused time counts or the limit never fires; no_claim=the 60 s value
+// protects=the running-time limit fails a run that runs too long with run-timeout, and the time paused at a stop does not count; fails_when=paused time counts or the limit never fires; no_claim=the limit's length
 test('the running-time limit fails the run and does not count paused time', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
   const harness = rustTestRunHarness(workspace)
   await harness.run.prepare()
-  harness.clock.advance(RUST_TEST_RUN_TIMEOUT_MS - 10_000)
+  harness.clock.advance(PROGRAM_RUNNING_TIMEOUT_MS - 10_000)
   const identity = harness.debug.hit(0)
-  harness.clock.advance(5 * RUST_TEST_RUN_TIMEOUT_MS)
+  harness.clock.advance(5 * PROGRAM_RUNNING_TIMEOUT_MS)
   const stateWhilePaused = harness.run.view().state
   await harness.run.continue(identity)
 
@@ -361,7 +361,7 @@ test('a stop that cannot confirm cleanup throws and a second stop retries', asyn
   await harness.run.prepare()
   harness.debug.stopResults.push({
     cleanupConfirmed: false,
-    remainingProcesses: ['fallow_types-1a2b3c (pid 4242) is still running'],
+    remainingProcesses: ['pantry_types-1a2b3c (pid 4242) is still running'],
   })
 
   // Act
@@ -373,7 +373,7 @@ test('a stop that cannot confirm cleanup throws and a second stop retries', asyn
   assert.equal(first.details?.reason, 'cleanup-unconfirmed')
   assert.match(
     first.message,
-    /fallow_types-1a2b3c \(pid 4242\) is still running/,
+    /pantry_types-1a2b3c \(pid 4242\) is still running/,
   )
   assert.equal(harness.debug.stops.length, 2)
   assert.equal(harness.run.view().cleanupConfirmed, true)
@@ -546,7 +546,7 @@ test('output past the bound keeps a rolling tail with the run end and the verdic
   // Act
   for (let chunk = 0; chunk < 300; chunk++) harness.debug.output(filler)
   harness.debug.output(
-    `thread '${RUST_TEST_NAME}' panicked at crates/types/src/levenshtein.rs:33:9\n`,
+    `thread '${RUST_TEST_NAME}' panicked at crates/types/src/near_misses.rs:33:9\n`,
     'stderr',
   )
   harness.debug.output(`${FAILED_SUMMARY}\r\n`)
@@ -558,7 +558,7 @@ test('output past the bound keeps a rolling tail with the run end and the verdic
   assert.equal(view.verdict?.outcome, 'unverified')
   assert.equal(view.outputTail.length, 80)
   assert.deepEqual(view.outputTail.slice(-2), [
-    `[stderr] thread '${RUST_TEST_NAME}' panicked at crates/types/src/levenshtein.rs:33:9`,
+    `[stderr] thread '${RUST_TEST_NAME}' panicked at crates/types/src/near_misses.rs:33:9`,
     FAILED_SUMMARY,
   ])
 })

@@ -3,10 +3,12 @@ import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 
 import { z } from 'zod'
 
+import { NEXT_DEFAULT_PAGE_EXTENSIONS } from '../constants'
 import { StudyError } from '../errors'
 
 import { isInsideFolder } from './isInsideFolder'
 import { manifestNamesNext } from './nextManifest'
+import { defaultNextBuildFolder } from './nextVersionSupport'
 import { readRepositoryBuildText } from './readRepositoryBuildText'
 import { repositoryPosixPath } from './repositoryPosixPath'
 
@@ -92,6 +94,10 @@ export type ResolvedNextPackage = ResolvedPackage &
     nextFolder: string
     /** `dist/bin/next` of {@link ResolvedNextPackage.nextFolder}, verified (nested: real path, regular file, inside the repository). */
     nextExecutable: string
+    /** The folder the development server writes its build to, relative to the package root with `/` separators: `.next/dev` for Next 16, `.next` for earlier versions, or what the project's `distDir` makes of them. A current Next's default until {@link withNextSettings} sets it. */
+    buildFolder: string
+    /** The extensions Next reads a page's source with, in its order: the project's `pageExtensions`, or Next's default until {@link withNextSettings} sets them. */
+    pageExtensions: readonly string[]
     /** Classifies a module id Next printed (`webpack-internal:///(pages-dir-node)/./src/pages/index.tsx`, `./src/a.ts`, `../shared/a.ts`). */
     classifyModuleId(id: string): NextModuleIdClassification
   }>
@@ -305,6 +311,8 @@ function buildResolved(input: {
     ...base,
     nextFolder: input.nextFolder,
     nextExecutable: input.nextExecutable,
+    buildFolder: defaultNextBuildFolder(undefined),
+    pageExtensions: NEXT_DEFAULT_PAGE_EXTENSIONS,
     classifyModuleId(id: string): NextModuleIdClassification {
       // Strip the loader scheme and the webpack layer: `webpack-internal:///(pages-dir-node)/./x`, `webpack://_N_E/./x`.
       let rest = id.split('\\').join('/')
@@ -328,6 +336,26 @@ function buildResolved(input: {
 }
 
 /**
+ * Gives the same Next app with the build folder and the page extensions of its own settings.
+ *
+ * Why it exists: both follow from the installed version and the project's configuration, which only a start may load, so the resolver cannot know them. Called by {@link ConfiguredBrowserRun} once {@link readNextSettings} answered, before anything reads the build.
+ * @param nextPackage - The app {@link resolveNextPackage} or {@link rootNextPackage} resolved.
+ * @param settings - The build folder and the page extensions to read with.
+ * @returns A new immutable record; the given one stays as it was.
+ * @example withNextSettings(rootNextPackage('/repo'), { buildFolder: '.next', pageExtensions: ['tsx', 'mdx'] }).buildFolder // => '.next'
+ */
+export function withNextSettings(
+  nextPackage: ResolvedNextPackage,
+  settings: Pick<ResolvedNextPackage, 'buildFolder' | 'pageExtensions'>,
+): ResolvedNextPackage {
+  return Object.freeze({
+    ...nextPackage,
+    buildFolder: settings.buildFolder,
+    pageExtensions: settings.pageExtensions,
+  })
+}
+
+/**
  * Resolves the Next app a run uses: its canonical package root, the Next package it resolves from there and the verified executable, once, as one immutable {@link ResolvedNextPackage}.
  *
  * Why it exists: Cycle 0074 lets a Next app live below the repository root (`packageRoot`); status, the start preflight, the launch and the readers share this resolver so none reads `<packageRoot>/node_modules/next` by itself.
@@ -341,7 +369,7 @@ function buildResolved(input: {
  * @returns The resolved package.
  * @throws `INVALID_CONFIGURATION` (details `field`, `packageRoot`, `reason`, `suggestions`, `sideEffects: "none"`) or `PREREQUISITE_MISSING` (details name the folders searched); nothing was started.
  * @example
- * const next = await resolveNextPackage('/repo', 'examples/react/nextjs')
+ * const next = await resolveNextPackage('/repo', 'examples/widgets-next')
  * next.nextExecutable // => '/repo/node_modules/.pnpm/next@16.4.3/node_modules/next/dist/bin/next'
  * next.classifyModuleId('webpack-internal:///(pages-dir-node)/./src/pages/index.tsx').kind // => 'inside'
  */

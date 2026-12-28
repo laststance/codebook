@@ -16,7 +16,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 
-import { REPOSITORY_SOURCE_LIMIT_BYTES } from '../constants'
+import * as constants from '../constants'
 import { domainError, StudyError } from '../errors'
 import { bookDocumentSchema } from '../repositorySchemas'
 import type * as sourceModule from '../repositorySource'
@@ -39,23 +39,33 @@ test('repository discovery exposes tracked source names and exclusion counts wit
     '.env',
     'config/secrets/index.ts',
     'dist/module.js',
+    'node_modules/pkg/module.js',
     'pnpm-lock.yaml',
     'package-lock.json',
     'photo.png',
+    '.github/workflows/test.yml',
+    'db/schema.sql',
+    'LICENSE',
   ])
     await track(path)
   // Act
   const page = await sources.list()
   // Assert
-  assert.deepEqual(page.files, ['README.md', 'src/module.ts'])
-  assert.equal(page.eligibleCount, 2)
-  assert.equal(page.trackedCount, 8)
+  assert.deepEqual(page.files, [
+    '.github/workflows/test.yml',
+    'LICENSE',
+    'README.md',
+    'db/schema.sql',
+    'dist/module.js',
+    'src/module.ts',
+  ])
+  assert.equal(page.eligibleCount, 6)
+  assert.equal(page.trackedCount, 12)
   assert.deepEqual(page.excluded, {
-    'hidden-path': 1,
-    'sensitive-name': 1,
+    'sensitive-name': 2,
     'generated-or-dependency': 1,
     lockfile: 2,
-    'unsupported-extension': 1,
+    binary: 1,
   })
   assert.equal(JSON.stringify(page).includes('config/secrets'), false)
   assert.equal(page.nextCursor, undefined)
@@ -194,10 +204,7 @@ test('source reading rejects missing, replaced-directory, invalid UTF-8, binary 
   await mkdir(join(directory, 'directory.ts'))
   await track('encoding.ts', Buffer.from([0xff, 0xfe]))
   await track('binary.ts', 'a\0b')
-  await track(
-    'oversized.ts',
-    Buffer.alloc(REPOSITORY_SOURCE_LIMIT_BYTES + 1, 'x'),
-  )
+  await track('oversized.ts', Buffer.alloc(1_048_577, 'x'))
   // Act / Assert
   for (const path of [
     'missing.ts',
@@ -341,15 +348,17 @@ test('book document rejects duplicate nodes and relationship endpoints outside i
   assert.equal(dangling.success, false)
 })
 
-test('empty and exactly bounded sources remain readable without accepting a byte over the limit', async (context) => {
+test('empty and exactly bounded sources of any language remain readable without accepting a byte over the limit', async (context) => {
   // Arrange
   const { sources, track } = await sourceHarness(context)
   await track('empty.ts', '')
-  await track('full.ts', 'x'.repeat(262_144))
-  await track('overflow.ts', 'x'.repeat(262_145))
+  await track('full.ts', 'x'.repeat(1_048_576))
+  await track('full.sql', 'x'.repeat(1_048_576))
+  await track('overflow.ts', 'x'.repeat(1_048_577))
   // Act
   const empty = await sources.read('empty.ts'),
-    full = await sources.read('full.ts')
+    full = await sources.read('full.ts'),
+    fullOfAnotherLanguage = await sources.read('full.sql')
   // Assert
   assert.deepEqual(empty, {
     path: 'empty.ts',
@@ -357,8 +366,9 @@ test('empty and exactly bounded sources remain readable without accepting a byte
     text: '',
     lineCount: 1,
   })
-  assert.equal(Buffer.byteLength(full.text), 262_144)
-  await assert.rejects(sources.read('overflow.ts'), /exceeds 262144 bytes/)
+  assert.equal(Buffer.byteLength(full.text), 1_048_576)
+  assert.equal(Buffer.byteLength(fullOfAnotherLanguage.text), 1_048_576)
+  await assert.rejects(sources.read('overflow.ts'), /exceeds 1048576 bytes/)
 })
 
 test('legal short descriptor reads preserve the complete cited text and hash', async (context) => {
@@ -697,7 +707,7 @@ test('source discovery starts every Git command by the absolute path found on PA
     },
     {
       files: ['src/module.ts'],
-      started: [git, git, git],
+      started: [git, git, git, git],
       gitIsAbsolute: true,
     },
   )
@@ -822,164 +832,123 @@ test('source discovery runs no clean filter, textconv driver or external diff th
   )
 })
 
-// Value: protects=the learner whose project tracks more than 5,000 names (TanStack Query tracks 5,173): source discovery lists it and pages its first 100 names instead of refusing the whole catalog; fails_when=the tracked-name cap sits below a real project's size, so discovery refuses with LIMIT_EXCEEDED and no Codebook feature can start there; why_new=Cycle 0067 F1 (observed natively on TanStack Query c9c00015); seam=none (real Git, 5,001 real tracked files made by one add of all files); no_claim=the speed of discovery on a repository near the new cap
-test('source discovery lists a repository of 5,001 tracked source files and pages its first 100 names', async (context) => {
-  // Arrange: 5,001 tracked eligible files, written with the filesystem and tracked by one add.
-  const { directory, sources } = await sourceHarness(context)
-  await mkdir(join(directory, 'src'), { recursive: true })
-  for (let index = 0; index <= 5_000; index += 1)
-    await writeFile(
-      join(directory, 'src', `f${String(index).padStart(4, '0')}.ts`),
-      'export const price = 24;\n',
-    )
-  await executeFile('git', ['add', '-A'], { cwd: directory })
-  // Act
-  const page = await sources.list()
-  // Assert
-  assert.equal(page.trackedCount, 5_001)
-  assert.equal(page.eligibleCount, 5_001)
-  assert.equal(page.files.length, 100)
-  assert.equal(page.files[0], 'src/f0000.ts')
-  assert.equal(page.files[99], 'src/f0099.ts')
-})
-
-// Value: protects=the learner whose repository tracks few but very long names, so Git's tracked listing outgrows its output buffer before the entry cap is reached: discovery refuses it as LIMIT_EXCEEDED like the entry cap, not as a missing Git; fails_when=a buffer overflow of the listing ends as PREREQUISITE_MISSING ("requires Git, a working-tree root and a bounded readable index"), which tells the learner to fix a Git that works; why_new=Cycle 0067 /ship pass 1 (red team: the buffer, not only the entry cap, can refuse an oversized repository); seam=none (real Git; 9,000 index entries of 4,000-character names added with update-index, no files on disk); no_claim=the speed of discovery near the buffer
-test('source discovery refuses a repository whose tracked listing outgrows the Git output buffer as over the limit, not as a missing Git', async (context) => {
-  // Arrange: 9,000 index-only entries of 4,000-character names, about 36 MB of NUL-separated listing, well under the 50,000-entry cap.
-  const { directory, sources } = await sourceHarness(context)
-  const emptyBlob = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391'
-  await executeFile('git', ['hash-object', '-w', '/dev/null'], {
-    cwd: directory,
-  }).then(() => undefined)
-  const longName = 'a'.repeat(3_990)
-  const indexInfo = Array.from(
-    { length: 9_000 },
-    (_, index) =>
-      `100644 ${emptyBlob}\t${longName}${String(index).padStart(6, '0')}.ts\n`,
-  ).join('')
-  const updating = executeFile(
-    'git',
-    ['update-index', '--add', '--index-info'],
+/** The source service with other limits than the product's, and with another Git when one is given. */
+async function serviceWith(
+  limits: Record<string, number>,
+  gitProgram?: string,
+): Promise<typeof sourceModule.RepositorySourceService> {
+  const { RepositorySourceService: Service } = await loadModule<
+    typeof sourceModule
+  >(
+    resolve(__dirname, '../repositorySource.js'),
     {
-      cwd: directory,
-      maxBuffer: 1_048_576,
+      './constants': { ...constants, ...limits },
+      ...(gitProgram === undefined
+        ? {}
+        : {
+            './utils/gitExecutablePath': {
+              gitExecutablePath: async () => gitProgram,
+            },
+          }),
     },
+    { Error, TextDecoder },
   )
-  updating.child.stdin?.end(indexInfo)
-  await updating
+  return Service
+}
 
-  // Act
-  const refusal = await sources.list().then(
+/** The code and the message of a refused list. */
+async function refusalOf(list: Promise<unknown>): Promise<string> {
+  const failure: unknown = await list.then(
     () => undefined,
     (error: unknown) => error,
   )
+  assert.ok(failure instanceof StudyError)
+  return `${failure.code}: ${failure.message}`
+}
+
+// Protects: the learner of a repository above a limit hears which one, and is not sent to look for a missing Git.
+test('source discovery refuses a repository above the number of names or the size of the list, and names that limit', async (context) => {
+  // Arrange
+  const { directory, track } = await sourceHarness(context)
+  await track('src/first.ts')
+  await track('src/second.ts')
+  // Longer than any folder's own path, which Git is asked for as well.
+  await track(`src/${'third'.repeat(40)}.ts`)
+  const WithTwoNames = await serviceWith({ REPOSITORY_MAX_TRACKED_FILES: 2 })
+  const WithSmallList = await serviceWith({ REPOSITORY_GIT_LIMIT_BYTES: 200 })
+
+  // Act
+  const tooManyNames = await refusalOf(new WithTwoNames(directory).list())
+  const readPastTheList = await new WithTwoNames(directory).read('src/first.ts')
+  const tooLongList = await refusalOf(new WithSmallList(directory).list())
 
   // Assert
-  assert.ok(refusal instanceof StudyError)
-  assert.equal(refusal.code, 'LIMIT_EXCEEDED')
   assert.equal(
-    refusal.message,
-    "Repository's tracked file listing is larger than 33554432 bytes; no partial source catalog was returned.",
+    tooManyNames,
+    'LIMIT_EXCEEDED: Repository contains more than 2 tracked files, more than one source list holds, so no part of it was returned. codebook_source still reads each file by its path: find the path with your own search.',
+  )
+  assert.equal(readPastTheList.path, 'src/first.ts')
+  assert.match(
+    tooLongList,
+    /^LIMIT_EXCEEDED: Repository's tracked file listing is larger than 200 bytes,/,
   )
 })
 
-// Value: protects=Cargo workspace source discovery: generated Cargo artifacts under `target/debug/`, `target/<triple>/release/` or `<crate>/target/release/` are excluded while genuine source folders named `target` (`src/target/linux.rs`, `target/linux.rs`) stay included; fails_when=Cargo target outputs pollute the eligible catalog or a broad directory-name exclusion drops `src/target/linux.rs`; why_new=Cycle 0178 (Rust LLM Wiki + review round); seam=none (real Git); no_claim=whether a repository's `.gitignore` excludes `target/`
-test('source discovery excludes Cargo target build outputs while keeping source files under src/target', async (context) => {
-  // Arrange
-  const { sources, track } = await sourceHarness(context)
-  for (const path of [
-    'crates/core/src/lib.rs',
-    'src/target/linux.rs',
-    'src/target/cargo-timings/mod.rs',
-    'src/target/wasm32-wasip1/release/mod.rs',
-    'crates/compiler/src/target/debug/mod.rs',
-    'target/linux.rs',
-    'target/debug/deps/generated.rs',
-    'target/production/deps/generated.rs',
-    'target/cargo-timings/cargo-timing.html',
-    'target/aarch64-apple-darwin/release/bindings.rs',
-    'target/wasm32-wasip1/release/bindings.rs',
-    'target/wasm32-wasip2/doc/index.js',
-    'target/avr-none/release/firmware.rs',
-    'crates/cli/target/release/bindings.rs',
-    'src/native/target/debug/deps/generated.rs',
-  ])
-    await track(path, 'pub fn generated() -> u32 { 1 }\n')
+// Protects: on a slow disk the chat hears that the time passed, not that Git is missing.
+test('source discovery whose Git does not answer in time says so', async (context) => {
+  // Arrange: a Git that takes longer than the limit.
+  const { directory, track } = await sourceHarness(context)
+  await track('src/module.ts')
+  const programs = await mkdtemp(join(tmpdir(), 'codebook-slow-git-'))
+  context.after(() => removeTestFolder(programs))
+  const slowGit = join(programs, 'git')
+  await writeFile(slowGit, '#!/bin/sh\nexec /bin/sleep 30\n')
+  await chmod(slowGit, 0o755)
+  const WithLittleTime = await serviceWith(
+    { REPOSITORY_LISTING_TIMEOUT_MS: 100 },
+    slowGit,
+  )
 
   // Act
-  const page = await sources.list()
+  const refusal = await refusalOf(new WithLittleTime(directory).list())
 
   // Assert
-  assert.deepEqual(page.files, [
-    'crates/compiler/src/target/debug/mod.rs',
-    'crates/core/src/lib.rs',
-    'src/target/cargo-timings/mod.rs',
-    'src/target/linux.rs',
-    'src/target/wasm32-wasip1/release/mod.rs',
-    'target/linux.rs',
-  ])
-  assert.equal(page.eligibleCount, 6)
-  assert.equal(page.trackedCount, 15)
-  assert.deepEqual(page.excluded, {
-    'generated-or-dependency': 9,
-  })
+  assert.match(
+    refusal,
+    /^LIMIT_EXCEEDED: Git did not answer within 1 seconds, .* Call the tool once more\./,
+  )
 })
 
-// Value: protects=repository source discovery and reading of tracked `.svelte`, `.vue`, and `.astro` single-file components while keeping hidden, generated, sensitive, and lockfile component paths excluded from both `list()` and `read()`; fails_when=`RepositorySourceService` drops SFC extensions or leaks excluded component files via `list()` or `read()`; why_new=Cycle 0183 Part 2 + OCR review; seam=none (real Git); no_claim=Next Pages server-bundle sealing (kept excluded via default `sourceExclusion`)
-test('repository discovery and reading admit tracked .svelte, .vue, and .astro components while keeping excluded component paths out', async (context) => {
+// Protects: nobody explains a tool's output in place of what it was made from, and the refusal tells the chat what to cite.
+test('files that the project marks as generated are not listed, and one that says so itself is refused when it is read', async (context) => {
   // Arrange
   const { sources, track } = await sourceHarness(context)
-  const svelteText =
-    '<script lang="ts">\nexport function inc() { return 1 }\n</script>\n'
-  const vueText = '<script setup lang="ts">\nconst count = 0\n</script>\n'
-  const astroText = '---\nexport const title = "Guide"\n---\n<h1>{title}</h1>\n'
-  await track('src/Counter.svelte', svelteText)
-  await track('src/Card.vue', vueText)
-  await track('apps/content/src/pages/index.astro', astroText)
-  const excludedPaths = [
-    '.svelte-kit/generated/root.svelte',
-    'dist/Card.vue',
-    'config/secrets/Auth.astro',
-    '.env.svelte',
-    'src/deps-lock.vue',
-  ] as const
-  await track('.svelte-kit/generated/root.svelte', '<div />')
-  await track('dist/Card.vue', '<template />')
-  await track('config/secrets/Auth.astro', '---\nconst key = "x"\n---\n')
-  await track('.env.svelte', '<script>const secret = "1"</script>\n')
-  await track('src/deps-lock.vue', '<template />')
+  await track(
+    '.gitattributes',
+    '*.client.ts linguist-generated\n*.pb.go linguist-generated=true\nkept.client.ts -linguist-generated\n',
+  )
+  await track('src/api.client.ts')
+  await track('src/kept.client.ts')
+  await track('src/door.pb.go', 'package door\n')
+  await track('src/messages.ts', '// @generated by a tool\nexport {}\n')
 
   // Act
   const page = await sources.list()
-  const [svelteSource, vueSource, astroSource] = await Promise.all([
-    sources.read('src/Counter.svelte'),
-    sources.read('src/Card.vue'),
-    sources.read('apps/content/src/pages/index.astro'),
-  ])
+  const refusals = await Promise.all(
+    ['src/api.client.ts', 'src/messages.ts'].map((path) =>
+      sources.read(path).catch((error: Error) => error.message),
+    ),
+  )
 
   // Assert
   assert.deepEqual(page.files, [
-    'apps/content/src/pages/index.astro',
-    'src/Card.vue',
-    'src/Counter.svelte',
+    '.gitattributes',
+    'src/kept.client.ts',
+    'src/messages.ts',
   ])
-  assert.deepEqual(page.excluded, {
-    'hidden-path': 2,
-    'generated-or-dependency': 1,
-    'sensitive-name': 1,
-    lockfile: 1,
-  })
-  assert.equal(svelteSource.text, svelteText)
-  assert.equal(vueSource.text, vueText)
-  assert.equal(astroSource.text, astroText)
-  for (const excludedPath of excludedPaths) {
-    await assert.rejects(
-      sources.read(excludedPath),
-      (error) =>
-        error instanceof Error &&
-        'code' in error &&
-        error.code === 'SOURCE_UNAVAILABLE',
-      `${excludedPath} should be refused by sources.read()`,
-    )
-  }
+  assert.deepEqual(page.excluded, { 'generated-or-dependency': 2 })
+  assert.deepEqual(refusals, [
+    'Source path is unavailable: generated-or-dependency.',
+    'Source says in line 1 that a tool generated it: src/messages.ts. Cite the file it was generated from, or the code that uses it.',
+  ])
 })

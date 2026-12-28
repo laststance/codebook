@@ -69,14 +69,14 @@ async function installReactScripts(
 test('discovery lists an installed react-scripts 5 app as ready with its version and accepted start script', async (context) => {
   // Arrange
   const root = await makeRepository(context)
-  await trackedReactScriptsApp(root, 'examples/counter')
-  await installReactScripts(root, 'examples/counter', '5.0.1')
+  await trackedReactScriptsApp(root, 'examples/clicker')
+  await installReactScripts(root, 'examples/clicker', '5.0.1')
   // Act
   const discovery = await discoverPackages(root, { node: process.execPath })
   // Assert
   assert.deepEqual(discovery.reactScripts.packages, [
     {
-      packageRoot: 'examples/counter',
+      packageRoot: 'examples/clicker',
       installed: true,
       ready: true,
       version: '5.0.1',
@@ -91,14 +91,14 @@ test('discovery lists an installed react-scripts 5 app as ready with its version
 test('discovery lists an installed react-scripts 4 app as ready', async (context) => {
   // Arrange
   const root = await makeRepository(context)
-  await trackedReactScriptsApp(root, 'examples/todos')
-  await installReactScripts(root, 'examples/todos', '4.0.3')
+  await trackedReactScriptsApp(root, 'examples/notes')
+  await installReactScripts(root, 'examples/notes', '4.0.3')
   // Act
   const discovery = await discoverPackages(root, { node: process.execPath })
   // Assert
   assert.deepEqual(discovery.reactScripts.packages, [
     {
-      packageRoot: 'examples/todos',
+      packageRoot: 'examples/notes',
       installed: true,
       ready: true,
       version: '4.0.3',
@@ -108,12 +108,12 @@ test('discovery lists an installed react-scripts 4 app as ready', async (context
   ])
 })
 
-// Value: protects=a react-scripts major outside 4 and 5 (3 or older, 6 or newer) or a version that is not a version is listed as not ready with the kept identifier react-scripts-5; fails_when=a 3.x or 6.x app reads ready, or the identifier is renamed (decision D5); why_new=Cycle 0104 widened the gate to a list of majors; seam=temporary Git repository; no_claim=the wording of the refusal
-test('discovery lists react-scripts 3, react-scripts 6 and an unreadable version as not ready with react-scripts-5', async (context) => {
+// Value: protects=a react-scripts major that does not work or was never tried (2 or older, 6 or newer) or a version that is not a version is listed as not ready with react-scripts-version, the word the refusal of a start gives too; fails_when=a 2.x or 6.x app reads ready, or the gap names one major although several are supported; seam=temporary Git repository; no_claim=the wording of the refusal
+test('discovery lists react-scripts 2, react-scripts 6 and an unreadable version as not ready with react-scripts-version', async (context) => {
   // Arrange
   const root = await makeRepository(context)
   const versions = [
-    ['examples/three', '3.4.4'],
+    ['examples/two', '2.1.8'],
     ['examples/six', '6.0.0'],
     ['examples/unreadable', 'not-a-version'],
   ] as const
@@ -128,16 +128,20 @@ test('discovery lists react-scripts 3, react-scripts 6 and an unreadable version
     .map(({ packageRoot, ready, missing }) => ({ packageRoot, ready, missing }))
     .sort((a, b) => a.packageRoot.localeCompare(b.packageRoot))
   assert.deepEqual(summary, [
-    { packageRoot: 'examples/six', ready: false, missing: ['react-scripts-5'] },
     {
-      packageRoot: 'examples/three',
+      packageRoot: 'examples/six',
       ready: false,
-      missing: ['react-scripts-5'],
+      missing: ['react-scripts-version'],
+    },
+    {
+      packageRoot: 'examples/two',
+      ready: false,
+      missing: ['react-scripts-version'],
     },
     {
       packageRoot: 'examples/unreadable',
       ready: false,
-      missing: ['react-scripts-5'],
+      missing: ['react-scripts-version'],
     },
   ])
 })
@@ -146,13 +150,13 @@ test('discovery lists react-scripts 3, react-scripts 6 and an unreadable version
 test('discovery lists a react-scripts app without an install as not installed', async (context) => {
   // Arrange
   const root = await makeRepository(context)
-  await trackedReactScriptsApp(root, 'examples/counter')
+  await trackedReactScriptsApp(root, 'examples/clicker')
   // Act
   const discovery = await discoverPackages(root, { node: process.execPath })
   // Assert
   assert.deepEqual(discovery.reactScripts.packages, [
     {
-      packageRoot: 'examples/counter',
+      packageRoot: 'examples/clicker',
       installed: false,
       ready: false,
       missing: ['react-scripts-installed'],
@@ -273,7 +277,7 @@ test('discovery treats a react-scripts linked from outside the repository as not
 test('discovery resolves a react-scripts hoisted to the repository root', async (context) => {
   // Arrange
   const root = await makeRepository(context)
-  await trackedReactScriptsApp(root, 'examples/counter')
+  await trackedReactScriptsApp(root, 'examples/clicker')
   await installReactScripts(root, '.', '5.0.1')
   // Act
   const discovery = await discoverPackages(root, { node: process.execPath })

@@ -21,7 +21,7 @@ const ROUTE_HANDLER_MINIMUM_API = '1.28'
 
 /**
  * A complete version 3 configuration for an App Router entry render: the stop sits in a server function that runs on every render of the entry route, `afterOperation` is 0 and `operations` is omitted (never `[]`).
- * The help serves it as `serverRenderQuickStart.entryRender`; a test parses it with the public version 3 schema so it cannot drift. Paths and lines come from the development target `nextjs-dashboard`; the book identity and the source hash are placeholders the agent replaces, as in the other quick starts.
+ * The help serves it as `serverRenderQuickStart.entryRender`; a test parses it with the public version 3 schema so it cannot drift. Every path, selector and line is a neutral placeholder, not any project's file or answer; the book identity and the source hash are placeholders the agent replaces, as in the other quick starts.
  */
 export const SERVER_RENDER_ENTRY_CONFIGURATION = {
   version: 3,
@@ -33,17 +33,17 @@ export const SERVER_RENDER_ENTRY_CONFIGURATION = {
     anchorIndex: 0,
   },
   source: {
-    path: 'app/lib/data.ts',
+    path: 'app/products/load-products.ts',
     hash: '0000000000000000000000000000000000000000000000000000000000000000',
-    line: 91,
-    column: 5,
+    line: 8,
+    column: 3,
   },
   participant: 'server',
   afterOperation: 0,
-  entryPath: '/dashboard',
+  entryPath: '/products',
   before: [{ kind: 'visible', selector: 'h1' }],
-  after: [{ kind: 'text', selector: 'h1', equals: 'Dashboard' }],
-  inspections: [{ path: 'numberOfInvoices', mode: 'value', required: true }],
+  after: [{ kind: 'text', selector: 'h1', equals: 'Products' }],
+  inspections: [{ path: 'productCount', mode: 'value', required: true }],
 } as const
 
 /**
@@ -87,8 +87,8 @@ export const ROUTE_HANDLER_CONFIGURATION = {
 } as const
 
 /**
- * A complete version 3 configuration for a Pages API-route stop (API 1.29): one click operation sends the page's request, and the one server stop in `src/pages/api/data.ts` has `afterOperation: 1`, the operation after which the page sends it.
- * Served as `apiRouteStops.configuration` and parsed by the same test as {@link SERVER_RENDER_ENTRY_CONFIGURATION}. It copies the shape of {@link SERVER_RENDER_PAGES_ENTRY_CONFIGURATION} but never its `afterOperation: 0`, which an API-route stop refuses. Every path, selector and line is a neutral placeholder; the book identity and the source hash are placeholders the agent replaces. The run-level `after` is a shape example: it must hold only after the click.
+ * A complete version 3 configuration for a Pages API-route stop (API 1.29): one click operation sends the page's request, and the one server stop in `src/pages/api/items.ts` has `afterOperation: 1`, the operation after which the page sends it.
+ * Served as `apiRouteStops.configuration` and parsed by the same test as {@link SERVER_RENDER_ENTRY_CONFIGURATION}. It copies the shape of {@link SERVER_RENDER_PAGES_ENTRY_CONFIGURATION} but never its `afterOperation: 0`, which an API-route stop refuses. The book identity and the source hash are placeholders the agent replaces. The run-level `after` is a shape example: it must hold only after the click.
  */
 export const API_ROUTE_CONFIGURATION = {
   version: 3,
@@ -100,9 +100,9 @@ export const API_ROUTE_CONFIGURATION = {
     anchorIndex: 0,
   },
   source: {
-    path: 'src/pages/api/data.ts',
+    path: 'src/pages/api/items.ts',
     hash: '0000000000000000000000000000000000000000000000000000000000000000',
-    line: 17,
+    line: 12,
     column: 3,
   },
   participant: 'server',
@@ -117,7 +117,7 @@ export const API_ROUTE_CONFIGURATION = {
       selector: 'button',
     },
   ],
-  inspections: [{ path: 'req.query.clear', mode: 'value', required: true }],
+  inspections: [{ path: 'req.query.page', mode: 'value', required: true }],
 } as const
 
 /** The reasons of {@link ROUTE_HANDLER_REFUSAL_RECOVERY} that belong to a stop in an App Router route handler, in the help's `routeHandlerStops` (the API-route reasons are served by `apiRouteStops`). */
@@ -153,32 +153,30 @@ export const SERVER_RENDER_SEARCH_CONFIGURATION = {
     anchorIndex: 0,
   },
   source: {
-    path: 'app/dashboard/invoices/page.tsx',
+    path: 'app/products/page.tsx',
     hash: '0000000000000000000000000000000000000000000000000000000000000000',
-    line: 25,
+    line: 12,
     column: 3,
   },
   participant: 'server',
   afterOperation: 1,
-  entryPath: '/dashboard/invoices',
-  before: [
-    { kind: 'visible', selector: 'input[placeholder="Search invoices..."]' },
-  ],
+  entryPath: '/products',
+  before: [{ kind: 'visible', selector: 'input[name="search"]' }],
   // Only the searched state writes the term into the search box's value attribute (the URL carries the query), so the condition cannot hold before the search.
   after: [
     {
       kind: 'attribute',
-      selector: 'input[placeholder="Search invoices..."]',
+      selector: 'input[name="search"]',
       attribute: 'value',
-      equals: 'paid',
+      equals: 'tea',
     },
   ],
   operations: [
     {
       kind: 'text',
       title: 'Type the search term',
-      selector: 'input[placeholder="Search invoices..."]',
-      text: 'paid',
+      selector: 'input[name="search"]',
+      text: 'tea',
     },
   ],
   inspections: [{ path: 'query', mode: 'value', required: true }],
@@ -186,10 +184,10 @@ export const SERVER_RENDER_SEARCH_CONFIGURATION = {
     {
       participant: 'server',
       source: {
-        path: 'app/lib/data.ts',
+        path: 'app/products/load-products.ts',
         hash: '0000000000000000000000000000000000000000000000000000000000000000',
-        line: 154,
-        column: 5,
+        line: 8,
+        column: 3,
       },
       anchorIndex: 1,
       inspections: [
@@ -320,14 +318,14 @@ export function serverRenderHelp() {
       anchor: 'codebook://help/repository-browser#api-route-stops',
       rule: `API ${API_ROUTE_MINIMUM_API} or later, Pages Router run (next-dev-webpack, configuration version 3): a participant "server" stop with afterOperation of 1 or more in a file under the Pages folder's api/ (pages/api or src/pages/api, including api.ts itself, nested folders and dynamic segments such as [id], [...slug] and [[...slug]]) pauses the real Next server in the handler that answers the browser's request.`,
       fields:
-        'The pause reads execution "api-route", attribution "after-operation", operationIndex k and apiRoute { method, route, path }: the method and the pathname (no query) read from the paused request object, and the route pattern from the file path (/api/users/[id]). The label reads "After operation 1 · API route GET /api/data · src/pages/api/data.ts:17" and the message "Paused in the API route GET /api/data (request /api/data), observed after operation 1"; never call it a server render or a page load.',
+        'The pause reads execution "api-route", attribution "after-operation", operationIndex k and apiRoute { method, route, path }: the method and the pathname (no query) read from the paused request object, and the route pattern from the file path (/api/users/[id]). The label reads "After operation 1 · API route GET /api/items · src/pages/api/items.ts:12" and the message "Paused in the API route GET /api/items (request /api/items), observed after operation 1"; never call it a server render or a page load.',
       identityRule:
         "The pause names the request that actually paused, because Codebook reads the request object (req.method and req.url). It attributes the pause to the operation by comparing that method and the full URL (query included) with the browser's requests sent after operation k, the earliest unclaimed one first. Every other hit is resumed and listed in details.resumedHits with a reason (before-operation, other-method, other-path, no-browser-request, after-retired, unclassified) and a count. Limits: an earlier request with the same method and URL that reaches the line after the operation, or the server's own fetch of the same URL, can be the one that is attributed; say so when the explanation depends on which request paused.",
       values:
         "req.method, req.url and req.query are plain properties that Codebook reads without a side effect: declare locals of the handler or req.query.<name> as inspections, whatever the request parameter is named in the handler. A local the handler assigned before the line is readable, but a local declared on the stop's own line has no value yet. When the request object cannot be read (a destructured parameter, for example), the pause is attributed by the window rule: the earliest unclaimed matching browser request of the operation.",
       configuration: API_ROUTE_CONFIGURATION,
       configurationNote:
-        "One click operation sends the request, so the stop in src/pages/api/data.ts has afterOperation 1. Placeholders only: replace the path, selectors, line, book and hash with the learner's own. Never copy serverRenderQuickStart.configurationPagesEntryRender for an API route: its afterOperation 0 is refused (api-route-before-operation).",
+        "One click operation sends the request, so the stop in src/pages/api/items.ts has afterOperation 1. Placeholders only: replace the path, selectors, line, book and hash with the learner's own. Never copy serverRenderQuickStart.configurationPagesEntryRender for an API route: its afterOperation 0 is refused (api-route-before-operation).",
       refusals: {
         reasons: API_ROUTE_RECOVERY,
         note: 'Each is NEXT_STOP_NOT_SEALED with details.sideEffects none, raised before any process starts. A stop in _document keeps NEXT_SERVER_ONLY_STOP.',
@@ -338,7 +336,7 @@ export function serverRenderHelp() {
     serverRenderQuickStart: {
       anchor: 'codebook://help/repository-browser#server-render-quick-start',
       routerChoice: SERVER_RENDER_ROUTER_CHOICE,
-      summary: `For a Next 16 question about code that runs on the server, configure adapter "next-dev-webpack" with configuration version 3 and a stop with participant "server": for an App Router page, a server component of the entry route or a function it calls (Codebook ${SERVER_RENDER_MINIMUM_EXTENSION} or later, API ${SERVER_RENDER_MINIMUM_API} or later); for a Pages Router page, the entry page's getServerSideProps or getStaticProps or a module they call (Codebook ${SERVER_RENDER_PAGES_MINIMUM_EXTENSION} or later, API ${SERVER_RENDER_PAGES_MINIMUM_API} or later). Choose the router first (routerChoice), then check codebook_status against that router's minimum: compare the number after the dot as a whole number (1.17 is later than 1.9, and 1.10 is later than 1.9), use none of these fields on an older API, tell the learner to update Codebook to that router's extension minimum or later, and never fall back to configuration version 2 for a server stop.`,
+      summary: `For a Next question about code that runs on the server, configure adapter "next-dev-webpack" with configuration version 3 and a stop with participant "server": for an App Router page, a server component of the entry route or a function it calls (Codebook ${SERVER_RENDER_MINIMUM_EXTENSION} or later, API ${SERVER_RENDER_MINIMUM_API} or later); for a Pages Router page, the entry page's getServerSideProps or getStaticProps or a module they call (Codebook ${SERVER_RENDER_PAGES_MINIMUM_EXTENSION} or later, API ${SERVER_RENDER_PAGES_MINIMUM_API} or later). Choose the router first (routerChoice), then check codebook_status against that router's minimum: compare the number after the dot as a whole number (1.17 is later than 1.9, and 1.10 is later than 1.9), use none of these fields on an older API, tell the learner to update Codebook to that router's extension minimum or later, and never fall back to configuration version 2 for a server stop.`,
       supportedCode: {
         app: 'The App Router server components of the entry route (the page, its layouts and the server components and functions they call), when the stop is in code that runs on every render. A page run observes only what the entry route renders.',
         pages:
@@ -380,8 +378,8 @@ export function serverRenderHelp() {
       nestedApp:
         'A Next app below the repository root (packageRoot): the nested server-stop example is configurationNestedServerStop in nextPackageRoot (codebook://help/repository-browser#next-package-root); source.path stays repository-relative and starts with packageRoot.',
       entryRender:
-        'configurationEntryRender (App Router): the stop pauses the render that serves the entry route on the page load (entry /dashboard, operations omitted, one server stop with afterOperation 0 in fetchCardData of app/lib/data.ts).',
-      searchRerender: `configurationSearchRerender (App Router): entry /dashboard/invoices, one text operation into the search box, and server stops with afterOperation 1 in app/dashboard/invoices/page.tsx and in app/lib/data.ts. The render is sent with ${REPOSITORY_OPERATION_ACTION}; a stop pauses the render of the entry route that Codebook observed after operation 1.`,
+        "configurationEntryRender (App Router): the stop pauses the render that serves the entry route on the page load (entry /products, operations omitted, one server stop with afterOperation 0 in app/products/load-products.ts). The path, the line and the inspection are placeholders, not a project's file.",
+      searchRerender: `configurationSearchRerender (App Router): entry /products, one text operation into the search box, and server stops with afterOperation 1 in app/products/page.tsx and in app/products/load-products.ts, all of them placeholders. The render is sent with ${REPOSITORY_OPERATION_ACTION}; a stop pauses the render of the entry route that Codebook observed after operation 1.`,
       pagesEntryRender:
         "configurationPagesEntryRender (Pages Router): entry /products/1, the concrete path of the dynamic route pages/products/[id].tsx, operations omitted, one server stop with afterOperation 0 on a line inside that page's getServerSideProps. The stop pauses when Next runs the data function for the browser's entry request. The path, the line and the inspection are placeholders, not a project's file: replace them, the book and the hash with the learner's page (copyFrom).",
       pagesLineChoice:
@@ -391,9 +389,9 @@ export function serverRenderHelp() {
       pagesStaticProps:
         'Under next dev, which Codebook starts, getStaticProps runs on each request of the page, including the /_next/data request of a client navigation to the same route; a production build runs it at build or revalidation time. Describe a getStaticProps pause as what the development server does, never as what a production build does.',
       pagesReadinessRequest:
-        "Pages Router: before it arms any stop, Codebook sends its own request to the entry path, which makes Next run the entry page's data function once. That run is not observed and not counted (executionIndex counts observed runs only). The run resource holds the request as readinessRequest: open (state open, sentAtMs) from the send, then closed (state closed) with the HTTP status (status; a 5xx, a redirect or a not-found answer included) or, when no status came, with outcome timeout, aborted or connection-lost (timeout when the 90 s setup deadline came before an answer, aborted when the run stopped first, connection-lost when the connection broke). The run's journal (eventsUri) holds one readiness.entry-request entry (sentAtMs and the status or outcome) when the request closes, before any stop is armed; the saved study holds neither. When a value can depend on an earlier request (a cache, a counter, a one-time initialisation), tell the learner that the data function ran once before the paused request. A data function with side effects runs once more than the learner's own request.",
+        "Pages Router: before it arms any stop, Codebook sends its own request to the entry path, which makes Next run the entry page's data function once. That run is not observed and not counted (executionIndex counts observed runs only). The run resource holds the request as readinessRequest: open (state open, sentAtMs) from the send, then closed (state closed) with the HTTP status (status; a 5xx, a redirect or a not-found answer included) or, when no status came, with outcome timeout, aborted or connection-lost (timeout when the setup deadline came before an answer, aborted when the run stopped first, connection-lost when the connection broke). The run's journal (eventsUri) holds one readiness.entry-request entry (sentAtMs and the status or outcome) when the request closes, before any stop is armed; the saved study holds neither. When a value can depend on an earlier request (a cache, a counter, a one-time initialisation), tell the learner that the data function ran once before the paused request. A data function with side effects runs once more than the learner's own request.",
       pagesSideEffects:
-        "Pages Router: before codebook_start, when the entry page's data function or a function it visibly calls writes or sends (a database write, a counter, an email, a payment call), tell the learner that the run executes it at least twice (Codebook's readiness request and the entry request) and ask first. Not running is the only escape; the learner decides, and Codebook stores no consent. After the readiness request, a failure of a Pages run that reports details.sideEffects reports unknown, never none: the stop refusals, a refusal of the Pages entry (NEXT_UNSUPPORTED_SETTING, NEXT_ENTRY_REDIRECTED, NEXT_ROUTE_NOT_COMPILED, which an HTTP 5xx answer of the page also raises, NEXT_ROUTE_CONFLICT or NEXT_ROUTE_NOT_FOUND, each with details.router pages), SERVER_STOP_NOT_REACHED in both phases, ENTRY_LOAD_TIMEOUT and a failed operation. A refusal of a server stop in an API route or _document comes before the server starts and reports none. A readiness check that fails with an error of its own after the request was sent fails the run with RUNTIME_FAILED, details.sideEffects unknown and details.readinessRequest: no answer (connection-lost), or, in an App Router run, an answer that is not OK (Application root failed: <status>, or Selected application page failed or redirected: <status>). The 90 s setup deadline comes before the request's own time limit: a setup deadline after the request was sent, while it waits for the answer or after it, fails with NEXT_SETUP_DEADLINE (or with RUNTIME_FAILED and Repository setup deadline exceeded where the deadline carries no Next code) and also carries details.sideEffects unknown and details.readinessRequest (closed with outcome timeout when the deadline came before an answer), details.router pages once the entry resolved as a Pages route, and a recovery that asks the learner before another start. When the data function writes, offer one new start to the learner and never start again unasked.",
+        "Pages Router: before codebook_start, when the entry page's data function or a function it visibly calls writes or sends (a database write, a counter, an email, a payment call), tell the learner that the run executes it at least twice (Codebook's readiness request and the entry request) and ask first. Not running is the only escape; the learner decides, and Codebook stores no consent. After the readiness request, a failure of a Pages run that reports details.sideEffects reports unknown, never none: the stop refusals, a refusal of the Pages entry (NEXT_ENTRY_REDIRECTED, NEXT_ROUTE_NOT_COMPILED, which an HTTP 5xx answer of the page also raises, NEXT_ROUTE_CONFLICT or NEXT_ROUTE_NOT_FOUND, each with details.router pages), SERVER_STOP_NOT_REACHED in both phases, ENTRY_LOAD_TIMEOUT and a failed operation. A refusal of a server stop in an API route or _document comes before the server starts and reports none. A readiness check that fails with an error of its own after the request was sent fails the run with RUNTIME_FAILED, details.sideEffects unknown and details.readinessRequest: no answer (connection-lost), or, in an App Router run, an answer that is not OK (Application root failed: <status>, or Selected application page failed or redirected: <status>). The setup deadline comes before the request's own time limit: a setup deadline after the request was sent, while it waits for the answer or after it, fails with NEXT_SETUP_DEADLINE (or with RUNTIME_FAILED and Repository setup deadline exceeded where the deadline carries no Next code) and also carries details.sideEffects unknown and details.readinessRequest (closed with outcome timeout when the deadline came before an answer), details.router pages once the entry resolved as a Pages route, and a recovery that asks the learner before another start. When the data function writes, offer one new start to the learner and never start again unasked.",
       pagesAttribution:
         "Pages Router: a confirmed pause names its data function in the run resource (observations[].dataFunction: getServerSideProps or getStaticProps, a live field the saved study does not hold), so say that the data function paused, not the page render. A Pages run that declares a server stop also names the Next version (nextVersion) and an attribution summary (attributionSummary: { taken: { frame, request }, unconfirmed, resumed: { <reason>: count } }): the pauses taken by the evidence that proved them (frame: the stack named the entry page; request stays 0, because the browser's outstanding page request alone never takes a pause), the pauses labelled unconfirmed, and the hits resumed by reason (other-route, outside-data-function or unattributed-resumed). Codebook takes a hit only inside the call Next's renderer makes to the entry page's data-function export, whatever module defines it (a function in the page, the function a wrapper returns, a re-export), and inside the code that call runs.",
       pagesResumedHits:
@@ -415,7 +413,7 @@ export function serverRenderHelp() {
       wording:
         'after-operation is "observed after operation k". An operation is never said to cause a render; the unreached causes below are possibilities ("may"), never the established cause.',
       limits: [
-        'Not supported in either router: server-side code of other routes than the entry route (except an App Router route handler with afterOperation 1 or more from API 1.28, routeHandlerStops, and a Pages API route with afterOperation 1 or more from API 1.29, apiRouteStops), middleware or proxy, and Turbopack (Codebook always starts next dev --webpack, whatever the dev script says).',
+        'Not supported in either router: server-side code of other routes than the entry route (except an App Router route handler with afterOperation 1 or more from API 1.28, routeHandlerStops, and a Pages API route with afterOperation 1 or more from API 1.29, apiRouteStops), middleware or proxy, and Turbopack (Codebook always starts next dev with webpack, whatever the dev script says).',
         'App Router: a stop in a client component is refused with NEXT_STOP_NOT_SEALED (details.reason client-component); a render hit of another route is resumed and not counted.',
         PAGES_NOT_PAUSED,
         'There is no timeout override: each wait is bounded at 20 s, restarting at each continue, and the pause hold and run deadline stay as they are. There is no attribution override: Codebook reads the rendering route itself (a Pages run reads the data function from the paused stack).',
@@ -515,7 +513,7 @@ export function serverRenderHelp() {
         'readiness.entry-request': {
           anchor: 'codebook://help/repository-browser#readiness.entry-request',
           meaning:
-            "The request Codebook sends to the entry path before it arms any stop, which makes Next run the entry page's data function (in an App Router run, its server components) once, unobserved and not counted. The run resource holds it as readinessRequest: state open with sentAtMs from the send, then state closed with status (the HTTP status, a 5xx, a redirect or a not-found answer included) or outcome timeout, aborted or connection-lost when no status came (timeout when the 90 s setup deadline came before an answer); the run's journal holds one readiness.entry-request entry (sentAtMs and the status or outcome) when it closes. A readiness check that fails with an error of its own after the request was sent fails the run with RUNTIME_FAILED, details.sideEffects unknown and details.readinessRequest: no answer (connection-lost), or, in an App Router run, an answer that is not OK (Application root failed: <status>, or Selected application page failed or redirected: <status>); a run the learner stopped (aborted) keeps its own error. A setup deadline after the request was sent, while it waits for the answer or after it, keeps its own code (NEXT_SETUP_DEADLINE, or RUNTIME_FAILED with Repository setup deadline exceeded where it carries no Next code) and carries details.sideEffects unknown and details.readinessRequest too, details.router pages once the entry resolved as a Pages route, and a recovery that starts with the question to the learner. Tell the learner, ask before another start, and never start again unasked. A Pages page that answers with a 5xx ends the run with NEXT_ROUTE_NOT_COMPILED (details.router pages, details.sideEffects unknown), quoting the development server's output. Mention the request when a value can depend on an earlier request (a cache, a counter, a one-time initialisation); a data function with side effects ran once more than the learner's own request.",
+            "The request Codebook sends to the entry path before it arms any stop, which makes Next run the entry page's data function (in an App Router run, its server components) once, unobserved and not counted. The run resource holds it as readinessRequest: state open with sentAtMs from the send, then state closed with status (the HTTP status, a 5xx, a redirect or a not-found answer included) or outcome timeout, aborted or connection-lost when no status came (timeout when the setup deadline came before an answer); the run's journal holds one readiness.entry-request entry (sentAtMs and the status or outcome) when it closes. A readiness check that fails with an error of its own after the request was sent fails the run with RUNTIME_FAILED, details.sideEffects unknown and details.readinessRequest: no answer (connection-lost), or, in an App Router run, an answer that is not OK (Application root failed: <status>, or Selected application page failed or redirected: <status>); a run the learner stopped (aborted) keeps its own error. A setup deadline after the request was sent, while it waits for the answer or after it, keeps its own code (NEXT_SETUP_DEADLINE, or RUNTIME_FAILED with Repository setup deadline exceeded where it carries no Next code) and carries details.sideEffects unknown and details.readinessRequest too, details.router pages once the entry resolved as a Pages route, and a recovery that starts with the question to the learner. Tell the learner, ask before another start, and never start again unasked. A Pages page that answers with a 5xx ends the run with NEXT_ROUTE_NOT_COMPILED (details.router pages, details.sideEffects unknown), quoting the development server's output. Mention the request when a value can depend on an earlier request (a cache, a counter, a one-time initialisation); a data function with side effects ran once more than the learner's own request.",
         },
         'no-async-chain': {
           anchor: 'codebook://help/repository-browser#no-async-chain',
@@ -525,7 +523,7 @@ export function serverRenderHelp() {
         'no-renderer-frame': {
           anchor: 'codebook://help/repository-browser#no-renderer-frame',
           meaning:
-            "Reason of the journal entry breakpoint.unconfirmed: no frame of Next's page renderer is in reach, or the renderer's code holds none of the call shapes Codebook knows, so recognition itself failed (for example after a Next change); in the second case the journal also holds one pages.renderer-unrecognised entry per run with the Next version. Codebook knows the renderer of Next 16.1.4 and 16.4.4. A hit like this is never reported as outside-data-function. Explain the values as unconfirmed (serverRenderQuickStart.pagesUnconfirmed).",
+            "Reason of the journal entry breakpoint.unconfirmed: no frame of Next's page renderer is in reach, or the renderer's code does not hold the traced call Codebook recognizes the data functions by, so recognition itself failed (for example after a Next change); in the second case the journal also holds one pages.renderer-unrecognised entry per run with the Next version. A hit like this is never reported as outside-data-function. Explain the values as unconfirmed (serverRenderQuickStart.pagesUnconfirmed).",
         },
         'route-unreadable': {
           anchor: 'codebook://help/repository-browser#route-unreadable',
@@ -562,7 +560,7 @@ export function serverRenderHelp() {
           anchor:
             'codebook://help/repository-browser#pages.renderer-unrecognised',
           meaning:
-            "Journal event pages.renderer-unrecognised ({ nextVersion }), written once per run: the script Codebook takes for Next's page renderer holds none of the data-function call shapes it knows (the renderer of Next 16.1.4 and 16.4.4), so recognition itself failed, for example after a Next change. A hit with an async chain whose stack holds no data-function call then pauses unconfirmed with reason no-renderer-frame and is never resumed as outside-data-function. Explain such a pause as unconfirmed (serverRenderQuickStart.pagesUnconfirmed).",
+            "Journal event pages.renderer-unrecognised ({ nextVersion }), written once per run: the script Codebook takes for Next's page renderer does not hold the traced call it recognizes the data functions by, so recognition itself failed, for example after a Next change. A hit with an async chain whose stack holds no data-function call then pauses unconfirmed with reason no-renderer-frame and is never resumed as outside-data-function. Explain such a pause as unconfirmed (serverRenderQuickStart.pagesUnconfirmed).",
         },
       },
     },

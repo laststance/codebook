@@ -135,7 +135,7 @@ async function judgedPauses(
   })
 }
 
-// Protects from: library code that a disconnecting client runs through the test's own server is resumed and never shown, as for Remix's node-fetch-server.
+// Protects from: library code that a disconnecting client runs through the test's own server is resumed and never shown.
 test(
   "library code reached by the cited test's own requests, connection events, streams and timers counts, and only work without the test's context counts by its timing",
   { timeout: NODE_CASE_TIMEOUT_MS },

@@ -44,7 +44,7 @@
     "operations": [
       {
         "kind": "click",
-        "title": "Create Invoice",
+        "title": "Create Booking",
         "selector": "#submit"
       }
     ],
@@ -76,7 +76,7 @@
       }
     ]
   },
-  "configurationHash": "69da041b9e11b2185dfb929b06261d563d05552bdab133b97b1892c7be667a28",
+  "configurationHash": "6cfd2269145f4d3fbebd3e69b7ec1a74d0f2355f9804a24bcc5449c303f52284",
   "descriptor": {
     "itemId": "repository/interface/theme",
     "bookTitle": "Interface",
@@ -139,7 +139,7 @@
     {
       "index": 1,
       "kind": "click",
-      "title": "Create Invoice",
+      "title": "Create Booking",
       "atMs": 0.436541,
       "state": "paused",
       "ack": "pending",

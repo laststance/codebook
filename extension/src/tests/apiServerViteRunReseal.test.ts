@@ -10,7 +10,7 @@ import {
 import { ADD } from './utils/routeHandlerRunHarness'
 
 /** The browser stop's file, inside the app's folder and outside the API's. */
-const APP_STOP_FILE = 'apps/app/src/mode.ts'
+const APP_STOP_FILE = 'apps/mobile/src/mode.ts'
 
 /**
  * Opens a vite-dev run whose API stop (declared first) precedes a browser stop (declared second), so the run's sealed stops (browser only) and the declared stops differ in position.

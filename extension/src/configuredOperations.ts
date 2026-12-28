@@ -14,7 +14,7 @@ import {
 import type { OperationNumber, OperationSideEffects } from './domainTypes'
 import type { OperationConfirmationFact } from './operationsConfirmationTypes'
 import type { RepositoryOperation } from './repositoryConfigSchemas'
-import type { Cdp } from './runtimeSupport/cdp'
+import type { Cdp as CdpChannel } from './runtimeSupport/cdp'
 import {
   typeKeyByKey,
   TypingStoppedError,
@@ -85,6 +85,9 @@ export class OperationRefusal extends Error {
       where.sideEffects ?? (this.sent === 'sent' ? 'unknown' : 'none')
   }
 }
+
+/** The part of a page's channel the engine sends through; an extension's surface has another connection with the same commands. */
+type Cdp = Pick<CdpChannel, 'request'>
 
 /** The operations that drive a resolved form control: `text` and `choose`. */
 type ControlOperation = Extract<

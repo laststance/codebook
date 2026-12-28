@@ -127,7 +127,7 @@ test('a learning material saved after the last list is counted without reading i
 
     // Assert
     assert.equal(before?.learningCoverage, 'none')
-    assert.equal(after?.learningCoverage, 'complete')
+    assert.equal(after?.learningCoverage, 'saved')
     assert.equal(after?.materialRevision, 1)
     assert.equal(reads.mock.callCount(), 0)
   } finally {
@@ -723,7 +723,7 @@ test('a learning material read that fails with too many open files is read again
 
   // Assert
   assert.equal(whileRefused?.learningCoverage, 'none')
-  assert.equal(afterwards?.learningCoverage, 'complete')
+  assert.equal(afterwards?.learningCoverage, 'saved')
 })
 
 // Value: protects=a summary's reason from naming this machine's storage folder; fails_when=the unavailable reason carries the learning directory's absolute path; why_new=the reason was String(error) (F15); seam=the store's read throws a path-bearing error; no_claim=the roots the workspace adds
@@ -910,9 +910,7 @@ test('only the last eight of twelve listed histories keep their citable events, 
 
     // Assert
     assert.equal(listed.length, 12)
-    assert.ok(
-      listed.every((summary) => summary.learningCoverage === 'complete'),
-    )
+    assert.ok(listed.every((summary) => summary.learningCoverage === 'saved'))
     assert.equal(reads.mock.callCount(), 4)
   } finally {
     context.mock.restoreAll()

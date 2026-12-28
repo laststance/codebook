@@ -1,5 +1,6 @@
 import {
   BASH_NOT_LISTED_NAME,
+  PEST_METHOD_PREFIX,
   PHP_READ_MAX_BYTES,
   PHP_READ_MAX_VALUES,
 } from './constants'
@@ -95,9 +96,10 @@ export class PhpValueReader implements PhpStopReader {
   /** Where each frame stands in PHP's own list of the calls, asked for with the first calling frame somebody opens. */
   private places: Promise<Array<number | undefined>> | undefined
 
+  /** @param options - The run's mask, and the name of the chosen test as a running one tells it. */
   constructor(
     private readonly evaluator: PhpEvaluator,
-    private readonly options: { mask: PhpRunMask },
+    private readonly options: { mask: PhpRunMask; chosenTest?: string },
   ) {}
 
   /** Asks one question when the one before it is answered. The editor opens several values at once, and Xdebug closes a connection on which more than 64 KB wait. */
@@ -115,18 +117,36 @@ export class PhpValueReader implements PhpStopReader {
     const { test } = await this.ask({ kind: 'test' })
     if (!test) return undefined
     const { className, methodName, dataSet } = test
+    const testClass = decodePhpBytes(className)
+    const testName = decodePhpBytes(methodName)
+    // Pest 1 writes the row of a dataset behind the name of its test. The chosen name alone tells where it begins, because a title can hold such words too.
+    const { chosenTest } = this.options
+    const beforeRow = `${chosenTest} with `
+    if (chosenTest !== undefined && testName.startsWith(beforeRow))
+      return {
+        testClass,
+        testName: chosenTest,
+        dataSet: this.shownName(testName.slice(beforeRow.length)),
+      }
     return {
-      testClass: decodePhpBytes(className),
-      testName: decodePhpBytes(methodName),
-      ...(dataSet === undefined ? {} : { dataSet: this.dataSetName(dataSet) }),
+      testClass,
+      testName,
+      ...(dataSet === undefined
+        ? {}
+        : { dataSet: this.dataSetName(dataSet, testName) }),
     }
   }
 
-  /** A data set as PHPUnit names it. A project can name one after a secret. */
-  private dataSetName(dataSet: string | number): string {
-    return typeof dataSet === 'number'
-      ? `#${dataSet}`
-      : `"${onOneLine(this.options.mask.hide(decodePhpBytes(dataSet)))}"`
+  /** The name of a data set as a sentence can hold it: a project can name one after a secret. */
+  private shownName(dataSet: string): string {
+    return onOneLine(this.options.mask.hide(dataSet))
+  }
+
+  /** A data set as PHPUnit names it, or Pest, whose names bring the quotes they need. */
+  private dataSetName(dataSet: string | number, testName: string): string {
+    if (typeof dataSet === 'number') return `#${dataSet}`
+    const name = this.shownName(decodePhpBytes(dataSet))
+    return testName.startsWith(PEST_METHOD_PREFIX) ? name : `"${name}"`
   }
 
   scopes(level: number): Promise<PhpScope[]> {

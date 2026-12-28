@@ -2,6 +2,7 @@ import { basename } from 'node:path'
 
 import {
   WIKI_DEVIN_UPDATE_RECOVERY_REQUEST,
+  WIKI_RUN_SILENCE_LIMIT_MS,
   WIKI_UPDATE_RECOVERY_REQUEST,
 } from '../constants'
 
@@ -20,7 +21,6 @@ import type {
 import { wikiGenerateNotice } from './wikiGenerateNotice'
 import { wikiMarkerHostOf } from './wikiMarkerHostOf'
 import { wikiOutputLabel } from './wikiOutputLabel'
-import { wikiRunBoundMs } from './wikiRunBoundMs'
 import { wikiUpdateNotice } from './wikiUpdateNotice'
 import type { WikiUpdateHost, WikiUpdateStatus } from './wikiUpdateRun'
 
@@ -176,8 +176,7 @@ async function readMarkerFacts(
   }
   const markerHost = wikiMarkerHostOf(held)
   // A start refuses for this reservation only until its own deadline, the same one the start check uses; a live owner process does not extend it.
-  const retryAtMs =
-    held.watchEndedAtMs + wikiRunBoundMs(held.runKind, markerHost)
+  const retryAtMs = held.watchEndedAtMs + WIKI_RUN_SILENCE_LIMIT_MS
   if (dependencies.now() >= retryAtMs) return {}
   const hasWaitEnded = await dependencies
     .hasPublishEndedWait(outputDirectory, {
@@ -201,7 +200,7 @@ async function readMarkerFacts(
  * @param dependencies - The editor window's closures.
  * @param outputDirectory - The Wiki folder the view shows.
  * @returns Row 2 or row 3 facts.
- * @example readRunFacts(dependencies, '/repo/.codebook/wiki') // => { run: { kind: 'generate', startedAtMs: 1_790_000_000_000, timeoutMs: 3_300_000, isAwaitingChat: false } }
+ * @example readRunFacts(dependencies, '/repo/.codebook/wiki') // => { run: { kind: 'generate', startedAtMs: 1_790_000_000_000, isAwaitingChat: false } }
  */
 function readRunFacts(
   dependencies: LlmWikiViewFactsDependencies,
@@ -214,7 +213,6 @@ function readRunFacts(
         ...(status.host === dependencies.host ? {} : { host: status.host }),
         kind: status.runKind ?? 'update',
         startedAtMs: Date.parse(status.startedAt),
-        timeoutMs: status.timeoutMs,
         isAwaitingChat: dependencies.isAwaitingChat(),
       },
     }
@@ -233,7 +231,9 @@ function readRunFacts(
     state: status.state,
     host: status.host,
     sentence,
-    ...(status.state === 'timed-out' ? { timeoutMs: status.timeoutMs } : {}),
+    ...(status.state === 'timed-out'
+      ? { timeoutMs: status.timeoutMs, wasSilent: status.wasSilent }
+      : {}),
     ...(exitCode === undefined ? {} : { agentExitCode: exitCode }),
   }
   return { lastAttempt }
@@ -322,7 +322,7 @@ async function readManifestFacts(
  * @returns The facts for {@link readLlmWikiViewState}; the Wiki's freshness is `checking`.
  * @throws What the folder, the manifest or the start check threw; the view shows its error row.
  * @example
- * await readLlmWikiViewFacts(dependencies) // => { kind: 'ready', host: 'vscode', repositoryName: 'nextjs-dashboard', … }
+ * await readLlmWikiViewFacts(dependencies) // => { kind: 'ready', host: 'vscode', repositoryName: 'shop', … }
  */
 export async function readLlmWikiViewFacts(
   dependencies: LlmWikiViewFactsDependencies,

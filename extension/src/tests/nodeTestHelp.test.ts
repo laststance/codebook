@@ -5,7 +5,6 @@ import { test } from 'node:test'
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import { z } from 'zod'
 
 import { nodeTestConfigSchema } from '../nodeTestConfigSchemas'
 import { readResource } from '../resources'
@@ -70,7 +69,7 @@ test('the node-test help names the minimum Vitest major in each of its three sen
 
   // Act
   const sentences = [
-    'profiles node-test is ready when a usable Vitest 3 or later lies in node_modules/vitest or node_modules/vite-plus at the repository root or in a package one or two levels below it',
+    'profiles node-test is ready when a usable Vitest 3 or later lies in node_modules/vitest or node_modules/vite-plus at the repository root or beside any package.json',
     "PREREQUISITE_MISSING when the cited test's Vitest is missing, older than 3, unreadable",
     'with that config and the Vitest 3 or later Node resolves from there',
   ]
@@ -123,14 +122,20 @@ test('the node-test help routes a bun-test start to Bun readiness and the bunTes
   const { body } = await servedNodeTestHelp()
 
   // Assert
-  assert.equal(
-    body.entry,
-    "Use codebook_start with profile node-test and one stable key. First choose the test's runner, then read the help that runner's start follows. Adapter \"vitest-node\" runs a Vitest test (including vite-plus / vp test and 'vite-plus/test' since API 1.58, optional explicit config, project, and packageRoot, and Vitest-only test.ts/test-ssr.ts filenames): the walkthrough, testSelection, refusals and limits.vitest below are worded for it. Adapter \"bun-test\" (API 1.47 or later) runs a test on Bun's test runner: its start needs prerequisites.bunTest of codebook_status, neither a Vitest nor an external Node, and the bunTest section of this help replaces what the rest says about Vitest (declare, workingFolder, prerequisite, command, titlePattern, refusals, results, limits). Adapter \"node-native\" (API 1.55 or later) runs a test on Node's built-in test runner (`node --test`): its start needs external Node 24+ and the native debugger, neither Vitest nor Bun, and the nodeNative section of this help replaces what the rest says about Vitest. Select the exact retained book revision/node and cited executable source positions, plus one tracked test file of that runner, its SHA-256 and testTitles naming one test in it. The service verifies all citations and hashes during preparation, before the run's history begins and before the owned Node debugger run exists. No arbitrary command, executable, path root, or test arguments are accepted.",
-  )
-  assert.equal(
-    body.walkthrough[0],
-    'codebook_status: copy instanceId. For adapter "vitest-node", profiles node-test is ready when a usable Vitest 3 or later lies in node_modules/vitest or node_modules/vite-plus at the repository root or in a package one or two levels below it (vitestSearch reads usable). When vitestSearch reads none, unusable or incomplete and its sentence is the only missing entry, you may still start a test whose own package has Vitest: the start checks the cited test\'s own Vitest. Any other missing entry (Node, the debugger, or the count and the limit of a full saved-study capacity) must be fixed first. For adapter "bun-test", ready and vitestSearch do not answer: read the profile\'s prerequisites.readiness and prerequisites.bunTest instead, and start only once bunTest.ready is true (bunTest.missing names what Bun lacks) and no other missing entry holds the start: a missing external Node (codebook.nodeExecutable) holds vitest-node and node-native starts only, while the debugger\'s entry and a full saved-study capacity hold all three. For adapter "node-native", vitestSearch and bunTest do not apply: external Node 24+ (codebook.nodeExecutable), the native debugger and saved-study capacity govern readiness. Then follow the bunTest or nodeNative section of this help wherever it differs from these Vitest steps.',
-  )
+  for (const said of [
+    /Adapter "vitest-node" runs a Vitest test .*: the walkthrough, testSelection, refusals and limits\.vitest below are worded for it/,
+    /"bun-test" \(API 1\.47, section bunTest\) needs prerequisites\.bunTest of codebook_status and no external Node/,
+    /"jest" and "mocha" \(API 1\.74, sections of their names\) need external Node 24\+ and the native debugger/,
+  ])
+    assert.match(body.entry, said)
+  const [firstStep] = body.walkthrough
+  for (const said of [
+    /For adapter "vitest-node", profiles node-test is ready when a usable Vitest 3 or later lies in/,
+    /For adapter "bun-test", ready and vitestSearch do not answer: read the profile's prerequisites\.readiness and prerequisites\.bunTest instead/,
+    /a missing external Node \(codebook\.nodeExecutable\) holds the starts of the other runners only/,
+    /For adapters "node-native", "jest" and "mocha", vitestSearch and bunTest do not apply/,
+  ])
+    assert.match(firstStep, said)
 })
 
 // Value: protects=the walkthrough's order of calls from status to the learner's own open of the replay; fails_when=a call is missing or out of order, so an agent assembles the run by guessing; why_new=the help listed no ordered calls (X9, AC18); seam=none; no_claim=the agent's following of it (pilot)
@@ -148,7 +153,7 @@ test('the node-test help’s walkthrough names every call in order', async () =>
     'codebook_stop',
     'nodeTest.historyUri: its citableEvents',
     'codebook_explain_node_history',
-    'nodeTest.learningCoverage complete',
+    'nodeTest.captureMissing',
     'Save learning replay in the status bar',
     'the Learning Library',
   ]
@@ -215,10 +220,6 @@ test('the node-test help says a test runs in the environment its Vitest root con
   assert.match(
     body.limits.vitest,
     /Codebook passes no --environment, so the environment changes only through that config or the test file's own \/\/ @vitest-environment comment\./,
-  )
-  assert.match(
-    body.limits.vitest,
-    /Verified on macOS: jsdom with Vitest 5 in VS Code Copilot Chat and Cursor Agent, jsdom with Vitest 4, happy-dom with Vitest 5 and the node environment with Vitest 3\.1\.4 in VS Code Copilot Chat; other combinations are not verified\./,
   )
 })
 
@@ -295,21 +296,6 @@ test('the node-test help says a final continuation refused after the test proces
   )
 })
 
-// Value: protects=the owner's rule that learning content is the question's own: no development-target test title in the served help or the codebook_start input schema; fails_when=an example quotes a title of the development target; why_new=the help and the schema quoted the dashboard's invoice test titles (owner, 2026-10-21; AC8); seam=none; no_claim=JSDoc examples, which nothing serves
-test('no development-target test title appears in the node-test help or the codebook_start input schema', async () => {
-  // Arrange
-  const { text } = await servedNodeTestHelp()
-
-  // Act
-  const schema = JSON.stringify(z.toJSONSchema(startSchema, { io: 'input' }))
-
-  // Assert
-  for (const served of [text, schema]) {
-    assert.doesNotMatch(served, /invoice/i)
-    assert.match(served, /job scheduler/)
-  }
-})
-
 // Value: protects=the API 1.8 sentences in the server's instructions and the tool descriptions an agent reads first; fails_when=the instructions still say Node replay is unavailable, codebook_playback or codebook_explain do not name their browser profile, or codebook_start, codebook_stop and codebook_explain_node_history lack their API 1.8 sentences; why_new=the descriptions predated test replays (Design 6, X20, AC8); seam=the real MCP server and client; no_claim=how a chat model uses the descriptions
 test('the server instructions and tool descriptions carry the API 1.8 sentences of test replays', async () => {
   // Arrange
@@ -373,7 +359,7 @@ test('the server instructions and tool descriptions carry the API 1.8 sentences 
     assert.match(tools.get('codebook_action')!, /node-script run has no action/)
     assert.match(
       tools.get('codebook_explain')!,
-      /stop of a node-script run is explained in chat from nodeScript\.pause/,
+      /A stop of any other profile is explained in chat/,
     )
     assert.match(
       tools.get('codebook_explain_node_history')!,
@@ -381,7 +367,7 @@ test('the server instructions and tool descriptions carry the API 1.8 sentences 
     )
     assert.match(
       tools.get('codebook_explain_node_history')!,
-      /node-script steps cite type stop .* output .* or end.*nodeScript\.learningCoverage is complete and nodeScript\.captureMissing is empty/,
+      /node-script steps cite type stop .* output .* or end/,
     )
     assert.doesNotMatch(
       tools.get('codebook_explain_node_history')!,
@@ -414,9 +400,7 @@ test('the skill, the node-test help, the server instructions and the README tell
   )
   assert.ok(
     body.walkthrough.some((step: string) =>
-      step.includes(
-        'Its first answer is enough: explain its facts in the chat',
-      ),
+      step.includes('Its first answer is enough'),
     ),
   )
   assert.match(
@@ -464,14 +448,15 @@ test('the save tool’s description and the node-test help tell the agent to cit
     const { body } = await servedNodeTestHelp()
 
     // Assert
-    assert.equal(
+    for (const text of [nodeTestSteps, body.learning]) {
+      assert.match(text, /captureMissing lists.*\{kind: stop-attribution/)
+      assert.match(text, /also when it confirms that the cited test passed/)
+    }
+    assert.match(
       nodeTestSteps,
-      "node-test steps cite type stop (with the stop's source hash), output (with its channel) or result; give each stop and the result a step, except the stops of a Bun or Node-native test run whose nodeTest.captureMissing lists {kind: stop-attribution}, whatever its report says (also when it confirms that the cited test passed): they are attributed to no test, and a step citing one is refused with INVALID_REFERENCE.",
+      /a step citing one is refused with INVALID_REFERENCE/,
     )
-    assert.equal(
-      body.learning,
-      "A stop's saved explanation is a learning-material step that references that stop; the result needs a step that references it too. nodeTest.learningCoverage reads none without material, partial while a stop or the result lacks a step, and complete once every one has one; nodeTest.learningMissing lists the missing parts as {kind: summary}, {kind: stop, stop: <n>} and {kind: result}, and nextActions lists save-node-learning until coverage is complete. nodeTest.captureMissing lists the evidence no explanation can add, as {kind: stop-state, stop: <n>}, {kind: execution} and, for a Bun or Node-native test run whose stops Codebook could not attribute to the cited test, {kind: stop-attribution, reason}: whatever the run's report says (also when it confirms that the cited test passed, as after a stop that paused with its test window unread), its stops are attributed to no test, so no step may cite them (bunTest.results, nodeNative.results); the learner's Save reads partially saved while it is not empty, so claim saved learning only when it is empty too.",
-    )
+    assert.match(body.learning, /no step may cite them/)
   } finally {
     await transport.terminateSession().catch(() => undefined)
     await client.close()

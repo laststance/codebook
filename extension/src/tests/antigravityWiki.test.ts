@@ -401,7 +401,7 @@ test('Antigravity Browser Q&A prefills a fresh Agent-panel conversation without 
   await project.runCommand('codebook.openDeepWiki')
 
   // Act 1: Browser Q&A prefills without triggerSend
-  const answer = await project.askReaderQuestion('How are invoices validated?')
+  const answer = await project.askReaderQuestion('How are bookings validated?')
   assert.deepEqual(answer, {
     handoff:
       'Your question is ready in Antigravity’s Agent panel. Press Enter there. The answer appears in that chat, not on this page.',
@@ -414,7 +414,7 @@ test('Antigravity Browser Q&A prefills a fresh Agent-panel conversation without 
   )
   assert.match(
     project.chatRequests[0]?.query ?? '',
-    /How are invoices validated\?/,
+    /How are bookings validated\?/,
   )
 
   // Act 2: Shared panel guard refuses concurrent Browser Q&A while Update hand-over holds the Agent panel

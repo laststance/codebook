@@ -41,7 +41,7 @@ async function completeEntryOnly(
     () => harness.navigations.length >= 1,
     'the entry navigation started',
   )
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   await waitUntil(() => state().state === 'paused-server', 'the entry pause')
   // The snapshot of the entry pause, read before the continue releases it.
   const snapshotUri = state().participants.server!.snapshotUri!
@@ -94,7 +94,7 @@ test('the run resource and the inspection resource label the entry-render pause 
     () => harness.navigations.length >= 1,
     'the entry navigation started',
   )
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   await waitUntil(() => state().state === 'paused-server', 'the entry pause')
   // Act
   const observation = state().observations[0]!
@@ -364,7 +364,7 @@ test('an auto-resumed hit of another route leaves the 20 s bound to reach the st
   const harness = await entryRenderHarness(context)
   const prepared = harness.run.prepare().catch((error: unknown) => error)
   await armedEntry(harness)
-  harness.server!.hit({ route: '/dashboard/invoices' })
+  harness.server!.hit({ route: '/reception/bookings' })
   await waitUntil(
     () => harness.server!.continues.length >= 1,
     'the other route hit was resumed',

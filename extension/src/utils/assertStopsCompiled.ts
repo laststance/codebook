@@ -96,7 +96,7 @@ function linkedStops(
  * @param compiledManifests - The `Cargo.toml` of every package in the build ({@link runCargoArtifactBuild}).
  * @param profile - The run's profile, which gives the error its code and words.
  * @throws `RUST_TEST_FAILED` or `RUST_BIN_FAILED` with `breakpoint-unbound`, as the debugger refuses a stop it could not place; `details.stops` names each stop, and its package or the path Cargo reached it by.
- * @example await assertStopsCompiled(plan, compiledManifests, 'rust-test') // throws 'A declared stop was not placed: stop 1 (vendor/aube/crates/lock/src/lib.rs:12) stands in package "aube-lock", which …'
+ * @example await assertStopsCompiled(plan, compiledManifests, 'rust-test') // throws 'A declared stop was not placed: stop 1 (vendor/clay/crates/lock/src/lib.rs:12) stands in package "clay-lock", which …'
  */
 export async function assertStopsCompiled(
   plan: PlannedStops,

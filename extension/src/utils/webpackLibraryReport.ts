@@ -730,7 +730,7 @@ export class WebpackLibraryReportReader {
    * Called by the react-scripts flavor of {@link WebpackLibraryRoute.assertRedirectApplied} with the packed folder: a `wrapped` line alone shows the factory was wrapped, not that the resolver served the packed copy; only a compiled module inside the packed folder shows that.
    * @param root - The real folder (the packed package's folder).
    * @returns `true` when some compilation line named a resource at or below `root`.
-   * @example reader.hasResourceInside('/tmp/run/node_modules/redux') // => true
+   * @example reader.hasResourceInside('/tmp/run/node_modules/@acme/widgets') // => true
    */
   hasResourceInside(root: string): boolean {
     for (const resource of this.describedResources)

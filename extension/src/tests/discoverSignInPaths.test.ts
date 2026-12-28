@@ -35,10 +35,10 @@ test('a Next repository offers its own /login and /sign-in routes, App routes al
     'app/login/page.tsx': 'export default function Page() { return null }',
     'app/(auth)/sign-in/page.tsx':
       'export default function Page() { return null }',
-    'app/dashboard/page.tsx': '',
+    'app/reception/page.tsx': '',
   })
   // Act
-  const paths = await discoverSignInPaths(root, 'next-dev-webpack', signal)
+  const { paths } = await discoverSignInPaths(root, 'next-dev-webpack', signal)
   // Assert
   assert.deepEqual(paths, ['/login', '/sign-in'])
 })
@@ -51,7 +51,7 @@ test('a Next Pages Router repository offers /signin and /auth/signin from its pa
     'src/pages/auth/signin/index.js': '',
   })
   // Act
-  const paths = await discoverSignInPaths(root, 'next-dev-webpack', signal)
+  const { paths } = await discoverSignInPaths(root, 'next-dev-webpack', signal)
   // Assert
   assert.deepEqual(paths, ['/signin', '/auth/signin'])
 })
@@ -63,7 +63,7 @@ test('a linked login folder is not offered as a route', async (context) => {
   await mkdir(join(root, 'app'), { recursive: true })
   await symlink(join(root, 'elsewhere/login'), join(root, 'app/login'))
   // Act
-  const paths = await discoverSignInPaths(root, 'next-dev-webpack', signal)
+  const { paths } = await discoverSignInPaths(root, 'next-dev-webpack', signal)
   // Assert
   assert.deepEqual(paths, [])
 })
@@ -81,7 +81,7 @@ test(
     const lockedGroup = join(root, 'app/(admin)')
     await chmod(lockedGroup, 0o000)
     // Act
-    const paths = await discoverSignInPaths(
+    const { paths } = await discoverSignInPaths(
       root,
       'next-dev-webpack',
       signal,
@@ -100,9 +100,26 @@ test('a Vite repository offers a sign-in path that src names as a quoted literal
     'src/node_modules/x/index.ts': "const p = '/login'",
   })
   // Act
-  const paths = await discoverSignInPaths(root, 'vite-dev', signal)
+  const { paths } = await discoverSignInPaths(root, 'vite-dev', signal)
   // Assert
   assert.deepEqual(paths, ['/signin'])
+})
+
+// protects=a large app is searched as far as the time allows and the answer tells that it is not whole; fails_when=an ended search counts as one that read everything, or throws and fails the setup; no_claim=how many files the time is enough for
+test('a search whose time is over before it read every file says so instead of failing', async (context) => {
+  // Arrange
+  const root = await repository(context, {
+    'src/routes.tsx':
+      "export const routes = [{ path: '/signin', element: null }]",
+  })
+  // Act
+  const search = await discoverSignInPaths(
+    root,
+    'vite-dev',
+    AbortSignal.abort(),
+  )
+  // Assert
+  assert.deepEqual(search, { paths: [], isCut: true })
 })
 
 // protects=red-team native 7 (the Vite scan never reads files outside the repository); fails_when=a `src` that is a link to a folder outside the repository is walked and its quoted /login offered; no_claim=a link swapped in while the scan runs, Windows volume junctions (covered by isFolderOfItsOwn's own tests)
@@ -115,7 +132,7 @@ test('a Vite repository whose src is a link to a folder outside it offers no sig
   if (!(await createLinkIfAllowed(outside, join(root, 'src'))))
     return context.skip(LINK_NOT_ALLOWED)
   // Act
-  const paths = await discoverSignInPaths(root, 'vite-dev', signal)
+  const { paths } = await discoverSignInPaths(root, 'vite-dev', signal)
   // Assert
   assert.deepEqual(paths, [])
 })
@@ -133,7 +150,7 @@ test('a Vite repository offers the sign-in path of its own src and none from a l
   if (!(await createLinkIfAllowed(outside, join(root, 'src/linked'))))
     return context.skip(LINK_NOT_ALLOWED)
   // Act
-  const paths = await discoverSignInPaths(root, 'vite-dev', signal)
+  const { paths } = await discoverSignInPaths(root, 'vite-dev', signal)
   // Assert
   assert.deepEqual(paths, ['/signin'])
 })

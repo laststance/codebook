@@ -5,11 +5,11 @@ import {
   NODE_SERVER_HISTORY_MAX_ENTRIES,
   NODE_SERVER_OUTPUT_BUDGET_BYTES,
   NODE_SERVER_OUTPUT_BUDGET_ENTRIES,
-  NODE_SERVER_SOURCE_TEXT_LIMIT_BYTES,
   NODE_SERVER_STRUCTURAL_HEADROOM_BYTES,
   NODE_SERVER_STRUCTURAL_HEADROOM_ENTRIES,
   NODE_SERVER_WRITER_QUEUE_LIMIT_BYTES,
   NODE_SERVER_WRITER_QUEUE_LIMIT_ENTRIES,
+  REPOSITORY_SOURCE_LIMIT_BYTES,
 } from './constants'
 import type {
   OneBasedColumn,
@@ -25,7 +25,6 @@ import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { NodeServerStopCause } from './runtime'
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { dehydrateServerStopSnapshot } from './utils/dehydrateServerStopSnapshot'
-import { sourceLimitBytesOf } from './utils/isShellSource'
 
 /** What the history sink hands a writer for one stop hit: the run's capture, shaped for the journal ({@link NodeServerStopCapture} is what the debugger reads). */
 export type NodeRunWriterStop = {
@@ -185,18 +184,13 @@ function sourceEntryFor(capture: NodeRunWriterStop): NodeRunEvidenceEntryInput {
   }
   if (text === undefined || sha256(text) !== capture.source.hash)
     return { ...base, sourceUnavailable: 'not captured' }
-  // A Bash or PHP file may be longer than every other source; its citation has the same bound.
-  const limitBytes = Math.max(
-    NODE_SERVER_SOURCE_TEXT_LIMIT_BYTES,
-    sourceLimitBytesOf(capture.source.path),
-  )
-  if (Buffer.byteLength(text) > limitBytes)
+  if (Buffer.byteLength(text) > REPOSITORY_SOURCE_LIMIT_BYTES)
     return { ...base, sourceUnavailable: 'too large' }
   return { ...base, text }
 }
 
 /**
- * Queues one hit of a declared stop: the executed source text is written once per `(path, hash)` in a `source` entry just before the first stop that needs it (hash only with `sourceUnavailable` for a text above 512 KiB (a Bash or PHP file above 1 MiB) or one that does not hash to its name), and the stop keeps its top frame's source by hash.
+ * Queues one hit of a declared stop: the executed source text is written once per `(path, hash)` in a `source` entry just before the first stop that needs it (hash only with `sourceUnavailable` for a text above {@link REPOSITORY_SOURCE_LIMIT_BYTES} or one that does not hash to its name), and the stop keeps its top frame's source by hash.
  * @param capture - The run's capture of the hit.
  * @param queuedSources - The `(path, hash)` keys already queued by this writer; updated in the caller's turn so two stops of one turn queue one source entry.
  * @param queue - The writer's entry door.

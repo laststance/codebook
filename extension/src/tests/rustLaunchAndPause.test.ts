@@ -17,14 +17,14 @@ import type {
 import { fakeLldbEditor, type FakeDapScript } from './utils/fakeLldbDap'
 
 /** The file both declared stops lie in (paths are canonical as given: the debugger's canonicalizer is the identity here). */
-const STOP_FILE = '/repo/crates/types/src/levenshtein.rs'
+const STOP_FILE = '/repo/crates/types/src/near_misses.rs'
 
 /** Two declared stops: line 18 reading `typo`, line 5 reading `candidate`. */
 const STOPS: CheckedRustStop[] = [
   {
     index: 0,
-    declaredPath: 'crates/types/src/levenshtein.rs',
-    citedPath: 'crates/types/src/levenshtein.rs',
+    declaredPath: 'crates/types/src/near_misses.rs',
+    citedPath: 'crates/types/src/near_misses.rs',
     realPath: STOP_FILE,
     hash: 'a'.repeat(64),
     line: 18,
@@ -33,8 +33,8 @@ const STOPS: CheckedRustStop[] = [
   },
   {
     index: 1,
-    declaredPath: 'crates/types/src/levenshtein.rs',
-    citedPath: 'crates/types/src/levenshtein.rs',
+    declaredPath: 'crates/types/src/near_misses.rs',
+    citedPath: 'crates/types/src/near_misses.rs',
     realPath: STOP_FILE,
     hash: 'a'.repeat(64),
     line: 5,
@@ -168,8 +168,8 @@ async function launchHarness(
     environment: options.environment ?? CAPTURED_ENVIRONMENT,
     adapterEnvironment: { PATH: '/usr/bin:/bin' },
     lldbDapExecutable: '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
-    executable: '/repo/target/debug/deps/fallow_types-1a2b3c',
-    testName: 'levenshtein::tests::closest_match_finds_typo',
+    executable: '/repo/target/debug/deps/pantry_types-1a2b3c',
+    testName: 'near_misses::tests::nearest_label_finds_typo',
     stops: STOPS,
     initCommands: [
       'command script import "/rust/lib/rustlib/etc/lldb_lookup.py"',
@@ -245,7 +245,7 @@ async function hitStop(harness: Harness, stop: CheckedRustStop): Promise<void> {
       path: STOP_FILE,
       line: stop.line,
       column: 9,
-      name: 'fallow_types::levenshtein::tests::closest_match_finds_typo',
+      name: 'pantry_types::near_misses::tests::nearest_label_finds_typo',
     },
     'breakpoint',
     [dap.breakpointId(STOP_FILE, stop.line)],
@@ -295,7 +295,7 @@ function learnerLineMovesOntoUnboundStop(
 /** The test reaches stop 0's line again after the learner resumed it in the editor: a hit of Codebook's leftover breakpoint, which Codebook removes and resumes. */
 function hitCapturedStopAgain(dap: FakeDap): void {
   dap.stop(
-    { path: STOP_FILE, line: 18, column: 9, name: 'closest_match_finds_typo' },
+    { path: STOP_FILE, line: 18, column: 9, name: 'nearest_label_finds_typo' },
     'breakpoint',
     [dap.breakpointId(STOP_FILE, 18)],
   )
@@ -386,7 +386,7 @@ test('a captured stop hit again is not resumed by Codebook once a newer pause ar
     2_000,
   )
   dap.stop(
-    { path: STOP_FILE, line: 3, column: 5, name: 'closest_match' },
+    { path: STOP_FILE, line: 3, column: 5, name: 'nearest_label' },
     'breakpoint',
     [999],
   )
@@ -500,7 +500,7 @@ test('a continue the debugger never acknowledges fails the run saying the test s
 const STOP_ZERO_UNBOUND = {
   reason: 'breakpoint-unbound',
   sideEffects: 'none',
-  stops: [{ index: 0, path: 'crates/types/src/levenshtein.rs', line: 18 }],
+  stops: [{ index: 0, path: 'crates/types/src/near_misses.rs', line: 18 }],
 }
 
 // protects=a learner breakpoint on a line with no code that LLDB moves onto a declared line never binds that stop: the stop takes only the answer to Codebook's own request, so a stop with no code of its own refuses the run (review pass 1, breakpoint binding finding); fails_when=any verified answer whose line equals the declared line binds the stop; no_claim=where the real LLDB moves a breakpoint
@@ -611,7 +611,7 @@ test('a hit of a learner breakpoint the debugger moved onto a declared line is t
 
   // Act
   dap.stop(
-    { path: STOP_FILE, line: 18, column: 9, name: 'closest_match_finds_typo' },
+    { path: STOP_FILE, line: 18, column: 9, name: 'nearest_label_finds_typo' },
     'breakpoint',
     [dap.breakpointId(STOP_FILE, 17)],
   )
@@ -641,7 +641,7 @@ test('a hit naming a stop and a learner breakpoint moved onto its line is the le
 
   // Act
   dap.stop(
-    { path: STOP_FILE, line: 18, column: 9, name: 'closest_match_finds_typo' },
+    { path: STOP_FILE, line: 18, column: 9, name: 'nearest_label_finds_typo' },
     'breakpoint',
     [dap.breakpointId(STOP_FILE, 18), dap.breakpointId(STOP_FILE, 17)],
   )

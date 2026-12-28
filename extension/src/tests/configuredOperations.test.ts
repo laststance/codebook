@@ -28,11 +28,11 @@ import {
 after(closeRealChrome)
 
 /**
- * The fixture page: every control kind the engine meets. `#amount` and `#customer` are tracked the way React tracks a controlled control: a plain `element.value = x` updates the tracker and fires no change, while the native prototype setter does not, so only the native setter makes `window.reactChanges` list the control.
+ * The fixture page: every control kind the engine meets. `#amount` and `#attendee` are tracked the way React tracks a controlled control: a plain `element.value = x` updates the tracker and fires no change, while the native prototype setter does not, so only the native setter makes `window.reactChanges` list the control.
  */
 const FIXTURE = `<!doctype html><html><body>
 <form id="f" onsubmit="return false">
-<select id="customer"><option value="">Choose</option><option value="c1">Alice</option><option value="c2" disabled>Bob</option></select>
+<select id="attendee"><option value="">Choose</option><option value="c1">Alice</option><option value="c2" disabled>Bob</option></select>
 <input id="amount" type="number" min="1" max="1000" step="1">
 <input id="locked" type="number" readonly>
 <fieldset id="group-fieldset"><input id="fielded" type="number"></fieldset>
@@ -56,7 +56,7 @@ window.reactChanges = [];
 window.clicks = 0;
 document.getElementById('stealer').addEventListener('focus', () => { setTimeout(() => document.getElementById('landing').focus(), 0); });
 document.getElementById('go').addEventListener('click', () => { window.clicks++; });
-for (const id of ['amount', 'customer']) {
+for (const id of ['amount', 'attendee']) {
   const element = document.getElementById(id);
   const prototype = Object.getPrototypeOf(element);
   const descriptor = Object.getOwnPropertyDescriptor(prototype, 'value');
@@ -198,8 +198,8 @@ test('choose sets a React-tracked select through the native setter and its chang
   // Act
   const moments = await send(page, {
     kind: 'choose',
-    title: 'Customer',
-    selector: '#customer',
+    title: 'Attendee',
+    selector: '#attendee',
     value: 'c1',
   })
   // Assert
@@ -209,10 +209,10 @@ test('choose sets a React-tracked select through the native setter and its chang
     'value-checked:true',
   ])
   assert.equal(
-    await read(page, 'document.getElementById("customer").value'),
+    await read(page, 'document.getElementById("attendee").value'),
     'c1',
   )
-  assert.deepEqual(await read(page, 'window.reactChanges'), ['customer'])
+  assert.deepEqual(await read(page, 'window.reactChanges'), ['attendee'])
 })
 
 // protects=a number input takes its text through the native setter and reaches a React-controlled handler; fails_when=the text goes through a plain assignment, or the value does not read back; no_claim=a real React app; real headless Chrome
@@ -323,14 +323,14 @@ test('choose refuses a missing and a disabled option before anything is sent', a
   // Act
   const missing = await refusalOf(page, {
     kind: 'choose',
-    title: 'Customer',
-    selector: '#customer',
+    title: 'Attendee',
+    selector: '#attendee',
     value: 'nobody',
   })
   const disabled = await refusalOf(page, {
     kind: 'choose',
-    title: 'Customer',
-    selector: '#customer',
+    title: 'Attendee',
+    selector: '#attendee',
     value: 'c2',
   })
   // Assert
@@ -341,7 +341,7 @@ test('choose refuses a missing and a disabled option before anything is sent', a
   assert.equal(missing.sent, 'not-sent')
   assert.equal(missing.path, 'operations[0].value')
   assert.equal(
-    await read(page, 'document.getElementById("customer").value'),
+    await read(page, 'document.getElementById("attendee").value'),
     '',
   )
 })
@@ -736,20 +736,20 @@ test('a select replaced by its change handler with another value is refused as I
   if (!page) return
   await read(
     page,
-    `(() => { const old = document.getElementById('customer'); old.addEventListener('change', () => { const next = document.createElement('select'); next.id = 'customer'; next.innerHTML = '<option value="">Choose</option><option value="c1">Alice</option>'; old.replaceWith(next) }) })()`,
+    `(() => { const old = document.getElementById('attendee'); old.addEventListener('change', () => { const next = document.createElement('select'); next.id = 'attendee'; next.innerHTML = '<option value="">Choose</option><option value="c1">Alice</option>'; old.replaceWith(next) }) })()`,
   )
   // Act
   const failure = await refusalOf(page, {
     kind: 'choose',
-    title: 'Customer',
-    selector: '#customer',
+    title: 'Attendee',
+    selector: '#attendee',
     value: 'c1',
   })
   // Assert
   assert.equal(failure.code, 'INPUT_NOT_ACCEPTED')
   assert.equal(failure.sent, 'sent')
   assert.equal(
-    await read(page, 'document.getElementById("customer").value'),
+    await read(page, 'document.getElementById("attendee").value'),
     '',
   )
 })
@@ -761,13 +761,13 @@ test('a select replaced by its change handler with a control holding the chosen 
   if (!page) return
   await read(
     page,
-    `(() => { const old = document.getElementById('customer'); old.addEventListener('change', () => { const next = document.createElement('select'); next.id = 'customer'; next.innerHTML = '<option value="">Choose</option><option value="c1" selected>Alice</option>'; old.replaceWith(next) }) })()`,
+    `(() => { const old = document.getElementById('attendee'); old.addEventListener('change', () => { const next = document.createElement('select'); next.id = 'attendee'; next.innerHTML = '<option value="">Choose</option><option value="c1" selected>Alice</option>'; old.replaceWith(next) }) })()`,
   )
   // Act
   const moments = await send(page, {
     kind: 'choose',
-    title: 'Customer',
-    selector: '#customer',
+    title: 'Attendee',
+    selector: '#attendee',
     value: 'c1',
   })
   // Assert
@@ -875,8 +875,8 @@ test('the confirmation read names an enabled option by its label, hides secrets,
       }),
   }
   const operations: RepositoryOperation[] = [
-    { kind: 'choose', title: 'Customer', selector: '#customer', value: 'c1' },
-    { kind: 'choose', title: 'Disabled', selector: '#customer', value: 'c2' },
+    { kind: 'choose', title: 'Attendee', selector: '#attendee', value: 'c1' },
+    { kind: 'choose', title: 'Disabled', selector: '#attendee', value: 'c2' },
     { kind: 'choose', title: 'Key', selector: '#api-select', value: 'k1' },
     {
       kind: 'text',
@@ -937,7 +937,7 @@ test('the confirmation facts mark a control secret by any one attribute, keep a 
     { kind: 'text', title: 'Pw', selector: '#pw', secret: 'ask-learner' },
     { kind: 'text', title: 'Token', selector: '#t', text: 'x' },
     { kind: 'choose', title: 'Otp', selector: '#otp', value: 'v' },
-    { kind: 'choose', title: 'Customer', selector: '#c', value: 'c1' },
+    { kind: 'choose', title: 'Attendee', selector: '#c', value: 'c1' },
     { kind: 'text', title: 'Bare', selector: '#bare', text: 'x' },
   ]
   // Act

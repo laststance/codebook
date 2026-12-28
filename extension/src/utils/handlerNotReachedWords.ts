@@ -16,7 +16,7 @@ import {
  * @param resumedHits - The hits the run resumed, by reason.
  * @param sent - The page's request in the operation's window, when one matched the route.
  * @returns `{ apiRoute }`, `{ routeHandler }`, `{ viteServer }` or an empty object.
- * @example notReachedHandlerFacts(entry, false, [], undefined) // { routeHandler: { route: '/api/todos', resumedHits: [] } }
+ * @example notReachedHandlerFacts(entry, false, [], undefined) // { routeHandler: { route: '/api/items', resumedHits: [] } }
  */
 export function notReachedHandlerFacts(
   entry: RouteHandlerStop,
@@ -43,7 +43,7 @@ export function notReachedHandlerFacts(
  * Names the handler an unreached stop sits in, for the failure sentence.
  * @param entry - The unreached stop.
  * @returns The kind with its route, or that the stop is server code of the Vite dev server.
- * @example handlerKindWords(entry) // 'route handler /api/todos'
+ * @example handlerKindWords(entry) // 'route handler /api/items'
  */
 export function handlerKindWords(entry: RouteHandlerStop): string {
   // Such a stop names no route: every request the page sends may reach it.

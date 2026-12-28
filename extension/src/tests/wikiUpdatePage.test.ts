@@ -22,7 +22,7 @@ const runningInVsCode = {
   state: 'running',
   host: 'vscode',
   startedAt: '2026-10-03T12:03:00.000Z',
-  timeoutMs: 900_000,
+  timeoutMs: 1_200_000,
   candidateStaged: false,
   ...output,
 } as const
@@ -44,7 +44,7 @@ test('a page loaded during a run shows the running sentence and holds the update
   assert.equal(page.isShown(status), true)
   assert.equal(
     status?.textContent,
-    'Updating LLM Wiki… The request went to the VS Code chat at 12:03. Follow it there and approve the steps it asks for. Codebook watches for the new site for up to 15 minutes. This site stays readable. If you refuse a step of the chat, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching for the whole 15 minutes.',
+    'Updating LLM Wiki… The request went to the VS Code chat at 12:03. Follow it there and approve the steps it asks for. Codebook watches for the new site until nothing is written for 20 minutes. This site stays readable. If you refuse a step of the chat, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching until nothing is written for 20 minutes.',
   )
   assert.equal(link?.getAttribute('aria-disabled'), 'true')
   assert.equal(click.wasSwallowed, true)
@@ -129,7 +129,7 @@ test('pressing an Antigravity Update LLM Wiki link waits for editor confirmation
     state: 'running',
     host: 'antigravity',
     startedAt: '2026-10-03T12:03:00.000Z',
-    timeoutMs: 900_000,
+    timeoutMs: 1_200_000,
     candidateStaged: false,
     ...output,
   }
@@ -137,7 +137,7 @@ test('pressing an Antigravity Update LLM Wiki link waits for editor confirmation
   await page.advance(2_000)
   assert.equal(
     status?.textContent,
-    'Updating LLM Wiki… The request went to Antigravity’s Agent panel at 12:03. Follow it there in case it asks for confirmation. Codebook watches for the new site for up to 15 minutes. This site stays readable. If you stop the request in the Agent panel, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching for the whole 15 minutes.',
+    'Updating LLM Wiki… The request went to Antigravity’s Agent panel at 12:03. Follow it there in case it asks for confirmation. Codebook watches for the new site until nothing is written for 20 minutes. This site stays readable. If you stop the request in the Agent panel, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching until nothing is written for 20 minutes.',
   )
   assert.equal(link?.getAttribute('aria-disabled'), 'true')
 
@@ -161,7 +161,8 @@ test('pressing an Antigravity Update LLM Wiki link waits for editor confirmation
     state: 'timed-out',
     host: 'antigravity',
     finishedAt: '2026-10-03T12:18:00.000Z',
-    timeoutMs: 900_000,
+    timeoutMs: 1_200_000,
+    wasSilent: true,
     site: 'kept',
     ...output,
   }
@@ -169,7 +170,7 @@ test('pressing an Antigravity Update LLM Wiki link waits for editor confirmation
   await page.advance(15_000)
   assert.equal(
     status?.textContent,
-    'No new site appeared within 15 minutes, so Codebook stopped watching at 12:18. Nothing had been replaced by then. Check Antigravity’s Agent panel: answer it if it waits for you; let it finish if it is still working (it can still publish, and the Wiki page says when it has). If it stopped or reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for that agent.',
+    'No new site appeared: nothing was written for 20 minutes, so Codebook stopped watching at 12:18. Nothing had been replaced by then. Check Antigravity’s Agent panel: answer it if it waits for you; let it finish if it is still working (it can still publish, and the Wiki page says when it has). If it stopped or reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for that agent.',
   )
 
   // Act & Assert: overwrite conflict
@@ -216,7 +217,7 @@ test('pressing a Devin Desktop Update LLM Wiki link waits for editor confirmatio
     state: 'running',
     host: 'devin',
     startedAt: '2026-10-03T12:03:00.000Z',
-    timeoutMs: 900_000,
+    timeoutMs: 1_200_000,
     candidateStaged: false,
     isAwaitingPlacement: true,
     ...output,
@@ -234,7 +235,7 @@ test('pressing a Devin Desktop Update LLM Wiki link waits for editor confirmatio
     state: 'running',
     host: 'devin',
     startedAt: '2026-10-03T12:03:00.000Z',
-    timeoutMs: 900_000,
+    timeoutMs: 1_200_000,
     candidateStaged: false,
     ...output,
   }
@@ -242,7 +243,7 @@ test('pressing a Devin Desktop Update LLM Wiki link waits for editor confirmatio
   await page.advance(2_000)
   assert.equal(
     status?.textContent,
-    'Updating LLM Wiki… Ready in Devin Local (placed at 12:03) — if the request is still a draft, press Enter in Devin Local to start it; if you already sent it, Codebook watches for the new site for up to 15 minutes. This site stays readable. If you do not send it or stop it in Devin Local, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching for the whole 15 minutes.',
+    'Updating LLM Wiki… Ready in Devin Local (placed at 12:03) — if the request is still a draft, press Enter in Devin Local to start it; if you already sent it, Codebook watches for the new site until nothing is written for 20 minutes. This site stays readable. If you do not send it or stop it in Devin Local, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching until nothing is written for 20 minutes.',
   )
   assert.equal(link?.getAttribute('aria-disabled'), 'true')
 
@@ -282,7 +283,8 @@ test('pressing a Devin Desktop Update LLM Wiki link waits for editor confirmatio
     state: 'timed-out',
     host: 'devin',
     finishedAt: '2026-10-03T12:18:00.000Z',
-    timeoutMs: 900_000,
+    timeoutMs: 1_200_000,
+    wasSilent: true,
     site: 'kept',
     ...output,
   }
@@ -290,7 +292,7 @@ test('pressing a Devin Desktop Update LLM Wiki link waits for editor confirmatio
   await page.advance(15_000)
   assert.equal(
     status?.textContent,
-    'No new site appeared within 15 minutes, so Codebook stopped watching at 12:18. Nothing had been replaced by then. Check Devin Local: press Enter if you have not sent the request yet, answer it if it waits for you, or let it finish if it is still working (it can still publish, and the Wiki page says when it has). If you cleared or stopped it, or it reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for Devin Local.',
+    'No new site appeared: nothing was written for 20 minutes, so Codebook stopped watching at 12:18. Nothing had been replaced by then. Check Devin Local: press Enter if you have not sent the request yet, answer it if it waits for you, or let it finish if it is still working (it can still publish, and the Wiki page says when it has). If you cleared or stopped it, or it reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for Devin Local.',
   )
 
   // Act & Assert: overwrite conflict
@@ -427,7 +429,7 @@ test('the page shows the running update and then its result when the learner con
   // Assert
   assert.equal(
     textWhileRunning,
-    'Updating LLM Wiki… The request went to the VS Code chat at 12:03. Follow it there and approve the steps it asks for. Codebook watches for the new site for up to 15 minutes. This site stays readable. If you refuse a step of the chat, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching for the whole 15 minutes.',
+    'Updating LLM Wiki… The request went to the VS Code chat at 12:03. Follow it there and approve the steps it asks for. Codebook watches for the new site until nothing is written for 20 minutes. This site stays readable. If you refuse a step of the chat, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching until nothing is written for 20 minutes.',
   )
   assert.equal(linkStateWhileRunning, 'true')
   assert.equal(page.isShown(status), true)
@@ -716,7 +718,7 @@ test('a press after contact was lost during a run shows the running update again
   assert.equal(stateWhileTheReaderWasGone, 'unreachable')
   assert.equal(
     status?.textContent,
-    'Updating LLM Wiki… The request went to the VS Code chat at 12:03. Follow it there and approve the steps it asks for. Codebook watches for the new site for up to 15 minutes. This site stays readable. If you refuse a step of the chat, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching for the whole 15 minutes.',
+    'Updating LLM Wiki… The request went to the VS Code chat at 12:03. Follow it there and approve the steps it asks for. Codebook watches for the new site until nothing is written for 20 minutes. This site stays readable. If you refuse a step of the chat, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching until nothing is written for 20 minutes.',
   )
   assert.equal(link?.getAttribute('aria-disabled'), 'true')
 })
@@ -731,7 +733,8 @@ test('a result on screen gives way to the lost-contact sentence at the first fai
         state: 'timed-out',
         host: 'vscode',
         finishedAt: '2026-10-03T11:58:00.000Z',
-        timeoutMs: 900_000,
+        timeoutMs: 1_200_000,
+        wasSilent: true,
         site: 'kept',
         ...output,
       },
@@ -923,7 +926,8 @@ test('a publish that lands after a watch timed out is shown also when Codebook c
       state: 'timed-out',
       host: 'vscode',
       finishedAt: '2026-10-03T11:58:00.000Z',
-      timeoutMs: 900_000,
+      timeoutMs: 1_200_000,
+      wasSilent: true,
       site: 'kept',
       ...output,
     },
@@ -941,8 +945,8 @@ test('a publish that lands after a watch timed out is shown also when Codebook c
   assert.equal(page.find('[data-codebook-reload]'), undefined)
 })
 
-// Value: protects=a learner who stays on the Wiki page after the watch of a VS Code update passed its 15 minutes while the chat still works; fails_when=the page's sentence says in the present that nothing has been replaced or sends the learner to a press that Codebook refuses, or the page stops saying by itself that the chat published, which the sentence promises; why_new=Cycle 0046 row 330 (native run in VS Code 1.140.0: the chat published two minutes after the bound); seam=none
-test('the page of a VS Code watch that passed its 15 minutes says what held when the watch stopped and what to do for a chat that waits, still works or stopped, and says by itself that a new site was published once the chat publishes', async () => {
+// Value: protects=a learner who stays on the Wiki page after the watch of a VS Code update passed its 20 minutes while the chat still works; fails_when=the page's sentence says in the present that nothing has been replaced or sends the learner to a press that Codebook refuses, or the page stops saying by itself that the chat published, which the sentence promises; seam=none
+test('the page of a VS Code watch that passed its 20 minutes says what held when the watch stopped and what to do for a chat that waits, still works or stopped, and says by itself that a new site was published once the chat publishes', async () => {
   // Arrange
   const page = await openFakeWikiPage(
     await readServedWikiScript(),
@@ -952,7 +956,8 @@ test('the page of a VS Code watch that passed its 15 minutes says what held when
         state: 'timed-out',
         host: 'vscode',
         finishedAt: '2026-10-03T11:58:00.000Z',
-        timeoutMs: 900_000,
+        timeoutMs: 1_200_000,
+        wasSilent: true,
         site: 'kept',
         ...output,
       },
@@ -971,7 +976,7 @@ test('the page of a VS Code watch that passed its 15 minutes says what held when
   // Assert
   assert.equal(
     textBeforeThePublish,
-    'No new site appeared within 15 minutes, so Codebook stopped watching at 11:58. Nothing had been replaced by then. Check the VS Code chat: answer it if it waits for you; let it finish if it is still working (it can still publish, and the Wiki page says when it has). If it stopped or reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for that chat.',
+    'No new site appeared: nothing was written for 20 minutes, so Codebook stopped watching at 11:58. Nothing had been replaced by then. Check the VS Code chat: answer it if it waits for you; let it finish if it is still working (it can still publish, and the Wiki page says when it has). If it stopped or reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for that chat.',
   )
   assert.equal(
     status?.textContent,
@@ -991,7 +996,8 @@ test('a page loaded after the late publish says so without asking for another re
       state: 'timed-out',
       host: 'vscode',
       finishedAt: '2026-10-03T11:58:00.000Z',
-      timeoutMs: 900_000,
+      timeoutMs: 1_200_000,
+      wasSilent: true,
       site: 'kept',
       ...output,
     },
@@ -1549,7 +1555,7 @@ test('the running line of a VS Code update whose output lies outside the project
     // Assert
     assert.equal(
       page.find('[data-codebook-update-status]')?.textContent,
-      'Updating LLM Wiki… The request went to the VS Code chat at 12:03. Follow it there and approve the steps it asks for. Codebook watches for the new site for up to 15 minutes. This site stays readable. The chat asks before each step in a folder outside this project. If you refuse a step of the chat, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching for the whole 15 minutes.',
+      'Updating LLM Wiki… The request went to the VS Code chat at 12:03. Follow it there and approve the steps it asks for. Codebook watches for the new site until nothing is written for 20 minutes. This site stays readable. The chat asks before each step in a folder outside this project. If you refuse a step of the chat, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching until nothing is written for 20 minutes.',
     )
   } finally {
     await wiki.close()
@@ -1584,7 +1590,7 @@ test('the running line of a VS Code update gives the advice after a refused step
     // Assert
     assert.equal(
       page.find('[data-codebook-update-status]')?.textContent,
-      'Updating LLM Wiki… The request went to the VS Code chat at 12:03. Follow it there and approve the steps it asks for. Codebook watches for the new site for up to 15 minutes. This site stays readable. After you refused a step of the chat, choose Cancel in the editor’s status bar; otherwise Codebook keeps watching for the whole 15 minutes.',
+      'Updating LLM Wiki… The request went to the VS Code chat at 12:03. Follow it there and approve the steps it asks for. Codebook watches for the new site until nothing is written for 20 minutes. This site stays readable. After you refused a step of the chat, choose Cancel in the editor’s status bar; otherwise Codebook keeps watching until nothing is written for 20 minutes.',
     )
   } finally {
     await wiki.close()
@@ -2054,7 +2060,7 @@ test('the reason a source could not be checked is readable in the freshness labe
 test('a freshness reason longer than the rail’s limit is cut at a space in the label and stays whole in its tooltip', async () => {
   // Arrange: a reason of 200 characters.
   const script = await readServedWikiScript()
-  const longReason = `An indexed source could not be checked: ${'packages/dashboard/'.repeat(8)}a.ts`
+  const longReason = `An indexed source could not be checked: ${'packages/reception/'.repeat(8)}a.ts`
 
   // Act
   const page = await openFakeWikiPage(script, 'current-shell', {

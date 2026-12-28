@@ -19,7 +19,6 @@ import type {
 } from '../libraryPackage'
 import type { LibraryRouteDependencies } from '../libraryRoute'
 import { ReactScriptsLibraryRoute } from '../reactScriptsLibraryRoute'
-import type { LibraryDependencyRelation } from '../utils/assertLibraryRouteSupported'
 
 import { removeTestFolder } from './utils/removeTestFolder'
 
@@ -31,7 +30,7 @@ const BUNDLE_HASH = 'a'.repeat(64)
 const isOwned = (origin: string): boolean => origin === ORIGIN
 
 const FACTS: LibraryPackageFacts = {
-  package: 'redux',
+  package: 'statebox',
   version: '5.0.1',
   packageRoot: '.',
   revision: 'a'.repeat(40),
@@ -41,7 +40,7 @@ const FACTS: LibraryPackageFacts = {
   packMs: 3,
   tarballSha256: 'b'.repeat(64),
   installedVersion: '5.0.1',
-  reachedThrough: ['@reduxjs/toolkit', 'react-redux'],
+  reachedThrough: ['@statebox/toolkit', 'react-statebox'],
   reachedThroughCount: 2,
 }
 
@@ -68,7 +67,7 @@ async function buildRoute(
     await mkdtemp(join(tmpdir(), 'codebook-rs-route-')),
   )
   context.after(() => removeTestFolder(root))
-  const appRoot = join(root, 'examples', 'counter')
+  const appRoot = join(root, 'examples', 'clicker')
   const libraryRoot = root
   const privateFolder = join(
     root,
@@ -80,22 +79,20 @@ async function buildRoute(
   const realPrivateFolder = await realpath(privateFolder)
   context.after(() => removeTestFolder(realPrivateFolder))
   const journal: { type: string; detail?: unknown }[] = []
-  const seen: { relations: (LibraryDependencyRelation | undefined)[] } = {
-    relations: [],
-  }
-  const packedRoot = join(realPrivateFolder, 'node_modules', 'redux')
+  const seen: { steps: string[] } = { steps: [] }
+  const packedRoot = join(realPrivateFolder, 'node_modules', 'statebox')
   const dependencies: LibraryRouteDependencies = {
     confirm: async () => true,
     resolveNode: async () => ({
       executable: process.execPath,
       version: '24.0.0',
     }),
-    assertSupported: async (inputs) => {
-      seen.relations.push(inputs.dependencyRelation)
+    assertSupported: async () => {
+      seen.steps.push('check')
       return {
         libraryRoot,
         relativeRoot: '.',
-        name: 'redux',
+        name: 'statebox',
         version: '5.0.1',
         peers: [],
         packageManager: {
@@ -103,13 +100,15 @@ async function buildRoute(
           name: 'pnpm',
           version: '11.23.0',
           executable: '/bin/pnpm',
+          packsWithScripts: false,
         },
+        build: { script: 'build', owner: 'library' },
       }
     },
     readManifest: async () => ({ peers: [] }),
     allocatePrivateFolder: async () => realPrivateFolder,
-    prepareCore: async (_declared, _roots, prepareDependencies) => {
-      seen.relations.push(prepareDependencies.dependencyRelation)
+    prepareCore: async () => {
+      seen.steps.push('build')
       await mkdir(packedRoot, { recursive: true })
       const prepared: PreparedLibraryCore = {
         facts: FACTS,
@@ -135,7 +134,7 @@ async function buildRoute(
     declared: '.',
     workspace: root,
     appRoot,
-    appRootRelative: 'examples/counter',
+    appRootRelative: 'examples/clicker',
     record: (type, detail) => journal.push({ type, detail }),
     dependencies,
   })
@@ -171,8 +170,8 @@ function bundleScript(scriptId = '1', hash: string | null = BUNDLE_HASH) {
   }
 }
 
-// protects=the react-scripts route asks for the installed-dependency relation twice (the checks and the shared build core) and writes the anchor manifest, the anchor folder and a preload; fails_when=the relation is left at direct or a file is missing
-test('plans with the direct-or-installed relation and writes the preload files into the private folder', async (context) => {
+// protects=the react-scripts route writes the anchor manifest, the anchor folder and a preload; fails_when=a file is missing
+test('writes the preload files into the private folder', async (context) => {
   // Arrange
   const run = await stage(context)
   // Act
@@ -181,10 +180,6 @@ test('plans with the direct-or-installed relation and writes the preload files i
     await readFile(join(run.privateFolder, 'package.json'), 'utf8'),
   )
   // Assert
-  assert.deepEqual(run.seen.relations, [
-    'direct-or-installed',
-    'direct-or-installed',
-  ])
   assert.deepEqual(manifest, {
     name: 'codebook-library-anchor',
     private: true,
@@ -194,7 +189,7 @@ test('plans with the direct-or-installed relation and writes the preload files i
     true,
   )
   assert.equal(run.route.preloadPath(), join(run.privateFolder, 'preload.cjs'))
-  assert.match(preload, /^const CONFIG = \{"packageName":"redux"/)
+  assert.match(preload, /^const CONFIG = \{"packageName":"statebox"/)
   assert.match(preload, /"reportPath":"[^"]*report\.jsonl"/)
 })
 
@@ -202,7 +197,7 @@ test('plans with the direct-or-installed relation and writes the preload files i
 test('counts the packed files of the bundle the page parsed and reports the declared relation', async (context) => {
   // Arrange
   const run = await stage(context)
-  const file = await put(join(run.packedRoot, 'dist', 'redux.mjs'))
+  const file = await put(join(run.packedRoot, 'dist', 'statebox.mjs'))
   await appendFile(
     run.reportPath,
     `{"wrapped":true}\n${compilationLine([{ name: 'static/js/bundle.js', sha256: BUNDLE_HASH, resources: [file] }])}`,
@@ -218,7 +213,7 @@ test('counts the packed files of the bundle the page parsed and reports the decl
   assert.equal(view.loaded, true)
   assert.equal(view.loadCount, 1)
   assert.equal(view.publishedCopyLoaded, false)
-  assert.deepEqual(view.reachedThrough, ['@reduxjs/toolkit', 'react-redux'])
+  assert.deepEqual(view.reachedThrough, ['@statebox/toolkit', 'react-statebox'])
   assert.equal(view.reachedThroughCount, 2)
 })
 
@@ -226,9 +221,9 @@ test('counts the packed files of the bundle the page parsed and reports the decl
 test('reports an installed copy of the library inside a matched bundle', async (context) => {
   // Arrange
   const run = await stage(context)
-  const packed = await put(join(run.packedRoot, 'dist', 'redux.mjs'))
+  const packed = await put(join(run.packedRoot, 'dist', 'statebox.mjs'))
   const installed = await put(
-    join(run.appRoot, 'node_modules', 'redux', 'dist', 'redux.mjs'),
+    join(run.appRoot, 'node_modules', 'statebox', 'dist', 'statebox.mjs'),
   )
   await appendFile(
     run.reportPath,
@@ -249,7 +244,7 @@ test('reports an installed copy of the library inside a matched bundle', async (
 test('does not count the library own node_modules or the Example files as another copy', async (context) => {
   // Arrange
   const run = await stage(context)
-  const packed = await put(join(run.packedRoot, 'dist', 'redux.mjs'))
+  const packed = await put(join(run.packedRoot, 'dist', 'statebox.mjs'))
   const dependency = await put(
     join(run.libraryRoot, 'node_modules', 'immer', 'index.js'),
   )
@@ -338,7 +333,7 @@ test('keeps the observation pending when no script of the own origin was parsed'
 test('waits for the unterminated last report line and then matches the script', async (context) => {
   // Arrange
   const run = await stage(context)
-  const file = await put(join(run.packedRoot, 'dist', 'redux.mjs'))
+  const file = await put(join(run.packedRoot, 'dist', 'statebox.mjs'))
   const line = compilationLine([
     { name: 'static/js/bundle.js', sha256: BUNDLE_HASH, resources: [file] },
   ])
@@ -413,7 +408,7 @@ function refusalOf(check: () => void): unknown {
 test('accepts a report with the wrapped marker and a compiled module of the packed library', async (context) => {
   // Arrange
   const run = await stage(context)
-  const file = await put(join(run.packedRoot, 'es', 'redux.js'))
+  const file = await put(join(run.packedRoot, 'es', 'statebox.js'))
   await appendFile(
     run.reportPath,
     `{"wrapped":true}\n${compilationLine([{ name: 'static/js/bundle.js', sha256: BUNDLE_HASH, resources: [file] }])}`,
@@ -427,7 +422,7 @@ test('refuses library-redirect-not-applied when wrapped is followed only by the 
   // Arrange
   const run = await stage(context)
   const installed = await put(
-    join(run.appRoot, 'node_modules', 'redux', 'es', 'redux.js'),
+    join(run.appRoot, 'node_modules', 'statebox', 'es', 'statebox.js'),
   )
   await appendFile(
     run.reportPath,
@@ -498,7 +493,7 @@ test('refuses a truncated compilation line without the packed flag as an unconfi
 test('waits for a compilation line that arrives after the wrapped line within the bound', async (context) => {
   // Arrange
   const run = await stage(context)
-  const file = await put(join(run.packedRoot, 'es', 'redux.js'))
+  const file = await put(join(run.packedRoot, 'es', 'statebox.js'))
   await appendFile(run.reportPath, '{"wrapped":true}\n')
   const waiting = run.route.awaitRedirectApplied(
     run.controller.signal,
@@ -547,7 +542,7 @@ test('does not build or write a preload when the learner declines', async (conte
   // Assert
   assert.ok(error instanceof StudyError)
   assert.equal(error.code, 'SCRIPT_NOT_CONFIRMED')
-  assert.equal(run.seen.relations.length, 1)
+  assert.deepEqual(run.seen.steps, ['check'])
   assert.throws(() => run.route.preloadPath(), /prepare must run/)
 })
 
@@ -566,7 +561,7 @@ const unreadableEntries = (journal: { type: string; detail?: unknown }[]) =>
 test('keeps a finalized complete observation when an unreadable cause arrives afterwards', async (context) => {
   // Arrange
   const run = await stage(context)
-  const file = await put(join(run.packedRoot, 'dist', 'redux.mjs'))
+  const file = await put(join(run.packedRoot, 'dist', 'statebox.mjs'))
   await appendFile(
     run.reportPath,
     `{"wrapped":true}\n${compilationLine([{ name: 'static/js/bundle.js', sha256: BUNDLE_HASH, resources: [file] }])}`,
@@ -645,7 +640,7 @@ test('hands out the packed library for a library stop only once the preload was 
   // Assert
   assert.equal(beforePrepare, undefined)
   assert.deepEqual(run.route.packedLibrary(), {
-    packageName: 'redux',
+    packageName: 'statebox',
     libraryRoot: run.libraryRoot,
     packedRoot: run.packedRoot,
   })

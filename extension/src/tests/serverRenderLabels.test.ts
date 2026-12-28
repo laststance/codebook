@@ -10,9 +10,9 @@ import {
 } from '../utils/projectPauseNames'
 
 const STOPS = [
-  { participant: 'server', source: { path: 'app/lib/data.ts', line: 23 } },
-  { participant: 'server', source: { path: 'app/ui/table.tsx', line: 8 } },
-  { participant: 'server', source: { path: 'app/lib/actions.ts', line: 5 } },
+  { participant: 'server', source: { path: 'app/desk/data.ts', line: 23 } },
+  { participant: 'server', source: { path: 'app/view/table.tsx', line: 8 } },
+  { participant: 'server', source: { path: 'app/desk/actions.ts', line: 5 } },
 ]
 
 // Value: protects=the entry-render pause reads "Page load" and never "Operation 0"; fails_when=an entry pause is named after operation 0 or loses its kind; no_claim=where the name is drawn
@@ -22,13 +22,13 @@ test('an entry-render pause is named Page load with Server render and its path a
     execution: 'server-render' as const,
     attribution: 'entry-load' as const,
     operationIndex: 0,
-    path: 'app/lib/data.ts',
+    path: 'app/desk/data.ts',
     line: 23,
   }
   // Act
   const name = describePauseName(input)
   // Assert
-  assert.equal(name?.text, 'Page load · Server render · app/lib/data.ts:23')
+  assert.equal(name?.text, 'Page load · Server render · app/desk/data.ts:23')
 })
 
 // Value: protects=a render observed after operation k says so, and an unconfirmed route says it in words; fails_when=the suffix is missing or the operation number is lost; no_claim=route comparison itself (runtime lane)
@@ -38,7 +38,7 @@ test('a render after operation 2 with an unconfirmed route reads the operation a
     execution: 'server-render' as const,
     attribution: 'unconfirmed' as const,
     operationIndex: 2,
-    path: 'app/ui/table.tsx',
+    path: 'app/view/table.tsx',
     line: 8,
   }
   // Act
@@ -46,7 +46,7 @@ test('a render after operation 2 with an unconfirmed route reads the operation a
   // Assert
   assert.equal(
     name?.text,
-    'After operation 2 · Server render · app/ui/table.tsx:8 · route not confirmed',
+    'After operation 2 · Server render · app/view/table.tsx:8 · route not confirmed',
   )
 })
 
@@ -95,8 +95,8 @@ test('a set paused out of declared order is listed in execution order with its d
   )
   // Assert
   assert.deepEqual(listed, [
-    'Page load · Server render · app/ui/table.tsx:8 (declared 2)',
-    'Page load · Server render · app/lib/data.ts:23 (declared 1)',
+    'Page load · Server render · app/view/table.tsx:8 (declared 2)',
+    'Page load · Server render · app/desk/data.ts:23 (declared 1)',
   ])
 })
 

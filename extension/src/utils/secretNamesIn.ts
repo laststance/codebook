@@ -1,10 +1,15 @@
-import { isSecretName, type SecretNameTest } from './isSecretName'
-import { isSecretPhpName } from './isSecretPhpName'
 import type { TextRange } from './maskedSource'
+import {
+  secretNameStrength,
+  type SecretNameStrength,
+} from './secretNameStrength'
 
-/** Any word {@link isSecretName} or {@link isSecretPhpName} can find in a name; every other part of a source is passed over without a look at its names. */
+/** A name of a secret in a text, with how surely it is one. */
+export type SecretNameRange = TextRange & { strength: SecretNameStrength }
+
+/** Any word {@link secretNameStrength} can find in a name; every other part of a source is passed over without a look at its names. */
 const SECRET_WORD =
-  /pass|pwd|jwt|sid|secret|token|authorization|cookie|credential|session|key|auth[_-](?:pw|digest)/gi
+  /pass|pwd|jwt|sid|secret|token|auth|cookie|credential|session|key/gi
 const NAME_CHARACTER = /[\w$-]/
 const DOTTED_NAME_CHARACTER = /[\w$.-]/
 /** The longest quoted key that is judged whole. */
@@ -13,10 +18,11 @@ const QUOTED_NAME_LIMIT_CHARS = 80
 const NAMED_KEY =
   /(?:api|signing|encryption|master|client|auth|session|access|secret)[ \t]$/i
 
-const PHP_PATH = /\.php$/i
-
-/** Names joined by dots (`api.key`), and whether they name a secret together. */
-type DottedName = TextRange & { isSecret: boolean }
+/** Names joined by dots (`api.key`), and how surely they name a secret together. */
+type DottedName = TextRange & { strength: SecretNameStrength | undefined }
+/** Whether a name says for certain that it holds a secret. */
+const isSure = (name: DottedName): name is SecretNameRange =>
+  name.strength === 'certain' || name.strength === 'each'
 
 /** Finds the run of characters a place stands in. Called by {@link secretNamesIn} and {@link dottedNameAt}. @example runAround('my_api_key = 1', 7, /\w/) // => { start: 0, end: 10 } */
 function runAround(text: string, at: number, characters: RegExp): TextRange {
@@ -40,13 +46,23 @@ function quotedAround(text: string, run: TextRange): TextRange | undefined {
 }
 
 /** Judges the names joined by dots around a place as one. Called by {@link secretNamesIn} once for all the words of such a run, which can be as long as the source. */
-function dottedNameAt(
-  text: string,
-  at: number,
-  namesSecret: SecretNameTest,
-): DottedName {
+function dottedNameAt(text: string, at: number, path: string): DottedName {
   const run = runAround(text, at, DOTTED_NAME_CHARACTER)
-  return { ...run, isSecret: namesSecret(text.slice(run.start, run.end)) }
+  return {
+    ...run,
+    strength: secretNameStrength(text.slice(run.start, run.end), path),
+  }
+}
+
+/** Finds two words of writing that name a key together: `api key`. Called by {@link nameAt}. */
+function twoWordKeyAt(
+  text: string,
+  { start, end }: TextRange,
+): SecretNameRange | undefined {
+  const before = NAMED_KEY.exec(text.slice(Math.max(0, start - 12), start))
+  return before && /^keys?$/i.test(text.slice(start, end))
+    ? { start: start - before[0].length, end, strength: 'certain' }
+    : undefined
 }
 
 /** Finds the name of a secret a word is a part of: by itself, with the words before its dots, as a whole key in quotes, or as two words of writing. Called by {@link secretNamesIn}. @param run - The word with what is written against it. */
@@ -54,43 +70,39 @@ function nameAt(
   text: string,
   run: TextRange,
   dotted: DottedName,
-  namesSecret: SecretNameTest,
-): TextRange | undefined {
-  const isSecret = ({ start, end }: TextRange): boolean =>
-    namesSecret(text.slice(start, end))
-  if (isSecret(run)) return run
-  if (dotted.isSecret) return { start: dotted.start, end: dotted.end }
+  path: string,
+): SecretNameRange | undefined {
+  const named = (range: TextRange): DottedName => ({
+    ...range,
+    strength: secretNameStrength(text.slice(range.start, range.end), path),
+  })
+  const word = named(run)
+  if (isSure(word)) return word
+  if (isSure(dotted)) return dotted
   const quoted = quotedAround(text, run)
-  if (quoted && isSecret(quoted)) return quoted
-  const wordBefore = NAMED_KEY.exec(
-    text.slice(Math.max(0, run.start - 12), run.start),
-  )
-  return wordBefore && /^keys?$/i.test(text.slice(run.start, run.end))
-    ? { start: run.start - wordBefore[0].length, end: run.end }
-    : undefined
+  const key = quoted && named(quoted)
+  if (key && isSure(key)) return key
+  const { strength } = word
+  return twoWordKeyAt(text, run) ?? (strength && { ...run, strength })
 }
 
 /**
  * Lists the names of secrets a text holds, wherever they stand: in code, in quotes, in a comment.
- * Called by {@link maskSecretSourceValues} for each source; a line that holds one is hidden by the rule of its language.
+ * Called by {@link secretRangesOf} for the names that stand in settings, comments and documents.
  * @param text - The whole source.
- * @param path - Its path: a PHP file has names of its own ({@link isSecretPhpName}), which other languages use for public values (`appKey` of a push service).
- * @returns The names in order; none overlaps another.
- * @example secretNamesIn('{ "api.key": 1, sortKey: 2 }', 'a.json') // => [{ start: 3, end: 10 }]
+ * @param path - Its path: a PHP file has names of its own ({@link secretNameStrength}), which other languages use for public values (`appKey` of a push service).
+ * @returns The names in order, each with how surely it is one; none overlaps another.
+ * @example secretNamesIn('{ "api.key": 1, sortOrder: 2 }', 'a.json') // => [{ start: 3, end: 10, strength: 'certain' }]
  */
-export function secretNamesIn(text: string, path = ''): TextRange[] {
-  const namesSecret: SecretNameTest = PHP_PATH.test(path)
-    ? isSecretPhpName
-    : isSecretName
-  const names: TextRange[] = []
+export function secretNamesIn(text: string, path = ''): SecretNameRange[] {
+  const names: SecretNameRange[] = []
   let readUpTo = 0
   let dotted: DottedName | undefined
   for (const { index } of text.matchAll(SECRET_WORD)) {
     if (index < readUpTo) continue
     const run = runAround(text, index, NAME_CHARACTER)
-    if (!dotted || dotted.end <= index)
-      dotted = dottedNameAt(text, index, namesSecret)
-    const name = nameAt(text, run, dotted, namesSecret)
+    if (!dotted || dotted.end <= index) dotted = dottedNameAt(text, index, path)
+    const name = nameAt(text, run, dotted, path)
     readUpTo = name?.end ?? run.end
     if (name) names.push(name)
   }

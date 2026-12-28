@@ -76,7 +76,7 @@ function citedSourcesOf(
   }))
 }
 
-/** Gives the link a mark of the answer stands for: `BashResult.tsx:21`, or the whole path when two cited files share a name. Called by {@link wikiTurnViewOf}. @example citationLinksOf(turn, viewer)('S1:21') // => { label: 'BashResult.tsx:21', title: 'src/BashResult.tsx:21', uri } */
+/** Gives the link a mark of the answer stands for: `ResultList.tsx:21`, or the whole path when two cited files share a name. Called by {@link wikiTurnViewOf}. @example citationLinksOf(turn, viewer)('S1:21') // => { label: 'ResultList.tsx:21', title: 'src/ResultList.tsx:21', uri } */
 function citationLinksOf(
   { citations }: WikiTurn,
   { projectRoot, editorScheme }: WikiTurnViewer,

@@ -13,6 +13,7 @@ import {
   previewShowsCredentialShape,
   redactValuePreview,
 } from './redactValuePreview'
+import { saysNoValue } from './saysNoValue'
 import { findSecretSiblingIndexes } from './secretShapes'
 import { GETTER_VALUE } from './snapshotPaths'
 import {
@@ -153,7 +154,9 @@ function withheldIn(
   },
 ): string | undefined {
   if (isPhp)
-    return isMaskedSibling || isSecretPhpName(plainPhpMemberName(variable.name))
+    return (isMaskedSibling ||
+      isSecretPhpName(plainPhpMemberName(variable.name))) &&
+      !saysNoValue(variable.value)
       ? REDACTION_MASK
       : undefined
   return withheldVariableValue(

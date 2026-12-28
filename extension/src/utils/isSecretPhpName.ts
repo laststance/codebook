@@ -11,7 +11,7 @@ const HTTP_LOGIN = /^(?:http[_-])?php[_-]auth[_-](?:pw|digest)$/i
  * Tells whether a name holds a secret in a PHP program: by the words every language uses, and by those that PHP and its frameworks have of their own.
  *
  * Why it exists: a value, a setting and a line of source have to be judged alike; `APP_KEY` was once hidden in the source and shown as a variable. Other languages do not need these names: `appKey` of a push service is public.
- * Called by {@link judgePhpMembers} for values, {@link maskSavedDebugSnapshot} for those of a replay, {@link isChoiceSetting} and {@link secretSettingValues} for the settings of a project, and {@link secretNamesIn} for PHP source.
+ * Called by {@link judgePhpMembers} for values, {@link maskSavedDebugSnapshot} for those of a replay, {@link isChoiceSetting} and {@link secretSettingValues} for the settings of a project, and {@link secretNameStrength} for PHP source.
  *
  * @param name - A variable, property, key, setting or header.
  * @returns Whether its value is hidden.

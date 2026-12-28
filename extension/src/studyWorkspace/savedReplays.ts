@@ -209,7 +209,7 @@ export class SavedReplays {
   /**
    * Gives the entries of the Study pane's Saved studies list, with the Learning Library's label where the row's own words do not start with it; called for every Study message.
    * @returns The browser studies and the histories, the newest first.
-   * @example savedReplays.entries()[0]?.label // => 'Adding an invoice'
+   * @example savedReplays.entries()[0]?.label // => 'Adding an order'
    */
   entries(): StudyCatalogEntry[] {
     return [
@@ -222,7 +222,7 @@ export class SavedReplays {
    * Adds the Learning Library's label to a browser study's entry once its name is known; the Saved studies list and the delete dialog show it.
    * @param entry - The catalog entry.
    * @returns The entry with its label, or as it was.
-   * @example savedStudyIdentityLine(savedReplays.labelled(entry)) // => 'Adding an invoice · Repository browser study · …'
+   * @example savedStudyIdentityLine(savedReplays.labelled(entry)) // => 'Adding an order · Repository browser study · …'
    */
   labelled(entry: StudyCatalogEntry): StudyCatalogEntry {
     const label = this.names.nameOf(keyOf(entry.id))?.label
@@ -256,7 +256,7 @@ export class SavedReplays {
    * Lists the saved studies; called by the Learning Library view and the Quick Pick.
    * @param source - `disk` reads the storage again, so a study another window saved or deleted shows; `memory` takes the workspace's lists as they are.
    * @returns The rows, and why a part is missing. It does not reject for a storage that cannot be read.
-   * @example (await savedReplays.list('disk')).replays[0]?.label // => 'Adding an invoice'
+   * @example (await savedReplays.list('disk')).replays[0]?.label // => 'Adding an order'
    */
   async list(source: LibraryListSource): Promise<SavedReplayList> {
     try {
@@ -422,7 +422,7 @@ export class SavedReplays {
    * Writes the hover text of a row that opens; the view asks for it once the pointer rests on the row, so no archive is read for a text nobody looks at.
    * @param key - The row's key.
    * @returns The text; `undefined` for a replay that is no longer listed.
-   * @example await savedReplays.details('browser:a_b') // => 'How is an invoice added?\n\nBrowser replay · demonstrated · capture complete\n…'
+   * @example await savedReplays.details('browser:a_b') // => 'How is an order added?\n\nBrowser replay · demonstrated · capture complete\n…'
    */
   async details(key: string): Promise<string | undefined> {
     const replay = this.rowOf(key)

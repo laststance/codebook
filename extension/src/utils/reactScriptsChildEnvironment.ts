@@ -3,6 +3,7 @@ import {
   DEVELOPMENT_SERVER_MAX_PORT,
   REACT_SCRIPTS_OPENSSL_LEGACY_OPTION,
   REACT_SCRIPTS_OPENSSL_MIN_NODE_MAJOR,
+  REACT_SCRIPTS_WEBPACK_4_LAST_MAJOR,
 } from '../constants'
 import type { DevServerDeclaration } from '../devServerDeclarationSchema'
 
@@ -20,7 +21,7 @@ export type ReactScriptsRuntime = {
  * Why it exists: `HOST`, `PORT` and `BROWSER` decide where the server listens and whether it opens a browser, and `CI=true` keeps start.js from exiting when its stdin (none) ends; a script assignment of the same name must not change them. It is also the base environment `.env` references resolve against, so the mask list and the spawn read one source of truth. Called by {@link launchReactScriptsDevelopmentServer} once per launch and by {@link readReactScriptsAppSettings}.
  * @param assignments - The `NAME=value` assignments of the accepted `start` script.
  * @param port - The port the run listens on.
- * @param runtime - The installed react-scripts major and the major of the Node executable that runs `start.js`; react-scripts 4 on Node 17 or later gets {@link REACT_SCRIPTS_OPENSSL_LEGACY_OPTION} in `NODE_OPTIONS` (webpack 4 hashes with MD4, which OpenSSL 3 refuses). Major 5 and Node 16 or older add nothing.
+ * @param runtime - The installed react-scripts major and the major of the Node executable that runs `start.js`; react-scripts 3 and 4 on Node 17 or later get {@link REACT_SCRIPTS_OPENSSL_LEGACY_OPTION} in `NODE_OPTIONS` (webpack 4 hashes with MD4, which OpenSSL 3 refuses). Major 5 and Node 16 or older add nothing.
  * @param host - The editor's environment, read for a `NODE_OPTIONS` the start script does not assign.
  * @returns The environment.
  * @example buildReactScriptsEnvironment({ PORT: '4000', HOST: '0.0.0.0' }, 3000, { reactScriptsMajor: 5 }) // => { …, PORT: '3000', HOST: '127.0.0.1', BROWSER: 'none', CI: 'true' }
@@ -41,7 +42,7 @@ export function buildReactScriptsEnvironment(
     CI: 'true',
   }
   const needsLegacyProvider =
-    runtime.reactScriptsMajor === 4 &&
+    runtime.reactScriptsMajor <= REACT_SCRIPTS_WEBPACK_4_LAST_MAJOR &&
     runtime.nodeMajor !== undefined &&
     runtime.nodeMajor >= REACT_SCRIPTS_OPENSSL_MIN_NODE_MAJOR
   if (!needsLegacyProvider) return environment

@@ -12,8 +12,8 @@ import { readBundledSkillFile } from './utils/readBundledSkillFile'
 const readPackageFile = (...path: string[]): Promise<string> =>
   readFile(join(__dirname, '..', '..', ...path), 'utf8')
 
-// protects=the skill saves a server explanation only on API 1.9 or later (1.10 read as later than 1.9, CodeRabbit pt2 round 3), through codebook_explain_node_history, citing request, stops, output and response, claims saved only on complete coverage and an empty captureMissing, and links the canonical help; fails_when=any of those rules leaves the skill; no_claim=how a chat follows it
-test('the bundled skill saves a server explanation only on API 1.9, claims saved on complete coverage, and links the canonical help', async () => {
+// protects=the skill saves a server explanation only on API 1.9 or later (1.10 read as later than 1.9), through codebook_explain_node_history, tells what captureMissing names, and links the canonical help; fails_when=any of those rules leaves the skill; no_claim=how a chat follows it
+test('the bundled skill saves a server explanation only on API 1.9, has the chat name what the recording lacks, and links the canonical help', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile(
     'references/browser-and-server-runs.md',
@@ -29,11 +29,7 @@ test('the bundled skill saves a server explanation only on API 1.9, claims saved
     paragraph,
     /check that `codebook_status` reports API 1\.9 or later \(compare the number after the dot as a whole number: 1\.10 is later than 1\.9\); on an older API tell the learner to update Codebook and do not try to save/,
   )
-  assert.match(paragraph, /cite the request, every stop you explained/)
-  assert.match(
-    paragraph,
-    /only when the run resource reads `nodeServer\.learningCoverage` `complete` and an empty `nodeServer\.captureMissing`/,
-  )
+  assert.ok(paragraph.includes('`nodeServer.captureMissing`'))
   assert.match(paragraph, /codebook:\/\/help\/node-server/)
 })
 
@@ -59,22 +55,12 @@ test('the bundled skill has saved steps keep every named deciding value and keep
 
   // Assert
   assert.ok(paragraph, 'the skill has a Saved steps stand alone paragraph')
-  assert.match(
-    paragraph,
-    /Every value you named in chat as deciding the outcome \(a threshold, a code, an id, a limit\) appears in a saved step or the summary, with where it comes from/,
-  )
-  assert.match(
-    paragraph,
-    /rather than from a recorded entry is its own step with evidence `source-derived`/,
-  )
-  assert.match(
-    paragraph,
-    /never fold it into an `observed` step\. An `observed` step states only what its cited entry shows/,
-  )
-  assert.match(
-    paragraph,
-    /Before you call the save tool, reread your chat answer: each number, code or limit it used to explain why the outcome happened must already be in the summary or a step you are saving; add the missing ones first\./,
-  )
+  for (const rule of [
+    'Every value that decided the outcome (a threshold, a code, an id, a limit) stands in a saved step or the summary, with where it comes from',
+    'An `observed` step states only what its cited entry shows',
+    'is `source-derived` and cites the nearest recorded entry',
+  ])
+    assert.ok(paragraph.includes(rule), rule)
 })
 
 // protects=the packaged README states what a Server replay is, that it stores the executed source as it ran (private, secret-named values masked, source literals unchanged), the Save texts, and a troubleshooting row for every captureMissing code; fails_when=a sentence or a code is missing; no_claim=the table's wording

@@ -67,7 +67,7 @@ function citedLinesOf({ line, endLine = line }: WikiCitation): number[] {
  * @param lastTurn - The newest earlier turn that has an answer.
  * @param sources - The sources that may be quoted for this question, by path; a cited file that is none of them is left out.
  * @returns The files in the order the answer cites them.
- * @example followUpFilesOf(lastTurn, sources) // => [{ path: 'src/rows.ts', citedLines: [20], identifiers: ['output_rows'] }]
+ * @example followUpFilesOf(lastTurn, sources) // => [{ path: 'src/rows.ts', citedLines: [20], identifiers: ['visible_rows'] }]
  */
 export function followUpFilesOf(
   lastTurn: EarlierTurn,
@@ -100,7 +100,7 @@ export function followUpFilesOf(
   })
 }
 
-/** Puts the file and line in the place of each mark of an earlier answer, whose excerpts have other ids now. Called by {@link earlierTurnsText}. @example withPlacesFor({ text: 'Five [[S1:21]].', citations }) // => 'Five (src/BashResult.tsx:21).' */
+/** Puts the file and line in the place of each mark of an earlier answer, whose excerpts have other ids now. Called by {@link earlierTurnsText}. @example withPlacesFor({ text: 'Five [[S1:21]].', citations }) // => 'Five (src/ResultList.tsx:21).' */
 function withPlacesFor({ text, citations }: EarlierTurn): string {
   return text.replace(CHECKED_MARK, (whole, mark: string) => {
     const citation = citations[mark]

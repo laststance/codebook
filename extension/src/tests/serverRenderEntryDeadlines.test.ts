@@ -39,7 +39,7 @@ function twoStopHarness(
 const SECOND_STOP_HIT = {
   generated: { line: 0, column: 6 },
   source: { line: 1, column: 7 },
-  route: '/dashboard',
+  route: '/reception',
 } as const
 
 // Value: protects=AC 6 (a): a pause held past 20 s fails nothing, the next stop is measured from the continue (20 s) and the page load is measured from the last continue (20 s); fails_when=a held pause fails at 20 s, the next stop's bound counts from the arming instead of the continue, or the load bound counts from an earlier time; no_claim=real time (the run's manual clock moves; production bounds stay 20 s, 300 s and 600 s)
@@ -207,12 +207,12 @@ test('an entry pause held while the resume of another route is unanswered keeps 
   const prepared = harness.run.prepare().catch((error: unknown) => error)
   await armedEntry(harness)
   const answer = harness.server!.holdNextContinueAnswer()
-  harness.server!.hit({ route: '/dashboard/invoices' })
+  harness.server!.hit({ route: '/reception/bookings' })
   await waitUntil(
     () => harness.server!.continues.length >= 1,
     'the resume of the other route',
   )
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   // Act: the resume is answered late, while the entry hit is still being classified, then the learner holds the pause for 25 s
   answer()
   await waitUntil(
@@ -234,7 +234,7 @@ test('an entry pause held while the resume of another route is unanswered keeps 
 test('an entry-render stop that pauses while the later stops are armed keeps its hold past 20 s', async (context) => {
   // Arrange: a render already under way hits the first stop while the run arms the second, before the entry navigation.
   const harness = await twoStopHarness(context)
-  harness.server!.hitWhileStopsArm({ route: '/dashboard' })
+  harness.server!.hitWhileStopsArm({ route: '/reception' })
   void harness.run.prepare().catch(() => undefined)
   await waitUntil(
     () => harness.run.view().participants.server?.snapshot,
@@ -251,7 +251,7 @@ test('an entry-render stop that pauses while the later stops are armed keeps its
 test('after a pause taken while the later stops were armed, the run reaches the next entry-render stop and completes', async (context) => {
   // Arrange: the first stop paused while the second was armed.
   const harness = await twoStopHarness(context)
-  harness.server!.hitWhileStopsArm({ route: '/dashboard' })
+  harness.server!.hitWhileStopsArm({ route: '/reception' })
   const prepared = harness.run.prepare()
   const first = await waitUntil(
     () => harness.run.view().participants.server?.snapshot,

@@ -9,7 +9,7 @@ import { ADD, type RouteHandlerRunHarness } from './routeHandlerRunHarness'
 import type { ServerHit } from './serverRenderParticipant'
 
 /** The Pages API route file the harness declares its stop in. */
-export const API_ROUTE_FILE = 'src/pages/api/data.ts'
+export const API_ROUTE_FILE = 'src/pages/api/items.ts'
 
 /** Builds the control the service gives a run; the whole-run deadline is far away so a test moves only the clock it means to. @example apiRouteControl(context).runId // => 'service-run-88' */
 function apiRouteControl(context: TestContext): RuntimeControl {
@@ -24,7 +24,7 @@ function apiRouteControl(context: TestContext): RuntimeControl {
 }
 
 /**
- * Opens a prepared version 3 Pages run whose server stops are in a Pages API route (`src/pages/api/data.ts`), one click operation, and the route's script answering as Next's `(api-node)` layer does.
+ * Opens a prepared version 3 Pages run whose server stops are in a Pages API route (`src/pages/api/items.ts`), one click operation, and the route's script answering as Next's `(api-node)` layer does.
  * Why it exists: every API-route integration test starts the same way; the options add what differs (the stops' operations, a browser stop beside them). The harness answers E1's and E1b's recorded shapes, never a guess.
  * @param context - The test.
  * @param options - `stopOperations` names the `afterOperation` of each stop (default one stop after operation 1); `stopParticipants`, `operations`, `additionalStops` and `extra` as for the route-handler harness.
@@ -72,7 +72,7 @@ export async function apiRouteRunHarness(
  * @param harness - The run's harness.
  * @param extra - Further fields of the hit (`stack`, `apiRequest`, `hitBreakpoints`).
  * @returns The number of the hit.
- * @example apiRouteHit(harness, { apiRequest: { method: 'GET', url: '/api/data?clear=1' } })
+ * @example apiRouteHit(harness, { apiRequest: { method: 'GET', url: '/api/items?page=2' } })
  */
 export function apiRouteHit(
   harness: RouteHandlerRunHarness,

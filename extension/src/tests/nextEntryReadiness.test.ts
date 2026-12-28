@@ -80,7 +80,7 @@ async function launcherWithFetch(
               }
               child.stdout.emit(
                 'data',
-                Buffer.from('Local: http://127.0.0.1:43217\nReady'),
+                Buffer.from('Local: http://localhost:43217\nReady'),
               )
               return read()
             },
@@ -133,7 +133,7 @@ test('a non-root App entry that answers 404 fails with the uncoded sentence nami
   const { server, requests } = await launcherWithFetch(() => ({ status: 404 }))
   // Act
   const failure = await server
-    .ready(new AbortController().signal, '/dashboard')
+    .ready(new AbortController().signal, '/reception')
     .catch((error: unknown) => error)
   // Assert
   assert.equal(
@@ -141,7 +141,7 @@ test('a non-root App entry that answers 404 fails with the uncoded sentence nami
     'Selected application page failed or redirected: 404. Select the actual entry path and prerequisites.',
   )
   assert.deepEqual(requests, [
-    { url: 'http://127.0.0.1:43217/dashboard', redirect: 'manual' },
+    { url: 'http://127.0.0.1:43217/reception', redirect: 'manual' },
   ])
 })
 
@@ -155,7 +155,7 @@ test('a Pages-capable entry check keeps a same-origin redirect as data with its 
   // Act
   const answer = await server.readyEntry(
     new AbortController().signal,
-    '/dashboard',
+    '/reception',
   )
   // Assert
   assert.deepEqual(JSON.parse(JSON.stringify(answer)), {
@@ -169,7 +169,7 @@ test('a Pages-capable entry check keeps a same-origin redirect as data with its 
     },
   })
   assert.deepEqual(requests, [
-    { url: 'http://127.0.0.1:43217/dashboard', redirect: 'manual' },
+    { url: 'http://127.0.0.1:43217/reception', redirect: 'manual' },
   ])
 })
 
@@ -269,11 +269,11 @@ test('an App non-root entry found through the structured check that answered 404
   const { server } = await launcherWithFetch(() => ({ status: 404 }))
   const { entry } = await server.readyEntry(
     new AbortController().signal,
-    '/dashboard',
+    '/reception',
   )
   // Act
   const failure = await server
-    .confirmAppEntry(new AbortController().signal, '/dashboard', entry)
+    .confirmAppEntry(new AbortController().signal, '/reception', entry)
     .catch((error: unknown) => error)
   // Assert
   assert.equal(

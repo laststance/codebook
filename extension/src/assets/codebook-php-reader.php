@@ -154,6 +154,8 @@
                         $kept = \get_mangled_object_vars($case);
                         // Up to PHPUnit 10 the method stands in `name`.
                         $method = $kept[$private.'methodName'] ?? $kept[$private.'name'] ?? '';
+                        // Pest 1 runs every test in this one method and keeps its name beside it.
+                        $method = '__test' === $method ? $kept["\0".$case::class."\0__description"] ?? $method : $method;
                         if ('' === $method) {
                             // An object that has the property and no name in it runs no test: PHPUnit made it to call a data provider.
                             $places = $kept + $contentOf($case)[1];

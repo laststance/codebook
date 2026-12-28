@@ -1,4 +1,8 @@
 import {
+  COMPARING_EXAMPLE_EARLIER,
+  COMPARING_EXAMPLE_SOURCES,
+} from './comparingExampleSources'
+import {
   COMPARING_RECORDS,
   SHOP_EARLIER,
   SHOP_SOURCES,
@@ -17,6 +21,7 @@ import {
   READING_EXAMPLE_SOURCES,
   READING_RECORDS,
 } from './readingRecords'
+import { STRUCTURE_EXAMPLE_SOURCES } from './structureExampleSources'
 import { READING_ROOM, STRUCTURE_RECORDS } from './structureRecords'
 
 /** The samples of one family of Explainer Patterns. */
@@ -41,13 +46,13 @@ export const EXPLAINER_SAMPLES: Readonly<Record<string, ExplainerSamples>> = {
   'explainer-structure.mjs': {
     records: STRUCTURE_RECORDS,
     sources: READING_ROOM,
-    exampleSources: READING_ROOM,
+    exampleSources: STRUCTURE_EXAMPLE_SOURCES,
   },
   'explainer-comparing.mjs': {
     records: COMPARING_RECORDS,
     sources: SHOP_SOURCES,
-    exampleSources: SHOP_SOURCES,
-    earlier: SHOP_EARLIER,
+    exampleSources: COMPARING_EXAMPLE_SOURCES,
+    earlier: { ...SHOP_EARLIER, ...COMPARING_EXAMPLE_EARLIER },
   },
   'explainer-reading.mjs': {
     records: READING_RECORDS,

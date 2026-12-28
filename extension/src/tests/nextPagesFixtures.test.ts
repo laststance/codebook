@@ -19,9 +19,11 @@ import { resolveNextPagesRoute } from '../utils/resolveNextPagesRoute'
 
 import { removeTestFolder } from './utils/removeTestFolder'
 
-// The measured fixtures: what a Next 16.4.3 dev server (`next dev --webpack`) wrote for two TanStack/query c9c00015 Pages examples after one GET of / (Cycle 0066 task 32); each folder's pages-files.json says how it was measured.
-const FIXTURES = join(__dirname, '../../src/tests/fixtures/next-pages')
-const ROUTES = '.next/dev/routes-manifest.json'
+// What a Next 16.4.3 dev server (`next dev --webpack`) wrote for an application made up for it, after a request for each of its pages; the folder's pages-files.json says how it was measured. Its Pages manifest holds what a hand-written one can only guess: the entries Next adds itself, a dynamic page and an API route.
+const MEASURED = join(
+  __dirname,
+  '../../src/tests/fixtures/next-pages/reading-room-visited',
+)
 const PAGES = '.next/dev/server/pages-manifest.json'
 
 /** Creates a temporary workspace with the given folders (empty), which the test removes afterwards. @example await workspaceWithFolders(context, ['src/pages']) */
@@ -38,30 +40,21 @@ async function workspaceWithFolders(
   return workspace
 }
 
-/** Reads a measured fixture's Pages manifest (route → compiled page). @example await measuredPagesManifest('load-more-infinite-scroll') */
-async function measuredPagesManifest(
-  example: string,
-): Promise<Record<string, string>> {
+/** Reads the measured Pages manifest (route → compiled page). @example await measuredPagesManifest() */
+async function measuredPagesManifest(): Promise<Record<string, string>> {
   return z
     .record(z.string(), z.string())
     .parse(
-      JSON.parse(
-        await readFile(join(FIXTURES, example, 'pages-manifest.json'), 'utf8'),
-      ),
+      JSON.parse(await readFile(join(MEASURED, 'pages-manifest.json'), 'utf8')),
     )
 }
 
-/** Writes a tiny stand-in (never application code) for each page source file a measured example lists in its pages-files.json. @example await writeMeasuredPagesFiles(workspace, 'load-more-infinite-scroll') */
-async function writeMeasuredPagesFiles(
-  workspace: string,
-  example: string,
-): Promise<void> {
+/** Writes a tiny stand-in (never application code) for each page source file the measured application's pages-files.json lists. @example await writeMeasuredPagesFiles(workspace) */
+async function writeMeasuredPagesFiles(workspace: string): Promise<void> {
   const { pagesFiles } = z
     .object({ measured: z.string(), pagesFiles: z.array(z.string()) })
     .parse(
-      JSON.parse(
-        await readFile(join(FIXTURES, example, 'pages-files.json'), 'utf8'),
-      ),
+      JSON.parse(await readFile(join(MEASURED, 'pages-files.json'), 'utf8')),
     )
   for (const path of pagesFiles) {
     await mkdir(dirname(join(workspace, path)), { recursive: true })
@@ -72,53 +65,74 @@ async function writeMeasuredPagesFiles(
   }
 }
 
-// --- infinite-query-with-max-pages ---
-
-// Value: protects=the real workspace reader resolving the root page from the manifests Next 16 wrote for a second P02 Pages example; fails_when=a manifest shape of that example (no App paths manifest, its routes manifest) stops resolving /; why_new=Cycle 0066 task 32 (the Pages fixtures came from one P02 example); seam=measured manifests copied into a temporary workspace; no_claim=a live dev server
-test('the measured manifests of the infinite-query-with-max-pages example resolve its root page through the real workspace reader', async (context) => {
+// Value: protects=the workspace reader finding the root page in the manifest of an application whose other pages are compiled too; fails_when=another entry of the manifest is taken for /, or the missing App paths manifest stops the read; seam=the measured manifest copied into a temporary workspace; no_claim=a live dev server
+test('the root page is read from the manifest a Next 16 dev server wrote after every page was opened', async (context) => {
   // Arrange
   const workspace = await workspaceWithFolders(context, [
     'src/pages',
     '.next/dev/server',
   ])
-  await copyFile(
-    join(FIXTURES, 'infinite-query-with-max-pages', 'routes-manifest.json'),
-    join(workspace, ROUTES),
-  )
-  await copyFile(
-    join(FIXTURES, 'infinite-query-with-max-pages', 'pages-manifest.json'),
-    join(workspace, PAGES),
-  )
+  await copyFile(join(MEASURED, 'pages-manifest.json'), join(workspace, PAGES))
   // Act
   const manifests = await readNextRouteManifests({ workspace, entryPath: '/' })
   // Assert
   assert.deepEqual(manifests, {
-    settings: {},
     kind: 'pages',
     route: '/',
     compiledPath: 'pages/index.js',
   })
 })
 
-// Value: protects=Next's Pages precedence resolving / in the Pages manifest Next 16 wrote for a second P02 Pages example; fails_when=its manifest's entries (_app, _error, _document beside /) change the match; why_new=Cycle 0066 task 32; seam=the measured manifest; no_claim=dynamic routes (synthetic fixtures)
-test('the measured Pages manifest of the infinite-query-with-max-pages example resolves / to its compiled index page', async () => {
+// Value: protects=the workspace reader finding a dynamic page as Next itself names it; fails_when=/books/7 is not matched by the entry /books/[id], or its compiled path is changed; seam=the measured manifest copied into a temporary workspace; no_claim=a live dev server
+test('a dynamic page is read from the manifest a Next 16 dev server wrote', async (context) => {
   // Arrange
-  const manifest = await measuredPagesManifest('infinite-query-with-max-pages')
+  const workspace = await workspaceWithFolders(context, [
+    'src/pages',
+    '.next/dev/server',
+  ])
+  await copyFile(join(MEASURED, 'pages-manifest.json'), join(workspace, PAGES))
   // Act
-  const resolution = resolveNextPagesRoute(manifest, '/')
+  const manifests = await readNextRouteManifests({
+    workspace,
+    entryPath: '/books/7',
+  })
   // Assert
-  assert.deepEqual(resolution, {
-    kind: 'matched',
-    route: '/',
-    compiledPath: 'pages/index.js',
+  assert.deepEqual(manifests, {
+    kind: 'pages',
+    route: '/books/[id]',
+    compiledPath: 'pages/books/[id].js',
   })
 })
 
-// Value: protects=finding the root page's source among the page files of a second P02 Pages example, whose src/pages also holds an API route; fails_when=the lookup picks another file or misses src/pages/index.tsx; why_new=Cycle 0066 task 32; seam=stand-in files at the measured paths; no_claim=the example's real source text
-test('the measured infinite-query-with-max-pages example’s root page is found in src/pages/index.tsx', async (context) => {
+// Value: protects=the entries Next adds itself (_app, _error, _document) and an API route standing beside a static page without changing its match; fails_when=/hours is matched by another entry; seam=the measured manifest; no_claim=how routes of equal shape are ordered (the hand-written manifests)
+test('a static page is matched beside the entries Next adds to its Pages manifest', async () => {
+  // Arrange
+  const manifest = await measuredPagesManifest()
+  // Act
+  const resolution = resolveNextPagesRoute(manifest, '/hours')
+  // Assert
+  assert.deepEqual(resolution, {
+    kind: 'matched',
+    route: '/hours',
+    compiledPath: 'pages/hours.js',
+  })
+})
+
+// Value: protects=a page that the server has not compiled staying unmatched instead of falling to a neighbour; fails_when=/books is answered by /books/[id] or by the API route /api/books; seam=the measured manifest; no_claim=what the run says about it
+test('an address without a page is not matched by a dynamic page or an API route beside it', async () => {
+  // Arrange
+  const manifest = await measuredPagesManifest()
+  // Act
+  const resolution = resolveNextPagesRoute(manifest, '/books')
+  // Assert
+  assert.deepEqual(resolution, { kind: 'unmatched' })
+})
+
+// Value: protects=finding the root page's source among page files that also hold a dynamic page and an API route; fails_when=the lookup picks another file or misses src/pages/index.tsx; seam=stand-in files at the measured paths; no_claim=the application's source text
+test('the source of the root page is found beside a dynamic page and an API route', async (context) => {
   // Arrange
   const workspace = await workspaceWithFolders(context, [])
-  await writeMeasuredPagesFiles(workspace, 'infinite-query-with-max-pages')
+  await writeMeasuredPagesFiles(workspace)
   // Act
   const lookup = await findNextPagesSource(workspace, 'pages/index.js')
   // Assert
@@ -129,59 +143,17 @@ test('the measured infinite-query-with-max-pages example’s root page is found 
   })
 })
 
-// --- load-more-infinite-scroll ---
-
-// Value: protects=the real workspace reader resolving the root page from the manifests Next 16 wrote for a third P02 Pages example; fails_when=a manifest shape of that example stops resolving /; why_new=Cycle 0066 task 32; seam=measured manifests copied into a temporary workspace; no_claim=a live dev server
-test('the measured manifests of the load-more-infinite-scroll example resolve its root page through the real workspace reader', async (context) => {
-  // Arrange
-  const workspace = await workspaceWithFolders(context, [
-    'src/pages',
-    '.next/dev/server',
-  ])
-  await copyFile(
-    join(FIXTURES, 'load-more-infinite-scroll', 'routes-manifest.json'),
-    join(workspace, ROUTES),
-  )
-  await copyFile(
-    join(FIXTURES, 'load-more-infinite-scroll', 'pages-manifest.json'),
-    join(workspace, PAGES),
-  )
-  // Act
-  const manifests = await readNextRouteManifests({ workspace, entryPath: '/' })
-  // Assert
-  assert.deepEqual(manifests, {
-    settings: {},
-    kind: 'pages',
-    route: '/',
-    compiledPath: 'pages/index.js',
-  })
-})
-
-// Value: protects=Next's Pages precedence resolving / in the Pages manifest Next 16 wrote for a third P02 Pages example; fails_when=its manifest's entries change the match; why_new=Cycle 0066 task 32; seam=the measured manifest; no_claim=its /about page, which the single GET of / did not compile
-test('the measured Pages manifest of the load-more-infinite-scroll example resolves / to its compiled index page', async () => {
-  // Arrange
-  const manifest = await measuredPagesManifest('load-more-infinite-scroll')
-  // Act
-  const resolution = resolveNextPagesRoute(manifest, '/')
-  // Assert
-  assert.deepEqual(resolution, {
-    kind: 'matched',
-    route: '/',
-    compiledPath: 'pages/index.js',
-  })
-})
-
-// Value: protects=finding the root page's source among the page files of a third P02 Pages example, whose src/pages also holds about.tsx and an API route; fails_when=the lookup picks another file or misses src/pages/index.tsx; why_new=Cycle 0066 task 32; seam=stand-in files at the measured paths; no_claim=the example's real source text
-test('the measured load-more-infinite-scroll example’s root page is found in src/pages/index.tsx', async (context) => {
+// Value: protects=finding a dynamic page's source by the compiled path Next writes for it; fails_when=the brackets of its name are read as a pattern or the file is not found; seam=stand-in files at the measured paths; no_claim=the application's source text
+test('the source of a dynamic page is found by the path Next compiled it to', async (context) => {
   // Arrange
   const workspace = await workspaceWithFolders(context, [])
-  await writeMeasuredPagesFiles(workspace, 'load-more-infinite-scroll')
+  await writeMeasuredPagesFiles(workspace)
   // Act
-  const lookup = await findNextPagesSource(workspace, 'pages/index.js')
+  const lookup = await findNextPagesSource(workspace, 'pages/books/[id].js')
   // Assert
   assert.deepEqual(lookup, {
     kind: 'found',
-    path: 'src/pages/index.tsx',
+    path: 'src/pages/books/[id].tsx',
     folder: 'src/pages',
   })
 })

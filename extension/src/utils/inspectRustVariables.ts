@@ -14,8 +14,9 @@ import { findShadowingVariable } from './findShadowingVariable'
 import { formatRustTextForChat } from './formatRustTextForChat'
 import type { NodeTestFact } from './inspectNodeTestVariables'
 import { plainLldbName } from './plainLldbName'
-import { redactInspectedValue } from './redactInspectedValue'
+import { redactInspectedDisplay } from './redactInspectedValue'
 import { rustSummaryPairsSecretName } from './rustSummaryPairsSecretName'
+import { saysNoValue } from './saysNoValue'
 
 /** Explicit allowlist of LLDB DAP scope names permitted for Rust local inspection; Globals, Registers, Statics, and unknown scopes are never read. */
 const ALLOWED_RUST_SCOPE_NAMES = new Set(['locals', 'local', 'arguments'])
@@ -211,9 +212,10 @@ function redactedDisplayOf(
 ): string {
   // A summary is judged whole, as the debugger gave it, before anything else reads it.
   return inspection.mode === 'value' &&
+    !saysNoValue(rawDisplay) &&
     (siblingSecret || rustSummaryPairsSecretName(rawDisplay))
     ? REDACTION_MASK
-    : redactInspectedValue(
+    : redactInspectedDisplay(
         { mode: inspection.mode, path: inspection.path },
         rawDisplay,
       )

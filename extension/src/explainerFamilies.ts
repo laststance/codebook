@@ -132,7 +132,7 @@ export const WIKI_FIGURE_FORMS: Readonly<Record<string, WikiFigureForm>> = {
       title: {},
       point: {},
       conditions: { fields: { id: {}, label: {}, path: {}, line: {}, has: {} } },
-      rows: { fields: { when: {}, result: {}, path: {}, line: {}, has: {}, inferred: {} } },
+      rows: { fields: { when: {}, result: {}, cannotHappen: {}, path: {}, line: {}, has: {}, inferred: {} } },
     },
   },
   'code-step-tour': {
@@ -142,7 +142,7 @@ export const WIKI_FIGURE_FORMS: Readonly<Record<string, WikiFigureForm>> = {
       title: {},
       point: {},
       parts: { fields: { id: {}, label: {}, path: {}, line: {}, has: {} } },
-      steps: { fields: { from: {}, to: {}, label: {}, path: {}, line: {}, has: {}, endLine: {}, text: {}, otherPath: {}, inferred: {} } },
+      steps: { fields: { from: {}, to: {}, label: {}, path: {}, line: {}, has: {}, endLine: {}, text: {}, startedBy: {}, otherPath: {}, inferred: {} } },
     },
   },
   'numbered-callouts': {
@@ -166,7 +166,16 @@ export const WIKI_FIGURE_FORMS: Readonly<Record<string, WikiFigureForm>> = {
       kind: {},
       title: {},
       point: {},
-      files: { fields: { path: {}, role: {}, line: {}, has: {}, inferred: {} } },
+      files: {
+        fields: {
+          path: {},
+          role: {},
+          line: {},
+          has: {},
+          source: { fields: { path: {}, line: {}, has: {} } },
+          inferred: {},
+        },
+      },
     },
   },
   'component-tree': {

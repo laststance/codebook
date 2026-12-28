@@ -99,5 +99,5 @@ test('the Learning summary’s page in the Application pane has the pane’s non
   assert.ok(
     page.indexOf('codebookSummaryHost') < page.indexOf('<style nonce="frame">'),
   )
-  assert.ok(page.includes('id="learning-title"'))
+  assert.ok(page.includes('id="learning-material"'))
 })

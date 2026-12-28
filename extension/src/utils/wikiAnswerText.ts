@@ -1,5 +1,3 @@
-import { WIKI_CITATION_LIMIT } from '../constants'
-
 import { objectEndAt } from './parseStructuredModelObject'
 import type { WikiCitation } from './storedWikiConversation'
 
@@ -121,8 +119,7 @@ function answerInJson(
   }
   const { answer, citations } = Object(result)
   if (typeof answer !== 'string' || !Array.isArray(citations)) return undefined
-  const cited = citations.slice(0, WIKI_CITATION_LIMIT)
-  const checked = cited.map((citation: unknown) => {
+  const checked = citations.map((citation: unknown) => {
     const { id, line } = Object(citation)
     // A line written as text would be kept as text, and the stored turn could not be read again.
     return typeof line === 'number'
@@ -135,7 +132,7 @@ function answerInJson(
     citations: Object.fromEntries(
       kept.map(({ mark, citation }) => [mark, citation]),
     ),
-    droppedMarks: checked.length - kept.length,
+    droppedMarks: citations.length - kept.length,
   }
 }
 
@@ -153,7 +150,7 @@ function answerInJson(
  * @throws When a complete reply begins as JSON and is none.
  * @example
  * readWikiAnswer('Five rows [[S1:21]].', quoted, nameFiles, true)
- * // => { text: 'Five rows [[S1:21]].', citations: { 'S1:21': { path: 'src/BashResult.tsx', line: 21, sha256 } }, droppedMarks: 0 }
+ * // => { text: 'Five rows [[S1:21]].', citations: { 'S1:21': { path: 'src/ResultList.tsx', line: 21, sha256 } }, droppedMarks: 0 }
  */
 export function readWikiAnswer(
   reply: string,

@@ -1,5 +1,3 @@
-import { STATIC_PAGE_IMPORT_SCAN_MAX_CHARS } from '../constants'
-
 /** An `import` or `export` keyword followed by white space; its position starts one candidate statement. */
 const STATEMENT_KEYWORD_PATTERN = /\b(?:import|export)\s/g
 
@@ -66,27 +64,26 @@ function readQuoted(text: string, quoteIndex: number): string | undefined {
 /**
  * Lists the literal specifiers of the static `import` and `export … from` statements of a script text, in a single linear pass.
  *
- * Why it exists: readiness reads page scripts that the learner's repository supplies, so a pattern that backtracks on long white space runs could freeze the extension host in `codebook_status`. This scan walks each clause once, never re-reads a region a previous keyword already walked, and reads at most {@link STATIC_PAGE_IMPORT_SCAN_MAX_CHARS} characters. Called by {@link firstBareImport}.
- * @param text - The script text; only its first {@link STATIC_PAGE_IMPORT_SCAN_MAX_CHARS} characters are read.
+ * Why it exists: readiness reads page scripts that the learner's repository supplies, so a pattern that backtracks on long white space runs could freeze the extension host in `codebook_status`. This scan walks each clause once and never re-reads a region a previous keyword already walked. Called by {@link firstBareImport}.
+ * @param text - The script text.
  * @returns The specifiers in text order.
  * @example listStaticImportSpecifiers("import { a } from 'lib'\nexport * from './x.js'") // => ['lib', './x.js']
  */
 export function listStaticImportSpecifiers(text: string): string[] {
-  const scanned = text.slice(0, STATIC_PAGE_IMPORT_SCAN_MAX_CHARS)
   const specifiers: string[] = []
   // Keywords inside a clause that was already walked share its outcome, so they are skipped.
   let walkedUntil = 0
-  for (const match of scanned.matchAll(STATEMENT_KEYWORD_PATTERN)) {
-    if (match.index < walkedUntil || !startsStatement(scanned, match.index))
+  for (const match of text.matchAll(STATEMENT_KEYWORD_PATTERN)) {
+    if (match.index < walkedUntil || !startsStatement(text, match.index))
       continue
     const clauseStart = match.index + match[0].length
-    walkedUntil = endOfClause(scanned, clauseStart)
-    const quote = scanned.charAt(walkedUntil)
+    walkedUntil = endOfClause(text, clauseStart)
+    const quote = text.charAt(walkedUntil)
     if (quote !== "'" && quote !== '"') continue
-    const clause = scanned.slice(clauseStart, walkedUntil).trimEnd()
+    const clause = text.slice(clauseStart, walkedUntil).trimEnd()
     // A non-empty clause is only an import when it ends in `from`.
     if (clause !== '' && !clause.endsWith('from')) continue
-    const specifier = readQuoted(scanned, walkedUntil)
+    const specifier = readQuoted(text, walkedUntil)
     if (specifier !== undefined) specifiers.push(specifier)
   }
   return specifiers

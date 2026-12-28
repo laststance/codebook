@@ -281,7 +281,7 @@ export class FakeLldbDap implements SpawnedLldbProcess {
           this.script.onConfigurationDone(this)
         else
           this.event('process', {
-            name: '/repo/target/debug/deps/fallow_types-1a2b3c',
+            name: '/repo/target/debug/deps/pantry_types-1a2b3c',
             systemProcessId: 4242,
           })
         return

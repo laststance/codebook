@@ -38,7 +38,7 @@ function correctedTargetSentence(
  * @param observation - The moment's observation.
  * @param study - Its study.
  * @returns `{ unmetSentence }` with the sentences; an empty object for a moment with nothing to say.
- * @example unmetNoteOf(study.observations.at(-1)!, study) // => { unmetSentence: 'Declared stop src/todo-item.tsx:8 was not reached in the 20 s after operation 3 was accepted.' }
+ * @example unmetNoteOf(study.observations.at(-1)!, study) // => { unmetSentence: 'Declared stop src/item-row.tsx:8 was not reached in the 20 s after operation 3 was accepted.' }
  */
 export function unmetNoteOf(
   observation: ConfiguredStudy['observations'][number],

@@ -2252,7 +2252,7 @@ test("a selection made from the chat beside the debugger's leftover preview tab 
   harness.leavePaneFocusUnreportedBesideChat()
   try {
     const debuggerFile = join(harness.directory, 'actions.ts')
-    await writeFile(debuggerFile, 'export const authenticate = 1\n')
+    await writeFile(debuggerFile, 'export const checkInGuest = 1\n')
     const settings = harness.addOpaqueTab('Cursor Settings', 1),
       learnerFile = harness.focusMutableDraft('login-form.tsx', 1),
       debuggerPreview = harness.addTextPreview(debuggerFile, 1)

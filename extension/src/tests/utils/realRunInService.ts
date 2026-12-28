@@ -11,7 +11,7 @@ import { configuredRuntimeHarness } from './configuredRuntimeHarness'
 /** The operations of {@link realRunInService}: a text and a click, so a run has a first operation to confirm. */
 export const REAL_RUN_OPERATIONS: RepositoryOperation[] = [
   { kind: 'text', title: 'Amount', selector: '#amount', text: '120' },
-  { kind: 'click', title: 'Create Invoice', selector: 'button[type=submit]' },
+  { kind: 'click', title: 'Create Booking', selector: 'button[type=submit]' },
 ]
 
 type HarnessOptions = NonNullable<

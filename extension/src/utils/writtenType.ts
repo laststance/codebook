@@ -82,6 +82,8 @@ export type TypeWay =
   | { kind: 'project' | 'folder'; exported: string }
 /** The types a source declares, and where the names lead that it uses. */
 export type SourceTypes = {
+  /** Whether Codebook reads the types of this file's language; of any other one it knows nothing, also not that there is none. */
+  isKnownLanguage: boolean
   /** Whether the source could be read at all; a file with a mistake in its syntax cannot. */
   isRead: boolean
   /** The type whose declaration begins on a line. */

@@ -1757,7 +1757,7 @@ export class PresentationGuards {
    * Says whether the first group's text editor a layout read's borrow focused has the keyboard while the editor names another editor part's group: after `workbench.action.focusFirstEditorGroup` beside Cursor 3.23.12's chat part, the first group's text editor is reported as the active text editor and the group named before stays named until a group event (row 673), and that is the chat part's group once a tab closed while the chat input had the keyboard (row 702's probe, step 6), as the replay's captured source closes at an agent's Return Current (row 711's order); asked by the function {@link retainForeignTabFocus} answers for its measurement's borrow, so the chat gets its keyboard back as after row 711's borrow through the captured source (Cycle 0046 row 723). That function takes it only while the first group shows in front no learner's tab other than the one the borrow left there ({@link showsLearnersOtherTabInFirstGroup}): a learner's tab of that group, reported as the active text editor under the chat's name, is the learner's newer place (row 732).
    * @param active - The group the editor names as active now.
    * @returns `true` while the named group's front tab has no editor's input (the chat's tab, {@link namesAnotherEditorPartsTab}) and the active text editor is the one in front of the first group ({@link isActiveTextEditorInFrontOfGroup}); `false` otherwise.
-   * @example this.isFirstGroupEditorUnderAnotherPartsName(vscode.window.tabGroups.activeTabGroup) // => true after Return Current's measurement focused the learner's login-form.tsx in front of the first group beside Cursor's chat part, once the replay's captured source closed under the chat's name
+   * @example this.isFirstGroupEditorUnderAnotherPartsName(vscode.window.tabGroups.activeTabGroup) // => true after Return Current's measurement focused the learner's sign-in-form.tsx in front of the first group beside Cursor's chat part, once the replay's captured source closed under the chat's name
    */
   private isFirstGroupEditorUnderAnotherPartsName(
     active: vscode.TabGroup,
@@ -2601,7 +2601,7 @@ export class PresentationGuards {
    * @returns `true` when one of the visible text editors shows that document in that column.
    * @example
    * ```ts
-   * this.hasVisibleTextEditor(tab.input.uri, group.viewColumn) // => true for "Captured-login-form.tsx" in group 2 while Cursor's chat input has the keyboard
+   * this.hasVisibleTextEditor(tab.input.uri, group.viewColumn) // => true for "Captured-sign-in-form.tsx" in group 2 while Cursor's chat input has the keyboard
    * ```
    */
   private hasVisibleTextEditor(
@@ -3018,7 +3018,7 @@ export class PresentationGuards {
    * Says whether the learner brought another tab of the main editor's first group to its front since the last borrow of that group ({@link firstGroupFrontAtBorrow}); asked by the function {@link retainForeignTabFocus} answers before it takes the keyboard for the one its measurement left, so a learner's tab chosen there keeps the keyboard, whether the editor names that group or still names the chat part's (Cycle 0046 row 732).
    * Codebook's own effects after the borrow bring other tabs to that front without the learner, and are told apart: a Codebook pane, the captured source and the Repository Wiki's cited copy (an agent's cold Wiki shows it there) are Codebook's own tabs, and a tab that comes to the front because the noted tab left the group (a refusal closed the Application pane it had opened there) was not chosen.
    * @returns `true` for a learner's tab in front while the noted tab still stands behind it in that group; `false` for the noted tab, for Codebook's own tabs, once the noted tab left the group, for a first group without a tab, and while no borrow noted its front tab.
-   * @example this.showsLearnersOtherTabInFirstGroup() // => true once the learner clicked README.md behind login-form.tsx, the file the borrow focused
+   * @example this.showsLearnersOtherTabInFirstGroup() // => true once the learner clicked README.md behind sign-in-form.tsx, the file the borrow focused
    */
   private showsLearnersOtherTabInFirstGroup(): boolean {
     const group = vscode.window.tabGroups.all.find(

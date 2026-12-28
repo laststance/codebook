@@ -65,7 +65,7 @@ test('refuses a library whose package name is not a plain npm name', async (cont
 // protects=the history header and the confirmation carry the real package name read from the library's package.json; fails_when=the real name is replaced by the folder or dropped; no_claim=the header's rendering
 test('reads the real package name of a scoped library for the header and the dialog', async (context) => {
   // Arrange
-  const root = await repositoryWithLibraryName(context, '@reduxjs/toolkit')
+  const root = await repositoryWithLibraryName(context, '@statebox/toolkit')
   // Act
   const name = await readLibraryPackageName(root, 'packages/toolkit')
   const description = await describeLibraryBuild(
@@ -74,8 +74,8 @@ test('reads the real package name of a scoped library for the header and the dia
     '/node/bin/node',
   )
   // Assert
-  assert.equal(name, '@reduxjs/toolkit')
-  assert.equal(description?.package, '@reduxjs/toolkit')
+  assert.equal(name, '@statebox/toolkit')
+  assert.equal(description?.package, '@statebox/toolkit')
 })
 
 // protects=an invalid name is never quoted: the read gives nothing so the header and the dialog fall back to the declared folder; fails_when=a newline, control character or over-long name reaches the dialog; no_claim=the fallback wording

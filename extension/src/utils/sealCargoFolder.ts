@@ -77,7 +77,7 @@ async function sealManifest(
  * @param input.packageManifests - The `Cargo.toml` of the built package, and of each package outside the workspace that holds a stop.
  * @returns The seal {@link assertCargoFolderUnchanged} compares with.
  * @throws The refusal `cargo-folder-invalid` for a manifest that is a link out of the repository.
- * @example await sealCargoFolder({ repositoryRoot: '/repo', refuse, declaredFolder: 'vendor/aube', cargoRoot: '/repo/vendor/aube', cargoWorkspaceRoot: '/repo/vendor/aube', packageManifests: ['/repo/vendor/aube/crates/aube/Cargo.toml'] })
+ * @example await sealCargoFolder({ repositoryRoot: '/repo', refuse, declaredFolder: 'vendor/clay', cargoRoot: '/repo/vendor/clay', cargoWorkspaceRoot: '/repo/vendor/clay', packageManifests: ['/repo/vendor/clay/crates/clay/Cargo.toml'] })
  */
 export async function sealCargoFolder(input: {
   repositoryRoot: string

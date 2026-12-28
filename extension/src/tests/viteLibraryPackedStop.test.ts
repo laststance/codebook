@@ -28,7 +28,7 @@ import {
 } from './utils/nestedViteWorkspace'
 import { removeTestFolder } from './utils/removeTestFolder'
 
-const PACKAGE_ROOT = 'examples/react/basic'
+const PACKAGE_ROOT = 'examples/starter/basic'
 const OPERATION_ACTION = 'repository-operation'
 const LIBRARY_FOLDER = 'packages/core'
 const LIBRARY_NAME = '@scope/core'
@@ -68,7 +68,9 @@ async function libraryDependencies(context: TestContext) {
         name: 'pnpm',
         version: '10.0.0',
         executable: '/bin/pnpm',
+        packsWithScripts: false,
       },
+      build: { script: 'build', owner: 'library' },
     }),
     readManifest: async () => ({ peers: [] }),
     allocatePrivateFolder: async () => privateFolder,

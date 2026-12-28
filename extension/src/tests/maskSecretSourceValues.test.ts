@@ -13,24 +13,29 @@ const keyLine = (edge: 'BEGIN' | 'END'): string =>
 const maskedLine = (path: string, line: string): string =>
   maskSecretSourceValues([line], path)[0]!
 
-// Bug: a constant named for a secret reached the editor's model with its value, and each reading of the literals let another form out.
-test('a line of code that names a secret is masked from its first quote mark or digit on, wherever the name stands', () => {
+// Value: protects=the code around a secret, which a learner reads and a question is answered from; fails_when=more than the written value goes, or the value itself stays; no_claim=every way to write one (plantedSecrets.test.ts holds those)
+test('of a line of code that gives a secret its value only that value is hidden, and the code around it can be read', () => {
   // Arrange
   const written: [path: string, line: string, masked: string][] = [
     ['a.ts', `const API_KEY = 'hunter2'`, `const API_KEY = [masked]`],
-    ['a.ts', `run('hunter2', token) // five`, `run([masked]`],
     ['a.ts', `this.token = \`hunter\``, `this.token = [masked]`],
     ['a.ts', `const password = 123456`, `const password = [masked]`],
-    ['a.ts', `headers['x-api-key'] = read()`, `headers[[masked]`],
-    ['a.tsx', `<Login password="hunter2" wide />`, `<Login password=[masked]`],
-    ['a.vue', `<Login :password="'hunter'" />`, `<Login :password=[masked]`],
-    ['a.py', `client(api_key="hunter2", size=5)`, `client(api_key=[masked]`],
-    ['a.rs', `let token = r#"hunter"#;`, `let token = r#[masked]`],
+    ['a.ts', `const password = 1_234_567n`, `const password = [masked]`],
+    ['a.rs', `let password = 123456u128;`, `let password = [masked];`],
+    [
+      'a.tsx',
+      `<Login password="hunter2" wide />`,
+      `<Login password=[masked] wide />`,
+    ],
+    ['a.vue', `<Login :password="'hunter'" />`, `<Login :password=[masked] />`],
+    [
+      'a.py',
+      `client(api_key="hunter2", size=5)`,
+      `client(api_key=[masked], size=5)`,
+    ],
+    ['a.rs', `let token = r#"hunter"#;`, `let token = [masked];`],
     ['a.go', `apiKey := "hunter2"`, `apiKey := [masked]`],
-    ['a.swift', `let sessionId = "hunter2"`, `let sessionId = [masked]`],
     ['a.rb', `password = 'hunter2'`, `password = [masked]`],
-    // The first digit counts, also in a name.
-    ['a.ts', `const hash = sha256(token)`, `const hash = sha[masked]`],
   ]
 
   // Act
@@ -41,6 +46,91 @@ test('a line of code that names a secret is masked from its first quote mark or 
     masked,
     written.map(([, , expected]) => expected),
   )
+})
+
+// Value: protects=the code about sign-in, sessions and tokens, which is what a learner asks about; fails_when=a name, a call, a type, a path, a message, a comment or a class list is hidden because it stands near the name of a secret; no_claim=a word that is given to such a name as its value, which can be a password
+test('code about sign-in, sessions and tokens is shown as it stands, line for line', () => {
+  // Arrange
+  const files: Readonly<Record<string, string[]>> = {
+    'src/session.ts': [
+      "import { deleteSessionToken } from '../auth/session-token.js'",
+      "import type { Session } from './session'",
+      "const language = cookies.get('chosen-language')",
+      "const password = schema.safeParse(form.get('password'))",
+      "const token = request.headers.get('authorization')?.replace('Bearer ', '')",
+      "return fail(400, { success: false, message: 'Invalid password' })",
+      "if (Date.now() >= session.expiresAt.getTime() - ms('15d')) {",
+      "throw new Error('No session was found for this token.')",
+      '// The handler is responsible for validating the cookie value.',
+      '/** Reads the token of a visitor; a missing one is no error. */',
+      'await fetch(`/api/saved-cookie/${this.#key}`, {',
+      'const cookieName = `${prefix}.session-token`',
+      "jwt.verify(token, publicPem, { algorithms: ['RS256'], issuer: 'shop' })",
+      "const TOKEN_KIND = { word: 'word', number: 'number' }",
+      'type Token = { kind: "word" | "sign"; key: string }',
+      "session.cookie = { httpOnly: true, sameSite: 'lax', path: '/' }",
+      "const [showPassword, setShowPassword] = useState('hidden')",
+      "const hash = createHash('sha256').update(token).digest('hex')",
+      "logger.info('password changed', { userId })",
+      "test('refuses a login with a wrong password', () => {",
+      "expect(screen.getByLabelText('Password')).toBeVisible()",
+    ],
+    'src/schema.ts': [
+      "export const session = table('session', {",
+      "  id: text('id').primaryKey(),",
+      "  userId: uuid('user_id').notNull().references(() => user.id),",
+      "  tokenHash: varchar('token_hash', { length: 64 }).notNull(),",
+      "  expiresAt: timestamp('expires_at', { withTimezone: true }),",
+      '})',
+    ],
+    'src/Login.vue': [
+      '<label for="password" class="mt-2 text-sm font-medium">Password</label>',
+      '<input id="password" type="password" name="password" autocomplete="current-password" />',
+      '<p class="text-red-500">Your password is too short.</p>',
+      '<Field type="password" id="login" name="secret-word" label="Your word" placeholder="At least eight" class="mt-2 w-full" />',
+    ],
+    'auth.py': [
+      'def verify(token: str, *, algorithm: str = "HS256") -> bool:',
+      '    """Checks the token of a request."""',
+      "    password = request.form['password']",
+      "    raise ValueError('The token has expired')",
+    ],
+    'auth.go': [
+      'token := r.Header.Get("Authorization")',
+      'Token string `json:"token" db:"token"`',
+      'return fmt.Errorf("token %q is not valid", name)',
+    ],
+    'auth.rs': [
+      '#[serde(rename = "access_token")]',
+      'let token = env::var("API_TOKEN").expect("API_TOKEN is not set");',
+    ],
+    'Auth.php': [
+      '<?php',
+      "$password = $request->input('password');",
+      "$request->validate(['password' => 'required|string|min:8']);",
+      "return back()->withErrors(['password' => 'The password is wrong.']);",
+    ],
+    'run.sh': [
+      'if [ -z "$TOKEN" ]; then echo "TOKEN is missing" >&2; exit 1; fi',
+      'curl -H "Authorization: Bearer $TOKEN" "$HOST/api/session"',
+      'read -r -s -p "Password: " password',
+    ],
+    'README.md': [
+      'The password is asked for once, then a session keeps the visitor signed in.',
+      'Set `API_TOKEN` to the token of your account.',
+    ],
+  }
+
+  // Act
+  const shown = Object.fromEntries(
+    Object.entries(files).map(([path, lines]) => [
+      path,
+      maskSecretSourceValues(lines, path),
+    ]),
+  )
+
+  // Assert
+  assert.deepEqual(shown, files)
 })
 
 // Bug: hiding whole functions because their first line names a secret would leave nothing to explain.
@@ -62,34 +152,32 @@ test('a line that names a secret and holds no quote mark and no digit stays whol
 })
 
 // Bug: a value without quotes in a script, a setting, a comment or a document left the machine.
-test('in settings, scripts, comments and documents everything behind the name of a secret is masked', () => {
+test('in settings, scripts, comments and documents the value of a secret is hidden also without quotes, and its line can be read', () => {
   // Arrange
   const written: [path: string, line: string, masked: string][] = [
-    ['a.json', `  "apiKey": "hunter2",`, `  "apiKey[masked]`],
-    ['a.json', `  "user": "a", "token": "b",`, `  [masked]`],
-    ['a.toml', `api_key = "hunter2"`, `api_key [masked]`],
-    ['a.yaml', `password: hunter`, `password[masked]`],
-    ['a.json', `  "7 api key": 5,`, `  "[masked]`],
-    ['a.css', `:root { --token: hunter; }`, `:root { --token[masked]`],
-    ['run.sh', `export DB_PASSWORD=then`, `export DB_PASSWORD[masked]`],
-    ['run.sh', `TOKEN=]};`, `TOKEN[masked]`],
-    ['run.sh', `login "hunter" "$TOKEN"`, `login [masked]`],
-    ['scripts/dw', `login --token hunter`, `login --token [masked]`],
-    ['a.md', `The password is hunter.`, `The password [masked]`],
-    ['a.md', '- a `token` that ends', '- a `token[masked]'],
-    ['a.html', `<p>Password: hunter</p>`, `<p>Password[masked]`],
-    // A file nobody knows is no code.
-    ['a.unknown', `password hunter`, `password [masked]`],
-    ['a.ts', `// the password is hunter`, `// the password [masked]`],
-    ['a.ts', ` * @param token - hunter`, ` * @param token [masked]`],
-    ['a.ts', `login(token) // hunter`, `login(token) [masked]`],
-    ['a.vue', `<!-- the password is hunter -->`, `<!-- the password [masked]`],
-    ['a.py', `login(token) # hunter`, `login(token) [masked]`],
-    ['a.py', `#password: hunter`, `#password[masked]`],
+    ['a.json', `  "apiKey": "hunter2",`, `  "apiKey": [masked],`],
+    [
+      'a.json',
+      `  "user": "ann", "token": "hunter",`,
+      `  "user": "ann", "token": [masked],`,
+    ],
+    ['a.toml', `api_key = "hunter2" # old`, `api_key = [masked] # old`],
+    ['a.yaml', `password: hunter`, `password: [masked]`],
+    ['.env.sample', `DB_PASSWORD = two words`, `DB_PASSWORD = [masked]`],
+    ['run.sh', `export DB_PASSWORD=then`, `export DB_PASSWORD=[masked]`],
+    ['scripts/ctl', `login --token hunter`, `login --token [masked]`],
+    ['a.md', 'The password is `hunter`.', 'The password is [masked].'],
+    [
+      'a.md',
+      `Its password: hunter2, for now`,
+      `Its password: [masked], for now`,
+    ],
+    ['a.html', `<p>Password: hunter</p>`, `<p>Password: [masked]</p>`],
+    ['a.ts', `/* password: hunter */`, `/* password: [masked] */`],
+    ['a.vue', `<!-- password: hunter -->`, `<!-- password: [masked] -->`],
+    ['a.py', `#password: hunter`, `#password: [masked]`],
     // `#` begins no comment here.
-    ['a.ts', `this.#token = read()`, `this.#token = read()`],
-    // Nothing stands behind the name.
-    ['a.md', `Paste the token`, `Paste the token`],
+    ['a.ts', `this.#token = 'hunter'`, `this.#token = [masked]`],
   ]
 
   // Act
@@ -103,55 +191,42 @@ test('in settings, scripts, comments and documents everything behind the name of
 })
 
 // Bug: each round of review found another syntax that let a value out.
-for (const path of [
-  'src/a.ts',
-  'src/a.tsx',
-  'src/a.py',
-  'src/a.go',
-  'src/a.rs',
-  'src/a.swift',
-  'src/a.vue',
-  'scripts/run.sh',
-  'a.json',
-  'a.yaml',
-  'a.toml',
-  'a.md',
-])
-  test(`of a random line of ${path} that names a secret nothing survives behind the first quote mark or digit`, () => {
+for (const [path, given] of [
+  ['src/a.ts', "password = 'orchardlane'"],
+  ['src/a.tsx', "  password: 'orchardlane',"],
+  ['src/a.py', "password = 'orchardlane'"],
+  ['src/a.go', 'password := "orchardlane"'],
+  ['src/a.rs', 'let password = "orchardlane";'],
+  ['src/a.swift', 'let password = "orchardlane"'],
+  ['src/a.php', "$password = 'orchardlane';"],
+  ['src/a.rb', "password = 'orchardlane'"],
+  ['src/a.vue', "password = 'orchardlane'"],
+  ['scripts/run.sh', 'PASSWORD=orchardlane'],
+  ['a.json', '"password": "orchardlane"'],
+  ['a.yaml', 'password: orchardlane'],
+  ['a.toml', 'password = "orchardlane"'],
+  ['a.md', 'password: orchardlane'],
+] as const)
+  test(`a password in ${path} stays hidden whatever signs stand on the line above it, brackets that nothing closes among them`, () => {
     // Arrange
     const random = seededRandom(1)
-    const signs = [...`abcxyz "'\`\\/#*$(){}[]<>=:;,.!?&|+-_@~%0123456789`]
-    const names = ['token', 'API_KEY', 'user.password', 'sessionId', 'api key']
-    const someSigns = (): string =>
+    const signs = [...`abcxyz /#*(){}[]>:;,.!&|+-_@~%0123456789`]
+    const linesAbove = Array.from({ length: 5_000 }, () =>
       Array.from(
         { length: Math.floor(random() * 12) },
         () => signs[Math.floor(random() * signs.length)],
-      ).join('')
-    const written = Array.from({ length: 20_000 }, () => {
-      const name = names[Math.floor(random() * names.length)]!
-      return { name, line: `${someSigns()} ${name} ${someSigns()}` }
-    })
-    const isCode = /^src\//.test(path)
+      ).join(''),
+    )
 
     // Act
-    const kept = written.map(({ name, line }) => {
-      const masked = maskedLine(path, line)
-      const [before] = masked.split('[masked]')
-      return { name, line, masked, before: before! }
-    })
-
-    // Assert: what is left is the beginning of the line, up to the first quote mark or digit, and outside code up to the name.
-    const wrong = kept.filter(
-      ({ name, line, masked, before }) =>
-        !line.startsWith(before) ||
-        (masked !== line && masked !== `${before}[masked]`) ||
-        // Outside code the quote mark right before the name stays: `"token": …`.
-        /["'`\d]/.test(
-          isCode ? before : before.replace(/["'`](?=[\w$ .:/-]*$)/, ''),
-        ) ||
-        (!isCode && before.trimEnd().length > line.indexOf(name) + name.length),
+    const letThrough = linesAbove.filter((line) =>
+      maskSecretSourceValues([line, given], path)
+        .join('\n')
+        .includes('orchardlane'),
     )
-    assert.deepEqual(wrong.slice(0, 3), [])
+
+    // Assert
+    assert.deepEqual(letThrough.slice(0, 3), [])
   })
 
 // Bug: a number or a quote inside a key was masked first, so the key was no longer known and the rest of it left the machine.
@@ -210,14 +285,14 @@ test('every line keeps its number, also in a private key and in a value that goe
   // Act
   const masked = maskSecretSourceValues(source, 'src/config.ts')
 
-  // Assert: values the code gives to a name on the next lines are hidden too, and the body of a function is no value.
+  // Assert: a text the code gives to a name on the next lines is hidden too, and a user and an argument of a call are none.
   assert.deepEqual(masked, [
     'export const apiKey =',
+    '  [masked] +',
     '  [masked]',
-    '',
-    'const credentials = [masked]',
-    '',
-    '',
+    'const credentials = {',
+    "  user: 'hunter4',",
+    '}',
     'const pem = `[masked]',
     '',
     '`',
@@ -228,7 +303,7 @@ test('every line keeps its number, also in a private key and in a value that goe
   ])
 })
 
-// Bug: a whole component was hidden because its name ends in "Token" (`ExtensionToken` of laststance/nsx, 200 lines).
+// Bug: a whole component was hidden because its name ends in "Token".
 test('the body of a component that memo or forwardRef of React wraps is read line by line', () => {
   // Arrange
   const written = [
@@ -266,88 +341,28 @@ test('the body of a component that memo or forwardRef of React wraps is read lin
 })
 
 // Bug: a local `memo` that calls its function gave the password away, and so did a constant that is no component.
-test('what any other call around a function answers stays hidden, also when it is named memo', () => {
+test('a password that a function returns is hidden, whether the function has its name or only makes its value', () => {
   // Arrange
-  const react = "import { memo } from 'react'"
-  const secret = ["  return 'hunter2'", '})']
-  const written = [
-    // No component's name.
-    [react, 'const password = memo(() => {', ...secret],
-    [react, 'const API_TOKEN = memo(() => {', ...secret],
-    [react, 'config.ApiToken = memo(() => {', ...secret],
-    // Not the memo of React, or not that alone.
-    ['const ApiToken = memo(() => {', ...secret],
-    [
-      "import { memo } from './memo'",
-      'const ApiToken = memo(() => {',
-      ...secret,
-    ],
-    [
-      "import { useMemo as memo } from 'react'",
-      'const ApiToken = memo(() => {',
-      ...secret,
-    ],
-    [`// ${react}`, 'const ApiToken = memo(() => {', ...secret],
-    [
-      react,
-      'const memo = (make) => make()',
-      'const ApiToken = memo(() => {',
-      ...secret,
-    ],
-    [
-      react,
-      'function run({ memo }) {',
-      'const ApiToken = memo(() => {',
-      ...secret,
-      '}',
-    ],
-    [
-      "import React from 'react'",
-      'React.memo = (make) => make()',
-      'const ApiToken = React.memo(() => {',
-      ...secret,
-    ],
-    // A comment between two words changes nothing: a local declaration, and the call of another object.
-    [
-      react,
-      'function run() {',
-      '  function /* local */ memo(make) { return make() }',
-      'const ApiToken = memo(() => {',
-      ...secret,
-      '}',
-    ],
-    [
-      react,
-      'const Row = memo(() => null)',
-      'const ApiToken = tools. /* own */ memo(() => {',
-      ...secret,
-    ],
-    // Other calls, and a value beside the function.
-    [
-      "import { useMemo } from 'react'",
-      'const ApiToken = useMemo(() => {',
-      ...secret,
-    ],
-    [
-      "import { useCallback } from 'react'",
-      'const ApiToken = useCallback(() => {',
-      ...secret,
-    ],
-    [
-      react,
-      'const ApiToken = decode(memo(() => {',
-      "  return 'hunter2'",
-      '}))',
-    ],
-    [react, 'const ApiToken = memo(() => {', '  run()', "}, 'hunter2')"],
-    ['const password = (() => {', "  return 'hunter2'", '})()'],
+  const written: [path: string, ...lines: string[]][] = [
+    ['a.ts', 'function getPassword() {', "  return 'hunter'", '}'],
+    ['a.ts', 'function getPassword() {', "  if (a) return 'hunter'", '}'],
+    ['a.ts', 'const password = (() => {', "  return 'hunter'", '})()'],
+    ['a.ts', 'const password = memo(() => {', "  return 'hunter'", '})'],
+    ['a.ts', 'const apiKey = useMemo(() => {', "  return 'hunter'", '}, [])'],
+    ['a.ts', "const apiKey = useMemo(() => 'hunter', [])"],
+    ['a.ts', 'class A {', "  get apiKey() { return 'hunter' }", '}'],
+    ['a.py', 'def api_key(self) -> str:', '    return "hunter"'],
+    ['a.go', 'func apiKey() string {', 'return "hunter"', '}'],
+    ['a.rs', "fn api_key() -> &'static str {", '    "hunter"', '}'],
+    ['a.swift', 'var apiKey: String { "hunter" }'],
+    ['a.kt', 'fun apiKey(): String = "hunter"'],
+    ['a.rb', 'def api_key', "  'hunter'", 'end'],
+    ['a.php', '<?php', "function getPassword() { return 'hunter'; }"],
   ]
 
   // Act
-  const shown = written.filter((lines) =>
-    maskSecretSourceValues(lines, 'src/token.tsx')
-      .join('\n')
-      .includes('hunter2'),
+  const shown = written.filter(([path, ...lines]) =>
+    maskSecretSourceValues(lines, path).join('\n').includes('hunter'),
   )
 
   // Assert
@@ -355,7 +370,7 @@ test('what any other call around a function answers stays hidden, also when it i
 })
 
 // Bug: a file built to be slow (one long line of names, quotes or blanks) stopped the editor's extension host.
-for (const path of ['src/a.ts', 'run.sh', 'a.json', 'a.md'])
+for (const path of ['src/a.ts', 'run.sh', 'a.json', 'a.md', 'a.ini'])
   test(`a megabyte in one line of ${path} is masked at once, whatever it repeats`, () => {
     // Arrange
     const name = 'token'
@@ -366,6 +381,8 @@ for (const path of ['src/a.ts', 'run.sh', 'a.json', 'a.md'])
       `${name}${blanks}`,
       `${name} = ${"'".repeat(1_000_001)}`,
       `${name} = ${'('.repeat(1_000_000)}`,
+      `${name} = ${'1'.repeat(1_000_000)}x`,
+      `${name} = ${'1_'.repeat(500_000)}n`,
       keyLine('BEGIN').repeat(40_000),
       `${name}:1,`.repeat(120_000),
       `${name},`.repeat(160_000),
@@ -386,6 +403,13 @@ for (const path of ['src/a.ts', 'run.sh', 'a.json', 'a.md'])
       `import { memo } from 'react'; ${'const ApiToken = memo('.repeat(40_000)}`,
       `${name}.`.repeat(160_000),
       `obj${'.key'.repeat(250_000)} ${name}`,
+      `${name}: \`\${`.repeat(90_000),
+      `${name}=$(`.repeat(120_000),
+      `${name}=<a`.repeat(120_000),
+      `$\{${name}:-`.repeat(100_000),
+      `${name}=${'{'.repeat(900_000)}`,
+      `${name}: "${'word '.repeat(200_000)}"`,
+      `${name}: "${'{a'.repeat(400_000)}"`,
     ]
 
     // Act: the time of this process alone, so a busy machine changes little.

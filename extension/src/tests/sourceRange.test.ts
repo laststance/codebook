@@ -73,6 +73,8 @@ test('a long source is answered in ranges of its lines', () => {
     asked({ startLine: 10, endLine: 12 }),
     asked({ startLine: 1, endLine: 2_001 }),
     asked({ startLine: 4_999, endLine: 5_001 }),
+    asked({ startLine: 5_001, endLine: 5_100 }),
+    asked({ startLine: 12, endLine: 10 }),
   ]
 
   // Assert
@@ -82,6 +84,9 @@ test('a long source is answered in ranges of its lines', () => {
     { startLine: 4_900, endLine: 5_000 },
     { startLine: 10, endLine: 12 },
     'LIMIT_EXCEEDED: Lines 1 to 2001 are more than the 2000 one answer gives. Read them in parts.',
-    'INVALID_REFERENCE: scripts/tool has 5000 lines, so it has no lines 4999 to 5001.',
+    // A range that runs over the end gives what is there; a refusal would cost the chat a second call for every file it does not know.
+    { startLine: 4_999, endLine: 5_000 },
+    'INVALID_REFERENCE: scripts/tool has 5000 lines, so it has no lines 5001 to 5100.',
+    'INVALID_REFERENCE: scripts/tool has 5000 lines, so it has no lines 12 to 10.',
   ])
 })

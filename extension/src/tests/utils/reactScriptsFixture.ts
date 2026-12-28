@@ -156,7 +156,7 @@ export async function createReactScriptsRepository(
 ) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'react-scripts-')))
   context.after(() => removeTestFolder(root))
-  const appFolder = options.appFolder ?? 'examples/counter'
+  const appFolder = options.appFolder ?? 'examples/clicker'
   const appRoot = appFolder === '.' ? root : join(root, appFolder)
   const port = await freeLoopbackPort()
   const write = async (path: string, text: string): Promise<void> => {

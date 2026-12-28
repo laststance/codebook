@@ -6,16 +6,16 @@ import {
 } from 'node:fs/promises'
 
 import type { OneBasedLine } from '../domainTypes'
-import { StudyError } from '../errors'
-import type { SwiftTestConfiguration } from '../swiftTestConfigSchemas'
+import type { SwiftCommandConfiguration } from '../swiftTestConfigSchemas'
 
 import { checkDeclaredSourceFile } from './checkDeclaredSourceFile'
 import { checkDeclaredStops } from './checkDeclaredStops'
 import { lastLineBeforeNextSwiftBlock } from './lastLineBeforeNextSwiftBlock'
 import type { CheckedRustStop } from './planRustTestExecution'
+import { swiftSourceRefusal } from './swiftSourceRefusal'
 import { swiftTestNameProblem } from './swiftTestNameProblem'
 
-/** A checked `swift-test` declaration: files that exist in the repository with the declared bytes. */
+/** A checked declaration of a test that the project's command builds: files that exist in the repository with the declared bytes. */
 export type SwiftTestPlan = {
   workspace: string
   /** The project's command. */
@@ -33,24 +33,8 @@ export type SwiftTestPlan = {
   stops: CheckedRustStop[]
 }
 
-/** Builds a `SWIFT_TEST_SOURCE_REFUSED`; the learner was not asked and nothing ran. */
-function sourceRefusal(
-  reason: 'command-file' | 'test-file' | 'test-name' | 'stop-file',
-  message: string,
-  details: Record<string, unknown>,
-): StudyError {
-  return new StudyError(
-    'SWIFT_TEST_SOURCE_REFUSED',
-    message,
-    undefined,
-    undefined,
-    undefined,
-    { reason, sideEffects: 'none', ...details },
-  )
-}
-
 /**
- * Checks a `swift-test` declaration against the repository before the learner is asked: the command is an executable file, the test file and every stop hold the declared bytes, and the name is that of the test which holds the line.
+ * Checks the declaration of a test that the project's command builds against the repository before the learner is asked: the command is an executable file, the test file and every stop hold the declared bytes, and the name is that of the test which holds the line.
  *
  * Why it exists: everything the chat can have wrong is refused here, before a dialog opens or a script of the project starts.
  * Called by {@link OwnedSwiftTestRun}.
@@ -64,7 +48,7 @@ function sourceRefusal(
  */
 export async function planSwiftTestExecution(
   workspace: string,
-  configuration: SwiftTestConfiguration,
+  configuration: SwiftCommandConfiguration,
   signal: AbortSignal,
 ): Promise<SwiftTestPlan> {
   signal.throwIfAborted()
@@ -73,14 +57,14 @@ export async function planSwiftTestExecution(
     root,
     { path: configuration.command },
     'Command',
-    (message, details) => sourceRefusal('command-file', message, details),
+    (message, details) => swiftSourceRefusal('command-file', message, details),
   )
   const isExecutable = await access(command.realPath, fsConstants.X_OK).then(
     () => true,
     () => false,
   )
   if (!isExecutable)
-    throw sourceRefusal(
+    throw swiftSourceRefusal(
       'command-file',
       `Command "${configuration.command}" is not executable (\`chmod +x\`). Nothing was built or run.`,
       { path: configuration.command },
@@ -89,18 +73,18 @@ export async function planSwiftTestExecution(
     root,
     { path: configuration.testFile, hash: configuration.testHash },
     'Test file',
-    (message, details) => sourceRefusal('test-file', message, details),
+    (message, details) => swiftSourceRefusal('test-file', message, details),
   )
   const testText = await readFile(testFile.realPath, 'utf8')
   const nameProblem = swiftTestNameProblem(testText, configuration)
   if (nameProblem)
-    throw sourceRefusal(
+    throw swiftSourceRefusal(
       'test-name',
       `Test file "${configuration.testFile}": ${nameProblem} Nothing was built or run.`,
       { path: configuration.testFile, line: configuration.testLine },
     )
   const refuseStop = (message: string, details: Record<string, unknown>) =>
-    sourceRefusal('stop-file', message, details)
+    swiftSourceRefusal('stop-file', message, details)
   const stops = await checkDeclaredStops(
     root,
     configuration,

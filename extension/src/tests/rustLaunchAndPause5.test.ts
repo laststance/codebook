@@ -89,7 +89,7 @@ const LOCALS: Pick<FakeDapScript, 'scopes' | 'variables'> = {
       {
         name: 'module',
         value: '{path:"src/lib.rs"}',
-        type: 'fallow_core::Module',
+        type: 'pantry_core::Module',
         variablesReference: 7,
       },
     ],
@@ -109,7 +109,7 @@ const TEST_CALLER = {
   path: STOP_FILE,
   line: 40,
   column: 9,
-  name: 'fallow_core::analyze::tests::unused_export_is_reported',
+  name: 'pantry_core::analyze::tests::unused_export_is_reported',
 }
 
 /** Copies a value out of the loaded module's realm, so deep equality compares plain data. */
@@ -164,7 +164,7 @@ async function launchHarness(options: {
     environment: { PATH: '/usr/bin:/bin' },
     adapterEnvironment: { PATH: '/usr/bin:/bin' },
     lldbDapExecutable: '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
-    executable: '/repo/target/debug/deps/fallow_core-1a2b3c',
+    executable: '/repo/target/debug/deps/pantry_core-1a2b3c',
     testName: 'analyze::tests::unused_export_is_reported',
     stops: options.stops,
     initCommands: [],
@@ -203,7 +203,7 @@ function pauseAt(dap: FakeLldbDap, stop: CheckedRustStop): void {
       path: STOP_FILE,
       line: stop.line,
       column: 5,
-      name: 'fallow_core::analyze::unused_exports::find_unused_exports',
+      name: 'pantry_core::analyze::unused_exports::find_unused_exports',
     },
     'breakpoint',
     [dap.breakpointId(STOP_FILE, stop.line)],
@@ -264,7 +264,7 @@ test('a stop recorded for a replay sends no request beyond its own reads and car
     version: 1,
     frames: [
       {
-        name: 'fallow_core::analyze::unused_exports::find_unused_exports',
+        name: 'pantry_core::analyze::unused_exports::find_unused_exports',
         line: 3,
         column: 5,
         source: {
@@ -276,7 +276,7 @@ test('a stop recorded for a replay sends no request beyond its own reads and car
         scopes: [{ name: 'Locals', variables: [0, 1] }],
       },
       {
-        name: 'fallow_core::analyze::tests::unused_export_is_reported',
+        name: 'pantry_core::analyze::tests::unused_export_is_reported',
         line: 40,
         column: 9,
         recordedLocation: {
@@ -296,7 +296,7 @@ test('a stop recorded for a replay sends no request beyond its own reads and car
       {
         name: 'module',
         value: '{path:"src/lib.rs"}',
-        type: 'fallow_core::Module',
+        type: 'pantry_core::Module',
         children: [2],
       },
       { name: 'path', value: '"src/lib.rs"', type: '&str', children: [] },
@@ -484,7 +484,7 @@ test('a pause resumed while its Locals answer is outstanding publishes no other 
       {
         name: 'module',
         value: '{path:"src/lib.rs"}',
-        type: 'fallow_core::Module',
+        type: 'pantry_core::Module',
         children: [2],
       },
       { name: 'path', value: '"src/lib.rs"', type: '&str', children: [] },
@@ -522,7 +522,7 @@ test('a stack deeper than the recorded frames keeps 16 and says the stack below 
       path: STOP_FILE,
       line: STOP_WITHOUT_VALUES.line,
       column: 5,
-      name: 'fallow_core::analyze::unused_exports::find_unused_exports',
+      name: 'pantry_core::analyze::unused_exports::find_unused_exports',
     },
     'breakpoint',
     [harness.dap.breakpointId(STOP_FILE, STOP_WITHOUT_VALUES.line)],
@@ -549,7 +549,7 @@ const CALLER_FRAME_LOCALS: DebugProtocol.Variable[] = [
   {
     name: 'caller_only',
     value: '{secret:"caller-only"}',
-    type: 'fallow_core::CallerState',
+    type: 'pantry_core::CallerState',
     variablesReference: 8,
   },
 ]
@@ -801,7 +801,7 @@ test('a concurrent editor scopes request for the same stopped frame records veri
     {
       name: 'module',
       value: '{path:"src/lib.rs"}',
-      type: 'fallow_core::Module',
+      type: 'pantry_core::Module',
       children: [2],
     },
     { name: 'path', value: '"src/lib.rs"', type: '&str', children: [] },
@@ -863,7 +863,7 @@ test('a learner scopes request arriving after variables(1) entered lldb-dap keep
     {
       name: 'module',
       value: '{path:"src/lib.rs"}',
-      type: 'fallow_core::Module',
+      type: 'pantry_core::Module',
       children: [2],
     },
     { name: 'path', value: '"src/lib.rs"', type: '&str', children: [] },
@@ -919,7 +919,7 @@ test('a frame change between two top-level scope reads drops all facts and marks
         {
           name: 'module',
           value: '{path:"src/lib.rs"}',
-          type: 'fallow_core::Module',
+          type: 'pantry_core::Module',
           variablesReference: 7,
         },
       ],

@@ -40,7 +40,7 @@ test('a .env value captured at a pause of a Vite app below the repository root i
     SECRET,
     undefined,
     {
-      packageRoot: 'examples/react/basic',
+      packageRoot: 'examples/starter/basic',
       packageApp: { decoyRoot: true },
       operations: {
         operations: [{ kind: 'click', title: 'Toggle', selector: '#toggle' }],
@@ -58,7 +58,7 @@ test('a .env value captured at a pause of a Vite app below the repository root i
   assert.equal(baseStudyFormatOf(archive), 10)
   assert.equal(
     'packageRoot' in archive.configuration && archive.configuration.packageRoot,
-    'examples/react/basic',
+    'examples/starter/basic',
   )
   assert.equal(archive.observations[0]?.values['value:nextTheme'], '[masked]')
 })

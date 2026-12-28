@@ -119,7 +119,7 @@ interface Marker { function a(); }
           mayInheritTests: false,
         },
       ],
-      hasPestTests: false,
+      pestTests: [],
     })
     assert.equal(hasRun, false)
   },
@@ -160,16 +160,62 @@ test(
   },
 )
 
-// Value: protects=a Pest file is told apart from one without tests, and a file PHP cannot parse is quoted; fails_when=the learner reads "declares no class" for either; no_claim=every function Pest has
+// Value: protects=a test of Pest is told by the title a reader sees in the file and by its blocks, and none of the file runs; fails_when=an escaped quote changes a title, the running test (`test()`), a call inside a test, a hook or a dataset passes for a declared test, or a title that a variable holds is told as text; no_claim=what Pest makes of a title
 test(
-  'tests of Pest and a file that PHP cannot parse are told',
+  'a file of Pest tells its tests with their titles and blocks, and nothing of it runs',
   php,
   async (context) => {
     // Act
-    const pest = await read(
+    const { answer, hasRun } = await read(
       context,
-      "<?php uses(Tests\\TestCase::class);\nit('adds', function () { expect(1)->toBe(1); });\n",
+      String.raw`<?php
+use function Pest\Laravel\get;
+uses(Tests\TestCase::class)->in('Feature');
+file_put_contents(__DIR__.'/ran', '');
+function openTill() { return test()->till; }
+
+beforeEach(function () { test()->actingAs(it('no test')); });
+dataset('prices', fn () => [it('no test either')]);
+
+it('doesn\'t "add" $1', function () { test('is no test')->skip(); expect(1)->toBe(1); })->with([it('nor this')]);
+test("costs \"\$2\"", fn () => 1);
+\it('joins ' . 'two texts');
+foreach (['tea', 'milk'] as $name) {
+    it("sells $name", function () {});
+}
+describe('a till', function () {
+    test('is open');
+    describe($name, function () {
+        todo('closes', null);
+    });
+    describe("at \u{1F319}", fn () => it('sleeps'));
+})->group('slow');
+$app->test('no'); Page::it('no'); new Test('no');
+class OfPhpunit { function testOne() { it('is no test of the file'); } }
+`,
     )
+
+    // Assert
+    assert.ok('pestTests' in answer)
+    assert.deepEqual(answer.pestTests, [
+      { title: 'doesn\'t "add" $1', isIt: true, blocks: [] },
+      { title: 'costs "$2"', isIt: false, blocks: [] },
+      { title: 'joins two texts', isIt: true, blocks: [] },
+      { title: null, isIt: true, blocks: [] },
+      { title: 'is open', isIt: false, blocks: ['a till'] },
+      { title: 'closes', isIt: false, blocks: ['a till', null] },
+      { title: 'sleeps', isIt: true, blocks: ['a till', null] },
+    ])
+    assert.equal(hasRun, false)
+  },
+)
+
+// Value: protects=a file without tests and a file PHP cannot parse are told apart; fails_when=the learner reads "declares no class" for a file with an error; no_claim=none
+test(
+  'a file without tests and one that PHP cannot parse are told',
+  php,
+  async (context) => {
+    // Act
     const noPest = await read(
       context,
       '<?php $app->test(1); Page::it(2); function describe() {}\n',
@@ -180,13 +226,7 @@ test(
     )
 
     // Assert
-    assert.deepEqual(
-      [pest.answer, noPest.answer],
-      [
-        { classes: [], hasPestTests: true },
-        { classes: [], hasPestTests: false },
-      ],
-    )
+    assert.deepEqual(noPest.answer, { classes: [], pestTests: [] })
     assert.match(
       'syntaxError' in broken.answer ? broken.answer.syntaxError : '',
       /^syntax error, unexpected .* on line 4$/,

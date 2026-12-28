@@ -37,6 +37,8 @@ export type PhpInstallation = {
   opcacheFile?: string
   /** What PHP says it scans for settings; empty when it scans nothing. */
   scanPath: string
+  /** Whether its `error_reporting` holds deprecations, as it does by default. */
+  reportsDeprecations: boolean
   readingSettings: PhpCompiler['readingSettings']
 }
 
@@ -63,6 +65,7 @@ const installationAnswerSchema = z.object({
   scanPath: z.string(),
   canTellScanPath: z.boolean(),
   disabledFunctions: z.string(),
+  reportsDeprecations: z.boolean(),
   readingSettings: z.record(z.string(), z.string()),
 })
 type InstallationAnswer = z.infer<typeof installationAnswerSchema>
@@ -313,6 +316,7 @@ async function withExtensions(
     },
     ...(opcache ? { opcacheFile: opcache.file } : {}),
     scanPath: answer.scanPath,
+    reportsDeprecations: answer.reportsDeprecations,
     readingSettings: answer.readingSettings,
   }
 }

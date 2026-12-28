@@ -27,7 +27,7 @@ import {
 import { findNextClientReferenceStub } from './findNextClientReferenceStub'
 import { readAppClientChunks } from './readAppClientChunks'
 import { readRepositoryBuildText } from './readRepositoryBuildText'
-import { resolveNextClientManifest } from './resolveNextClientManifest'
+import { servedNextPageOf } from './resolveNextClientManifest'
 import { rootNextPackage, type ResolvedNextPackage } from './resolveNextPackage'
 import { serverChunkOfRoute } from './serverChunkOfRoute'
 
@@ -38,7 +38,7 @@ export type DevelopmentServerLayer =
 /**
  * Seals selected-route source for runtime preparation; a server stop uses its `(action-browser)` module, else the `(rsc)` module of the same route chunk, and reports which layer it sealed (a client component's reference stub is refused), rather than an SSR reference.
  *
- * Build files (`.next/dev/…`) are read below the Next package root and the module is found by the stop's package-relative path; the sealed source keeps its absolute path and the accepted SHA-256, so the recorded identity does not depend on `packageRoot`.
+ * Build files are read in the package's development build folder ({@link ResolvedNextPackage.buildFolder}) and the module is found by the stop's package-relative path; the sealed source keeps its absolute path and the accepted SHA-256, so the recorded identity does not depend on `packageRoot`.
  * @param workspace - The opened repository's root (the Next package root of a root app).
  * @param selected - The stop's source (repository-relative path) and accepted hash.
  * @param signal - Ends the read with the run.
@@ -64,7 +64,8 @@ export async function readDevelopmentBundle(
     throw new Error('Selected source is outside the Next package')
   const started = performance.now(),
     deadline = started + REPOSITORY_DISCOVERY_TIMEOUT_MS,
-    root = await realpath(nextPackage.packageRoot)
+    root = await realpath(nextPackage.packageRoot),
+    buildRoot = resolve(root, nextPackage.buildFolder)
   let readBytes = 0
   const read = async (path: string, limit: number) => {
     signal?.throwIfAborted()
@@ -89,27 +90,17 @@ export async function readDevelopmentBundle(
     source = await read(sourcePath, REPOSITORY_SOURCE_LIMIT_BYTES)
   if (sha256(source) !== selected.hash)
     throw new Error('Selected source differs from the accepted article')
-  const routeManifest =
-    execution === 'server-action' || entryPath !== '/'
-      ? await read(
-          '.next/dev/server/app-paths-manifest.json',
-          REPOSITORY_JAVASCRIPT_LIMIT_BYTES,
-        )
-      : undefined
-  const routes =
-    routeManifest === undefined
-      ? undefined
-      : z.record(z.string(), z.string()).parse(JSON.parse(routeManifest))
-  const route = routes
-    ? resolveNextClientManifest(routes, entryPath)
-    : {
-        key: '/page',
-        path: '.next/dev/server/app/page_client-reference-manifest.js',
-      }
+  // The page of `/` is looked up like every other one: it may stand in a route group or below a locale.
+  const routeManifest = await read(
+      join(buildRoot, 'server/app-paths-manifest.json'),
+      REPOSITORY_JAVASCRIPT_LIMIT_BYTES,
+    ),
+    routes = z.record(z.string(), z.string()).parse(JSON.parse(routeManifest)),
+    route = servedNextPageOf(routes, entryPath)
   // A cold action may not be loaded yet; seal its compiled bytes without importing or executing them.
   if (execution === 'server-action') {
-    const candidate = serverChunkOfRoute(routes!, route.key),
-      chunkPath = resolve(root, '.next/dev', candidate)
+    const candidate = serverChunkOfRoute(routes, route.key),
+      chunkPath = resolve(buildRoot, candidate)
     const chunk = await read(chunkPath, REPOSITORY_CHUNK_LIMIT_BYTES)
     // Decode the chunk once; both server layers are searched in the same modules.
     const moduleTexts = [...evaluatedModuleTexts(chunk, deadline)],
@@ -130,7 +121,7 @@ export async function readDevelopmentBundle(
     if (!bundle) {
       const rscScriptUrl = `webpack-internal:///(rsc)/./${packageRelative}`
       // A client component's `(rsc)` module is a reference stub: its code runs only in the browser.
-      if (findNextClientReferenceStub(moduleTexts, rscScriptUrl))
+      if (findNextClientReferenceStub(moduleTexts, chunk, rscScriptUrl))
         throw clientComponentRefusal(selected)
       layer = 'rsc'
       bundle = selectEvaluatedModule(
@@ -142,7 +133,7 @@ export async function readDevelopmentBundle(
     }
     if (!bundle)
       throw new Error(
-        'Selected server action is absent from the selected route executable modules; an SSR reference is not a server implementation',
+        `The server code of the entry page does not hold ${selected.path}. A server stop stands in the entry page's own server code (its server components, its server actions and what they call) or in the file of a route handler itself. A file that only a route handler or another page calls takes none: move the stop, or explain that file from its source and say that it was not observed.`,
       )
     createBundleVerifier(bundle)
     if (performance.now() >= deadline) throw new DiscoveryBudgetError()
@@ -154,16 +145,18 @@ export async function readDevelopmentBundle(
         readBytes,
         durationMs: performance.now() - started,
         candidates: [candidate],
-        manifestHash: sha256(routeManifest!),
+        manifestHash: sha256(routeManifest),
       },
     }
   }
-  const { candidates, manifestHash } = await readAppClientChunks(read, route)
+  const { candidates, manifestHash } = await readAppClientChunks(
+    (path, limit) => read(join(buildRoot, path), limit),
+    route,
+  )
   const bundles: BundleSource[] = [],
     scriptUrl = `webpack-internal:///(app-pages-browser)/./${packageRelative}`
   for (const candidate of candidates) {
-    const buildRoot = resolve(root, '.next/dev'),
-      chunkPath = resolve(buildRoot, candidate)
+    const chunkPath = resolve(buildRoot, candidate)
     if (!chunkPath.startsWith(`${buildRoot}${sep}`))
       throw new Error('Declared chunk escapes the selected build')
     const chunk = await read(chunkPath, REPOSITORY_CHUNK_LIMIT_BYTES),

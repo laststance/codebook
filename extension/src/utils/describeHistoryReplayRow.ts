@@ -15,7 +15,7 @@ import { describeSwiftTestReplayRow } from './describeSwiftTestReplay'
  * Called by {@link SavedReplays} for the Saved studies entries and the hover texts of the Learning Library, and by {@link StudyWorkspace} for the delete dialog.
  * @param history - The history's summary, its texts already free of controls.
  * @returns The row's outcome text.
- * @example describeHistoryReplayRow(rustSummary) // => 'Finding the closest match · Rust test replay · tests::closest_match_finds_typo → Test passed · 2 of 2 stops · Saved'
+ * @example describeHistoryReplayRow(rustSummary) // => 'Finding the nearest label · Rust test replay · tests::nearest_label_finds_typo → Test passed · 2 of 2 stops · Saved'
  */
 export function describeHistoryReplayRow(history: NodeHistorySummary): string {
   switch (history.profile) {

@@ -117,7 +117,7 @@ async function themeLoadedInCapitals(
   return { harness, server }
 }
 
-// Protects from: the learner's click in Solid's todos-server on a Mac (2026-12-26): the page loads src/app.tsx as /src/App.tsx, and the run said that the page had not loaded the file and went on without its stop.
+// Protects from: the learner's click in an app on a Mac, where the file system takes a path in other letters: the page loads src/app.tsx as /src/App.tsx, and the run said that the page had not loaded the file and went on without its stop.
 test('a page stop pauses in a file the page loaded under another letter case, and its replay names the file as it is on disk', async (context) => {
   // Arrange
   if (!(await leadsOtherLettersToOneFile()))

@@ -13,6 +13,17 @@ type RunConfirmationModal = {
 }
 
 /**
+ * Names the folder of a run in a question: a lone dot tells a learner nothing.
+ * Called by the askers of PHP, Swift and Bash runs.
+ * @param folder - The folder relative to the repository, `.` for its root.
+ * @returns The words for it.
+ * @example runFolderWords('.') // => 'the root of the repository'
+ */
+export function runFolderWords(folder: string): string {
+  return folder === '.' ? 'the root of the repository' : folder
+}
+
+/**
  * Shows one native modal question for a run and answers `true` only when the learner chose the button while the run still waited.
  *
  * Why it exists: the `node-script` run and the Vite library run ask the learner the same kind of question before anything runs (the build and the run's code do real effects), and both need the same race: an abort answers `false` at once, and the editor offers no way to close a modal, so one whose run stopped waiting stays on screen and its late answer only shows a notice.

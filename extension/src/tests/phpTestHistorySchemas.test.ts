@@ -57,6 +57,8 @@ test('a header names the test and the run it belongs to, in its own format alone
   assert.deepEqual(parsed, header())
   for (const other of [
     { formatVersion: 2 },
+    { adapter: 'pest' },
+    { formatVersion: 3, adapter: 'pest' },
     { profile: 'bash-script' },
     { studyId: `${RUN_ID}_${INSTANCE_ID}` },
     { phpPath: '/Users/ada/php' },
@@ -89,7 +91,15 @@ test('the target entry takes the versions of every distribution and no path', ()
   assert.ok(isEntry({ ...target, phpunitVersion: '13.5-dev' }))
   assert.ok(isEntry(target))
   assert.equal(isEntry({ ...target, phpVersion: '/opt/php/8.5' }), false)
-  assert.equal(isEntry({ ...target, runner: 'pest' }), false)
+  assert.ok(
+    isEntry({
+      ...target,
+      runner: 'pest',
+      testClass: undefined,
+      pestVersion: '4.7.8',
+    }),
+  )
+  assert.equal(isEntry({ ...target, runner: 'phpspec' }), false)
 })
 
 // Value: protects=a replay says how the test ended without a contradiction; fails_when=an end claims an exit code for a run that was stopped, or a failure without its cause; no_claim=the words the replay uses

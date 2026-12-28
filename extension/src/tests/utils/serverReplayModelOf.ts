@@ -12,7 +12,7 @@ import { writeServerHistory } from './sealedServerHistory'
 export const VERDICTS = {
   saved: true,
   captureComplete: true,
-  learningCoverage: 'complete',
+  learningCoverage: 'saved',
 } as const
 
 /**

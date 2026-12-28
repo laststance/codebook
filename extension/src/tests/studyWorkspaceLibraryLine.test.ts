@@ -27,8 +27,8 @@ const FACTS: LibraryRunFacts = {
   package: '@acme/widgets',
   packageRoot: 'packages/widgets',
   prepared: true,
-  version: '2.14.0',
-  revision: '7114787aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  version: '2.6.0',
+  revision: '5e1f00daaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
   dirty: false,
   packageManager: { name: 'pnpm', version: '11.23.0' },
   buildMs: 7000,
@@ -104,7 +104,7 @@ test('a Script replay opened after a saved Vite library study carries no library
     // Assert
     assert.equal(
       libraryLineBefore,
-      'Ran on the checked-out @acme/widgets 2.14.0 built from 7114787 (packed by pnpm)',
+      'Ran on the checked-out @acme/widgets 2.6.0 built from 5e1f00d (packed by pnpm)',
     )
     assert.equal(libraryLineAfter, undefined)
   } finally {

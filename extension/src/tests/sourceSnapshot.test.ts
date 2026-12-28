@@ -232,5 +232,5 @@ test('lets a build environment addition replace an inherited variable without ad
   // Assert
   assert.equal(environment.PATH, '/node/bin:/usr/bin')
   assert.equal(environment.GITHUB_TOKEN, undefined)
-  assert.equal(environment.CI, 'true')
+  assert.equal(environment.CI, undefined)
 })

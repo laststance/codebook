@@ -3,6 +3,7 @@ import { z } from 'zod'
 import {
   CONFIGURED_OBSERVATION_LIMIT,
   PHP_SUPERGLOBALS,
+  PHP_TEST_ADAPTERS,
   PHP_TEST_NAME_LIMIT_CHARS,
   REPOSITORY_INSPECTION_PATH_LIMIT_CHARS,
 } from './constants'
@@ -19,7 +20,7 @@ import { addStopInspectionIssues } from './utils/addStopInspectionIssues'
 
 /** A name of PHP: a letter or `_`, then also digits; PHP takes every character beyond ASCII for a letter. */
 const PHP_NAME = String.raw`[A-Za-z_\u{80}-\u{10ffff}][\w\u{80}-\u{10ffff}]*`
-const PHP_TEST_NAME = new RegExp(`^${PHP_NAME}$`, 'u')
+const PHP_METHOD_NAME = new RegExp(`^${PHP_NAME}$`, 'u')
 /** A variable, then up to three members: `->name`, `['key']` or `[0]`. A quote or a backslash in a key is written `\'` or `\\`, as in PHP. */
 const PHP_INSPECTION_PATH = new RegExp(
   String.raw`^\$${PHP_NAME}(?:->${PHP_NAME}|\[(?:0|-?[1-9]\d*)\]|\['(?:[^'\\\p{Cc}]|\\['\\])*'\]){0,3}$`,
@@ -72,9 +73,9 @@ function isBelow(folder: string, file: string): boolean {
 }
 
 /**
- * Bounds one run of a PHPUnit test of the opened repository (`profile: "php-test"`, `adapter: "phpunit"`) before the learner is asked or anything of the project runs.
+ * Bounds one run of a PHP test of the opened repository (`profile: "php-test"`, `adapter: "phpunit"` or `"pest"`) before the learner is asked or anything of the project runs.
  *
- * Why it exists: the declaration names a test by its file and method and the lines to pause on, and nothing that is itself a command: no option of PHP or PHPUnit, no environment.
+ * Why it exists: the declaration names a test by its file and its method or title and the lines to pause on, and nothing that is itself a command: no option of PHP, PHPUnit or Pest, no environment.
  * Called by `StudyService` when starting a `php-test` run and when the run is planned.
  *
  * @example
@@ -87,13 +88,13 @@ export const phpTestConfigSchema = z
   .strictObject({
     version: z.literal(1),
     adapter: z
-      .literal('phpunit')
+      .enum(PHP_TEST_ADAPTERS)
       .describe(
-        "PHPUnit as the project has it: `vendor/bin/phpunit`, or `./phpunit` where that file calls Symfony's simple-phpunit. Codebook's own debugger pauses it through the machine's Xdebug 3. Pest is not supported in this version.",
+        "What starts the test, as the project calls it. `phpunit`: PHPUnit from Composer's packages, by a script of the project, through Symfony's simple-phpunit or as a phar. `pest`: `pest` in Composer's folder for programs (`vendor/bin`, or what `bin-dir` names), for tests written with `it()` and `test()` and for the PHPUnit classes of a project that uses Pest. Codebook's own debugger pauses either through the machine's Xdebug 3.",
       ),
     book: repositoryBookSelectionSchema,
     packageRoot: nodePackageRootSchema.describe(
-      'The folder PHPUnit starts in, relative to the repository: "." or a folder such as "apps/api". It holds `vendor/bin/phpunit` or `./phpunit`.',
+      'The folder the test starts in, relative to the repository: "." or a folder such as "apps/api". It is the one that holds the project\'s `composer.json`. When its packages are installed in a folder above it, as in a repository with one `vendor` folder, that PHPUnit or Pest is taken.',
     ),
     testFile: phpSourcePathSchema
       .refine(
@@ -101,18 +102,15 @@ export const phpTestConfigSchema = z
         'The path cannot begin with "-".',
       )
       .describe(
-        "Repository-relative path of the test's file, below packageRoot. PHPUnit runs the class whose name the file has. It need not be cited itself: a stop may lie in the code under test.",
+        "Repository-relative path of the test's file, below packageRoot. Of a PHPUnit file the class runs whose name the file has. It need not be cited itself: a stop may lie in the code under test.",
       ),
     testName: z
       .string()
       .min(1)
       .max(PHP_TEST_NAME_LIMIT_CHARS)
-      .regex(
-        PHP_TEST_NAME,
-        'Use the name of the test method alone, such as `testTotal`, without its class or a data set.',
-      )
+      .regex(/^\P{Cc}+$/u, 'Write the name of the test on one line.')
       .describe(
-        'The test method. One with a data provider runs all its data sets; a stop is shown in the first one that reaches it.',
+        "Of a PHPUnit class the method alone, such as `testTotal`. Of a Pest file the title as the file writes it, such as `adds two prices` for `it('adds two prices', …)`; where several tests have that title, the name Pest reports, behind the titles of the `describe` blocks: `a closed till → it adds two prices`. A test with a data provider or a dataset runs all its rows; a stop is shown in the first one that reaches it.",
       ),
     expectedExitCode: z
       .number()
@@ -121,7 +119,7 @@ export const phpTestConfigSchema = z
       .max(255)
       .default(0)
       .describe(
-        'The exit code PHPUnit should end with: 0 unless the article explains a failing test (1) or an error (2). Another code does not fail the run; the result names both.',
+        'The exit code the test run should end with: 0 unless the article explains a failing test (1) or an error (2). Another code does not fail the run; the result names both.',
       ),
     source: phpStopSchema,
     inspections: phpStopInspectionsSchema,
@@ -133,6 +131,16 @@ export const phpTestConfigSchema = z
   .superRefine((configuration, context) => {
     addStopInspectionIssues(configuration, context)
     addConfigurationSizeIssue(configuration, context, 'PHP test')
+    if (
+      configuration.adapter === 'phpunit' &&
+      !PHP_METHOD_NAME.test(configuration.testName)
+    )
+      context.addIssue({
+        code: 'custom',
+        path: ['testName'],
+        message:
+          'Use the name of the test method alone, such as `testTotal`, without its class or a data set. A test written with `it()` or `test()` needs `adapter: "pest"`.',
+      })
     if (!isBelow(configuration.packageRoot, configuration.testFile))
       context.addIssue({
         code: 'custom',

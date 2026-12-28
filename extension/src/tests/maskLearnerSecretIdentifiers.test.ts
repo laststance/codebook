@@ -22,7 +22,7 @@ test('a short learner secret is masked in the summary text and every step refere
     summary: `The learner typed ${SHORT_SECRET} into the password control.`,
     participants: [
       { id: 'form', label: 'Login form' },
-      { id: 'action', label: 'authenticate' },
+      { id: 'action', label: 'checkInGuest' },
     ],
     steps: [
       {

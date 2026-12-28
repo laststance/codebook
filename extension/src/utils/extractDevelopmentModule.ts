@@ -126,20 +126,58 @@ export function bundleOfEvaluatedModule(
     urls.slice(0, -1).some((url) => url[1] !== '[module]')
   )
     throw new Error('Module has ambiguous script identity')
-  const sourceMap = inlineSourceMapOf(javascript),
-    payload = mapSchema.parse(JSON.parse(sourceMap))
-  if (!payload.sources.includes(sourcePath))
-    throw new Error('Selected module does not name the exact original')
   return {
     sourcePath,
     source,
-    sourceMap,
+    sourceMap: mapNamingOriginal(
+      inlineSourceMapOf(javascript),
+      sourcePath,
+      scriptUrl,
+    ),
     javascript,
     mapSource: sourcePath,
     scriptUrl,
     chunkPath,
     chunkHash,
   }
+}
+
+/**
+ * Gives a module's inline map with the cited original named by its absolute path.
+ *
+ * Why it exists: Next names an original in its maps by absolute path since version 15; before, by webpack's own address of the module (`webpack://my-app/./app/page.tsx?1a2b`: a namespace, the module's path and a hash). The address in the map is the original only when it names the very module the script address names. Called by {@link bundleOfEvaluatedModule}, so everything after it reads one form.
+ * @param inlineMap - The map's JSON text as the module carries it.
+ * @param sourcePath - The original's absolute path.
+ * @param scriptUrl - The module's script address, e.g. `webpack-internal:///(rsc)/./app/page.tsx`.
+ * @returns The text unchanged when it names the path; else the map with that one source renamed.
+ * @throws When the map names the original in neither form, or is malformed.
+ * @example mapNamingOriginal('{"version":3,"sources":["webpack://my-app/./app/page.tsx?1a2b"],…}', '/repo/app/page.tsx', 'webpack-internal:///(rsc)/./app/page.tsx') // => '{"version":3,"sources":["/repo/app/page.tsx"],…}'
+ */
+function mapNamingOriginal(
+  inlineMap: string,
+  sourcePath: string,
+  scriptUrl: string,
+): string {
+  const map = mapSchema.parse(JSON.parse(inlineMap))
+  if (map.sources.includes(sourcePath)) return inlineMap
+  const modulePath =
+    /^webpack-internal:\/\/\/(?:\([^)/]*\)\/)?(\.{1,2}\/.+)$/.exec(
+      scriptUrl,
+    )?.[1]
+  const named = map.sources.findIndex(
+    (source) =>
+      modulePath !== undefined &&
+      source.startsWith('webpack://') &&
+      source.replace(/\?[^?/]*$/, '').endsWith(`/${modulePath}`),
+  )
+  if (named < 0)
+    throw new Error('Selected module does not name the exact original')
+  return JSON.stringify({
+    ...map,
+    sources: map.sources.map((source, index) =>
+      index === named ? sourcePath : source,
+    ),
+  })
 }
 
 /**

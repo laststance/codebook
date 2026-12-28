@@ -1,3 +1,4 @@
+import { indexedWikiSourceKindOf } from './indexedWikiSourceKindOf'
 import { matchesWikiExclusion } from './matchesWikiExclusion'
 import { wikiSourceAt } from './wikiSourceAt'
 
@@ -23,9 +24,11 @@ export async function withoutExcludedSources<Source extends { path: string }>(
   const kept: Source[] = []
   for (const source of sources) {
     if (isExcluded(source.path)) continue
-    const place = await wikiSourceAt(projectRoot, source.path).catch(
-      () => undefined,
-    )
+    const place = await wikiSourceAt(
+      projectRoot,
+      source.path,
+      indexedWikiSourceKindOf,
+    ).catch(() => undefined)
     // Only a link leads to another place than its own path.
     if (place && place.realPath !== source.path && isExcluded(place.realPath))
       continue

@@ -87,6 +87,12 @@ for (const [script, port] of [
   ['next dev --port 4142 -p4143', 4143],
   ['next dev -p 4144 --port=4145 --turbopack', 4145],
   ['next dev -H 0.0.0.0 --webpack -p 4146', 4146],
+  // `dev` is Next's default command, and `.` the app's own folder.
+  ['next -p 4148', 4148],
+  ['next dev . -p 4149', 4149],
+  ['next dev --inspect -p 4150', 4150],
+  ['next dev --inspect 0.0.0.0:9230 --disable-source-maps -p 4151', 4151],
+  ['next dev -p 4152 --no-server-fast-refresh --custom-webpack', 4152],
   [
     'next dev --experimental-https --experimental-https-key ./k.pem --experimental-https-cert=./c.pem -p 4147',
     4147,
@@ -1720,7 +1726,7 @@ const UNREAD_FORMS: ReadonlyArray<readonly [string, Record<string, string>]> = [
   ['-p=N', { dev: 'next dev -p=4200' }],
   ['a missing flag value', { dev: 'next dev -p' }],
   ['a positional directory', { dev: 'next dev ./app -p 4000' }],
-  ['a flag outside the list', { dev: 'next dev --inspect -p 4000' }],
+  ['a flag outside the list', { dev: 'next dev --unknown -p 4000' }],
   ['an unterminated quote', { dev: 'next dev -p "4000' }],
   ['an empty statement', { dev: 'next dev -p 4000 &&' }],
   // F497

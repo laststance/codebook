@@ -1,4 +1,3 @@
-import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { StudyError } from '../errors'
@@ -71,7 +70,7 @@ export type ExpoWebPackageDiscovery = {
 
 /** Options of {@link discoverNextPackages}; `readPackage` is injectable so a test can make one package slow. */
 export type DiscoverNextPackagesOptions = ScanNextPackagesOptions & {
-  /** The lock identity Codebook's own running app holds; a package whose `.next/dev/lock` is exactly that file is not judged foreign. */
+  /** The lock identity Codebook's own running app holds; a package whose lock is exactly that file is not judged foreign. */
   ownedLock?: DevelopmentLockIdentity
   readPackage?: (
     repositoryRoot: string,
@@ -103,37 +102,14 @@ export function describeReadFailure(error: unknown): string {
 }
 
 /**
- * Keeps the owned lock identity only when it is this package's own lock file.
- *
- * Why it exists: the run owns one `.next/dev/lock`; handing it to another package's check would call that package's missing lock foreign. Called by {@link readNextPackageReadiness}.
- *
- * @param packageRoot - The package's real root.
- * @param ownedLock - The identity the running app holds, if any.
- * @returns `ownedLock` when `<packageRoot>/.next/dev/lock` is that file; `undefined` otherwise.
- * @example await ownedLockOfPackage('/repo/apps/web', { dev: 1n, ino: 2n }) // => { dev: 1n, ino: 2n } when that is its lock
- */
-async function ownedLockOfPackage(
-  packageRoot: string,
-  ownedLock: DevelopmentLockIdentity | undefined,
-): Promise<DevelopmentLockIdentity | undefined> {
-  if (!ownedLock) return undefined
-  const identity = await lstat(join(packageRoot, '.next/dev/lock'), {
-    bigint: true,
-  }).catch(() => undefined)
-  return identity?.dev === ownedLock.dev && identity.ino === ownedLock.ino
-    ? ownedLock
-    : undefined
-}
-
-/**
- * Reads what a start with this `packageRoot` checks, as a status entry: the shared resolver ({@link resolveNextPackage}: real path, Next app, Next inside the repository), the Next installation and the package's own `.next/dev` checks ({@link assertDevelopmentWorkspace}).
+ * Reads what a start with this `packageRoot` checks, as a status entry: the shared resolver ({@link resolveNextPackage}: real path, Next app, Next inside the repository), the Next installation and the checks of the package's own build folder ({@link assertDevelopmentWorkspace}).
  *
  * Why it exists: an entry's `ready` and `missing` must equal what a start decides, so the chat never starts a package that is not installed. A refusal of the resolver becomes the entry's `missing` sentence. Called by {@link discoverNextPackages} for each discovered app; entries carry no `preparation` or `notes`.
  *
  * @param repositoryRoot - The opened repository's root.
  * @param packageRoot - The discovered repository-relative folder.
  * @param signal - Ends the checks.
- * @param ownedLock - The lock identity Codebook's own running app holds, permitted at its own package.
+ * @param ownedLock - The lock Codebook's own running app holds, permitted at its own package.
  * @returns The entry.
  * @example await readNextPackageReadiness('/repo', 'apps/web', signal) // => { packageRoot: 'apps/web', routerKind: 'app', installed: true, ready: true, version: '16.0.1', missing: [] }
  */
@@ -162,14 +138,15 @@ async function readNextPackageReadiness(
     assertDevelopmentWorkspace(
       resolved.packageRoot,
       signal,
-      await ownedLockOfPackage(resolved.packageRoot, ownedLock),
+      ownedLock,
       resolved.nextFolder,
     ).then(
       () => [],
       (error: unknown) => [describeReadFailure(error)],
     ),
   ])
-  const missing = [...installation.missing, ...gaps]
+  // Both reads word an old Next version with the same sentence; the learner reads it once.
+  const missing = [...new Set([...installation.missing, ...gaps])]
   return {
     packageRoot,
     routerKind,
@@ -183,14 +160,14 @@ async function readNextPackageReadiness(
 }
 
 /**
- * Discovers the Next apps below the repository root for `codebook_status`: tracked `package.json` files only, within one deadline, each with the readiness a start would decide.
+ * Discovers the Next apps below the repository root for `codebook_status`, within one deadline, each with the readiness a start would decide.
  *
- * Why it exists: AC 4 and AC 13, so the chat chooses the package from status and never guesses from files. Called by {@link readRepositoryAdapterReadiness} beside the other adapters' readiness. See {@link scanNextPackages} for the bounds (50 apps, 500 manifests, 256 KiB, depth 4, 5 s).
+ * Why it exists: the chat chooses the package from status and never guesses from files. The Next-only view of {@link discoverPackages}; {@link scanPackages} names the bounds.
  *
  * @param repositoryRoot - The opened repository's root (the Git top level).
  * @param options - Clock, deadline, cancellation, limits and the entry reader.
  * @returns The entries, `packagesTruncated`, and `packagesTruncatedReason` when truncated.
- * @example await discoverNextPackages('/repo') // => { packages: [{ packageRoot: 'examples/react/nextjs', … }], packagesTruncated: false }
+ * @example await discoverNextPackages('/repo') // => { packages: [{ packageRoot: 'apps/shop', … }], packagesTruncated: false }
  */
 export async function discoverNextPackages(
   repositoryRoot: string,
@@ -238,7 +215,7 @@ function discoveryOf<Item>(scan: NextPackageScan<Item>): {
  * @param packageRoot - The discovered repository-relative folder.
  * @param readNode - Reads the run's Node version once for the whole discovery.
  * @returns The entry.
- * @example await readVitePackageReadiness('/repo', 'examples/react/basic', async () => 'v24.22.1') // => { packageRoot: 'examples/react/basic', installed: true, ready: true, version: '8.3.5', missing: [] }
+ * @example await readVitePackageReadiness('/repo', 'examples/widgets-vite', async () => 'v24.22.1') // => { packageRoot: 'examples/widgets-vite', installed: true, ready: true, version: '8.3.5', missing: [] }
  */
 async function readVitePackageReadiness(
   repositoryRoot: string,
@@ -296,7 +273,7 @@ async function readVitePackageReadiness(
  * @param repositoryRoot - The opened repository's root.
  * @param packageRoot - The discovered repository-relative folder.
  * @returns The entry.
- * @example await readReactScriptsEntry('/repo', 'examples/counter') // => { packageRoot: 'examples/counter', installed: true, ready: true, version: '5.0.1', missing: [], startScript: { form: 'accepted' } }
+ * @example await readReactScriptsEntry('/repo', 'examples/widgets-cra') // => { packageRoot: 'examples/widgets-cra', installed: true, ready: true, version: '5.0.1', missing: [], startScript: { form: 'accepted' } }
  */
 async function readReactScriptsEntry(
   repositoryRoot: string,
@@ -327,7 +304,7 @@ async function readReactScriptsEntry(
  * @param repositoryRoot - The opened repository's root.
  * @param packageRoot - The discovered repository-relative folder.
  * @returns The entry.
- * @example await readExpoWebEntry('/repo', 'apps/app') // => { packageRoot: 'apps/app', installed: true, ready: true, version: '57.0.25', missing: [], webScript: 'expo start --web --port 4101', port: 4101 }
+ * @example await readExpoWebEntry('/repo', 'apps/mobile') // => { packageRoot: 'apps/mobile', installed: true, ready: true, version: '57.0.25', missing: [], webScript: 'expo start --web --port 4101', port: 4101 }
  */
 async function readExpoWebEntry(
   repositoryRoot: string,
@@ -365,12 +342,12 @@ export type DiscoverPackagesOptions = DiscoverNextPackagesOptions & {
 /**
  * Discovers the Next apps, the Vite apps, the react-scripts apps and the Expo web apps below the repository root for `codebook_status` in one pass over the tracked `package.json` files ({@link scanPackages}), each with the readiness a start would decide.
  *
- * Why it exists: Cycle 0077 lists Vite apps beside Next apps, and Cycle 0083 react-scripts apps beside both, without a second `git ls-files`, manifest read or deadline. Called by {@link readStatusAdapterReadiness}.
+ * Why it exists: the apps of every adapter are listed from one `git ls-files`, one read of each manifest and one deadline. Called by {@link readStatusAdapterReadiness}.
  *
  * @param repositoryRoot - The opened repository's root (the Git top level).
  * @param options - Clock, deadline, cancellation, limits, the Node executable and the entry readers.
  * @returns One discovery per kind, each with its entries, `packagesTruncated` and `packagesTruncatedReason`.
- * @example await discoverPackages('/repo', { node: '/usr/bin/node' }) // => { next: { packages: […], packagesTruncated: false }, vite: { packages: [{ packageRoot: 'examples/react/basic', … }], packagesTruncated: false } }
+ * @example await discoverPackages('/repo', { node: '/usr/bin/node' }) // => { next: { packages: […], packagesTruncated: false }, vite: { packages: [{ packageRoot: 'apps/admin', … }], packagesTruncated: false } }
  */
 export async function discoverPackages(
   repositoryRoot: string,

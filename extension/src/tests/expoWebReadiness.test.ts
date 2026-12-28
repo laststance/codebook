@@ -45,7 +45,7 @@ test('status lists the Expo app below the root with its readiness, script and po
   assert.equal(readiness.rootIsApp, false)
   assert.deepEqual(readiness.packages, [
     {
-      packageRoot: 'apps/app',
+      packageRoot: 'apps/mobile',
       installed: true,
       ready: true,
       version: '57.0.25',
@@ -58,10 +58,10 @@ test('status lists the Expo app below the root with its readiness, script and po
 })
 
 // Value: protects=DX-2: an Expo app that cannot start is listed, not hidden, with the same gap names a start refuses with and no script; fails_when=it is dropped or reads ready; why_new=readiness equals the start's judgement; seam=temporary Git repository; no_claim=the install command
-test('status lists an Expo SDK 56 app as not ready with expo-sdk and its installed version', async (context) => {
+test('status lists an Expo SDK 50 app as not ready with expo-sdk and its installed version', async (context) => {
   // Arrange
   const repository = await trackedExpoRepository(context, {
-    expoVersion: '56.0.3',
+    expoVersion: '50.0.21',
   })
   // Act
   const readiness = (
@@ -77,10 +77,10 @@ test('status lists an Expo SDK 56 app as not ready with expo-sdk and its install
     })),
     [
       {
-        packageRoot: 'apps/app',
+        packageRoot: 'apps/mobile',
         ready: false,
         missing: ['expo-sdk'],
-        version: '56.0.3',
+        version: '50.0.21',
       },
     ],
   )

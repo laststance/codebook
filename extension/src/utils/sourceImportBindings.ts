@@ -29,7 +29,7 @@ export type ModuleDeclarationBinding = {
   hoisted: string
   /** The exports the declaration names by name (`default` for a default import), which its module must have. */
   exports: readonly string[]
-  /** The module request as the source writes it (`react-redux`, `./schema`), which webpack's development path comment repeats. */
+  /** The module request as the source writes it (`date-fns`, `./schema`), which webpack's development path comment repeats. */
   specifier: string
 }
 

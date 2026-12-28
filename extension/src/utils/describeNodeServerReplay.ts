@@ -189,7 +189,6 @@ type ReplayRowStatusSummary = Pick<
   | 'captureMissingCount'
   | 'captureComplete'
   | 'learningCoverage'
-  | 'learningMissingCount'
 >
 
 /** What a saved row words: the status after `Server replay · <request line> → <answer>` or `Script replay · <entry> → <end>`. */
@@ -205,11 +204,10 @@ export function describeServerRowStatus(
     const more = summary.captureMissingCount - 1
     return `Partial: ${first?.text ?? summary.reason ?? 'the capture is incomplete'}${more > 0 ? ` (+${more} more)` : ''}`
   }
-  // A complete capture is saved once the chat's explanation covers it.
-  if (summary.learningCoverage === 'complete') return 'Saved'
+  // Partial says what the recording lacks; what the explanation leaves out does not make the replay worse.
   return summary.learningCoverage === 'none'
-    ? "Partial: the chat's explanation is not saved yet"
-    : `Partial: the explanation does not cover ${summary.learningMissingCount} recorded ${summary.learningMissingCount === 1 ? 'entry' : 'entries'}`
+    ? "Saved; the chat's explanation is not saved yet"
+    : 'Saved'
 }
 
 /**

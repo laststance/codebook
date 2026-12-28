@@ -39,13 +39,12 @@ export const carrySchema = z.strictObject({
       z.strictObject({
         stop: stopSequence,
         fact: factPath,
-        label: plainText(TEXT_LIMITS.label),
-        note: plainText(TEXT_LIMITS.note).optional(),
+        label: plainText(TEXT_LIMITS.name),
+        note: plainText(TEXT_LIMITS.text).optional(),
         gap: z.boolean().optional(),
       }),
     )
-    .min(2)
-    .max(12),
+    .min(2),
 })
 type CarryRecord = z.infer<typeof carrySchema>
 /** A 運搬型 figure with its recorded values. */

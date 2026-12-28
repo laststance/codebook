@@ -18,7 +18,7 @@ import { viteOutsidePackageRefusal } from './viteRefusals'
  * Why it exists: Vite of a nested app is found only inside the repository (decision D7), while the root app keeps Node's own resolution. Called by the adapter's `assertWorkspace` and `start`.
  * @param vitePackage - The Vite app the run resolved, when it resolved one.
  * @returns The repository root for a nested app; `undefined` for a root run.
- * @example nestedRepositoryRoot(resolved) // => '/repo' for packageRoot "examples/react/basic"
+ * @example nestedRepositoryRoot(resolved) // => '/repo' for packageRoot "examples/widgets-vite"
  */
 function nestedRepositoryRoot(
   vitePackage: ResolvedVitePackage | undefined,

@@ -33,16 +33,16 @@ async function checkSmallModels(page, options, { record, openWiki, motionOf }) {
             : (focused.dataset.input ?? focused.textContent),
       }
     }, kind)
-  /** The letters of the Live Figure on the pinned Explainer Pattern page, by the moment they are typed at. */
-  const TYPED_AT = [0, 130, 250, 430, 900, 1010, 1160]
-  /** What each small model has to say for its inputs, calculated here as the pinned page's examples calculate it, and for the others by hand-written rules, so nothing of Codebook's own calculation is compared with itself. */
+  /** The moments the seven letters of the Live Figure are typed at. */
+  const TYPED_AT = [0, 140, 260, 410, 880, 1020, 1170]
+  /** What each small model has to say for its inputs, calculated here by hand-written rules, so nothing of Codebook's own calculation is compared with itself. */
   const MODEL_RULES = {
     'live-figure': ({ wait }) => {
       const calls = TYPED_AT.filter(
         (time, index) =>
           index === TYPED_AT.length - 1 || TYPED_AT[index + 1] >= time + wait,
       ).length
-      return `Seven letters make ${calls} ${calls === 1 ? 'call' : 'calls'} of replace(). The URL changes ${wait} ms after the last letter.`
+      return `Seven letters make ${calls} ${calls === 1 ? 'call' : 'calls'} of put(). The whole note is kept ${wait} ms after the last letter.`
     },
     'reactive-document': ({ base, factor, tries }) => {
       let total = 0
@@ -159,7 +159,7 @@ async function checkSmallModels(page, options, { record, openWiki, motionOf }) {
         isEveryFirstStateRight: kinds.every((kind) =>
           isRight(kind, atRest[kind]),
         ),
-        isTheExampleOfThePinnedPage:
+        areTheFirstResultsTheOnesWorkedOutByHand:
           atRest['live-figure'].said.includes(' 2 calls ') &&
           atRest['reactive-document'].said.includes(' 1.5 s,'),
         doesNothingStartByItself:
@@ -275,13 +275,13 @@ async function checkSmallModels(page, options, { record, openWiki, motionOf }) {
       {
         isTheLiveFigureInOrder:
           namesOf('live-figure') ===
-          'Reset | Wait | app/ui/search.tsx:10 | app/ui/search.tsx:19',
+          'Reset | Wait | desk/note-field.ts:14 | desk/note-field.ts:23',
         isTheSentenceInOrder:
           namesOf('reactive-document') ===
-          'Reset | First wait, ms | Factor | Tries | app/lib/retry.ts:4 | app/lib/retry.ts:7',
+          'Reset | First wait, ms | Factor | Tries | desk/retry.ts:4 | desk/retry.ts:7',
         isTheSimulationInOrder:
           namesOf('simulation') ===
-          'Reset | Time | Run | New jobs a second | app/lib/queue.ts:5 | app/lib/queue.ts:9',
+          'Reset | Time | Run | New jobs a second | desk/queue.ts:5 | desk/queue.ts:9',
         hasEveryStopARing: stops.every((stop) => stop.hasRing),
         doTheKeysMoveASlider:
           slid.map((state) => state.inputs.wait).join() === '310,600,0,10' &&

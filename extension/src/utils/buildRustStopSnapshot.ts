@@ -129,7 +129,7 @@ function cutNoteOf({ rows, total }: CutCollection): string {
  * @param text - The debugger's text.
  * @param hideRoots - Hides the window's private folders.
  * @returns The kept text.
- * @example shownText('closest_match', (text) => text) // => 'closest_match'
+ * @example shownText('nearest_label', (text) => text) // => 'nearest_label'
  */
 export function shownText(
   text: string,

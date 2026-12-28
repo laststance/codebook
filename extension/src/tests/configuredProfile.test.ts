@@ -19,11 +19,11 @@ test('the public repository-browser catalog names the vite-dev adapter and its s
   assert.deepEqual(adapters, expectedAdapters)
   assert.match(
     scope,
-    /vite-dev \(Vite 6, 7 or 8 and vite-plus, since API 1\.11; Vite 6, 7 and vite-plus since API 1\.58; standalone appType custom HTML servers and launcher-verified direct plain-JS import-rewrite sealing since API 1\.59; \.svelte and \.vue Single-File Component browser stops since API 1\.60\)/,
+    /vite-dev \(Vite 4 to 8 and vite-plus, since API 1\.11; standalone appType custom HTML servers and launcher-verified direct plain-JS import-rewrite sealing since API 1\.59; \.svelte and \.vue Single-File Component browser stops since API 1\.60\)/,
   )
   assert.match(
     scope,
-    /server stops in code that server runs in its own process \(since API 1\.67, version 3, after an operation: [^)]*; not the server render of the entry page, and nothing in workerd, a worker thread or another process\)/,
+    /server stops in code that server runs in its own process \(Vite 6 or later, since API 1\.67, version 3, after an operation: [^)]*; not the server render of the entry page, and nothing in workerd, a worker thread or another process\)/,
   )
   assert.match(scope, /up to eight ordered verified pauses/)
   assert.doesNotMatch(scope, /eight ordered verified browser pauses/)
@@ -43,7 +43,7 @@ test('the public repository-browser catalog names the Next routers next-dev-webp
   assert.deepEqual(nextRouters, expectedRouters)
   assert.match(
     scope,
-    /next-dev-webpack: installed Next webpack development runtime, default \.next\/dev output, retained original source maps, serving App Router and Pages Router pages;/,
+    /next-dev-webpack: the project's installed Next \(13\.5 or later\)[^;]*, serving App Router and Pages Router pages;/,
   )
   assert.match(
     scope,
@@ -57,17 +57,13 @@ test('the public repository-browser scope describes five adapters including reac
   const { scope } = CONFIGURED_PROFILE
   // Act / Assert
   assert.match(scope, /^Five development runtimes/)
+  assert.match(scope, /expo-web-dev \(Expo SDK 51 to 59, since API 1\.30\)/)
   assert.match(
     scope,
-    /expo-web-dev \(Expo SDK 57 or 58, since API 1\.30; SDK 58 with Metro indexed source maps since API 1\.61\)/,
-  )
-  assert.match(
-    scope,
-    /react-scripts-dev \(react-scripts 4 or 5, since API 1\.25; react-scripts 4 since API 1\.41\)/,
+    /react-scripts-dev \(react-scripts 3 to 5, since API 1\.25\)/,
   )
   assert.match(scope, /browser stops only \(no server participant\)/)
   assert.match(scope, /static-page \(since API 1\.42\)/)
-  assert.match(scope, /up to 32 MiB and its source map of up to 64 MiB/)
   assert.equal(scope.split('A fourth adapter').length, 1)
-  assert.equal(scope.split('expo-web-dev (Expo SDK 57 or 58').length, 2)
+  assert.equal(scope.split('expo-web-dev (Expo SDK 51 to 59').length, 2)
 })

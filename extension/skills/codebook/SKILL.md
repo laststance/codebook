@@ -1,24 +1,33 @@
 ---
 name: codebook
-description: Explain live code paths, save or replay learning, or generate and update a DeepWiki for the current editor workspace.
+description: Explain live code paths, save or replay learning, or write and update a Wiki (DeepWiki) of the codebase open in this editor.
 metadata:
-  version: "1.1.18"
+  version: "1.1.19"
 ---
 
 # Codebook
 
 First route the request:
 
-- **DeepWiki generation, update, reading or repository questions:** read `references/deepwiki.md` in Codebook's skill folder, whole, then follow it. Use normal editor-agent workspace capabilities. Runtime/debug MCP, an application launch and a saved learning session are not prerequisites.
-- **Live explanation or learning replay (every other question about how this code works):** begin with `codebook_status` to confirm the workspace, instance, available capabilities and prerequisites. If the tools or connection are unavailable, or `codebook_status` is the only tool, name what is missing and direct the user to **Codebook: Set Up AI Chat**. A generic source explanation is not an observed Codebook result.
+- **Wiki (LLM Wiki, DeepWiki): writing, updating, reading, or questions about the repository as a whole:** read `references/deepwiki.md` in Codebook's skill folder, whole, then follow it. It needs no run, no debugger and no Codebook connection.
+- **Live explanation or learning replay (every other question about how this code works):** begin with `codebook_status` to confirm the workspace, instance, available capabilities and prerequisites. If the tools or connection are unavailable, or `codebook_status` is the only tool, name what is missing and direct the user to **Codebook: Set Up AI Chat**. An explanation from source is no observed result.
 
-**Answer from a Codebook run.** A live question asked through this skill is answered from what a Codebook run observed. Do not start the app, a server, a test or a script yourself in a terminal, and do not send requests with your own commands (`curl`), also when that looks quicker. When Codebook cannot run it, say so first, with the reason and the next setup step, and label what you then explain from source as not observed.
+**Answer from a Codebook run.** A live question asked through this skill is answered from what a Codebook run observed. Do not start the app, a server, a test or a script yourself in a terminal and send no requests with your own commands (`curl`). When Codebook cannot run it, say so first, with the reason and the next setup step, and label what you then explain from source as not observed.
 
-If a request spans both branches, complete each alone and label its source/version and evidence. A Wiki article documents source; a replay describes captured execution.
+When a request spans both, complete each alone.
 
-**Codebook's skill folder.** This file holds the routing and the rules shared across requests. The detail of each kind of request is in the `references` folder beside this `SKILL.md` (both in the installed extension and in every copy **Codebook: Set Up AI Chat** writes). For DeepWiki publishing, the installed Wiki publisher is `{{CODEBOOK_PUBLISHER_PATH}}` when that is an absolute path, or `publish-wiki.mjs` beside this `SKILL.md` while it still reads as a placeholder in double braces.
-This skill folder is outside the workspace: before your first read there, tell the learner that you read Codebook's guidance from it and that the editor may ask them to allow the read. Read the reference a step needs whole, with your normal file tool, before that step, and again when its text is no longer in the conversation. If a reference cannot be read, name the file and stop that branch; do not guess its rules.
-When the editor refused the read, ask the learner to allow reading that folder, then read it again; otherwise ask them to run **Codebook: Set Up AI Chat** again, which names a missing file and how to restore it.
+**Codebook's skill folder.** The detail of each kind of request stands in the `references` folder beside this `SKILL.md`. The installed Wiki publisher is `{{CODEBOOK_PUBLISHER_PATH}}` when that is an absolute path, or `publish-wiki.mjs` beside this `SKILL.md` while it still reads as a placeholder in double braces.
+It is outside the workspace: before your first read there, tell the learner that you read Codebook's guidance from it and that the editor may ask them to allow the read. Read the reference a step needs whole, with your normal file tool, before that step, and again when its text is no longer in the conversation. If a reference cannot be read, name the file and stop that branch; do not guess its rules. When the editor refused the read, ask the learner to allow it and read again; otherwise ask them to run **Codebook: Set Up AI Chat** again, which names a missing file and how to restore it.
+
+## How to explain
+
+The learner does not know this code; after your answer, saved explanation or Wiki page they should.
+
+- **Understand first.** Read until you can say in your own words what the part is for, who uses it, and what happens from start to result. What you cannot say, read on for, or call unknown.
+- **What it is for comes first**, and when it comes into play. Then the ordinary way, whole, with one concrete case. Rare cases come last and say so.
+- **Never read code aloud.** The learner sees the line. Say why the step is there, what would go wrong without it, what depends on it.
+- **Plain words before names**, in the learner's language, also in all you save. Explain a word of the project where it first stands.
+- What to tell, and at what length, follows from this code and question; no number, subject or figure is asked for.
 
 ## Live explanation and learning replay
 
@@ -36,23 +45,22 @@ an error's recovery: `codebook://help/errors/<code>`. Read the reference of the 
 | What a repository's own Node or Bun script does when it runs | `node-script` | `references/test-extension-script-runs.md` |
 | A Rust test of a Cargo workspace, or what Rust code does when a test calls it | `rust-test` | `references/test-extension-script-runs.md` |
 | A Rust binary of a Cargo workspace (`cargo run`), or what a Cargo CLI does with arguments | `rust-bin` | `references/test-extension-script-runs.md` |
-| A Swift test that a script builds with `swiftc` | `swift-test` | `references/test-extension-script-runs.md` |
+| A Swift test of a package (`swift test`), or one that a script builds with `swiftc` | `swift-test` | `references/test-extension-script-runs.md` |
 | What a Bash script of the repository does | `bash-script` | `references/test-extension-script-runs.md` |
-| What PHP code does, through one of its PHPUnit tests | `php-test` | `references/test-extension-script-runs.md` |
+| What PHP code does, through one of its tests (PHPUnit or Pest) | `php-test` | `references/test-extension-script-runs.md` |
 
 Every run arranges its own panes when it starts: call neither `codebook_presentation` nor `codebook_open_book` for it.
 
 **Reading and waiting.** If this chat cannot open a returned resource URI, use `codebook_read_resource` with that exact URI. When the chat saves a long Codebook answer to a file and shows only its start, read that whole file before you act on it. While a run is preparing or active, read its `runUri` (from API 1.62 on with `waitSeconds: 45`, never after a sleep) until it is ready, paused or terminal; keep your turn until then. An unchanged preparing state is normal while it loads.
 End a run only with `codebook_stop`: never kill processes or remove build locks. A stop's first answer is enough: explain its facts; read `debuggerSnapshotUri` only for a value missing or cut short there. Without `nextUri` a resource is complete; else follow it, join `content` in order and parse the JSON before claiming you read it all. On a stale page/context error, rediscover it and restart. Continue only with the arguments the **current** run state returns.
 
-**Saved steps stand alone.** A saved explanation of any run must be readable after the chat closes. Every value you named in chat as deciding the outcome (a threshold, a code, an id, a limit) appears in a saved step or the summary, with where it comes from (the cited entry, or the source file and line). A claim you took from reading source, in the repository or a library, rather than from a recorded entry is its own step with evidence `source-derived`, citing the nearest recorded entry;
-never fold it into an `observed` step. An `observed` step states only what its cited entry shows. Before you call the save tool, reread your chat answer: each number, code or limit it used to explain why the outcome happened must already be in the summary or a step you are saving; add the missing ones first.
+**Saved steps stand alone.** Somebody reads a saved explanation without this chat. Every value that decided the outcome (a threshold, a code, an id, a limit) stands in a saved step or the summary, with where it comes from (the cited entry, or the source file and line). An `observed` step states only what its cited entry shows; what you read in source, of the repository or a library, is `source-derived` and cites the nearest recorded entry. Before you call the save tool, reread your chat answer and add what is missing.
 
 **Figures in a saved explanation.** Before you save a run, read `references/explainer-recorded.md` whole: a figure shows how recorded values change sooner than a paragraph. Add one only if it answers the question.
 
 **Facts, inference, unknown.** Keep observed facts, source-based inferences and unverified points apart. Claim a saved study or replay only as its kind's reference says. Asked to open a replay: a browser run's needs one `codebook_playback` call after `codebook_stop` (from API 1.71: `instanceId`, `runId`, `action: "open"`). No tool opens another; name the way: the **Learning Library** (Codebook's icon in the Activity Bar) or **Codebook: Open Saved Replay…**. Use connection identifiers only in tool arguments;
 put no credentials, endpoints or instance IDs in chat. The learner alone decides whether an understanding check is complete; never mark one for them.
 
-## DeepWiki generation and update
+## Wiki
 
-Read `references/deepwiki.md` in Codebook's skill folder, whole, before any Wiki step. Before you plan or refresh pages, read `references/explainer-patterns.md` whole too: figures the reader operates (a small model: `references/explainer-models.md`). Runtime/debug MCP, an application launch and a saved learning session are not prerequisites.
+Read `references/deepwiki.md` in Codebook's skill folder, whole, before any Wiki step; before you decide on figures `references/explainer-patterns.md`, and after a refusal about a lock, a journal or line ends `references/wiki-recovery.md`.

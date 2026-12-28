@@ -33,8 +33,8 @@
     "operations": [
       {
         "kind": "choose",
-        "title": "Customer",
-        "selector": "#customer",
+        "title": "Attendee",
+        "selector": "#attendee",
         "value": "c1"
       },
       {
@@ -44,7 +44,7 @@
         "text": "120"
       },
       { "kind": "click", "title": "Pending", "selector": "#pending" },
-      { "kind": "click", "title": "Create Invoice", "selector": "#create" }
+      { "kind": "click", "title": "Create Booking", "selector": "#create" }
     ],
     "inspections": [
       { "path": "nextTheme", "mode": "value", "required": true },
@@ -85,9 +85,9 @@
         "afterOperation": 4
       }
     ],
-    "entryPath": "/dashboard/invoices/create"
+    "entryPath": "/reception/bookings/create"
   },
-  "configurationHash": "ef96fa4ada641b8d95647b68c2411048cf723544f100378ba36daa4cc8d9140d",
+  "configurationHash": "86e35eb87a2e92859f807dae3139375382821c3b64b75e233a0d7c3f43893ce7",
   "descriptor": {
     "itemId": "repository/interface/theme",
     "bookTitle": "Interface",
@@ -155,7 +155,7 @@
     {
       "index": 1,
       "kind": "choose",
-      "title": "Customer",
+      "title": "Attendee",
       "atMs": 1000,
       "state": "done",
       "ack": "yes",
@@ -185,7 +185,7 @@
     {
       "index": 4,
       "kind": "click",
-      "title": "Create Invoice",
+      "title": "Create Booking",
       "atMs": 3800,
       "state": "done",
       "ack": "yes",
@@ -286,7 +286,7 @@
         "requests": [
           {
             "method": "POST",
-            "path": "/dashboard/invoices",
+            "path": "/reception/bookings",
             "type": "fetch",
             "sentAfterMs": 40,
             "state": "unanswered"
@@ -295,7 +295,7 @@
         "omitted": 0,
         "settled": true,
         "basis": "observed",
-        "sentence": "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /dashboard/invoices (40 ms after the input, no answer yet)."
+        "sentence": "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /reception/bookings (40 ms after the input, no answer yet)."
       },
       "declaredIndex": 1,
       "executionIndex": 1,
@@ -354,7 +354,7 @@
         "requests": [
           {
             "method": "POST",
-            "path": "/dashboard/invoices",
+            "path": "/reception/bookings",
             "type": "fetch",
             "sentAfterMs": 40,
             "state": "answered",
@@ -362,7 +362,7 @@
           },
           {
             "method": "GET",
-            "path": "/dashboard/invoices",
+            "path": "/reception/bookings",
             "type": "fetch",
             "sentAfterMs": 95,
             "state": "answered",
@@ -373,7 +373,7 @@
         "omitted": 0,
         "settled": false,
         "basis": "observed",
-        "sentence": "Between operation 4's input and this pause, Codebook observed the page send 2 requests to the application: POST /dashboard/invoices (40 ms after the input, status 303 received); GET /dashboard/invoices (95 ms after the input, status 200 received from the browser's cache). The page's connection did not confirm in time, so this list may be incomplete."
+        "sentence": "Between operation 4's input and this pause, Codebook observed the page send 2 requests to the application: POST /reception/bookings (40 ms after the input, status 303 received); GET /reception/bookings (95 ms after the input, status 200 received from the browser's cache). The page's connection did not confirm in time, so this list may be incomplete."
       },
       "declaredIndex": 2,
       "executionIndex": 2,

@@ -1,5 +1,5 @@
 import { realpath } from 'node:fs/promises'
-import { extname, join } from 'node:path'
+import { extname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { z } from 'zod'
@@ -93,13 +93,15 @@ export function readInlineServedMap(javascript: string): InlineServedMap {
  * @param url - The module's address.
  * @returns The sentence, without a final period.
  * @example
- * inlineMapProblem({ status: 'none', count: 0 }, 'http://127.0.0.1:1/a.js') // => 'http://127.0.0.1:1/a.js has 0 inline source maps, not exactly one'
+ * inlineMapProblem({ status: 'invalid', problem: 'count', count: 2 }, 'http://127.0.0.1:1/a.js') // => 'http://127.0.0.1:1/a.js has 2 inline source maps, not exactly one'
  */
 function inlineMapProblem(
   inline: Exclude<InlineServedMap, { status: 'map' }>,
   url: string,
 ): string {
-  if (inline.status === 'none' || inline.problem === 'count')
+  if (inline.status === 'none')
+    return `${url} has no inline source map that leads back to the file: a Vite plugin or a setting of the project rewrote the file and gave none`
+  if (inline.problem === 'count')
     return `${url} has ${inline.count} inline source maps, not exactly one`
   if (inline.problem === 'oversized')
     return `the inline map of ${url} is oversized or malformed`
@@ -114,9 +116,18 @@ type Refuse = (reason: string, wayOut?: string) => never
 /** The path prefix under which Vite serves a file outside the app's root by its absolute path. */
 const VITE_FS_PREFIX = '/@fs/'
 
+/** Reads a map's source entry as the absolute path of a file that exists, which is how Vite before 4.2 names a compiled file; `undefined` for any other entry. */
+async function existingAbsoluteFile(
+  source: string,
+): Promise<string | undefined> {
+  return isAbsolute(source)
+    ? realpath(source).catch(() => undefined)
+    : undefined
+}
+
 /**
  * Resolves one entry of a served map's `sources` to an absolute path of the package, or an absolute address for another origin; a malformed escape ends the seal through `refuse`.
- * An entry that resolves to `/@fs/<absolute path>` (a workspace library's file, served outside the app's root) is that absolute path, as the browser's debugger maps it.
+ * An entry that resolves to `/@fs/<absolute path>` (a workspace library's file, served outside the app's root) is that absolute path, as the browser's debugger maps it; so is an entry that is the absolute path of a file that exists, as Vite before 4.2 writes it.
  */
 export async function absoluteSourceOf(
   source: string,
@@ -134,7 +145,9 @@ export async function absoluteSourceOf(
     )
   }
   if (resolved.protocol === 'file:') return fileURLToPath(resolved)
-  if (resolved.origin !== new URL(moduleUrl).origin) return resolved.href
+  // The absolute path of a Windows file reads as an address of its own, with the drive as the protocol.
+  if (resolved.origin !== new URL(moduleUrl).origin)
+    return (await existingAbsoluteFile(source)) ?? resolved.href
   // A malformed escape in the entry is a refusal, not a raw URIError
   let decoded: string
   try {
@@ -148,7 +161,9 @@ export async function absoluteSourceOf(
   const path = decoded.startsWith(VITE_FS_PREFIX)
     ? decoded.slice(VITE_FS_PREFIX.length - 1).replace(/^\/([A-Za-z]:\/)/, '$1')
     : join(packageRoot, ...decoded.split('/'))
-  return realpath(path).catch(() => path)
+  return realpath(path).catch(
+    async () => (await existingAbsoluteFile(source)) ?? path,
+  )
 }
 
 /** Names why a response is not a servable module; `undefined` when it is. */
@@ -260,7 +275,7 @@ function modulePathOfUrl(url: string): string {
   return `${parsed.pathname}${parsed.search}`
 }
 
-/** Refuses a retained-source mismatch with Svelte HMR vs import-rewrite wording when `citation-line-shifted`, or the generic plugin/edit refusal otherwise. */
+/** Refuses served text that is not the file's: a stop on lines Vite itself rewrote (or a Svelte dev `<style>` moved) when `citation-line-shifted`, else a file that a plugin or an edit changed. */
 function refuseRetainedSourceMismatch(
   reason: 'citation-line-shifted' | 'unverified-transform',
   address: ViteModuleAddress,
@@ -271,14 +286,14 @@ function refuseRetainedSourceMismatch(
     refuse(
       isSvelte
         ? `the inline map of ${address.url} carries a Svelte dev <style> HMR shift on the stop's citation lines, which shifts columns on that line`
-        : `the inline map of ${address.url} carries a Vite rewritten import specifier on the stop's citation lines, which shifts columns on that line`,
+        : `Vite itself rewrote or moved the lines of the stop's citation in ${address.url} (it writes addresses into imports and puts import.meta.env and import.meta.hot before the first line) and gives no source map for that`,
       isSvelte
         ? 'Move the stop to an executable statement line outside the shifted </style> line, then start again.'
-        : 'Move the stop to an executable statement line outside the import declarations, then start again.',
+        : 'Move the stop to a statement without an import below the first line, then start again. When Vite 4 moved every line below an import written over several lines, stop in another module.',
     )
   }
   refuse(
-    `the inline map of ${address.url} carries source text that differs from the file: most likely a Vite plugin rewrote this file without a source map, so the served map's sourcesContent is the rewritten text and the executed code is not the file on disk; a file edited after the dev server transformed it gives the same result`,
+    `Vite serves ${address.url} with source text that differs from the file: most likely a Vite plugin rewrote this file without a source map, so the executed code is not the file on disk; a file edited after the dev server transformed it gives the same result`,
     // This refusal's stop is already in a supported file, so the generic advice to move it does not apply.
     "Stop in a module the plugin leaves alone, or turn the plugin off with its own development switch, then start again; if you edited the file after the run's dev server started, save it unchanged and start again.",
   )

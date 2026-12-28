@@ -32,7 +32,7 @@ function describeUnfollowed(loads: StaticLoads): string {
 
 /**
  * Checks one stop of an unpacked extension and pins its file: confinement, existence, line, static load, inline script, bundled rule.
- * Called by the `chrome-mv3-unpacked` extension source for each declared stop; the rules are exactly the ones the resolver applied before the extension source existed.
+ * Called by the `chrome-mv3-unpacked` extension source for each declared stop, and by {@link resolveBuiltExtensionStop} for a file of a build that names no source map.
  * @param options.stop - The declared stop.
  * @param options.position - The stop's 0-based position in the configuration; the refusal sentences use position + 1.
  * @param options.extensionRoot - The extension root's real path.

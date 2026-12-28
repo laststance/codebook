@@ -8,6 +8,7 @@ import {
   SWIFT_TEST_END_KINDS,
   SWIFT_TEST_FAILURE_REASONS,
   SWIFT_TEST_HISTORY_FORMAT_VERSION,
+  SWIFT_TEST_HISTORY_PACKAGE_FORMAT_VERSION,
   SWIFT_TEST_HISTORY_SEAL_VERSION,
   SWIFT_TEST_PROFILE,
   SWIFT_TEST_RESULT_LINE_CHARS,
@@ -15,6 +16,7 @@ import {
 } from './constants'
 import { buildStructuredHistorySealSchema } from './historySealSchemas'
 import { studyIdSchema } from './legacyStudySchemas'
+import { nodePackageFolderSchema } from './nodeLaunchSchemas'
 import {
   nodeRunEntryBase,
   nodeRunOutputEntrySchema,
@@ -23,7 +25,10 @@ import {
   nodeRunStopEntrySchema,
 } from './nodeServerHistorySchemas'
 import { repositoryHashSchema, repositoryPathSchema } from './sourceSchemas'
-import { swiftTestConfigSchema } from './swiftTestConfigSchemas'
+import {
+  swiftCommandTestNameSchema,
+  swiftPackageTestNameSchema,
+} from './swiftTestConfigSchemas'
 import {
   declaredRustStopIndexListSchema,
   hasMatchingRunEnd,
@@ -38,28 +43,43 @@ export const swiftVersionSchema = z
   .max(32)
   .regex(/^\d+\.\d+(?:\.\d+)?$/)
 
+/** What every swift-test header names, however the test was built. */
+const swiftTestHeaderFields = {
+  profile: z.literal(SWIFT_TEST_PROFILE),
+  workspaceKey: repositoryHashSchema,
+  studyId: studyIdSchema,
+  instanceId: z.uuid(),
+  runId: z.uuid(),
+  createdAt: z.iso.datetime(),
+  question: z.string().min(1).max(MAX_EXPLANATION_CHARS),
+  // A test's own file, when the declaration names it, stands with its hash beside the stops'.
+  ...rustHistoryCommonHeaderFields(CONFIGURED_OBSERVATION_LIMIT + 1),
+}
+
 /**
- * The header of a swift-test history (`swift-tests.v1/<studyId>/header.json`): the run's identity, its question, the project's command, the declared test, the declared stops and the hashes of the cited files. What the build used is the journal's `target` entry.
- * @example swiftTestHistoryHeaderSchema.parse({ formatVersion: 1, profile: 'swift-test', adapter: 'swiftc-command', … })
+ * The header of a swift-test history (`swift-tests.v1/<studyId>/header.json`): the run's identity, its question, the declared test and how it was built, the declared stops and the hashes of the cited files. What the build used is the journal's `target` entry.
+ * A package's test has a format of its own, since a Codebook that knows only the first one neither lists nor deletes what it cannot read.
+ * @example swiftTestHistoryHeaderSchema.parse({ formatVersion: 2, profile: 'swift-test', adapter: 'swift-package', packageRoot: '.', … })
  */
 export const swiftTestHistoryHeaderSchema = z
-  .strictObject({
-    formatVersion: z.literal(SWIFT_TEST_HISTORY_FORMAT_VERSION),
-    profile: z.literal(SWIFT_TEST_PROFILE),
-    workspaceKey: repositoryHashSchema,
-    studyId: studyIdSchema,
-    instanceId: z.uuid(),
-    runId: z.uuid(),
-    createdAt: z.iso.datetime(),
-    question: z.string().min(1).max(MAX_EXPLANATION_CHARS),
-    adapter: z.literal('swiftc-command'),
-    command: repositoryPathSchema,
-    testFile: repositoryPathSchema,
-    testName: swiftTestConfigSchema.shape.testName,
-    testLine: z.number().int().positive(),
-    // The test file's hash stands beside the stops'.
-    ...rustHistoryCommonHeaderFields(CONFIGURED_OBSERVATION_LIMIT + 1),
-  })
+  .discriminatedUnion('formatVersion', [
+    z.strictObject({
+      ...swiftTestHeaderFields,
+      formatVersion: z.literal(SWIFT_TEST_HISTORY_FORMAT_VERSION),
+      adapter: z.literal('swiftc-command'),
+      command: repositoryPathSchema,
+      testFile: repositoryPathSchema,
+      testName: swiftCommandTestNameSchema,
+      testLine: z.number().int().positive(),
+    }),
+    z.strictObject({
+      ...swiftTestHeaderFields,
+      formatVersion: z.literal(SWIFT_TEST_HISTORY_PACKAGE_FORMAT_VERSION),
+      adapter: z.literal('swift-package'),
+      packageRoot: nodePackageFolderSchema,
+      testName: swiftPackageTestNameSchema,
+    }),
+  ])
   .refine(
     (value) => value.studyId === `${value.instanceId}_${value.runId}`,
     'Swift test history identity differs from its run.',
@@ -73,7 +93,8 @@ const swiftTestTargetEntrySchema = z.strictObject({
     swiftVersion: swiftVersionSchema.optional(),
     lldbDapVersion: rustToolVersionSchema.optional(),
   }),
-  sourceFileCount: z.number().int().positive(),
+  /** Absent for a package, whose files SwiftPM knows. */
+  sourceFileCount: z.number().int().positive().optional(),
 })
 
 /** What was observed once the program exited; each text hidden of private roots, masked and cut. */
@@ -140,10 +161,12 @@ export const swiftTestHistorySealSchema = buildStructuredHistorySealSchema(
 export type SwiftTestHistoryHeader = z.infer<
   typeof swiftTestHistoryHeaderSchema
 >
-export type SwiftTestHistoryHeaderDraft = Omit<
-  SwiftTestHistoryHeader,
-  'formatVersion'
->
+export type SwiftTestHistoryHeaderDraft =
+  SwiftTestHistoryHeader extends infer Header
+    ? Header extends SwiftTestHistoryHeader
+      ? Omit<Header, 'formatVersion'>
+      : never
+    : never
 export type SwiftTestHistoryEntry = z.infer<typeof swiftTestHistoryEntrySchema>
 export type SwiftTestHistoryEntryInput =
   SwiftTestHistoryEntry extends infer Entry

@@ -26,7 +26,7 @@ import {
 import { buildReadExtensionTextExpression } from './utils/queryExtensionSurface'
 import type { CauseRoots } from './utils/sanitizeCause'
 
-/** The cause of a read whose value is over the byte or depth limit (ER23). */
+/** The cause of a read whose value is over the byte or depth limit. */
 const OBSERVATION_LIMIT_CAUSE = 'larger than the read limit'
 
 /** What one reader needs: the browser connection, the extension and the declared observation. */
@@ -36,13 +36,13 @@ type ExtensionObservationReaderInput = {
   observe: ExtensionObservation
   /** The surface's flat session while it exists; `undefined` once the surface was lost, when only a storage read can still complete. */
   surfaceSessionId(): CdpSessionId | undefined
-  /** Whether the surface itself is an extension-origin (`chrome-extension://`) page; `false` on a `content-script` surface so TZ2 storage reads always use an extension-origin helper session. Defaults to `true`. */
+  /** Whether the surface itself is an extension-origin (`chrome-extension://`) page; `false` on a `content-script` surface so storage reads always use an extension-origin helper session. Defaults to `true`. */
   surfaceIsExtensionOrigin?: boolean
   /** Allowed origin of the surface for Shadow DOM text observation (`http://127.0.0.1:<port>` or `http://localhost:<port>`). */
   surfaceOrigin?: string
   /** When true (`content-script` surface), `observe.kind === 'text'` traverses open shadow roots and requires a unique match. */
   allowShadowDom?: boolean
-  /** Acquires a borrowed or temporary extension-origin CDP session for TZ2 storage reads. */
+  /** Acquires a borrowed or temporary extension-origin CDP session for storage reads. */
   acquireExtensionStorageSession?: (
     timeoutMs: number,
   ) => Promise<ExtensionStorageSessionLease>
@@ -77,7 +77,7 @@ function withinReadTimeout<Value>(
 
 /**
  * Tells whether a JSON value nests deeper than a limit; stops walking at limit + 1 so a very deep value never overflows the stack.
- * Runs before the canonical text is built (ER23).
+ * Runs before the canonical text is built.
  */
 function exceedsDepth(value: unknown, depthLimit: number): boolean {
   const pending: Array<{ node: unknown; depth: number }> = [
@@ -102,8 +102,8 @@ function readField(source: unknown, name: string): unknown {
 }
 
 /**
- * Creates the reader of a run's declared observation (CR9, ER23, ER26): text through `Runtime.evaluate` on the surface session, storage through `Extensions.getStorageItems`, the popup through `chrome.action.getPopup({})` evaluated in the surface page.
- * Called by the run for the baseline at `ready` and for every poll after the last click; every read has its own timeout and the limits of ER23.
+ * Creates the reader of a run's declared observation: text through `Runtime.evaluate` on the surface session, storage through `Extensions.getStorageItems`, the popup through `chrome.action.getPopup({})` evaluated in the surface page.
+ * Called by the run for the baseline at `ready` and for every poll after the last click; every read has its own timeout and size limit.
  * @param input - The connection, the extension, the observation and the surface session.
  * @returns A reader whose reads never throw.
  * @example
@@ -124,7 +124,7 @@ export function createExtensionObservationReader(
     awaitPromise: boolean,
   ): Promise<unknown> => {
     const sessionId = input.surfaceSessionId()
-    // No surface session: no execution context remains for a page read (SR26).
+    // No surface session: no execution context remains for a page read.
     if (sessionId === undefined)
       throw new Error('the extension surface no longer exists')
     const answer = await withinReadTimeout(
@@ -204,7 +204,7 @@ export function createExtensionObservationReader(
         await lease.close().catch(() => undefined)
       }
     }
-    // Storage commands answer only on an extension-origin page session (TZ2): open one for the read and close it again by its own target id, sharing one overall deadline.
+    // Storage commands answer only on an extension-origin page session: open one for the read and close it again by its own target id, sharing one overall deadline.
     let createTimedOut = false
     const createLeft = requireRemaining()
     const createPromise = cdp.request(
@@ -379,7 +379,7 @@ type ExtensionObservationLoopInput = {
 }
 
 /**
- * Waits until no stop is paused and none was reached for `settleMs`: any change of the pause set restarts the timer, a paused stop stops it (SR23).
+ * Waits until no stop is paused and none was reached for `settleMs`: any change of the pause set restarts the timer, a paused stop stops it.
  * @param pauseState - The debugger's pause set.
  * @param settleMs - The quiet time to wait.
  * @param signal - Rejects the wait with its reason.
@@ -441,7 +441,7 @@ function waitUntilUnpaused(
 }
 
 /**
- * Reads the observation after the last click: waits until the run settled, then polls until two reads agree within `boundMs` of unpaused time (CR9, SR23, ER9).
+ * Reads the observation after the last click: waits until the run settled, then polls until two reads agree within `boundMs` of unpaused time.
  * Called by the run once the last declared click's work ended; a pause stops the bound and no read starts under one, so the read never races a stop's hold.
  * @param input - The reader, the pause set and the timings.
  * @returns The agreeing read; a read over the limit at once; `unavailable` with the last failure's cause (or that the value kept changing) when the bound passed.
@@ -491,7 +491,7 @@ export async function observeAfterLastClick(
       const pauseChangesBeforeRead = pauseChanges
       const read = await input.read()
       signal.throwIfAborted()
-      // A pause opened while the read was in flight: the read may predate the work the pause holds, so it is dropped and the quiet time starts again after the pause (ER16).
+      // A pause opened while the read was in flight: the read may predate the work the pause holds, so it is dropped and the quiet time starts again after the pause.
       if (pauseChanges !== pauseChangesBeforeRead || pauseState.isPaused()) {
         previous = undefined
         await waitUntilExtensionSettled(pauseState, settleMs, signal)
@@ -538,7 +538,7 @@ function extensionObservationChanged(
 }
 
 /**
- * Builds the observation report of the run resource from the two raw reads (CR9, DXR7).
+ * Builds the observation report of the run resource from the two raw reads.
  * @param input - The kind, the observed storage key (a secret-like key masks both values whole), both raw reads, the milliseconds since the launch and the private roots.
  * @returns The masked, bounded report; `changed` is absent when either read is unavailable.
  * @example
@@ -564,7 +564,7 @@ export function buildExtensionObserved(input: {
 }
 
 /**
- * Names how the observation read, for the status text and for `claimable` (DXR7).
+ * Names how the observation read, for the status text and for `claimable`.
  * @param observed - The report.
  * @returns `missing` when the element or key is absent after the clicks; `changed` or `unchanged` when both reads were taken; `unavailable` otherwise.
  * @example extensionObservationResult({ kind: 'text', before: { value: 'a' }, after: { value: 'a' }, changed: false, observedAtMs: 1 }) // => 'unchanged'

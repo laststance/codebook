@@ -53,7 +53,10 @@ test('an error message on a line that names a password, short values and the wor
   ].filter((text) => source.repeatsHidden(text))
 
   // Assert
-  assert.ok(source.shown[0]?.endsWith('return [masked]'), source.shown[0])
+  assert.equal(
+    source.shown[0],
+    "if (!passwordsMatch) return 'Invalid credentials.'",
+  )
   assert.deepEqual(refused, [])
 })
 
@@ -96,17 +99,19 @@ test('words that repeat a password are found, whatever else stands on its line',
     ['a.toml', 'password = "low-entropy" # old'],
     ['a.ts', "connect('user=admin password=lowentropy port=1')"],
     ['a.ts', "run(token, 'mysql --password lowentropy db')"],
-    ['a.ts', '// password: lowentropy is the local one'],
-    ['README.md', 'The password is low-entropy.'],
-    ['README.md', '| password | lowentropy | on this machine only |'],
+    ['a.ts', '// password: lowentropy, user: admin'],
+    // Between the words of a sentence only one that looks like a key is a value.
+    ['a.ts', '// password: low#entropy is the local one'],
+    ['README.md', 'The password is `low-entropy`.'],
+    ['README.md', 'The password is low#entropy.'],
+    ['README.md', '| password | low#entropy | on this machine only |'],
   ]
 
   // Act
-  const lines = written.map(([path, line]) =>
-    readFigureSource(['', line], path).hiddenLineOf(
-      line.includes('low-entropy') ? 'It is low-entropy!' : 'It is lowentropy!',
-    ),
-  )
+  const lines = written.map(([path, line]) => {
+    const [value] = /low[-#]?entropy/.exec(line)!
+    return readFigureSource(['', line], path).hiddenLineOf(`It is ${value}!`)
+  })
 
   // Assert
   assert.deepEqual(
@@ -138,22 +143,22 @@ test('words that repeat a password with signs in it are found', () => {
 })
 
 // Value: protects=the author who explains a line that names a token with the words of its comment or its message; fails_when=an ordinary word of a comment, a message or a document is refused, or a word given as a value there may be said; why_new=review of 0.2.196 (cost of the wider rule); seam=none (the real search)
-test('the words of a comment, a message and a document may be written, a value given in them may not', () => {
+test('the words of a comment, a message and a document may be written, a value given in them that looks like a key may not', () => {
   // Arrange
   const code = readFigureSource(
     [
       'if (isOld(token)) return // token expired, sign in again',
       "fail('The session ended: it-was-closed')",
-      '/** Password: samplevalue is for this machine. */',
+      '/** Password: samplevalue7 is for this machine. */',
     ],
     'src/a.ts',
   )
   const settings = readFigureSource(
-    ['token: x # rotate it every month', '# password samplevalue'],
+    ['token: x # rotate it every month', '# password samplevalue7'],
     'a.yml',
   )
   const document = readFigureSource(
-    ['The token expires after an hour.', 'password samplevalue'],
+    ['The token expires after an hour.', 'password samplevalue7'],
     'README.md',
   )
 
@@ -162,11 +167,11 @@ test('the words of a comment, a message and a document may be written, a value g
     [code, 'The visitor whose token expired signs in again.'],
     [code, 'The session ended.'],
     [code, 'it-was-closed'],
-    [code, 'samplevalue'],
+    [code, 'samplevalue7'],
     [settings, 'It is rotated every month: rotate it.'],
-    [settings, 'samplevalue'],
+    [settings, 'samplevalue7'],
     [document, 'It expires after an hour.'],
-    [document, 'samplevalue'],
+    [document, 'samplevalue7'],
   ].map(([source, words]) =>
     (source as typeof code).hiddenLineOf(words as string),
   )
@@ -175,7 +180,7 @@ test('the words of a comment, a message and a document may be written, a value g
   assert.deepEqual(refused, [
     undefined,
     undefined,
-    2,
+    undefined,
     3,
     undefined,
     2,
@@ -215,12 +220,12 @@ test('a harmless word excuses itself and not the value it is a part of', () => {
   const written: [value: string, path: string, line: string, word: string][] = [
     ['password=1234', 'a.ts', "const password = 'password=1234'", 'password'],
     ['password!', 'a.ts', "const password = 'password!'", 'password'],
-    ['{password}', 'a.ts', "const password = '{password}'", 'password'],
+    ['password}', 'a.ts', "const password = 'password}'", 'password'],
     ['password=1234', 'a.yml', 'password: password=1234 # x', 'password'],
-    ['{password}', 'a.sh', 'export TOKEN={password};', 'password'],
+    ['password+x', 'a.sh', 'export TOKEN=password+x;', 'password'],
     ['Bearer:abc1', 'a.ts', "const token = 'Bearer:abc1'", 'Bearer'],
     ['window:9911', 'a.ts', "const token = 'window:9911'", 'window'],
-    ['token|ab', 'a.ts', "login('admin', 'token|ab')", 'token'],
+    ['token|ab', 'a.ts', "login('admin', token ?? 'token|ab')", 'token'],
   ]
 
   // Act

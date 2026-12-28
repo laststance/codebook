@@ -500,6 +500,46 @@ test("lists the close of the extension's own copy of the surface page as an inte
   await harness.run.stop()
 })
 
+// Value: protects=stops in the worker of a page that starts it again and again: the page is opened only once the debugger is attached, so the worker starts under it; fails_when=the page is opened before the attach, or armed stops wait for a page that never opens, or the second opening is told to nobody; no_claim=the launch that leaves the page, and a real debugger
+test('opens a waiting surface after the debugger attached and before the stops are armed, and says so', async () => {
+  // Arrange
+  const waitingUrl = 'chrome-extension://abc/manifest.json'
+  const opened: string[] = []
+  const harness = createRunHarness({
+    waitingSurfaceUrl: waitingUrl,
+    surfaceAnswers: {
+      'Page.navigate': (params) => {
+        opened.push(String(params.url))
+        harness.log.push('surface.open')
+        return {}
+      },
+    },
+  })
+  // Act
+  await harness.run.prepare()
+  // Assert
+  assert.equal(harness.debuggerState.input?.waitingSurfaceUrl, waitingUrl)
+  assert.equal(opened.length, 1)
+  assert.notEqual(opened[0], waitingUrl)
+  assert.deepEqual(
+    harness.log.filter((entry) =>
+      [
+        'debugger.attach',
+        'surface.open',
+        'intervention:open-surface-under-debugger',
+        'debugger.armStops',
+      ].includes(entry),
+    ),
+    [
+      'debugger.attach',
+      'surface.open',
+      'intervention:open-surface-under-debugger',
+      'debugger.armStops',
+    ],
+  )
+  await harness.run.stop()
+})
+
 // Value: protects=N62-2: a launch that closed nothing lists no close; fails_when=the close intervention is listed without a closed page; no_claim=the launch's close itself
 test('lists no surface page close when the launch closed no copy of the surface page', async () => {
   // Arrange

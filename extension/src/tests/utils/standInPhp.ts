@@ -27,6 +27,7 @@ export function acceptedPhp(folder: string): Required<PhpAnswers> {
     scanPath: '/etc/php/conf.d',
     canTellScanPath: true,
     disabledFunctions: '',
+    reportsDeprecations: true,
     readingSettings: { short_open_tag: '1' },
   }
   return {
@@ -37,7 +38,7 @@ export function acceptedPhp(folder: string): Required<PhpAnswers> {
         xdebugVersion: '3.5.3',
       },
     },
-    settings: { settings: [] },
+    settings: { settings: [], holding: [] },
     'test-file': {
       classes: [
         {
@@ -48,7 +49,7 @@ export function acceptedPhp(folder: string): Required<PhpAnswers> {
           mayInheritTests: false,
         },
       ],
-      hasPestTests: false,
+      pestTests: [],
     },
     'phpunit-script': { unknown: 'no script' },
   }

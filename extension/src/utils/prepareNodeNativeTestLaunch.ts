@@ -111,8 +111,8 @@ function planChangedError(
 export async function verifyNodeNativeTestFile(
   launch: Pick<
     PreparedNodeNativeTestLaunch,
-    'workspace' | 'workingFolder' | 'execution' | 'testFile'
-  >,
+    'workspace' | 'workingFolder' | 'testFile'
+  > & { execution: { workingFolder: string } },
   configuration: Pick<NodeTestConfiguration, 'testFile' | 'testHash'>,
 ): Promise<void> {
   const currentPath = await resolveOwnedRepositoryFile(
@@ -189,12 +189,12 @@ export function buildNodeNativeTestArgs(
  * @throws Any filesystem error from `mkdtemp` or `chmod`.
  * @example await createPrivateReportLocation()
  */
-async function createPrivateReportLocation(): Promise<{
+export async function createPrivateReportLocation(): Promise<{
   directory: string
   file: string
 }> {
   const reportDirectory = await mkdtemp(
-    join(tmpdir(), 'codebook-node-native-test-report-'),
+    join(tmpdir(), 'codebook-node-test-report-'),
   )
   try {
     await chmod(reportDirectory, 0o700)

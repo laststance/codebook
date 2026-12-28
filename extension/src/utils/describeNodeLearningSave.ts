@@ -1,11 +1,7 @@
 import { cutCauseForDisplay } from './cutCauseForDisplay'
 import { describeNodeLearningPart } from './describeNodeLearningPart'
 import type { NodeTestVerdict } from './describeNodeTestResult'
-import type { NodeLearningExplanationPart } from './listMissingNodeExplanations'
-import type {
-  NodeLearningCapturePart,
-  NodeLearningPart,
-} from './listMissingNodeLearning'
+import type { NodeLearningCapturePart } from './listMissingNodeLearning'
 import {
   nodeTestResultKind,
   type NodeTestResultFacts,
@@ -17,11 +13,16 @@ export type NodeLearningSaveMessage =
   | { kind: 'live'; reached: number; declared: number }
   | { kind: 'finished' }
   | { kind: 'saving' }
-  | { kind: 'saved'; verdict: NodeTestVerdict; stops: number }
+  | {
+      kind: 'saved'
+      verdict: NodeTestVerdict
+      stops: number
+      explainedStops: number
+    }
   | {
       kind: 'partial'
       verdict: NodeTestVerdict
-      missing: readonly NodeLearningPart[]
+      missing: readonly NodeLearningCapturePart[]
       /** What a passed test's run went on without, when no missing part names it. */
       captureReason?: string
     }
@@ -32,7 +33,8 @@ export type NodeLearningSaveMessage =
   | {
       kind: 'partial-notice'
       result: NodeTestResultFacts | undefined
-      explanations: readonly NodeLearningExplanationPart[]
+      /** Whether the chat saved an explanation. */
+      isExplained: boolean
       capture: readonly NodeLearningCapturePart[]
       /** What a passed test's run went on without, when no capture part names it. */
       captureReason?: string
@@ -63,6 +65,9 @@ export const NODE_LEARNING_SAVE_ACTION = {
   showDetails: 'Show details',
 } as const
 
+/** What a notice adds while the chat has saved no explanation. */
+const EXPLANATION_NOT_SAVED = "The chat's explanation is not saved yet."
+
 /** Where every failed stage of a Save points for its details. */
 const DETAILS = 'Details: Output › Codebook.'
 
@@ -70,18 +75,18 @@ const DETAILS = 'Details: Output › Codebook.'
  * Words the parts of one kind for a sentence.
  * @param parts - The parts, in the order {@link listMissingNodeLearning} gave them.
  * @returns The parts' words joined by commas.
- * @example wordParts([{ kind: 'stop', stop: 1 }, { kind: 'result' }]) // => 'an explanation step for stop 1, an explanation step for the result'
+ * @example wordParts([{ kind: 'stop-state', stop: 1 }, { kind: 'execution' }]) // => 'recorded debugger state of stop 1, complete execution evidence'
  */
-function wordParts(parts: readonly NodeLearningPart[]): string {
+function wordParts(parts: readonly NodeLearningCapturePart[]): string {
   return parts.map(describeNodeLearningPart).join(', ')
 }
 
 /**
- * Composes the partial-save notification from the sentences that apply, in the String catalog's order: the verdict of a test that did not pass, what a passed one went on without, the explanations to ask the chat for, and the capture no explanation can add.
+ * Composes the partial-save notification from the sentences that apply, in the String catalog's order: the verdict of a test that did not pass, what a passed one went on without, the capture no explanation can add, and that nothing is explained yet.
  * @param message - The notice's result and missing parts.
  * @returns The notification's text.
  * @example
- * partialNotice({ kind: 'partial-notice', result: { exitCode: 1, signal: null }, explanations: [], capture: [] })
+ * partialNotice({ kind: 'partial-notice', result: { exitCode: 1, signal: null }, isExplained: true, capture: [] })
  * // => 'Learning partially saved. The test did not pass (exit code 1); the replay holds the failing run.'
  */
 function partialNotice(
@@ -99,15 +104,11 @@ function partialNotice(
     )
   if (message.captureReason)
     sentences.push(cutCauseForDisplay(message.captureReason))
-  // Only an explanation gap is offered to the chat: no explanation adds a recording.
-  if (message.explanations.length)
-    sentences.push(
-      `Ask the chat for ${wordParts(message.explanations)}, then save again.`,
-    )
   if (message.capture.length)
     sentences.push(
       `Not recorded: ${wordParts(message.capture)}. An explanation cannot add them; only a new test run records them.`,
     )
+  if (!message.isExplained) sentences.push(EXPLANATION_NOT_SAVED)
   return sentences.join(' ')
 }
 
@@ -175,7 +176,7 @@ export function describeNodeLearningSave(
     case 'saved':
       return {
         text: '$(check) Learning saved · Open replay',
-        tooltip: `Saved: ${message.verdict} · capture complete · ${message.stops} of ${message.stops} stops explained. Opens the test replay.`,
+        tooltip: `Saved: ${message.verdict} · capture complete · ${message.explainedStops} of ${message.stops} stops explained. Opens the test replay.`,
       }
     case 'partial':
       return {

@@ -39,7 +39,7 @@ export type ServerRenderHit = {
  * - pause `entry-load` (group 0) or `after-operation` (group k >= 1) when it is the entry route
  * - for an unreadable route: pause `unconfirmed` while the browser shows the entry route, else resume `breakpoint.unattributed-resumed` (D18)
  * @example
- * serverRenderHitVerdictOf({ isReactCopyAtOwnedStop: false, stopAlreadyPaused: false, renderedRoute: { state: 'read', route: '/dashboard' }, entryPattern: '/dashboard', browserOnEntryRoute: true, group: 0 }) // => { action: 'pause', attribution: 'entry-load' }
+ * serverRenderHitVerdictOf({ isReactCopyAtOwnedStop: false, stopAlreadyPaused: false, renderedRoute: { state: 'read', route: '/shop' }, entryPattern: '/shop', browserOnEntryRoute: true, group: 0 }) // => { action: 'pause', attribution: 'entry-load' }
  */
 export function serverRenderHitVerdictOf(
   hit: ServerRenderHit,

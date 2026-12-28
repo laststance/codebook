@@ -1,8 +1,4 @@
 import type { ZeroBasedColumn, ZeroBasedLine } from '../domainTypes'
-import {
-  DEFAULT_SOURCE_MAP_LIMITS,
-  type SourceMapLimits,
-} from '../sourceMapLimits'
 
 import { walkSourceMapSegments } from './walkSourceMapSegments'
 
@@ -70,7 +66,6 @@ function isIdentitySegment(
  *
  * @param mappings - The inline map's VLQ `mappings` string.
  * @param text - The retained source text (`sourcesContent[0]`) to check coordinates against.
- * @param limits - Source-map scan bounds; defaults to {@link DEFAULT_SOURCE_MAP_LIMITS}.
  * @returns `true` only when the entire scan completes, finds at least one segment, `text` carries no U+2028/U+2029, and every segment is an ordered in-bounds identity mapping onto source index 0.
  * @example
  * isVerifiedIdentityMappings('AAAA;AACA', 'a\nb') // => true
@@ -78,7 +73,6 @@ function isIdentitySegment(
 export function isVerifiedIdentityMappings(
   mappings: string,
   text: string,
-  limits: SourceMapLimits = DEFAULT_SOURCE_MAP_LIMITS,
 ): boolean {
   if (UNSUPPORTED_LINE_SEPARATORS.test(text)) return false
   const lines = text.split(/\r\n|\r|\n/)
@@ -86,14 +80,10 @@ export function isVerifiedIdentityMappings(
   let count = 0
   const cursor = { line: -1, column: -1 }
   try {
-    const complete = walkSourceMapSegments(
-      mappings,
-      (segment) => {
-        count += 1
-        if (valid && !isIdentitySegment(segment, lines, cursor)) valid = false
-      },
-      limits,
-    )
+    const complete = walkSourceMapSegments(mappings, (segment) => {
+      count += 1
+      if (valid && !isIdentitySegment(segment, lines, cursor)) valid = false
+    })
     return complete && valid && count > 0
   } catch {
     return false

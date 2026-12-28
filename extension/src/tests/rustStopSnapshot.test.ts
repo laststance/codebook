@@ -14,30 +14,30 @@ import { createRootHider } from '../utils/sanitizeCause'
 
 /** The stop's file as the article cites it and as it was compiled. */
 const SOURCE_TEXT =
-  'pub fn closest_match(typo: &str) -> Option<&str> {\n    let candidates = ["length"];\n    candidates.first().copied()\n}\n'
+  'pub fn nearest_label(typo: &str) -> Option<&str> {\n    let candidates = ["length"];\n    candidates.first().copied()\n}\n'
 
 /** The SHA-256 of {@link SOURCE_TEXT}, which Codebook checked against the file before and after the build. */
 const SOURCE_HASH =
-  '63e818212b8dc62021b158e85c15e3381554059ecf7143ed1e18ce63bc123796'
+  'f59e21ab8413a36ac7c965a2c72d820e0fb22c875d7de54ced2712687ebd968a'
 
 /** The stopped frame, matched to the declared stop at line 3. */
 const TOP: DebugProtocol.StackFrame = {
   id: 1,
-  name: 'fallow_types::levenshtein::closest_match',
+  name: 'pantry_types::near_misses::nearest_label',
   line: 3,
   column: 5,
-  source: { path: '/repo/crates/types/src/levenshtein.rs' },
+  source: { path: '/repo/crates/types/src/near_misses.rs' },
 }
 
 /** The test function that called it, in the same file inside the workspace. */
 const TEST_CALLER: DebugProtocol.StackFrame = {
   id: 2,
-  name: 'fallow_types::levenshtein::tests::closest_match_finds_typo',
+  name: 'pantry_types::near_misses::tests::nearest_label_finds_typo',
   line: 40,
   column: 9,
   source: {
-    name: 'levenshtein.rs',
-    path: '/repo/crates/types/src/levenshtein.rs',
+    name: 'near_misses.rs',
+    path: '/repo/crates/types/src/near_misses.rs',
   },
 }
 
@@ -62,7 +62,7 @@ const LOCALS: DebugProtocol.Variable[] = [
   {
     name: 'options',
     value: '{limit:3}',
-    type: 'fallow_types::Options',
+    type: 'pantry_types::Options',
     variablesReference: 9,
   },
 ]
@@ -84,11 +84,11 @@ function snapshotInput(
   const { reads, ...rest } = overrides
   return {
     stop: {
-      citedPath: 'crates/types/src/levenshtein.rs',
+      citedPath: 'crates/types/src/near_misses.rs',
       hash: SOURCE_HASH,
     },
     citedSources: [
-      { path: 'crates/types/src/levenshtein.rs', text: SOURCE_TEXT },
+      { path: 'crates/types/src/near_misses.rs', text: SOURCE_TEXT },
     ],
     workspaceRoot: '/repo',
     hideRoots: (text) => text,
@@ -124,24 +124,24 @@ test('a stop snapshot holds the stack, every local, the opened fields and the ve
     version: 1,
     frames: [
       {
-        name: 'fallow_types::levenshtein::closest_match',
+        name: 'pantry_types::near_misses::nearest_label',
         line: 3,
         column: 5,
         source: {
           text: SOURCE_TEXT,
           hash: SOURCE_HASH,
           line: 3,
-          name: 'crates/types/src/levenshtein.rs',
+          name: 'crates/types/src/near_misses.rs',
         },
         scopes: [{ name: 'Locals', variables: [0, 1, 2] }],
       },
       {
-        name: 'fallow_types::levenshtein::tests::closest_match_finds_typo',
+        name: 'pantry_types::near_misses::tests::nearest_label_finds_typo',
         line: 40,
         column: 9,
         recordedLocation: {
-          name: 'levenshtein.rs',
-          path: 'crates/types/src/levenshtein.rs',
+          name: 'near_misses.rs',
+          path: 'crates/types/src/near_misses.rs',
         },
         scopes: [],
       },
@@ -164,7 +164,7 @@ test('a stop snapshot holds the stack, every local, the opened fields and the ve
       {
         name: 'options',
         value: '{limit:3}',
-        type: 'fallow_types::Options',
+        type: 'pantry_types::Options',
         children: [],
         unavailable: 'Not opened during the run.',
       },
@@ -182,7 +182,7 @@ test('a stop whose cited text is missing or hashes otherwise has no snapshot', (
   const withEditedSource = snapshotInput({
     citedSources: [
       {
-        path: 'crates/types/src/levenshtein.rs',
+        path: 'crates/types/src/near_misses.rs',
         text: `// edited\n${SOURCE_TEXT}`,
       },
     ],
@@ -209,7 +209,7 @@ test('a value the facts mask or hide reads the same text in the snapshot', async
     {
       name: 'header',
       value: '{name:"Authorization"}',
-      type: 'fallow::Header',
+      type: 'pantry::Header',
       variablesReference: 5,
     },
     {
@@ -291,8 +291,8 @@ test('names bound twice keep the file and line that made them in a Rust snapshot
           listed: [
             local('n @ macros.rs:4', '"1"'),
             local('n @ macros.rs:5', '"2"'),
-            local('password @ levenshtein.rs:8', '"hunter2 "'),
-            local('password @ levenshtein.rs:9', '"hunter2"'),
+            local('password @ near_misses.rs:8', '"hunter2 "'),
+            local('password @ near_misses.rs:9', '"hunter2"'),
           ],
         },
         opened: new Map(),
@@ -306,8 +306,8 @@ test('names bound twice keep the file and line that made them in a Rust snapshot
     [
       'n @ macros.rs:4 = "1"',
       'n @ macros.rs:5 = "2"',
-      'password @ levenshtein.rs:8 = [masked]',
-      'password @ levenshtein.rs:9 = [masked]',
+      'password @ near_misses.rs:8 = [masked]',
+      'password @ near_misses.rs:9 = [masked]',
     ],
   )
 })

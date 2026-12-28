@@ -89,7 +89,7 @@ async function nearestCargoFolder(
  * @param members - The packages of the run's workspace.
  * @param file - The canonical path of the file.
  * @returns The member, or `undefined` for a file of another package, of another workspace, or of none.
- * @example (await ownerOfRustFile('/repo', members, '/repo/crates/types/src/lib.rs'))?.name // => 'fallow-types'
+ * @example (await ownerOfRustFile('/repo', members, '/repo/crates/types/src/lib.rs'))?.name // => 'pantry-types'
  */
 export async function ownerOfRustFile<Package extends RustPackageFolder>(
   workspaceRoot: string,
@@ -148,7 +148,7 @@ function parseWorkspaceRoot(
  * @param file - The canonical path of the file.
  * @returns The folder of the file's own Cargo workspace relative to the repository root (`.` for the root), or `undefined` when no package holds the file.
  * @throws The refusal `metadata-failed` with `cleanupConfirmed: false` while a process of that command may still run.
- * @example await suggestCargoFolder(workspace, '/repo/vendor/aube/crates/aube-util/src/lib.rs') // => 'vendor/aube'
+ * @example await suggestCargoFolder(workspace, '/repo/vendor/clay/crates/clay-util/src/lib.rs') // => 'vendor/clay'
  */
 export async function suggestCargoFolder(
   workspace: RustCargoWorkspace,
@@ -180,7 +180,7 @@ export async function suggestCargoFolder(
     : undefined
 }
 
-/** Words what to declare instead, after a refusal's own sentence. @example cargoFolderAdvice('vendor/aube') // => ' It belongs to the Cargo workspace in "vendor/aube": declare cargoFolder "vendor/aube" for a run of that workspace.' */
+/** Words what to declare instead, after a refusal's own sentence. @example cargoFolderAdvice('vendor/clay') // => ' It belongs to the Cargo workspace in "vendor/clay": declare cargoFolder "vendor/clay" for a run of that workspace.' */
 export function cargoFolderAdvice(cargoFolder: string | undefined): string {
   if (cargoFolder === undefined) return ''
   return cargoFolder === '.'
@@ -199,7 +199,7 @@ export function cargoFolderAdvice(cargoFolder: string | undefined): string {
  * @param stops - The checked stops.
  * @returns The packages that need debug information, the built package first, with the member around a package of its own, and those outside the workspace.
  * @throws The refusal `outside-package` for a stop in no package.
- * @example (await findRustStopOwners(workspace, 'nub-cli', stops)).stopDependencies[0]?.name // => 'aube-lockfile'
+ * @example (await findRustStopOwners(workspace, 'kiln-cli', stops)).stopDependencies[0]?.name // => 'clay-lockfile'
  */
 export async function findRustStopOwners(
   {

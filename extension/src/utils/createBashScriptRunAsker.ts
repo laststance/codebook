@@ -1,7 +1,7 @@
 import type { BashScriptRunAsker } from '../bashScriptRuntimeTypes'
 import { NODE_SERVER_MODAL_RUN_ID_CHARS } from '../constants'
 
-import { askRunConfirmation } from './askRunConfirmation'
+import { askRunConfirmation, runFolderWords } from './askRunConfirmation'
 import type { ShowModalQuestion } from './askToSendStateChangingRequest'
 import { RUN_SCRIPT_LABEL } from './createNodeScriptRunAsker'
 
@@ -25,7 +25,7 @@ export function createBashScriptRunAsker(
       notifyEnded,
       {
         title: `Run ${script} once?`,
-        detail: `Codebook will run the repository's Bash script ${script} (folder ${cwd}${argsPreview}) once, under its debugger, for run ${shortRunId}. The script does whatever it does: it may change files, databases or remote services. Run it only if that is safe here. If this question stays after Codebook gave up waiting, Cancel it: an answer to it starts nothing.`,
+        detail: `Codebook will run the repository's Bash script ${script} once, in ${runFolderWords(cwd)}${argsPreview}, under its debugger, for run ${shortRunId}. The script does whatever it does: it may change files, databases or remote services. Run it only if that is safe here. If this question stays after Codebook gave up waiting, Cancel it: an answer to it starts nothing.`,
         label: RUN_SCRIPT_LABEL,
         shortRunId,
       },

@@ -244,7 +244,7 @@ test('a Node server history saved with Cookie output and code or token URLs serv
   const model = buildServerReplayModel(stored, {
     saved: true,
     captureComplete: true,
-    learningCoverage: 'complete',
+    learningCoverage: 'saved',
   })
 
   // Assert

@@ -285,7 +285,7 @@ export class CarriedValues {
     }
   }
 
-  /** Whether a text stands in the declaration, which the chat wrote and every reader sees: such a word (`dashboard` of a declared path) is no secret, and masking it would hide where a stop stands. */
+  /** Whether a text stands in the declaration, which the chat wrote and every reader sees: such a word (`shop` of a declared path) is no secret, and masking it would hide where a stop stands. */
   private isDeclared(value: string): boolean {
     return JSON.stringify(this.configuration).includes(value)
   }

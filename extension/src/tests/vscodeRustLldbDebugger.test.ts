@@ -15,14 +15,14 @@ import type {
 import { fakeLldbEditor, type FakeDapScript } from './utils/fakeLldbDap'
 
 /** The file both declared stops lie in (paths are canonical as given: the debugger's canonicalizer is the identity here). */
-const STOP_FILE = '/repo/crates/types/src/levenshtein.rs'
+const STOP_FILE = '/repo/crates/types/src/near_misses.rs'
 
 /** Two declared stops: line 18 reading `typo`, line 5 reading `candidate`. */
 const STOPS: CheckedRustStop[] = [
   {
     index: 0,
-    declaredPath: 'crates/types/src/levenshtein.rs',
-    citedPath: 'crates/types/src/levenshtein.rs',
+    declaredPath: 'crates/types/src/near_misses.rs',
+    citedPath: 'crates/types/src/near_misses.rs',
     realPath: STOP_FILE,
     hash: 'a'.repeat(64),
     line: 18,
@@ -31,8 +31,8 @@ const STOPS: CheckedRustStop[] = [
   },
   {
     index: 1,
-    declaredPath: 'crates/types/src/levenshtein.rs',
-    citedPath: 'crates/types/src/levenshtein.rs',
+    declaredPath: 'crates/types/src/near_misses.rs',
+    citedPath: 'crates/types/src/near_misses.rs',
     realPath: STOP_FILE,
     hash: 'a'.repeat(64),
     line: 5,
@@ -109,8 +109,8 @@ async function rustDebugger(
     },
     adapterEnvironment: { PATH: '/usr/bin:/bin' },
     lldbDapExecutable: '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
-    executable: '/repo/target/debug/deps/fallow_types-1a2b3c',
-    testName: 'levenshtein::tests::closest_match_finds_typo',
+    executable: '/repo/target/debug/deps/pantry_types-1a2b3c',
+    testName: 'near_misses::tests::nearest_label_finds_typo',
     stops: STOPS,
     initCommands: [
       'command script import "/rust/lib/rustlib/etc/lldb_lookup.py"',
@@ -155,7 +155,7 @@ async function hitStop(
       path: STOP_FILE,
       line: stop.line,
       column: 9,
-      name: 'fallow_types::levenshtein::tests::closest_match_finds_typo',
+      name: 'pantry_types::near_misses::tests::nearest_label_finds_typo',
     },
     'breakpoint',
     [dap.breakpointId(STOP_FILE, stop.line)],
@@ -203,10 +203,10 @@ test('lldb-dap gets the allowlisted environment and the launch the captured one'
   assert.deepEqual(plain(dap.environment), { PATH: '/usr/bin:/bin' })
   const launch = dap.requests.find((request) => request.command === 'launch')
   assert.deepEqual(launch?.arguments, {
-    program: '/repo/target/debug/deps/fallow_types-1a2b3c',
+    program: '/repo/target/debug/deps/pantry_types-1a2b3c',
     args: [
       '--exact',
-      'levenshtein::tests::closest_match_finds_typo',
+      'near_misses::tests::nearest_label_finds_typo',
       '--nocapture',
       '--test-threads=1',
     ],
@@ -238,7 +238,7 @@ test('a stop that did not bind refuses the run before the test is released', asy
   assert.deepEqual(plain(failure.details), {
     reason: 'breakpoint-unbound',
     sideEffects: 'none',
-    stops: [{ index: 0, path: 'crates/types/src/levenshtein.rs', line: 18 }],
+    stops: [{ index: 0, path: 'crates/types/src/near_misses.rs', line: 18 }],
   })
   assert.equal(dapOf(harness).commands().includes('configurationDone'), false)
 })
@@ -258,14 +258,14 @@ test('a stop bound on another line refuses the run naming that line', async () =
   assert.deepEqual(plain(failure.details?.stops), [
     {
       index: 1,
-      path: 'crates/types/src/levenshtein.rs',
+      path: 'crates/types/src/near_misses.rs',
       line: 5,
       boundLine: 7,
     },
   ])
   assert.match(
     failure.message,
-    /stop 1 \(crates\/types\/src\/levenshtein\.rs:5\) bound on line 7 instead/,
+    /stop 1 \(crates\/types\/src\/near_misses\.rs:5\) bound on line 7 instead/,
   )
 })
 
@@ -288,7 +288,7 @@ test('a declared stop publishes its pause identity and capture', async () => {
   })
   assert.equal(declared?.capture.stopIndex, 0)
   assert.deepEqual(plain(declared?.capture.source), {
-    path: 'crates/types/src/levenshtein.rs',
+    path: 'crates/types/src/near_misses.rs',
     hash: 'a'.repeat(64),
     line: 18,
     column: 9,
@@ -307,7 +307,7 @@ test('a pause for another reason is the learner pause', async () => {
 
   // Act
   dap.stop(
-    { path: STOP_FILE, line: 18, column: 9, name: 'closest_match_finds_typo' },
+    { path: STOP_FILE, line: 18, column: 9, name: 'nearest_label_finds_typo' },
     'step',
   )
   await waitUntil(
@@ -330,7 +330,7 @@ test('a hit of a breakpoint that is no stop of the run is the learner pause', as
 
   // Act
   dap.stop(
-    { path: STOP_FILE, line: 3, column: 5, name: 'closest_match' },
+    { path: STOP_FILE, line: 3, column: 5, name: 'nearest_label' },
     'breakpoint',
     [999],
   )
@@ -378,7 +378,7 @@ test('a stop breakpoint hit whose frame is on another line is the learner pause'
       path: STOP_FILE,
       line: 20,
       column: 9,
-      name: 'fallow_types::levenshtein::tests::closest_match_finds_typo',
+      name: 'pantry_types::near_misses::tests::nearest_label_finds_typo',
     },
     'breakpoint',
     [dap.breakpointId(STOP_FILE, 18)],
@@ -487,7 +487,7 @@ test('a captured stop hit again is removed and resumed without a pause', async (
 
   // Act
   dap.stop(
-    { path: STOP_FILE, line: 18, column: 9, name: 'closest_match_finds_typo' },
+    { path: STOP_FILE, line: 18, column: 9, name: 'nearest_label_finds_typo' },
     'breakpoint',
     [dap.breakpointId(STOP_FILE, 18)],
   )
@@ -519,7 +519,7 @@ function ownerAtArrival(
 ): 'codebook' | 'learner' {
   const dap = dapOf(harness)
   dap.stop(
-    { path: STOP_FILE, line: stop.line, column: 9, name: 'closest_match' },
+    { path: STOP_FILE, line: stop.line, column: 9, name: 'nearest_label' },
     'breakpoint',
     [dap.breakpointId(STOP_FILE, stop.line)],
   )
@@ -608,7 +608,7 @@ for (const move of [
     harness.learnerRequest(move.command, move.args)
     dap.event('continued', { threadId: 1 })
     dap.stop(
-      { path: STOP_FILE, line: 18, column: 9, name: 'closest_match' },
+      { path: STOP_FILE, line: 18, column: 9, name: 'nearest_label' },
       'breakpoint',
       [dap.breakpointId(STOP_FILE, 18)],
     )
@@ -650,7 +650,7 @@ for (const before of ['a refused step', 'a command and a continue'] as const)
 
     // Act
     dap.stop(
-      { path: STOP_FILE, line: 18, column: 9, name: 'closest_match' },
+      { path: STOP_FILE, line: 18, column: 9, name: 'nearest_label' },
       'breakpoint',
       [dap.breakpointId(STOP_FILE, 18)],
     )
@@ -733,7 +733,7 @@ test('a launch lldb-dap refused fails with its reason and its stop names the tes
   // Arrange
   const harness = await rustDebugger({
     refusesLaunch:
-      "unable to find executable '/repo/target/debug/deps/fallow_types-1a2b3c'",
+      "unable to find executable '/repo/target/debug/deps/pantry_types-1a2b3c'",
     onDisconnect: (dap, request) => {
       dap.send({
         type: 'response',
@@ -755,14 +755,14 @@ test('a launch lldb-dap refused fails with its reason and its stop names the tes
   assert.equal(failure.details?.reason, 'launch-failed')
   assert.equal(
     failure.message,
-    "The debugger refused to start the test (unable to find executable '<workspace>/target/debug/deps/fallow_types-1a2b3c'). Fix what the debugger names, then start the run again.",
+    "The debugger refused to start the test (unable to find executable '<workspace>/target/debug/deps/pantry_types-1a2b3c'). Fix what the debugger names, then start the run again.",
   )
   assert.equal(dapOf(harness).commands().includes('configurationDone'), false)
   assert.deepEqual(plain(stop), {
     cleanupConfirmed: false,
     remainingProcesses: [],
     unconfirmableProcesses: [
-      "the test binary fallow_types-1a2b3c may still be running: the debugger did not confirm the test's exit; look for /repo/target/debug/deps/fallow_types-1a2b3c",
+      "the test binary pantry_types-1a2b3c may still be running: the debugger did not confirm the test's exit; look for /repo/target/debug/deps/pantry_types-1a2b3c",
     ],
   })
 })
@@ -844,7 +844,7 @@ test('a test whose exit the debugger never reported is named by its binary and n
     cleanupConfirmed: false,
     remainingProcesses: [],
     unconfirmableProcesses: [
-      "the test binary fallow_types-1a2b3c may still be running: the debugger did not confirm the test's exit; look for /repo/target/debug/deps/fallow_types-1a2b3c",
+      "the test binary pantry_types-1a2b3c may still be running: the debugger did not confirm the test's exit; look for /repo/target/debug/deps/pantry_types-1a2b3c",
     ],
   })
   assert.deepEqual(dapOf(harness).signals, ['SIGTERM'])
@@ -929,7 +929,7 @@ test('the test output reaches the run and the debugger console does not', async 
   // Act
   dap.event('output', {
     category: 'console',
-    output: 'Launching: fallow_types\r\n',
+    output: 'Launching: pantry_types\r\n',
   })
   dap.event('output', { category: 'stdout', output: 'running 1 test\r\n' })
 

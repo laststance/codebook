@@ -9,32 +9,32 @@ test('the Generate confirmation names the project, the resolved folder, the host
   const confirmations = {
     vscode: describeWikiGenerateConfirmation({
       host: 'vscode',
-      projectName: 'nextjs-dashboard',
+      projectName: 'nextjs-reception',
       outputDirectory: '/repo/.codebook/wiki',
       chatHandOver:
         'Copilot Chat receives the generate request for this project in a new chat.',
-      timeoutMs: 3_300_000,
+      timeoutMs: 1_200_000,
     }),
     cursor: describeWikiGenerateConfirmation({
       host: 'cursor',
-      projectName: 'nextjs-dashboard',
+      projectName: 'nextjs-reception',
       outputDirectory: '/repo/.codebook/wiki',
       chatHandOver: '',
-      timeoutMs: 3_300_000,
+      timeoutMs: 1_200_000,
     }),
   }
 
   // Assert
   assert.deepEqual(confirmations, {
     vscode: {
-      title: 'Generate the LLM Wiki of nextjs-dashboard?',
+      title: 'Generate the LLM Wiki of nextjs-reception?',
       detail:
-        'It is written to /repo/.codebook/wiki.\n\nCopilot Chat receives the generate request for this project in a new chat. The chat asks you to approve its commands and may ask you to Continue, so keep the Chat view open; it uses your chat plan. Codebook watches for up to 55 minutes.',
+        'It is written to /repo/.codebook/wiki.\n\nCopilot Chat receives the generate request for this project in a new chat. The chat asks you to approve its commands and may ask you to Continue, so keep the Chat view open; it uses your chat plan. Codebook watches until nothing is written for 20 minutes.',
     },
     cursor: {
-      title: 'Generate the LLM Wiki of nextjs-dashboard?',
+      title: 'Generate the LLM Wiki of nextjs-reception?',
       detail:
-        'It is written to /repo/.codebook/wiki.\n\nIt runs through Cursor’s agent CLI (cursor-agent) without further prompts and uses your Cursor plan; the agent can edit files and run commands in this project. The model is the one cursor-agent is set to use; Codebook does not choose it. Codebook waits up to 55 minutes; you can keep working.',
+        'It is written to /repo/.codebook/wiki.\n\nIt runs through Cursor’s agent CLI (cursor-agent) without further prompts and uses your Cursor plan; the agent can edit files and run commands in this project. The model is the one cursor-agent is set to use; Codebook does not choose it. Codebook stops it when it writes nothing for 20 minutes; you can keep working.',
     },
   })
 })

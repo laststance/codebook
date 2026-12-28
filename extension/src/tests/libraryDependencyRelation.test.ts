@@ -7,10 +7,7 @@ import {
   prepareLibraryCore,
   type LibraryPackageDependencies,
 } from '../libraryPackage'
-import {
-  assertLibraryRouteSupported,
-  type LibraryDependencyRelation,
-} from '../utils/assertLibraryRouteSupported'
+import { assertLibraryRouteSupported } from '../utils/assertLibraryRouteSupported'
 
 import {
   createLibraryClock,
@@ -59,11 +56,8 @@ function listDependencies(fixture: Fixture, names: string[]): void {
   )
 }
 
-/** Runs the pre-build checks of the fixture's library with the given relation. */
-function check(
-  fixture: Fixture,
-  dependencyRelation?: LibraryDependencyRelation,
-) {
+/** Runs the pre-build checks of the fixture's library . */
+function check(fixture: Fixture) {
   return assertLibraryRouteSupported({
     repositoryRoot: fixture.repositoryRoot,
     examplePackageRoot: fixture.examplePackageRoot,
@@ -71,15 +65,11 @@ function check(
     node: FIXTURE_NODE,
     pathText: '/usr/bin',
     isProgramFile: EVERY_PATH_IS_A_PROGRAM,
-    dependencyRelation,
   })
 }
 
 /** Runs the shared build core of the fixture's library with a fake build and the real tarball of the library folder. */
-function prepareCore(
-  fixture: Fixture,
-  dependencyRelation?: LibraryDependencyRelation,
-) {
+function prepareCore(fixture: Fixture) {
   const dependencies: LibraryPackageDependencies = {
     node: FIXTURE_NODE,
     signal: new AbortController().signal,
@@ -87,7 +77,6 @@ function prepareCore(
     spawner: createRouteSpawner(fixture.libraryRoot).spawner,
     isProgramFile: EVERY_PATH_IS_A_PROGRAM,
     hostEnvironment: { PATH: '/usr/bin' },
-    dependencyRelation,
   }
   return prepareLibraryCore('packages/lib', fixture.roots, dependencies)
 }
@@ -108,42 +97,40 @@ async function refusalOf(
   }
 }
 
-// protects=an Example that lists the library itself states no relation under either option; fails_when=a direct listing reports reachedThrough or is refused; no_claim=a transitive Example
+// protects=an Example that lists the library itself states no relation; fails_when=a direct listing reports reachedThrough or is refused; no_claim=a transitive Example
 test('an Example that lists the library reports no reachedThrough', async () => {
   // Arrange
   const fixture = createLibraryFixture()
   // Act
-  const direct = await check(fixture, 'direct')
-  const either = await check(fixture, 'direct-or-installed')
+  const supported = await check(fixture)
   // Assert
-  assert.equal(direct.reachedThrough, undefined)
-  assert.equal(either.reachedThrough, undefined)
-  assert.equal(either.reachedThroughCount, undefined)
+  assert.equal(supported.reachedThrough, undefined)
+  assert.equal(supported.reachedThroughCount, undefined)
 })
 
-// protects=the default relation refuses an Example that only reaches the library through an installed dependency, so node-script and vite-dev behave as before; fails_when=the default accepts the transitive shape; no_claim=the wording of the sentence
-test('the default relation refuses an Example that reaches the library only through a dependency', async () => {
-  // Arrange
-  const fixture = createLibraryFixture({ exampleDependsOnLibrary: false })
-  installManifest(fixture, 'mid', { dependencies: { lib: '^2.0.0' } })
-  // Act
-  const refusal = await refusalOf(check(fixture))
-  // Assert
-  assert.equal(refusal?.details.reason, 'not-a-dependency')
-  assert.equal(refusal?.details.package, 'lib')
-  assert.equal(
-    refusal?.message,
-    "The Example's package.json does not depend on lib.",
-  )
-})
-
-// protects=direct-or-installed accepts a library that an installed direct dependency lists in its dependencies, and names that dependency; fails_when=the transitive Example is refused or the name is missing; no_claim=version ranges (none are compared)
+// protects=a library is accepted that an installed direct dependency lists in its dependencies, and names that dependency; fails_when=the transitive Example is refused or the name is missing; no_claim=version ranges (none are compared)
 test('accepts a library listed by an installed direct dependency and names it', async () => {
   // Arrange
   const fixture = createLibraryFixture({ exampleDependsOnLibrary: false })
   installManifest(fixture, 'mid', { dependencies: { lib: '^9.9.9' } })
   // Act
-  const supported = await check(fixture, 'direct-or-installed')
+  const supported = await check(fixture)
+  // Assert
+  assert.deepEqual(supported.reachedThrough, ['mid'])
+  assert.equal(supported.reachedThroughCount, 1)
+})
+
+// Value: protects=a library is found behind packages that each depend on the next, whatever their number, and a cycle between them ends the search; fails_when=an Example that reaches the library through two packages is refused, or the search never ends; no_claim=that the page loads it, which the run observes
+test('accepts a library that is reached through several installed packages and names the one the Example lists', async () => {
+  // Arrange: mid -> inner -> deepest -> lib, and deepest -> mid
+  const fixture = createLibraryFixture({ exampleDependsOnLibrary: false })
+  installManifest(fixture, 'mid', { dependencies: { inner: '^1.0.0' } })
+  installManifest(fixture, 'inner', { dependencies: { deepest: '^1.0.0' } })
+  installManifest(fixture, 'deepest', {
+    dependencies: { mid: '^1.0.0', lib: '^2.0.0' },
+  })
+  // Act
+  const supported = await check(fixture)
   // Assert
   assert.deepEqual(supported.reachedThrough, ['mid'])
   assert.equal(supported.reachedThroughCount, 1)
@@ -174,7 +161,7 @@ test('accepts an optional peer declaration found through a link', async () => {
   rmSync(linked, { recursive: true, force: true })
   symlinkSync(store, linked, 'dir')
   // Act
-  const supported = await check(fixture, 'direct-or-installed')
+  const supported = await check(fixture)
   // Assert
   assert.deepEqual(supported.reachedThrough, ['mid'])
 })
@@ -191,7 +178,7 @@ test('lists sixteen sorted names and counts seventeen qualifying dependencies', 
   for (const name of names)
     installManifest(fixture, name, { dependencies: { lib: '^2.0.0' } })
   // Act
-  const supported = await check(fixture, 'direct-or-installed')
+  const supported = await check(fixture)
   // Assert
   assert.deepEqual(supported.reachedThrough, [
     'dep-00',
@@ -219,13 +206,13 @@ test('refuses with a sentence naming both checks when no dependency declares the
   // Arrange
   const fixture = createLibraryFixture({ exampleDependsOnLibrary: false })
   // Act
-  const refusal = await refusalOf(check(fixture, 'direct-or-installed'))
+  const refusal = await refusalOf(check(fixture))
   // Assert
   assert.equal(refusal?.details.reason, 'not-a-dependency')
   assert.equal(refusal?.details.package, 'lib')
   assert.equal(
     refusal?.message,
-    "Neither the Example's package.json nor any of its installed direct dependencies depends on lib.",
+    "Neither the Example's package.json nor any package installed for it depends on lib.",
   )
 })
 
@@ -241,33 +228,22 @@ test('ignores a listed dependency key that is not a package name', async () => {
     JSON.stringify({ name: 'escape', dependencies: { lib: '1.0.0' } }),
   )
   // Act
-  const refusal = await refusalOf(check(fixture, 'direct-or-installed'))
+  const refusal = await refusalOf(check(fixture))
   // Assert
   assert.equal(refusal?.details.reason, 'not-a-dependency')
 })
 
-// protects=the second validation inside prepareLibraryCore accepts the transitive shape with the option and carries the relation into the facts; fails_when=the core drops the option and refuses a Example the first check accepted; no_claim=a real package manager build (the spawner is a fake)
-test('the build core accepts a transitive Example with the option and reports reachedThrough in its facts', async () => {
+// protects=the second validation inside prepareLibraryCore accepts the transitive shape and carries the relation into the facts; fails_when=the core refuses a Example the first check accepted; no_claim=a real package manager build (the spawner is a fake)
+test('the build core accepts a transitive Example and reports reachedThrough in its facts', async () => {
   // Arrange
   const fixture = createLibraryFixture({ exampleDependsOnLibrary: false })
   installManifest(fixture, 'mid', { dependencies: { lib: '^2.0.0' } })
   // Act
-  const prepared = await prepareCore(fixture, 'direct-or-installed')
+  const prepared = await prepareCore(fixture)
   // Assert
   assert.deepEqual(prepared.facts.reachedThrough, ['mid'])
   assert.equal(prepared.facts.reachedThroughCount, 1)
   await prepared.dispose()
-})
-
-// protects=without the option the build core still refuses the transitive shape; fails_when=the core accepts it by default; no_claim=none beyond protects
-test('the build core refuses a transitive Example without the option', async () => {
-  // Arrange
-  const fixture = createLibraryFixture({ exampleDependsOnLibrary: false })
-  installManifest(fixture, 'mid', { dependencies: { lib: '^2.0.0' } })
-  // Act
-  const refusal = await refusalOf(prepareCore(fixture))
-  // Assert
-  assert.equal(refusal?.details.reason, 'not-a-dependency')
 })
 
 // protects=a direct Example's facts carry no reachedThrough, so every other run's facts stay as they were; fails_when=the core adds the keys for a direct listing; no_claim=none beyond protects
@@ -275,7 +251,7 @@ test('the build core leaves reachedThrough out of the facts of a direct Example'
   // Arrange
   const fixture = createLibraryFixture()
   // Act
-  const prepared = await prepareCore(fixture, 'direct-or-installed')
+  const prepared = await prepareCore(fixture)
   // Assert
   assert.equal('reachedThrough' in prepared.facts, false)
   assert.equal('reachedThroughCount' in prepared.facts, false)

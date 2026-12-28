@@ -31,10 +31,10 @@ test('an API-route stop declared after operation 1 pauses in the request the pag
   const harness = await apiRouteRunHarness(context)
   await harness.run.prepare()
   await sendOperation(harness, 1)
-  sendRequest(harness, '9', 'GET', '/api/data?clear=1')
+  sendRequest(harness, '9', 'GET', '/api/items?page=2')
   // Act
   apiRouteHit(harness, {
-    apiRequest: { method: 'GET', url: '/api/data?clear=1' },
+    apiRequest: { method: 'GET', url: '/api/items?page=2' },
   })
   const snapshot = await publishedPause(harness)
   // Assert
@@ -52,7 +52,7 @@ test('an API-route stop declared after operation 1 pauses in the request the pag
       execution: 'api-route',
       attribution: 'after-operation',
       operationIndex: 1,
-      apiRoute: { method: 'GET', route: '/api/data', path: '/api/data' },
+      apiRoute: { method: 'GET', route: '/api/items', path: '/api/items' },
       routeHandler: undefined,
       status: 'paused-server',
       failures: [],
@@ -60,7 +60,7 @@ test('an API-route stop declared after operation 1 pauses in the request the pag
   )
   assert.equal(
     harness.run.view().renderMessage,
-    "Paused in the API route GET /api/data (request /api/data), observed after operation 1. The page's request waits for the handler; continue to let it answer, or stop it with codebook_stop.",
+    "Paused in the API route GET /api/items (request /api/items), observed after operation 1. The page's request waits for the handler; continue to let it answer, or stop it with codebook_stop.",
   )
   assert.equal(journalTypes(harness).includes('route-handler.armed'), true)
 })
@@ -71,10 +71,10 @@ test('an API-route hit reads the request without journaling the reads', async (c
   const harness = await apiRouteRunHarness(context)
   await harness.run.prepare()
   await sendOperation(harness, 1)
-  sendRequest(harness, '9', 'GET', '/api/data?clear=1')
+  sendRequest(harness, '9', 'GET', '/api/items?page=2')
   // Act
   apiRouteHit(harness, {
-    apiRequest: { method: 'GET', url: '/api/data?clear=1' },
+    apiRequest: { method: 'GET', url: '/api/items?page=2' },
   })
   await publishedPause(harness)
   // Assert
@@ -97,11 +97,11 @@ test('an API-route stop on a line after the handler awaited pauses in the reques
   const harness = await apiRouteRunHarness(context)
   await harness.run.prepare()
   await sendOperation(harness, 1)
-  sendRequest(harness, '9', 'GET', '/api/data?clear=1')
+  sendRequest(harness, '9', 'GET', '/api/items?page=2')
   // Act
   apiRouteHit(harness, {
     stack: 'api-route-after-await',
-    apiRequest: { method: 'GET', url: '/api/data?clear=1' },
+    apiRequest: { method: 'GET', url: '/api/items?page=2' },
   })
   const snapshot = await publishedPause(harness)
   // Assert
@@ -122,10 +122,10 @@ test('an API-route pause journals the request start, the pause and the publish t
   const harness = await apiRouteRunHarness(context)
   await harness.run.prepare()
   await sendOperation(harness, 1)
-  sendRequest(harness, '9', 'GET', '/api/data?clear=1')
+  sendRequest(harness, '9', 'GET', '/api/items?page=2')
   // Act
   apiRouteHit(harness, {
-    apiRequest: { method: 'GET', url: '/api/data?clear=1' },
+    apiRequest: { method: 'GET', url: '/api/items?page=2' },
   })
   await publishedPause(harness)
   // Assert
@@ -166,12 +166,12 @@ test('an API-route pause whose request cannot be read publishes by the operation
   const harness = await apiRouteRunHarness(context)
   await harness.run.prepare()
   await sendOperation(harness, 1)
-  sendRequest(harness, '9', 'POST', '/api/data?clear=1')
+  sendRequest(harness, '9', 'POST', '/api/items?page=2')
   // Act
   apiRouteHit(harness, {
     apiRequest: {
       method: 'GET',
-      url: '/api/data?clear=1',
+      url: '/api/items?page=2',
       shape: 'destructured',
     },
   })
@@ -179,7 +179,7 @@ test('an API-route pause whose request cannot be read publishes by the operation
   // Assert
   assert.deepEqual(
     { ...snapshot.apiRoute },
-    { method: 'POST', route: '/api/data', path: '/api/data' },
+    { method: 'POST', route: '/api/items', path: '/api/items' },
   )
 })
 
@@ -221,7 +221,7 @@ test('a browser stop and an API-route stop of one operation pause in the browser
     'the browser stop paused',
   )
   await harness.run.continue('browser', browserPause.pause)
-  sendRequest(harness, '9', 'GET', '/api/data?clear=1')
+  sendRequest(harness, '9', 'GET', '/api/items?page=2')
   // The stand-in server announces its sealed module under the first stop's file; the route file is a script of its own, carrying its own map.
   const server = harness.server!
   const routeUrl = `webpack-internal:///(api-node)/./${API_ROUTE_FILE}`
@@ -245,7 +245,7 @@ test('a browser stop and an API-route stop of one operation pause in the browser
     generated: { line: 1, column: 6 },
     source: { line: 1, column: 7 },
     hitBreakpoints: ['owned-breakpoint'],
-    apiRequest: { method: 'GET', url: '/api/data?clear=1' },
+    apiRequest: { method: 'GET', url: '/api/items?page=2' },
   })
   const serverPause = await publishedPause(harness)
   // Assert
@@ -262,7 +262,7 @@ test('a browser stop and an API-route stop of one operation pause in the browser
         ['browser', 'browser'],
         ['server', 'api-route'],
       ],
-      server: { method: 'GET', route: '/api/data', path: '/api/data' },
+      server: { method: 'GET', route: '/api/items', path: '/api/items' },
     },
   )
 })
@@ -298,7 +298,7 @@ test('a Pages run with a getServerSideProps stop and an API-route stop pauses at
   await prepared
   // Act
   await sendOperation(harness, 1)
-  sendRequest(harness, '9', 'GET', '/api/data?clear=1')
+  sendRequest(harness, '9', 'GET', '/api/items?page=2')
   const server = harness.server!
   const routeUrl = `webpack-internal:///(api-node)/./${API_ROUTE_FILE}`
   const routePath = join(await realpath(harness.directory), API_ROUTE_FILE)
@@ -321,7 +321,7 @@ test('a Pages run with a getServerSideProps stop and an API-route stop pauses at
     generated: { line: 1, column: 0 },
     // The API-route stop is the run's second owned breakpoint.
     hitBreakpoints: ['owned-breakpoint-2'],
-    apiRequest: { method: 'GET', url: '/api/data?clear=1' },
+    apiRequest: { method: 'GET', url: '/api/items?page=2' },
   })
   const apiPause = await waitUntil(() => {
     const view = harness.run.view()
@@ -342,7 +342,7 @@ test('a Pages run with a getServerSideProps stop and an API-route stop pauses at
   )
   assert.deepEqual(
     { ...apiPause.apiRoute },
-    { method: 'GET', route: '/api/data', path: '/api/data' },
+    { method: 'GET', route: '/api/items', path: '/api/items' },
   )
 })
 
@@ -387,13 +387,13 @@ test('an API-route pause masks a typed secret in the request path it publishes',
   assert.equal(snapshot.apiRoute?.path, '/api/todos/[masked]')
 })
 
-// Value: protects=AC 5 and E-7 (native C88-1): the saved replay of an API-route pause keeps every top-level local of the handler frame even when the request object holds more members than the variable budget; fails_when=the capture expands `req` depth first and drops `res`, `add` or `clear` (Historical variable count limit reached); why_new=no test paired an API-route pause with a request larger than the budget; seam=none; no_claim=js-debug's real member order or the real size of an IncomingMessage
-test('an API-route pause saves res, add and clear after a request object larger than the variable budget', async (context) => {
+// Value: protects=the saved replay of an API-route pause keeps every top-level local of the handler frame even when the request object holds more members than the variable budget; fails_when=the capture expands `req` depth first and drops `res`, `size` or `page` (Historical variable count limit reached); why_new=no test paired an API-route pause with a request larger than the budget; seam=none; no_claim=js-debug's real member order or the real size of an IncomingMessage
+test('an API-route pause saves res, size and page after a request object larger than the variable budget', async (context) => {
   // Arrange
   const harness = await apiRouteRunHarness(context)
   await harness.run.prepare()
   await sendOperation(harness, 1)
-  sendRequest(harness, '9', 'GET', '/api/data?clear=1')
+  sendRequest(harness, '9', 'GET', '/api/items?page=2')
   const members = Object.fromEntries(
     Array.from({ length: REPLAY_DEBUG_MAX_VARIABLES + 100 }, (_, index) => [
       `member${index}`,
@@ -401,14 +401,14 @@ test('an API-route pause saves res, add and clear after a request object larger 
     ]),
   )
   harness.server!.setScope({
-    req: { url: '/api/data?clear=1', socket: members },
+    req: { url: '/api/items?page=2', socket: members },
     res: { statusCode: 200 },
-    add: undefined,
-    clear: '1',
+    size: undefined,
+    page: '2',
   })
   // Act
   apiRouteHit(harness, {
-    apiRequest: { method: 'GET', url: '/api/data?clear=1' },
+    apiRequest: { method: 'GET', url: '/api/items?page=2' },
   })
   const snapshot = await publishedPause(harness)
   // Assert
@@ -417,7 +417,7 @@ test('an API-route pause saves res, add and clear after a request object larger 
   const topLevel = local.variables.map((index) => recorded.variables[index]!)
   assert.deepEqual(
     topLevel.map((variable) => variable.name),
-    ['req', 'res', 'add', 'clear'],
+    ['req', 'res', 'size', 'page'],
   )
-  assert.equal(topLevel[3]!.value, "'1'")
+  assert.equal(topLevel[3]!.value, "'2'")
 })

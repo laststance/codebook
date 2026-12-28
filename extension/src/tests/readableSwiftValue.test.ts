@@ -41,10 +41,10 @@ test('an address goes and the type or the text beside it stays', () => {
   assert.equal(readableSwiftValue('0x0000000000000000', 'id'), 'nil')
   assert.equal(
     readableSwiftValue(
-      '0x000000010013acf0 hud-unit`closure #1 (inout main.Expectation) -> () in main.navigationTests(main.TestReport) -> () at NavigationTests.swift:14',
-      '(main.Expectation) -> ()',
+      '0x000000010013acf0 price-tests`closure #1 (inout main.Check) -> () in main.discountTests(main.Report) -> () at DiscountTests.swift:14',
+      '(main.Check) -> ()',
     ),
-    'closure #1 (inout main.Expectation) -> () in main.navigationTests(main.TestReport) -> () at NavigationTests.swift:14',
+    'closure #1 (inout main.Check) -> () in main.discountTests(main.Report) -> () at DiscountTests.swift:14',
   )
 })
 

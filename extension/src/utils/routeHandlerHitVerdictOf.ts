@@ -40,7 +40,7 @@ type RouteHandlerHitVerdict =
  * Decides whether a hit at a route-handler stop is the learner's pause: the identity contract of Cycle 0087 as a pure function.
  *
  * Why it exists: a route handler also runs for the entry load, polling and the server's own fetches, and only the request the page sent after the stop's operation is the one to show. Called by {@link ConfiguredBrowserRun} for each hit, again while it waits for the browser's `Network` event to arrive.
- * @param input.stopRoute - The stop's route pattern (`/api/todos`).
+ * @param input.stopRoute - The stop's route pattern (`/api/items`).
  * @param input.hitRoute - The route the work store reports on the paused frame; `undefined` when unreadable.
  * @param input.handlerName - The handler frame's function name; `undefined` when the stack is no route-handler stack. It only rejects a contradicting HTTP method name; an alias has no method name and is accepted.
  * @param input.handlerMethods - The HTTP methods the route file exports the handler under ({@link routeHandlerMethodsOf}); empty when the source names none. Used only when the handler name is no method name: with methods, only a request of one of them matches; without, the hit is published only when every unclaimed request of the window has one method.
@@ -52,8 +52,8 @@ type RouteHandlerHitVerdict =
  * - `publish` with the first unclaimed request of the operation's window that matches the route and the method
  * - `resume` with the one reason otherwise
  * @example
- * routeHandlerHitVerdictOf({ stopRoute: '/api/todos', hitRoute: '/api/todos', handlerName: 'POST', operationIndex: 2, requests: [{ id: '1', method: 'POST', pathname: '/api/todos', window: 2, claimed: false }] })
- * // => { action: 'publish', request: { id: '1', method: 'POST', pathname: '/api/todos', window: 2, claimed: false } }
+ * routeHandlerHitVerdictOf({ stopRoute: '/api/items', hitRoute: '/api/items', handlerName: 'POST', operationIndex: 2, requests: [{ id: '1', method: 'POST', pathname: '/api/items', window: 2, claimed: false }] })
+ * // => { action: 'publish', request: { id: '1', method: 'POST', pathname: '/api/items', window: 2, claimed: false } }
  */
 export function routeHandlerHitVerdictOf(input: {
   stopRoute: string
@@ -131,7 +131,7 @@ export function routeHandlerHitVerdictOf(input: {
  * - `publish` with the earliest unclaimed request of the window with the hit's method and target; without a readable request, the earliest unclaimed request of the window that matches the route
  * - `resume` with `unclassified` for an unrecognised stack, `after-retired` when every matching request was claimed, `before-operation` when only an earlier request matches, `other-method` or `other-path` when the window holds requests that differ, `no-browser-request` when it holds none
  * @example
- * pagesApiHitVerdictOf({ stopRoute: '/api/data', hitRoute: undefined, handlerName: 'x', operationIndex: 1, hitRequest: { method: 'GET', target: '/api/data?clear=1' }, requests: [{ id: '5', method: 'GET', pathname: '/api/data', target: '/api/data?clear=1', window: 1, claimed: false }] })
+ * pagesApiHitVerdictOf({ stopRoute: '/api/items', hitRoute: undefined, handlerName: 'x', operationIndex: 1, hitRequest: { method: 'GET', target: '/api/items?page=2' }, requests: [{ id: '5', method: 'GET', pathname: '/api/items', target: '/api/items?page=2', window: 1, claimed: false }] })
  * // => { action: 'publish', request: { id: '5', … } }
  */
 function pagesApiHitVerdictOf(input: {

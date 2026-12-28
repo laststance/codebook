@@ -42,8 +42,6 @@ import {
 import { SHOWN_VALUE_CHARS, startOfText } from './startOfText'
 import { isPlainValue } from './valueText'
 
-/** The most characters of an operation, which is written as the call it is. */
-const OPERATION_CHARS = 60
 /** The most members of one state a figure shows, and the most characters of the name and of the value of each. */
 const SHOWN_MEMBERS = { count: 12, chars: 40 }
 
@@ -56,13 +54,12 @@ export const operationStateChainSchema = z.strictObject({
     .array(
       z.strictObject({
         stop: stopSequence,
-        operation: plainText(OPERATION_CHARS).optional(),
-        note: plainText(TEXT_LIMITS.note).optional(),
+        operation: plainText(TEXT_LIMITS.name).optional(),
+        note: plainText(TEXT_LIMITS.text).optional(),
         gap: z.boolean().optional(),
       }),
     )
-    .min(2)
-    .max(8),
+    .min(2),
 })
 type OperationStateChainRecord = z.infer<typeof operationStateChainSchema>
 /** One member of a state: an element of a list or a Set, a field of an object with its name, or an entry of a Map with its key. */

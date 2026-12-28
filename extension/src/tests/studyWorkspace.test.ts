@@ -218,7 +218,7 @@ test('saved Node history is selectable in the reader without entering browser pl
       elapsedMs: 23,
       worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
       source: header.configuration.source,
-      frame: { id: 1, name: 'notifyManager', line: 1, column: 1 },
+      frame: { id: 1, name: 'batchQueue', line: 1, column: 1 },
       variables: [{ name: 'nextTheme', value: 'dark', variablesReference: 0 }],
       facts: [
         { path: 'nextTheme', mode: 'value', display: 'dark', type: 'string' },
@@ -227,7 +227,7 @@ test('saved Node history is selectable in the reader without entering browser pl
         version: 1,
         frames: [
           {
-            name: 'notifyManager',
+            name: 'batchQueue',
             line: 1,
             column: 1,
             source: {
@@ -1037,7 +1037,7 @@ test('Node journal time seeking restores exact stops and clears debugger across 
       elapsedMs: 200,
       worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
       source: history.configuration.source,
-      frame: { id: 1, name: 'notifyManager', line: 1, column: 1 },
+      frame: { id: 1, name: 'batchQueue', line: 1, column: 1 },
       variables: [{ name: 'nextTheme', value: 'dark', variablesReference: 0 }],
       facts: [
         { path: 'nextTheme', mode: 'value', display: 'dark', type: 'string' },
@@ -1046,7 +1046,7 @@ test('Node journal time seeking restores exact stops and clears debugger across 
         version: 1,
         frames: [
           {
-            name: 'notifyManager',
+            name: 'batchQueue',
             line: 1,
             column: 1,
             source: {
@@ -1236,7 +1236,7 @@ test('time seeking in a second opened Node history presents its own stop instead
         elapsedMs: 200,
         worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
         source: history.configuration.source,
-        frame: { id: 1, name: 'notifyManager', line: 1, column: 1 },
+        frame: { id: 1, name: 'batchQueue', line: 1, column: 1 },
         variables: [{ name: 'nextTheme', value, variablesReference: 0 }],
         facts: [
           { path: 'nextTheme', mode: 'value', display: value, type: 'string' },
@@ -1245,7 +1245,7 @@ test('time seeking in a second opened Node history presents its own stop instead
           version: 1,
           frames: [
             {
-              name: 'notifyManager',
+              name: 'batchQueue',
               line: 1,
               column: 1,
               source: {
@@ -1349,7 +1349,7 @@ test('reopening a Node history after the learner stops its historical debugger r
       elapsedMs: 200,
       worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
       source: history.configuration.source,
-      frame: { id: 1, name: 'notifyManager', line: 1, column: 1 },
+      frame: { id: 1, name: 'batchQueue', line: 1, column: 1 },
       variables: [{ name: 'nextTheme', value: 'dark', variablesReference: 0 }],
       facts: [
         { path: 'nextTheme', mode: 'value', display: 'dark', type: 'string' },
@@ -1358,7 +1358,7 @@ test('reopening a Node history after the learner stops its historical debugger r
         version: 1,
         frames: [
           {
-            name: 'notifyManager',
+            name: 'batchQueue',
             line: 1,
             column: 1,
             source: {
@@ -2680,7 +2680,7 @@ test('saving without a captured session leaves the learning status hidden', asyn
   }
 })
 
-test('explicit learning save verifies durable context and labels missing summary and debugger history as partial', async () => {
+test('explicit learning save verifies durable context, labels missing debugger history as partial and says that no summary is saved', async () => {
   // Arrange
   const harness = await recordedReaderHarness()
   try {
@@ -2694,7 +2694,10 @@ test('explicit learning save verifies durable context and labels missing summary
       harness.saveStatus.text,
       '$(warning) Learning partially saved · Open replay',
     )
-    assert.match(harness.saveStatus.tooltip, /learning summary and sequence/)
+    assert.match(
+      harness.saveStatus.tooltip,
+      /The chat's learning summary is not saved yet/,
+    )
     assert.match(harness.saveStatus.tooltip, /recorded debugger history/)
     assert.deepEqual(structuredClone(harness.saveStatus.command), {
       title: 'Open learning replay',
@@ -3398,7 +3401,7 @@ test('in Cursor, Show Variables leaves the Learning summary on the screen and as
 
     // Assert
     assert.equal(harness.isSummaryShown(), true)
-    assert.ok(harness.summaryPart.html.includes('id="learning-title"'))
+    assert.ok(harness.summaryPart.html.includes('id="learning-material"'))
     assert.deepEqual(harness.informationMessages.slice(messagesBefore), [])
   } finally {
     await harness.close()
@@ -3776,7 +3779,7 @@ test('inspecting a Node stop whose captured source differs from its recorded pos
       elapsedMs: 200,
       worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
       source: history.configuration.source,
-      frame: { id: 1, name: 'notifyManager', line: 1, column: 1 },
+      frame: { id: 1, name: 'batchQueue', line: 1, column: 1 },
       variables: [{ name: 'nextTheme', value: 'dark', variablesReference: 0 }],
       facts: [
         { path: 'nextTheme', mode: 'value', display: 'dark', type: 'string' },
@@ -3785,7 +3788,7 @@ test('inspecting a Node stop whose captured source differs from its recorded pos
         version: 1,
         frames: [
           {
-            name: 'notifyManager',
+            name: 'batchQueue',
             line: 1,
             column: 1,
             source: {
@@ -3874,7 +3877,7 @@ test('a Node stop selected on the timeline whose captured source differs from it
       elapsedMs: 200,
       worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
       source: history.configuration.source,
-      frame: { id: 1, name: 'notifyManager', line: 1, column: 1 },
+      frame: { id: 1, name: 'batchQueue', line: 1, column: 1 },
       variables: [{ name: 'nextTheme', value: 'dark', variablesReference: 0 }],
       facts: [
         { path: 'nextTheme', mode: 'value', display: 'dark', type: 'string' },
@@ -3883,7 +3886,7 @@ test('a Node stop selected on the timeline whose captured source differs from it
         version: 1,
         frames: [
           {
-            name: 'notifyManager',
+            name: 'batchQueue',
             line: 1,
             column: 1,
             source: {

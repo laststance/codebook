@@ -16,7 +16,7 @@ export type SourceRefusal = (
  * Verifies that a declared file resolves inside the repository and, where the declaration has its hash, still holds the bytes the article cites.
  * Called by {@link planRustTestExecution}, {@link planSwiftTestExecution} and {@link checkDeclaredStops} for the test file, the command and every stop's file.
  * @param workspaceRoot - The canonical repository root.
- * @param declared - The declared path and its SHA-256; a command has none, since `codebook_source` reads no script without an extension.
+ * @param declared - The declared path and its SHA-256; the command that builds a Swift test has none, since no article cites it.
  * @param label - How the refusal names the file (`Stop 0 source`).
  * @param refuse - Builds the profile's refusal.
  * @returns The declared path, the real one and the hash.

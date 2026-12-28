@@ -13,8 +13,9 @@ import {
   type NodeLearningSaveMessage,
 } from './utils/describeNodeLearningSave'
 import type { NodeTestVerdict } from './utils/describeNodeTestResult'
+import { describeReplayOutcome } from './utils/describeReplayOutcome'
 import type { CodebookDiagnostic } from './utils/formatCodebookDiagnostic'
-import type { NodeLearningPart } from './utils/listMissingNodeLearning'
+import type { NodeLearningCapturePart } from './utils/listMissingNodeLearning'
 import { offerOpenReplay } from './utils/offerOpenReplay'
 import { sanitizeCause } from './utils/sanitizeCause'
 import { sanitizedStack } from './utils/sanitizedStack'
@@ -60,12 +61,13 @@ type SaveState =
       stage: 'saved'
       verdict: NodeTestVerdict
       stops: number
+      explainedStops: number
       materialRevision: number
     }
   | {
       stage: 'partial'
       verdict: NodeTestVerdict
-      missing: NodeLearningPart[]
+      missing: NodeLearningCapturePart[]
       /** What a passed test's run went on without, when no missing part names it. */
       captureReason?: string
       materialRevision: number
@@ -78,7 +80,7 @@ const NOTHING_RECORDED =
 
 /**
  * Owns the Save of a test run's learning replay from the status item: its stages, the question before the result, the receipts with the material revision each read, the retry of each failed stage and the notifications, so the Study workspace only wires its status item and commands to it (EN14).
- * Save stops the run, which settles its continuation and seals its history, then reads the store's one summary of the history: saved only for a complete history with nothing missing and a passing verdict, else partially saved with every missing part named and one notification that offers an explanation only for an explanation gap. A stop that was rejected retries the stop; a read after the seal that failed retries the read without a second seal; a seal that failed opens the retained history.
+ * Save stops the run, which settles its continuation and seals its history, then reads the store's one summary of the history: saved only for a complete history with nothing missing and a passing verdict, else partially saved with every part named that the recording lacks. What the chat's explanation leaves out never makes a replay partial. A stop that was rejected retries the stop; a read after the seal that failed retries the read without a second seal; a seal that failed opens the retained history.
  * @example
  * const save = new NodeLearningSave(host)
  * statusItem.text = save.item(record)?.text
@@ -264,15 +266,21 @@ export class NodeLearningSave {
     if (this.removed.has(studyId)) return
     const state = savedStateOf(summary)
     this.setState(studyId, state)
-    if (state.stage === 'saved') return
-    const notice = describeNodeLearningSave({
-      kind: 'partial-notice',
-      result: record.nodeResult,
-      explanations: summary.learningMissing,
-      capture: summary.captureMissing,
-      captureReason: state.captureReason,
-    })
-    offerOpenReplay(this.host, 'warning', notice, studyId, (error) => {
+    const isSaved = state.stage === 'saved'
+    const isExplained = summary.learningCoverage !== 'none'
+    // The item says all there is to say of a complete replay with its explanation.
+    if (isSaved && isExplained) return
+    const notice = isSaved
+      ? describeReplayOutcome('Test', { kind: 'explanation-missing' })
+      : describeNodeLearningSave({
+          kind: 'partial-notice',
+          result: record.nodeResult,
+          isExplained,
+          capture: summary.captureMissing,
+          captureReason: state.captureReason,
+        })
+    const severity = isSaved ? 'information' : 'warning'
+    offerOpenReplay(this.host, severity, notice, studyId, (error) => {
       // A rejected notification or open is reported to the Output channel, not dropped.
       this.logFailure(studyId, 'save:open-replay', error)
     })
@@ -396,6 +404,7 @@ export class NodeLearningSave {
             kind: 'saved',
             verdict: state.verdict,
             stops: state.stops,
+            explainedStops: state.explainedStops,
           }),
           {
             title: NODE_LEARNING_SAVE_ACTION.openReplay,
@@ -520,25 +529,27 @@ function asksBeforeEnding(record: StudyRecord): boolean {
 
 /**
  * Decides whether a sealed history counts as saved learning or as a part of it; called by {@link NodeLearningSave.readSaved}.
- * Saved needs nothing missing, a passing test and a history that is complete: a run can pass without a stop or a value it was asked for.
+ * Saved needs a recording that lacks nothing, a passing test and a history that is complete: a run can pass without a stop or a value it was asked for. What no step explains does not count.
  * @param summary - The sealed history's summary.
- * @returns The state of the Save, with every missing part and what a passed test's run went on without for a partial one.
+ * @returns The state of the Save, with every part the recording lacks and what a passed test's run went on without for a partial one.
  * @example savedStateOf(summaryOfFailedTest) // => { stage: 'partial', verdict: 'Test failed · exit code 1', missing: [], materialRevision: 1 }
  */
 function savedStateOf(
   summary: NodeTestHistorySummary,
 ): Extract<SaveState, { stage: 'saved' | 'partial' }> {
-  const { verdict, materialRevision } = summary
-  const missing: NodeLearningPart[] = [
-    ...summary.learningMissing,
-    ...summary.captureMissing,
-  ]
+  const { verdict, materialRevision, captureMissing: missing } = summary
   const isSaved =
     !missing.length &&
     summary.testResult === 'passed' &&
     summary.status === 'complete'
   return isSaved
-    ? { stage: 'saved', verdict, stops: summary.stopCount, materialRevision }
+    ? {
+        stage: 'saved',
+        verdict,
+        stops: summary.stopCount,
+        explainedStops: summary.explainedStopCount,
+        materialRevision,
+      }
     : {
         stage: 'partial',
         verdict,

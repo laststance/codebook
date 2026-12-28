@@ -6,7 +6,7 @@
  *
  * Listed in `explainer-families.mjs`.
  */
-import { checkCitation, checkFields, CITED_FIELDS, elementWith, listForm, objectOf, optional, pageScriptOf, placeLink, STILL_FIGURE, textOf, variantForm, variantFormOf } from './explainer-kit.mjs';
+import { ANY_NUMBER, checkCitation, checkFields, CITED_FIELDS, elementWith, listForm, objectOf, optional, pageScriptOf, placeLink, STILL_FIGURE, TEXT_LIMITS, textOf, variantForm, variantFormOf } from './explainer-kit.mjs';
 
 /** Bounds of a model: the characters of a formula and how deep it nests, the items of a list, the characters of a text, the work of one drawing ({@link spend}) and of all trial runs of a record, and the digits a formula may ask for. */
 const MODEL_LIMITS = { formula: 240, depth: 24, list: 512, text: 2_000, work: 300_000, trials: 3_000_000, digits: 6 };
@@ -932,8 +932,13 @@ const pageLines = () => [
 
 // ---- Checks: the publisher's part ----
 
-/** Bounds of a record: its sources, the characters of its texts, the names of a list of constants or columns, the parts of a figure, the results an author worked out, and the steps of an input and of a clock. */
-const RECORD_LIMITS = { sources: 8, simplifies: 300, label: 40, unit: 12, sentence: 300, names: 12, constants: 600, parts: 4, lanes: 6, results: 12, steps: 2_000, clockSteps: 240 };
+/**
+ * Bounds of a record. Its running texts have the one of every figure ({@link TEXT_LIMITS}); how many sources, parts, lanes and results it has is ended by the page and by the work a figure may do ({@link MODEL_LIMITS}).
+ * - `label`, `unit`: words inside a drawing or beside a control, which would run over the bars and marks.
+ * - `names`, `constants`: the names of one list, table or set of values, and the plain values of one constant. More of them are a table of the project and no small model.
+ * - `steps`, `clockSteps`: the steps of an input, more than a slider has places, and of a clock, which shows four in a second and so runs one minute at most.
+ */
+const RECORD_LIMITS = { label: 40, unit: 12, names: 40, constants: 600, steps: 2_000, clockSteps: 240 };
 /** A name of a record: a letter first, so none is `__proto__`, which an object would take for its prototype. */
 const MODEL_NAME = /^[A-Za-z]\w{0,31}$/;
 /** The words a formula reads for itself, so nothing of a record may take one as its name. */
@@ -1006,40 +1011,40 @@ function modelKinds() {
   /** The form of one variant; its `type` has chosen it already. */
   const part = fields => objectOf({ type: textOf(20), ...fields });
   const partForm = variantForm({
-    timeline: part({ from: amount, to: amount, unit: optional(plainText(RECORD_LIMITS.unit)), lanes: listForm(1, RECORD_LIMITS.lanes, laneForm) }),
+    timeline: part({ from: amount, to: amount, unit: optional(plainText(RECORD_LIMITS.unit)), lanes: listForm(1, ANY_NUMBER, laneForm) }),
     bars: part({ rows: formula, label: shownText(RECORD_LIMITS.label), size: formula, to: optional(amount), text: shownText(RECORD_LIMITS.label, 'row'), tone: optional(tone) }),
-    prose: part({ text: shownText(600, 'result') }),
+    prose: part({ text: shownText(TEXT_LIMITS.text, 'result') }),
   });
   const inputFields = { id: modelName, label: plainText(RECORD_LIMITS.label), min: plainNumber, max: plainNumber, step: plainNumber, start: plainNumber, unit: optional(plainText(RECORD_LIMITS.unit)) };
   const inputForm = variantForm({ number: part(inputFields), clock: part(inputFields) });
   const casesForm = ([least, most]) => objectOf({ id: modelName, values: listForm(least, most, objectOf({ is: caseValue, label: shownText(RECORD_LIMITS.label) })) });
-  const sayText = shownText(RECORD_LIMITS.sentence, 'result'), sayLines = listForm(1, 8, objectOf({ when: optional(formula), text: sayText, tone: optional(tone) }));
+  const sayText = shownText(TEXT_LIMITS.text, 'result'), sayLines = listForm(1, ANY_NUMBER, objectOf({ when: optional(formula), text: sayText, tone: optional(tone) }));
   const sayForm = Object.assign((value, place, report) => (Array.isArray(value) ? sayLines : sayText)(value, place, report), sayLines, sayText);
   const modelFields = ({ inputs, cases }) => ({
-    sources: listForm(1, RECORD_LIMITS.sources, objectOf(CITED_FIELDS)),
-    simplifies: plainText(RECORD_LIMITS.simplifies),
+    sources: listForm(1, ANY_NUMBER, objectOf(CITED_FIELDS)),
+    simplifies: plainText(TEXT_LIMITS.text),
     inputs: listForm(1, inputs, inputForm),
     ...(cases && { cases: casesForm(cases) }),
     lists: optional(namedForm(keeping('constant', (value, place, report) => constant(value, place, report)))),
     tables: optional(namedForm(objectOf({ from: optional(formula), rows: optional(listForm(1, MODEL_LIMITS.list, writtenRow)), columns: optional(namedForm(formula)) }))),
     values: optional(namedForm(formula)),
-    show: listForm(1, RECORD_LIMITS.parts, partForm),
+    show: listForm(1, ANY_NUMBER, partForm),
     say: sayForm,
-    expect: listForm(2, RECORD_LIMITS.results, objectOf({ with: givenInputs, is: formula })),
+    expect: listForm(2, ANY_NUMBER, objectOf({ with: givenInputs, is: formula })),
   });
   const kind = (limits, checkKind = checkNoClock) => {
     const fields = modelFields(limits);
     return {
       fields, namesAllAtOnce: true,
       check: (record, read, report) => { checkModel(record, fields, report, () => checkKind(record, report), (source, place) => checkCitation(source, place, read, report)); },
-      draw: drawModelFigure, explanationOf: ({ simplifies }) => [simplifies], wordsOf: triedWordsOf,
+      draw: drawModelFigure, wordsOf: triedWordsOf,
     };
   };
   return new Map([
     ['live-figure', kind({ inputs: 3 })],
     ['reactive-document', kind({ inputs: 5 }, checkReactiveDocument)],
     ['simulation', kind({ inputs: 4 }, checkSimulation)],
-    ['small-multiples', kind({ inputs: 2, cases: [3, 12] })],
+    ['small-multiples', kind({ inputs: 2, cases: [2, ANY_NUMBER] })],
     ['side-by-side-mechanism', kind({ inputs: 3, cases: [2, 2] })],
   ]);
 }
@@ -1206,7 +1211,7 @@ function keptTextsOf({ value, form: { isRow, keeps, stands }, place }) {
 }
 /**
  * Refuses a formula that would stand on the page as it is written, because nothing in its field marks it as one.
- * Why: a chat writes `rows`, `size` and `tone` as bare formulas and `text` beside them the same way; the page then showed `it == -1 ? '…' : text(it)` beside every bar.
+ * Why: `rows`, `size` and `tone` take bare formulas, so an author writes `text` beside them the same way; the page would then show the formula itself, such as `it > 3 ? 'late' : text(it)`, beside every bar.
  * Called by {@link checkModel}, also beside other mistakes.
  * @example checkKeptTexts(record, fields, report) // notes "show[1].text: is a formula, but here it stays the text it is; write it in braces: …"
  */
@@ -1323,11 +1328,10 @@ function checkSimulation(record, report) {
   if (clocks.length !== 1) return report.add('inputs', 'needs exactly one of the type “clock”: the time the reader lets run.');
   if (isInProse(record, clocks[0].id)) report.add('show', `needs the clock outside of the sentences: its control holds the Run button. Say its time in “say” instead of {${clocks[0].id}}.`);
 }
-/** Checks that a Reactive Document has its sentence and that every input stands in it. Called by {@link checkModel}. @example checkReactiveDocument(record, report) // notes "show: needs one part of the type “prose”…" */
+/** Checks that a Reactive Document has a sentence. An input that stands in none gets its slider, as in the other kinds ({@link drawControls}). Called by {@link checkModel}. @example checkReactiveDocument(record, report) // notes "show: needs a part of the type “prose”…" */
 function checkReactiveDocument(record, report) {
   checkNoClock(record, report);
-  if (record.show.filter(({ type }) => type === 'prose').length !== 1) return report.add('show', 'needs one part of the type “prose”: the sentence whose numbers the reader changes.');
-  record.inputs.forEach(({ id }, index) => { if (!isInProse(record, id)) report.add(`inputs[${index}]`, `stands nowhere in the sentence; write {${id}} where its number belongs.`); });
+  if (!record.show.some(({ type }) => type === 'prose')) report.add('show', 'needs a part of the type “prose”: the sentences whose numbers the reader changes.');
 }
 /**
  * Checks what the fields of a small model say together. What can be told without a calculation is told beside the mistakes of single fields; the trial runs and the worked-out results follow once all of that holds.

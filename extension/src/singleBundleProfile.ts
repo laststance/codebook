@@ -1,6 +1,6 @@
 import type { OneBasedLine } from './domainTypes'
 import type { StudyError } from './errors'
-import type { SourceMapLimitName, SourceMapLimits } from './sourceMapLimits'
+import type { SourceMapLimitName } from './sourceMapLimits'
 
 /**
  * The refusals an adapter words for the shared single-bundle read and seal.
@@ -20,7 +20,7 @@ type SingleBundleRefusals = Readonly<{
     line: OneBasedLine,
     citationEndLine: number,
   ) => StudyError
-  /** A reading limit was reached; `limit` names it and `limitValue` is the profile's value of it. */
+  /** A reading limit was reached; `limit` names it and `limitValue` is its value. */
   mapLimit: (limit: SourceMapLimitName, limitValue: number) => StudyError
   /** The served bundle or map is not in a form the module reads. */
   mapUnreadable: (problem: string) => StudyError
@@ -31,14 +31,12 @@ type SingleBundleRefusals = Readonly<{
 }>
 
 /**
- * What differs between adapters that serve one development bundle: refusal wording, size limits, which entry-page script is the bundle and where its map is.
+ * What differs between adapters that serve one development bundle: refusal wording, which entry-page script is the bundle and where its map is.
  *
  * Why it exists: the discovery, read, cache and seal are one module ({@link sealSingleBundleStop}) used by react-scripts and Expo web; an adapter passes its profile instead of copying the code. Built once per adapter ({@link REACT_SCRIPTS_SINGLE_BUNDLE_PROFILE}).
  */
 export type SingleBundleProfile = Readonly<{
   refusals: SingleBundleRefusals
-  /** The limits of every read of the bundle and map; the adapter passes the same object to the verifier through the sealed bundle's `limits`. */
-  limits: SourceMapLimits
   /**
    * Picks the development bundle from the entry page's `<script src>` addresses on the owned origin.
    * Called by {@link findSingleBundleUrl} with a lazy iterable, in document order: a selector that stops early never resolves later tags.

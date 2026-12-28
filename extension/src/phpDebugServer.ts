@@ -491,8 +491,8 @@ export class PhpDebugServer extends OwnDebugServer<PhpPause> {
   }
 
   private isChosen(test: PhpRunningTest | undefined): boolean {
-    const { testClass, testName } = this.target.test
-    return test?.testClass === testClass && test.testName === testName
+    const { testClass = test?.testClass, testName } = this.target.test
+    return test?.testClass === testClass && test?.testName === testName
   }
 
   /** What the reader of one pause asks through; once the process went on it gives nothing, also at a later pause. */

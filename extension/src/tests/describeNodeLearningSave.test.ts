@@ -32,22 +32,19 @@ test('the Save item reads preparing, then the stops reached during the run, then
   })
 })
 
-// Value: protects=the saved and partially saved states, with every missing part in order and the verdict; fails_when=a part is dropped or reordered, or a failing test with nothing missing reads Missing; why_new=Save named "complete execution/capture evidence" for every gap (DS9, X3); seam=none; no_claim=how the parts are found (listMissingNodeLearning tests)
-test('saved reads the verdict and every stop explained, and partially saved names each missing part in order', () => {
+// Value: protects=the saved state, which only counts the explained stops, and the partial one, which names what the recording lacks; fails_when=a stop without an explanation makes the item partial, or a part the recording lacks is dropped; seam=none; no_claim=how the parts are found (listMissingNodeLearning tests)
+test('saved counts the explained stops, and partially saved names what the recording lacks', () => {
   // Arrange / Act
   const saved = describeNodeLearningSave({
     kind: 'saved',
     verdict: 'Test passed · exit code 0',
     stops: 2,
+    explainedStops: 1,
   })
   const partial = describeNodeLearningSave({
     kind: 'partial',
     verdict: 'Test passed · exit code 0',
-    missing: [
-      { kind: 'stop', stop: 2 },
-      { kind: 'result' },
-      { kind: 'stop-state', stop: 1 },
-    ],
+    missing: [{ kind: 'stop-state', stop: 1 }, { kind: 'execution' }],
   })
   const failingWithNothingMissing = describeNodeLearningSave({
     kind: 'partial',
@@ -59,7 +56,7 @@ test('saved reads the verdict and every stop explained, and partially saved name
   assert.deepEqual(saved, {
     text: '$(check) Learning saved · Open replay',
     tooltip:
-      'Saved: Test passed · exit code 0 · capture complete · 2 of 2 stops explained. Opens the test replay.',
+      'Saved: Test passed · exit code 0 · capture complete · 1 of 2 stops explained. Opens the test replay.',
   })
   assert.equal(
     partial.text,
@@ -67,7 +64,7 @@ test('saved reads the verdict and every stop explained, and partially saved name
   )
   assert.equal(
     partial.tooltip,
-    'Saved available learning · Test passed · exit code 0 · Missing: an explanation step for stop 2, an explanation step for the result, recorded debugger state of stop 1. Open replay to inspect retained evidence.',
+    'Saved available learning · Test passed · exit code 0 · Missing: recorded debugger state of stop 1, complete execution evidence. Open replay to inspect retained evidence.',
   )
   assert.equal(
     failingWithNothingMissing.tooltip,
@@ -113,7 +110,7 @@ test('a rejected stop, a failed read-back and a failed seal each name their stag
   assert.ok(!sealFailed.tooltip?.includes(longCause))
 })
 
-// Value: protects=the question before the result and the partial-save notification, which offers an explanation only for an explanation gap; fails_when=the question loses the stop count, a capture gap is offered to the chat, or a sentence appears that does not apply; why_new=Save ended a live test silently and offered no recovery (DS8, DS9, X3); seam=none; no_claim=when NodeLearningSave raises them
+// Value: protects=the question before the result and the partial-save notification, which names only what the recording lacks; fails_when=the question loses the stop count, the notice asks the chat for an explanation of an entry, or a sentence appears that does not apply; seam=none; no_claim=when NodeLearningSave raises them
 test('the question names the stops reached, and the partial notice composes only the sentences that apply', () => {
   // Arrange / Act
   const question = describeNodeLearningSave({
@@ -124,20 +121,20 @@ test('the question names the stops reached, and the partial notice composes only
   const failingWithGaps = describeNodeLearningSave({
     kind: 'partial-notice',
     result: { exitCode: 1, signal: null },
-    explanations: [{ kind: 'stop', stop: 2 }],
+    isExplained: true,
     capture: [{ kind: 'stop-state', stop: 2 }],
   })
   const signalled = describeNodeLearningSave({
     kind: 'partial-notice',
     result: { exitCode: null, signal: 'SIGTERM' },
-    explanations: [],
+    isExplained: true,
     capture: [],
   })
-  const explanationOnly = describeNodeLearningSave({
+  const unexplained = describeNodeLearningSave({
     kind: 'partial-notice',
     result: { exitCode: 0, signal: null },
-    explanations: [{ kind: 'summary' }],
-    capture: [],
+    isExplained: false,
+    capture: [{ kind: 'execution' }],
   })
 
   // Assert
@@ -146,7 +143,7 @@ test('the question names the stops reached, and the partial notice composes only
     actions: ['Save now'],
   })
   assert.deepEqual(failingWithGaps, {
-    text: 'Learning partially saved. The test did not pass (exit code 1); the replay holds the failing run. Ask the chat for an explanation step for stop 2, then save again. Not recorded: recorded debugger state of stop 2. An explanation cannot add them; only a new test run records them.',
+    text: 'Learning partially saved. The test did not pass (exit code 1); the replay holds the failing run. Not recorded: recorded debugger state of stop 2. An explanation cannot add them; only a new test run records them.',
     actions: ['Open replay'],
   })
   assert.equal(
@@ -154,8 +151,8 @@ test('the question names the stops reached, and the partial notice composes only
     'Learning partially saved. The test ended by signal SIGTERM; the replay holds the run up to it.',
   )
   assert.equal(
-    explanationOnly.text,
-    'Learning partially saved. Ask the chat for learning summary and sequence, then save again.',
+    unexplained.text,
+    "Learning partially saved. Not recorded: complete execution evidence. An explanation cannot add them; only a new test run records them. The chat's explanation is not saved yet.",
   )
 })
 

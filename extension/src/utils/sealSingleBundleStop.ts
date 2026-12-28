@@ -12,8 +12,6 @@ import type {
 import {
   DEFAULT_SOURCE_MAP_LIMITS,
   SOURCE_MAP_LIMIT_FIELD,
-  type SourceMapLimitName,
-  type SourceMapLimits,
 } from '../sourceMapLimits'
 
 import { readRepositoryBuildText } from './readRepositoryBuildText'
@@ -22,6 +20,7 @@ import {
   type SingleBundleCache,
   type SingleServedBundle,
 } from './readSingleServedBundle'
+import { scanLimitOf } from './scanLimitOf'
 import { sourceMapMappedPositions } from './sourceMapMappedPositions'
 
 /** What {@link sealSingleBundleStop} needs. */
@@ -114,36 +113,6 @@ function normalizeMapSource(entry: string): string {
 }
 
 /**
- * Names the scan limit a map walk that found nothing stopped at, by replaying the walk's three counters in its own order.
- *
- * Why it exists: {@link sourceMapMappedPositions} only says the scan was incomplete, and the `map-limit` refusal names the limit. Called by {@link sealSingleBundleStop}.
- * @param mappings - The map's `mappings` string.
- * @param limits - The limits the walk ran under.
- * @returns The first limit the walk of {@link walkSourceMapSegments} reaches.
- * @example scanLimitOf(';'.repeat(100_001), DEFAULT_SOURCE_MAP_LIMITS) // => 'mapped-generated-lines'
- */
-function scanLimitOf(
-  mappings: string,
-  limits: SourceMapLimits,
-): SourceMapLimitName {
-  let segmentsRead = 0
-  let generatedLinesRead = 1
-  for (let cursor = 0; cursor <= mappings.length; cursor++) {
-    if (cursor === limits.mappedScannedChars && cursor < mappings.length)
-      return 'mapped-scanned-chars'
-    const delimiter = mappings[cursor]
-    // A segment ends at a comma, a semicolon or the end of the map.
-    if (cursor !== mappings.length && delimiter !== ',' && delimiter !== ';')
-      continue
-    if (++segmentsRead > limits.mappedSegments)
-      return 'mapped-position-segments'
-    if (delimiter === ';' && ++generatedLinesRead > limits.mappedGeneratedLines)
-      return 'mapped-generated-lines'
-  }
-  return 'mapped-position-segments'
-}
-
-/**
  * Finds the one `sources` entry of the served map that names the stop file.
  * @param servedBundles - Every served script with its map.
  * @param stopPath - The stop file's canonical path.
@@ -203,7 +172,7 @@ function locateStop(
  * @param segments - The file's path below the package, split at slashes.
  * @param request - The seal request, for the signal.
  * @returns The packed text; `undefined` when the file does not exist.
- * @example await readPackedText('/private/node_modules/redux', ['src', 'a.ts'], request) // => 'export const a = 1\n'
+ * @example await readPackedText('/private/node_modules/@acme/widgets', ['src', 'a.ts'], request) // => 'export const a = 1\n'
  */
 async function readPackedText(
   packedRoot: string,
@@ -271,10 +240,10 @@ function unvouchedTextRefusal(
  * Why it exists: the executed bytes are checked against these served bytes before the click. The stop file must be named in the served map by the canonical path of the app (real root joined with the package-relative path), with retained text equal to the checked-out file. Called by each single-bundle adapter's `readBundle` once per stop ({@link sealReactScriptsStop}; the Expo adapter).
  * Only this stop's retained text is kept in the sealed map; the other sources keep their names so the map still locates the stop.
  * @param request - The app, the stop, the owned origin and the run's cache.
- * @param profile - The adapter's profile: refusal wording, limits, bundle selection and map address.
+ * @param profile - The adapter's profile: refusal wording, bundle selection and map address.
  * @param library - Set for a stop in the checked-out library: the checks run in order stale, not-in-build, unmapped and refuse with the library's own refusals instead of `SOURCE_CHANGED`; absent, the seal is byte-identical to an app stop's.
  * @param readServed - Reads the served scripts and maps; absent, the profile's one bundle is read.
- * @returns The sealed bundle (served bytes unchanged) with the discovery measurements, and `limits` when the profile's limits are not today's defaults, so the run applies them to its verifier and source resources.
+ * @returns The sealed bundle (served bytes unchanged) with the discovery measurements.
  * @throws The profile's refusals (`nodeModules`, `outsidePackage`, `notInEntryBundle`, `ambiguousSource`, `unmappedLine`, `mapLimit`, `mapUnreadable`); the profile's `sourceChanged` (`SOURCE_CHANGED`) when the file differs from the accepted article or from the compiled text.
  * @example
  * const { bundle } = await sealSingleBundleStop({ appRoot, packageRootRelative: '.', packageRelativePath: 'src/App.js', source, citationEndLine: 12, ownedOrigin, signal, cache }, REACT_SCRIPTS_SINGLE_BUNDLE_PROFILE)
@@ -285,7 +254,7 @@ export async function sealSingleBundleStop(
   library?: SingleBundleLibraryRoute,
   readServed?: ServedBundlesReader,
 ) {
-  const { refusals, limits } = profile
+  const { refusals } = profile
   // An adapter that serves several scripts brings its own reader; the others read their one bundle.
   const readAll: ServedBundlesReader =
     readServed ??
@@ -347,8 +316,6 @@ export async function sealSingleBundleStop(
     stopIndex,
     source.line,
     request.citationEndLine,
-    undefined,
-    limits,
   )
   if (!scan.positions.length) {
     if (scan.complete)
@@ -357,9 +324,12 @@ export async function sealSingleBundleStop(
         source.line,
         request.citationEndLine,
       )
-    // The scan stopped at a limit: name which one, with the profile's value of it.
-    const reached = scanLimitOf(served.map.mappings, limits)
-    throw refusals.mapLimit(reached, limits[SOURCE_MAP_LIMIT_FIELD[reached]])
+    // The scan stopped at a limit: name which one, with its value.
+    const reached = scanLimitOf(served.map.mappings)
+    throw refusals.mapLimit(
+      reached,
+      DEFAULT_SOURCE_MAP_LIMITS[SOURCE_MAP_LIMIT_FIELD[reached]],
+    )
   }
   const sourceMap = JSON.stringify({
     ...served.map,
@@ -370,8 +340,8 @@ export async function sealSingleBundleStop(
       index === stopIndex ? sourceText : '',
     ),
   })
-  if (Buffer.byteLength(sourceMap) > limits.mapBytes)
-    throw refusals.mapLimit('map-bytes', limits.mapBytes)
+  if (Buffer.byteLength(sourceMap) > DEFAULT_SOURCE_MAP_LIMITS.mapBytes)
+    throw refusals.mapLimit('map-bytes', DEFAULT_SOURCE_MAP_LIMITS.mapBytes)
   const bundle: BundleSource = {
     sourcePath: sources[stopIndex]!,
     mapSource: sources[stopIndex]!,
@@ -390,8 +360,6 @@ export async function sealSingleBundleStop(
       candidates: [served.bundleUrl],
       manifestHash: served.bundleHash,
     },
-    // Only an adapter with its own limits names them; the others return what they always did.
-    ...(limits === DEFAULT_SOURCE_MAP_LIMITS ? {} : { limits }),
   }
 }
 

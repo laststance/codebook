@@ -1258,7 +1258,7 @@ export class RepositoryReader {
    * Closes the read-only cited-source tabs this reader showed once its Wiki closes, so the learner's own front tab of their groups comes back; called by {@link close} (Close Repository Wiki) and when the Wiki's tab is closed by hand ({@link ensurePanel}), Cycle 0046 row 641.
    * The reader shows a citation in front of the first group without preview (`openSource`), over the learner's own file, also for an agent's open the learner never chose; it serves the Wiki beside it, whose article, refresh and navigation no longer reach it once the Wiki is gone, and the learner's current file stays one Open Current File away. The editor brings the group's most recently active other tab to the front with its view state, the caret and scroll (VS Code 1.140.0 `workbench.desktop.main.js` 705:24141, 988:96536; Cursor 3.23.12 17264:12900, 11678:22600). A tab the learner pinned stays, and so does every cited source of a group that holds nothing else: its close would remove that group under `closeEmptyGroups` (VS Code 1106:79878). Only the copies this reader showed go ({@link shownCitedSources}, row 662): a copy an earlier reader left was settled when this reader was made ({@link retireCopiesOfEarlierReaders}), and one that stayed then, because the learner read in it, stays. A close the editor refuses leaves the tabs as they are.
    * The closing Wiki's own tab is no other tab of its group: the editor still lists it right after the panel's disposal, which reaches the editor after this call (VS Code 1.140.0 `extensionHostProcess.js` 295:115246; Cursor 3.23.12 203:121183), and it leaves with the Wiki, so a copy the learner moved beside the Wiki is its group's only tab once the Wiki is gone and stays (Cycle 0046 row 687).
-   * @example this.retireCitedSourceTabs() // the learner's login-form.tsx is in front of the first group again
+   * @example this.retireCitedSourceTabs() // the learner's sign-in-form.tsx is in front of the first group again
    */
   private retireCitedSourceTabs(): void {
     this.closeCitedSourceTabs(
@@ -1271,7 +1271,7 @@ export class RepositoryReader {
    * Closes the cited-source copies of this reader's earlier citations once {@link open} or {@link revealDeferredCitation} has shown another, Cycle 0046 row 652: each citation has a copy of its own (its article, revision and citation are in the URI, {@link openSourceDocument}), so every citation followed added a tab until the Wiki closed.
    * Only the copies this reader showed go ({@link shownCitedSources}, row 662). Besides the rules of {@link retireCitedSourceTabs} (a pinned tab and the only tabs of a group stay), the copy on screen stays, and so does a copy that has the keyboard: the learner reads in it ({@link isReadInByLearner}).
    * @param shown - The copy of the citation on screen.
-   * @example this.retireStaleCitedSources(opened.uri) // the module.ts copy leaves; the order.ts copy stays in front of the learner's login-form.tsx
+   * @example this.retireStaleCitedSources(opened.uri) // the module.ts copy leaves; the order.ts copy stays in front of the learner's sign-in-form.tsx
    */
   private retireStaleCitedSources(shown: vscode.Uri): void {
     const keyboard = vscode.window.activeTextEditor
@@ -1287,7 +1287,7 @@ export class RepositoryReader {
    * Closes, when a reader is made, the cited-source copies a reader before it left in the window, Cycle 0046 row 652; called once by the constructor, when this reader has shown no copy yet, so every copy present is an earlier reader's.
    * A disposed reader leaves its copies at a change of the workspace's folders and when a change of the first folder or the entry into a workspace restarts the extension host while the window stays (VS Code 1.140.0 `workbench.desktop.main.js` 4406:37553, 5281:6726; Cursor 3.23.12 20081:12211, 20392:3521); the extension makes the next reader at once. A window's close or reload brings no copy back: an editor group saves only the editors that have a serializer (VS Code 705:29495; Cursor 17264:18404), and a content provider's document opens as a resource editor input (VS Code 990:43737; Cursor 17388:51646), `workbench.editors.resourceEditorInput`, for which neither editor registers one (VS Code 705:31939 beside 993:5962; Cursor 11678:61617 beside 17388:58117).
    * A pinned copy, the only tabs of a group and a copy that has the keyboard stay ({@link isReadInByLearner}); this reader's later closes leave such a copy alone, since it never showed it ({@link retireCitedSourceTabs}, row 662).
-   * @example this.retireCopiesOfEarlierReaders() // the module.ts copy the disposed reader showed leaves; the learner's login-form.tsx is in front again
+   * @example this.retireCopiesOfEarlierReaders() // the module.ts copy the disposed reader showed leaves; the learner's sign-in-form.tsx is in front again
    */
   private retireCopiesOfEarlierReaders(): void {
     const keyboard = vscode.window.activeTextEditor
@@ -1376,7 +1376,7 @@ export class RepositoryReader {
    * @returns
    * - The group's unpinned cited-source tabs that are not kept, while the group holds another tab too that is not leaving.
    * - No tab for a group that holds only such tabs and leaving ones, and for a group without them.
-   * @example this.retirableCitedSources(firstGroup, () => false, () => false) // => [the order.ts citation tab] beside the learner's login-form.tsx
+   * @example this.retirableCitedSources(firstGroup, () => false, () => false) // => [the order.ts citation tab] beside the learner's sign-in-form.tsx
    */
   private retirableCitedSources(
     group: vscode.TabGroup,

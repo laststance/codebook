@@ -8,9 +8,9 @@
  * @param presentationHint - The DAP scope hint; js-debug marks Local, Block, Catch Block and With Block as `locals`.
  * @returns Whether this scope may be copied into the durable snapshot.
  * @example
- * shouldCaptureReplayScope(0, 'ローカル: fetchInvoiceById', 'locals') // true
+ * shouldCaptureReplayScope(0, 'ローカル: fetchOrderById', 'locals') // true
  * shouldCaptureReplayScope(0, 'Closure', 'arguments') // false
- * shouldCaptureReplayScope(0, 'Local: fetchInvoiceById') // true
+ * shouldCaptureReplayScope(0, 'Local: fetchOrderById') // true
  * shouldCaptureReplayScope(0, 'Global') // false
  */
 export function shouldCaptureReplayScope(

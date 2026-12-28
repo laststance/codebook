@@ -30,6 +30,7 @@ import type { GeneratedPosition } from './isGeneratedPositionBefore'
 import { isModuleInAnotherLayer } from './isModuleInAnotherLayer'
 import { isPauseInScript } from './isPauseInScript'
 import { isSameGeneratedPosition } from './isSameGeneratedPosition'
+import { nextModuleAddressesOf } from './nextModuleAddressesOf'
 import {
   isNodeApiHit,
   isViteServerHit,
@@ -578,10 +579,10 @@ export function isScriptOfRouteHandlerStop(
       acknowledgedId: candidate.breakpoint?.acknowledgedId(session),
       hitIds,
     })
-  return sameScriptUrl(
-    `webpack-internal:///(${webpackProfileOf(candidate.kind).layer})/./${candidate.packageRelative}`,
-    scriptUrl,
-  )
+  return nextModuleAddressesOf(
+    webpackProfileOf(candidate.kind).layer,
+    `./${candidate.packageRelative}`,
+  ).some((address) => sameScriptUrl(address, scriptUrl))
 }
 
 /**
@@ -627,7 +628,7 @@ export function translateLibraryFrame(
  * @param layer - The layer of the copy asked about.
  * @param scriptUrl - The address the runtime announced for the script.
  * @returns `true` for a library stop whose module in that layer has the script's address; `false` for an app file's stop and every other script.
- * @example isLibraryModuleIn(stop, 'pages-dir-node', 'webpack-internal:///(pages-dir-node)/../../packages/lib/build/modern/core.js') // true for a stop in packages/lib/src/core.ts
+ * @example isLibraryModuleIn(stop, 'pages-dir-node', 'webpack-internal:///(pages-dir-node)/../../packages/lib/dist/esm/core.js') // true for a stop in packages/lib/src/core.ts
  */
 export function isLibraryModuleIn(
   stop: ServerStopPlace,
@@ -636,9 +637,8 @@ export function isLibraryModuleIn(
 ): boolean {
   return (
     stop.library !== undefined &&
-    isAnnouncedScriptOf(
-      `webpack-internal:///(${layer})/${stop.library.runtimePath}`,
-      scriptUrl,
+    nextModuleAddressesOf(layer, stop.library.runtimePath).some((address) =>
+      isAnnouncedScriptOf(address, scriptUrl),
     )
   )
 }

@@ -50,8 +50,8 @@ test('a command of another text is not taken for the line that has its number', 
     compareBashCommand('echo b', ['echo banana']),
     compareBashCommand('echo b', ['echo "b c"', 'echo b c']),
     compareBashCommand('echo "$a"', ["echo '$a'"]),
-    compareBashCommand('code_limited "$left" git "$@"', [
-      `eval "$(sed -n '/^code_limited() {$/,/^}$/p' scripts/dw)"`,
+    compareBashCommand('run_limited "$left" git "$@"', [
+      `eval "$(sed -n '/^run_limited() {$/,/^}$/p' scripts/ctl)"`,
     ]),
     compareBashCommand('die "no branch"', [
       `die() { printf 'version: %s\\n' "$1" >&2; exit 1; }`,

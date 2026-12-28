@@ -64,7 +64,7 @@ async function put(
  * @param directory - The app folder.
  * @param devScript - The `dev` script its `package.json` holds.
  * @param envText - The text of the app's `.env`, when it has one.
- * @example await writeViteApp('/tmp/repo/examples/react/basic', NESTED_VITE_DEV_SCRIPT)
+ * @example await writeViteApp('/tmp/repo/examples/starter/basic', NESTED_VITE_DEV_SCRIPT)
  */
 async function writeViteApp(
   directory: string,

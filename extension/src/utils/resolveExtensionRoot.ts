@@ -7,7 +7,7 @@ import { isInsideFolder } from './isInsideFolder'
 
 /**
  * Resolves the declared extension root to its realpath inside the repository.
- * Called by the extension source for both adapters: the unpacked extension's folder, or the WXT project folder.
+ * Called by the extension source for every adapter: the unpacked extension's folder, or the folder of the project that is built.
  * @param repositoryRoot - The repository's canonical path.
  * @param extensionRoot - The declared `extensionRoot`, relative to the repository.
  * @returns The folder's canonical absolute path.

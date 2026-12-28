@@ -120,12 +120,12 @@ function captureWith(facts: NodeTestFact[]): RustTestCapture {
   return {
     stopIndex: 0,
     source: {
-      path: 'crates/types/src/levenshtein.rs',
+      path: 'crates/types/src/near_misses.rs',
       hash: 'a'.repeat(64),
       line: 18,
       column: 9,
     },
-    frame: { name: 'closest_match_finds_typo', line: 18, column: 9 },
+    frame: { name: 'nearest_label_finds_typo', line: 18, column: 9 },
     facts,
     unavailableFacts: [],
     capturedAtMs: 0,
@@ -133,13 +133,13 @@ function captureWith(facts: NodeTestFact[]): RustTestCapture {
 }
 
 /** The file the real debugger's declared stop lies in (paths are canonical as given: its canonicalizer is the identity here). */
-const STOP_FILE = '/repo/crates/types/src/levenshtein.rs'
+const STOP_FILE = '/repo/crates/types/src/near_misses.rs'
 
 /** The real debugger's one declared stop: line 18, reading the `report` local. */
 const REPORT_STOP: CheckedRustStop = {
   index: 0,
-  declaredPath: 'crates/types/src/levenshtein.rs',
-  citedPath: 'crates/types/src/levenshtein.rs',
+  declaredPath: 'crates/types/src/near_misses.rs',
+  citedPath: 'crates/types/src/near_misses.rs',
   realPath: STOP_FILE,
   hash: 'a'.repeat(64),
   line: 18,
@@ -273,7 +273,7 @@ test('the debugger hides private folders in a captured value with the hider of i
     environment: { PATH: '/usr/bin:/bin' },
     adapterEnvironment: { PATH: '/usr/bin:/bin' },
     lldbDapExecutable: '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
-    executable: '/repo/target/debug/deps/fallow_types-1a2b3c',
+    executable: '/repo/target/debug/deps/pantry_types-1a2b3c',
     testName: RUST_TEST_NAME,
     stops: [REPORT_STOP],
     initCommands: [],
@@ -300,7 +300,7 @@ test('the debugger hides private folders in a captured value with the hider of i
       path: STOP_FILE,
       line: REPORT_STOP.line,
       column: 9,
-      name: 'fallow_types::levenshtein::tests::closest_match_finds_typo',
+      name: 'pantry_types::near_misses::tests::nearest_label_finds_typo',
     },
     'breakpoint',
     [dap.breakpointId(STOP_FILE, REPORT_STOP.line)],

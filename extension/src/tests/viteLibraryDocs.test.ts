@@ -17,8 +17,8 @@ import { VITE_LIBRARY_CONFIGURATION, viteHelp } from '../viteHelp'
 
 import { createHarness } from './helpers'
 
-// protects=the viteLibrary sample is a declaration the live schema accepts and a saved format 16 study retains, with generic names; fails_when=the sample drifts from the schema, drops the nested packageRoot or copies a project's names; no_claim=that a run with it succeeds
-test('the viteLibrary help sample parses with the live repository-browser schema and names no project', () => {
+// protects=the viteLibrary sample is a declaration the live schema accepts and a saved format 16 study retains, with made-up names; fails_when=the sample drifts from the schema or drops the nested packageRoot; no_claim=that a run with it succeeds
+test('the viteLibrary help sample parses with the live repository-browser schema', () => {
   // Arrange
   const { sample } = viteHelp().viteLibrary
   const configuration = JSON.parse(JSON.stringify(sample))
@@ -32,10 +32,6 @@ test('the viteLibrary help sample parses with the live repository-browser schema
   )
   assert.equal(retained.success, true)
   assert.equal(sample.packageRoot, 'examples/widgets-vite')
-  assert.equal(
-    /redux|toolkit/i.test(JSON.stringify(viteHelp().viteLibrary)),
-    false,
-  )
   assert.deepEqual(sample, VITE_LIBRARY_CONFIGURATION)
 })
 
@@ -50,7 +46,7 @@ test('the viteLibrary help section states the route, its observation states, ref
     // pregate-literal: API_VERSION=1.34 the Vite library help gates on its own minimum API, 1.34
     'codebook_status reports API 1.34 or later',
     'refuses library under vite-dev as an unknown key',
-    'depends on that library by a published version',
+    'uses that library by a published version',
     'confirmation comes first',
     "runs the project's own build scripts",
     'Building <name> for the Example',

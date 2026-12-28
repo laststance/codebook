@@ -13,7 +13,7 @@ function pausedView(
   return {
     state: 'paused',
     testFile: 'src/lib.rs',
-    testName: 'tests::closest_match_finds_typo',
+    testName: 'tests::nearest_label_finds_typo',
     prettyPrintersLoaded: true,
     stops: [{ index: 0, path: 'src/lib.rs', line: 3 }],
     stopsReached: [0],
@@ -34,7 +34,7 @@ function pausedView(
           line: 3,
           column: 5,
         },
-        frame: { name: '/Users/ada/repo::closest_match', line: 3, column: 5 },
+        frame: { name: '/Users/ada/repo::nearest_label', line: 3, column: 5 },
         facts,
         unavailableFacts: [],
         capturedAtMs: 10,
@@ -54,7 +54,7 @@ function inputOf(
     instanceId: 'instance',
     runId: 'run',
     view,
-    itemId: 'repository/crate/closest-match',
+    itemId: 'repository/crate/nearest-label',
     controllable: true,
     stopped: false,
     ending: false,
@@ -90,7 +90,7 @@ test('a Rust test projection hides private roots in the paused function', () => 
   // Assert
   assert.equal(
     projected.rustTest?.pause?.function,
-    '<workspace>::closest_match',
+    '<workspace>::nearest_label',
   )
 })
 

@@ -38,6 +38,7 @@ import {
 
 /** The configuration every harness run declares: two clicks, one page stop, one worker stop, text observation. */
 export const HARNESS_CONFIGURATION = {
+  adapter: 'chrome-mv3-unpacked',
   extensionRoot: 'extension',
   surface: { kind: 'popup' },
   clicks: [
@@ -99,7 +100,7 @@ export function resolvedHarnessRun(
         inputs: [],
       },
     ],
-    seed: { bookmarks: [], storage: {} },
+    seed: [],
     observe: { kind: 'text', selector: '#result' },
     pinnedHashes: {},
     ...overrides,
@@ -139,6 +140,8 @@ export type HarnessBehaviour = {
   closeResult?: { profileLeft: boolean; exitConfirmed: boolean }
   /** How many of the extension's own copies of the surface page the launch closed; default none. */
   closedDuplicateSurfacePages?: number
+  /** The empty page the surface's tab waits at until the debugger attached; default none, the surface is open. */
+  waitingSurfaceUrl?: string
   /** The receipt a click returns, by 1-based index; default a settled one. */
   receipts?: Record<number, () => Promise<ExtensionClickReceipt>>
   /** What the text observation reads, called per read. */
@@ -239,6 +242,9 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
       ? {}
       : { workerHostTargetId: behaviour.workerHostTargetId }),
     closedDuplicateSurfacePages: behaviour.closedDuplicateSurfacePages ?? 0,
+    ...(behaviour.waitingSurfaceUrl === undefined
+      ? {}
+      : { waitingSurfaceUrl: behaviour.waitingSurfaceUrl }),
     ...(behaviour.stoppedWorkersCount === undefined
       ? {}
       : { stoppedWorkersCount: behaviour.stoppedWorkersCount }),

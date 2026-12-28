@@ -130,6 +130,34 @@ test('a test name is the name of a method alone', () => {
   )
 })
 
+// Value: protects=a chat names a test of Pest by the sentence the file has, and learns which adapter takes one; fails_when=a title with signs, quotes or an arrow is refused, a title of several lines goes into the editor's question, or the refusal for PHPUnit does not say where such a name belongs; no_claim=whether the file has that test
+test('with adapter "pest" a test is named by its title, which PHPUnit refuses with the adapter to declare', () => {
+  // Arrange
+  const titles = [
+    'adds two prices',
+    '`a till\'s discount` → it takes 1/2 off ("late")',
+    '合計を出す',
+    'testTotal',
+  ]
+
+  // Act
+  const taken = titles.map(
+    (testName) =>
+      phpTestConfigSchema.parse(
+        phpTestDeclaration({ adapter: 'pest', testName }),
+      ).testName,
+  )
+
+  // Assert
+  assert.deepEqual(taken, titles)
+  assert.deepEqual(refusalMessages({ adapter: 'pest', testName: 'a\nb' }), [
+    'Write the name of the test on one line.',
+  ])
+  assert.deepEqual(refusalMessages({ testName: 'adds two prices' }), [
+    'Use the name of the test method alone, such as `testTotal`, without its class or a data set. A test written with `it()` or `test()` needs `adapter: "pest"`.',
+  ])
+})
+
 // Value: protects=PHPUnit starts in the folder that holds the test; fails_when=a test of another package, or a file PHP would read as an option, is started; no_claim=whether the folder holds a PHPUnit
 test('a test file has to be a PHP file below the folder PHPUnit starts in', () => {
   assert.deepEqual(refusalMessages({ packageRoot: 'apps/api' }), [

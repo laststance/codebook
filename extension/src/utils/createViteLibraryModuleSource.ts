@@ -116,7 +116,7 @@ async function fetchEntryPage(
  * @returns The source; its `list` fetches the entry page and walks on first use, its `read` fetches a listed module on first use.
  * @example
  * const source = createViteLibraryModuleSource({ ownedOrigin, entryPath: '/', libraryRealFolder, requestWalk, signal })
- * (await source.list()).modules // => ['/@fs/repo/packages/core/build/modern/a.js']
+ * (await source.list()).modules // => ['/@fs/repo/packages/core/dist/esm/a.js']
  */
 export function createViteLibraryModuleSource(
   request: ViteLibraryModuleSourceRequest,

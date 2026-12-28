@@ -326,7 +326,7 @@ const inlineModulesAt = (
 /**
  * Lists candidate repository-relative `.rs` module files referenced by `mod`, `use crate::`, `use self::` and `use super::` items in a named Rust file.
  *
- * Why it exists: `importTargetsForNamedSources` pulls local imports of a directly named file into the Wiki Q&A answer prompt; this scanner ignores comments/literals (including line-continuation strings), tracks enclosing inline `mod` scopes and Cargo crate roots, accepts `r#` raw identifiers, recursively expands nested `use` trees, and preserves parent prefixes for `self` and `*` globs.
+ * Why it exists: the files a directly named file imports go into the Wiki Q&A answer prompt with it; this scanner ignores comments/literals (including line-continuation strings), tracks enclosing inline `mod` scopes and Cargo crate roots, accepts `r#` raw identifiers, recursively expands nested `use` trees, and preserves parent prefixes for `self` and `*` globs.
  * Called by `rustImportTargetsOf` in `answerDeepWikiQuestion.ts` when a directly named source ends with `.rs`.
  *
  * @param sourcePath - Repository-relative POSIX path to the named `.rs` file.

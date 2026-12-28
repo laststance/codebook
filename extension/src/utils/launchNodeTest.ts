@@ -15,6 +15,7 @@ import {
   NODE_NATIVE_TEST_REPORTER_URL,
   NODE_NATIVE_TEST_WINDOW_TOKEN_VARIABLE,
 } from '../nodeTestNativeConstants'
+import { PACKAGE_TEST_RUNNER_BOOTSTRAPS } from '../packageTestRunnerConstants'
 import { BASELINE_TIER_OFF_PRELOAD } from '../runtimeSupport/baselineTierOffPath'
 import { BUN_TEST_HOLD_TOKEN_VARIABLE } from '../runtimeSupport/bunTestHold'
 import { NANOSECONDS_PER_MILLISECOND } from '../runtimeSupport/constants'
@@ -31,8 +32,8 @@ import { createNoticeLineDetector } from './createNoticeLineDetector'
 import { isProcessGone } from './isProcessGone'
 import { isProcessGroupGone } from './isProcessGroupGone'
 import type { PreparedBunTestLaunch } from './prepareBunTestLaunch'
-import type { PreparedNodeNativeTestLaunch } from './prepareNodeNativeTestLaunch'
 import type { PreparedNodeTestLaunch } from './prepareNodeTestLaunch'
+import type { PreparedFollowedTestLaunch } from './preparePackageTestLaunch'
 import { readNodeInspectorEndpoint } from './readNodeInspectorEndpoint'
 import type { CauseRoots } from './sanitizeCause'
 import { signalProcessGroup } from './signalProcessGroup'
@@ -74,15 +75,15 @@ type OwnedTestLaunch = (
       | 'args'
       | 'holdToken'
     >
-  | Pick<
-      PreparedNodeNativeTestLaunch,
+  | (Pick<
+      PreparedFollowedTestLaunch,
       | 'runner'
       | 'workingFolder'
       | 'execution'
       | 'args'
       | 'windowToken'
       | 'report'
-    >
+    > & { environment?: Record<string, string> })
 ) & {
   /** The window's private roots (its storage folders, the opened repository, the home folder); hidden statefully in the test's output, across chunk boundaries, before it is delivered, journaled or kept ({@link captureProcessOutput}). */
   privateRoots?: CauseRoots
@@ -173,20 +174,17 @@ function bunTestCommand(
 }
 
 /**
- * Builds the process of an `adapter: "node-native"` (`node --test`) launch: external Node with reserved `--inspect-brk=127.0.0.1:<port>`, preloads, dual reporters, and per-run random window token in the restricted test environment (omitted from the journal and masked from output).
+ * Builds the process of a launch that Codebook follows with a preload (`node --test`, Jest or Mocha): external Node with reserved `--inspect-brk=127.0.0.1:<port>` and per-run random window token in the restricted test environment (omitted from the journal and masked from output).
  * Called by {@link buildOwnedTestCommand}.
  *
- * @param launch - Sealed `node-native` launch command.
+ * @param launch - Sealed launch command.
  * @param node - External Node 24+ executable.
  * @returns Spawn command, reserved inspector port, and sanitized journal fields.
  * @throws When the sealed arguments do not hold a single `--inspect-brk=127.0.0.1:0` placeholder.
- * @example await nodeNativeTestCommand(launch, '/usr/bin/node')
+ * @example await followedTestCommand(launch, '/usr/bin/node')
  */
-async function nodeNativeTestCommand(
-  launch: Pick<
-    PreparedNodeNativeTestLaunch,
-    'workingFolder' | 'execution' | 'args' | 'windowToken'
-  >,
+async function followedTestCommand(
+  launch: Extract<OwnedTestLaunch, { windowToken: string }>,
   node: string,
 ): Promise<OwnedTestCommand> {
   const port = await availableInspectorPort()
@@ -195,13 +193,14 @@ async function nodeNativeTestCommand(
     argument === '--inspect-brk=127.0.0.1:0' ? boundFlag : argument,
   )
   if (args.filter((argument) => argument === boundFlag).length !== 1)
-    throw new Error('Node native test launch has no single Inspector pause.')
+    throw new Error('The test launch has no single Inspector pause.')
   return {
     program: node,
     args,
     cwd: launch.workingFolder,
     environment: {
       ...buildNodeTestEnvironment(),
+      ...launch.environment,
       [NODE_NATIVE_TEST_WINDOW_TOKEN_VARIABLE]: launch.windowToken,
     },
     inspectorPort: port,
@@ -217,7 +216,7 @@ async function nodeNativeTestCommand(
 }
 
 /**
- * Dispatches command construction for Vitest, Bun, or Node native test launches.
+ * Dispatches command construction by the launch's runner.
  * Called by {@link launchNodeTest}.
  *
  * @param launch - Sealed owned test launch.
@@ -230,8 +229,7 @@ async function buildOwnedTestCommand(
   node: string,
 ): Promise<OwnedTestCommand> {
   if (launch.runner === 'bun-test') return bunTestCommand(launch)
-  if (launch.runner === 'node-native')
-    return nodeNativeTestCommand(launch, node)
+  if ('windowToken' in launch) return followedTestCommand(launch, node)
   return vitestTestCommand(launch, node)
 }
 
@@ -245,12 +243,13 @@ async function buildOwnedTestCommand(
  */
 function fixedMaskValuesOf(launch: OwnedTestLaunch): string[] | undefined {
   if (launch.runner === 'bun-test') return [launch.holdToken]
-  if (launch.runner === 'node-native')
+  if ('windowToken' in launch)
     return [
       launch.windowToken,
       launch.report.file,
       launch.report.directory,
       BASELINE_TIER_OFF_PRELOAD,
+      ...Object.values(PACKAGE_TEST_RUNNER_BOOTSTRAPS),
       NODE_NATIVE_TEST_BOOTSTRAP_URL,
       NODE_NATIVE_TEST_BOOTSTRAP,
       NODE_NATIVE_TEST_REPORTER_URL,

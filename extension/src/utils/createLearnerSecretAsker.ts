@@ -27,14 +27,14 @@ type SecretBoxCancellation<Token> = {
 /**
  * Makes the question the environment asks the learner for the secret of a `secret: "ask-learner"` operation: the editor's masked input box titled `<repository> · <operation title>`.
  * Why: the chat must never carry a password, so the learner types it in the editor; the service awaits the answer before it hands the secret to the run. The answer is returned to the caller only: it is never logged or kept here.
- * A question may name its own `minChars` (the sign-in password); otherwise the frame gate's minimum applies.
+ * A question that `takesAnyLength` (the password of a sign-in) refuses only an empty answer; otherwise the frame gate's minimum applies.
  * Called once by the environment; the service calls the asker for each ask-learner operation (DX-3).
  * @param show - The editor's input box.
  * @param createCancellation - Makes the cancellation that closes the box when the signal aborts.
  * @returns The asker: `(question, signal)` resolves the typed secret, or `undefined` when the learner dismissed the box or the signal aborted first (also one that came first, which shows no box).
  * @example
  * const ask = createLearnerSecretAsker(showInputBox, () => new CancellationTokenSource())
- * await ask({ runId: 'r1', repository: 'nextjs-dashboard', title: 'Password' }, signal) // => 'secret typed by the learner'
+ * await ask({ runId: 'r1', repository: 'shop', title: 'Password' }, signal) // => 'secret typed by the learner'
  */
 export function createLearnerSecretAsker<Token>(
   show: ShowSecretBox<Token>,
@@ -45,7 +45,7 @@ export function createLearnerSecretAsker<Token>(
       runId: RunId
       repository: string
       title: string
-      minChars?: number
+      takesAnyLength?: true
     },
     signal: AbortSignal,
   ): Promise<string | undefined> => {
@@ -63,10 +63,10 @@ export function createLearnerSecretAsker<Token>(
           ignoreFocusOut: true,
           // A secret shorter than the frame gate can verify would fail every later image of the recording.
           validateInput: (value) => {
-            // A question with its own minimum (the sign-in password) words its own refusal.
-            if (question.minChars !== undefined)
-              return value.length < question.minChars
-                ? `Codebook needs at least ${question.minChars} characters to keep a typed password out of the answers it publishes. Use a test account password of ${question.minChars} or more characters.`
+            // The password of a sign-in may have any length: a node-server run records no picture.
+            if (question.takesAnyLength)
+              return value === ''
+                ? 'Type the password of the account, or press Escape to send nothing.'
                 : undefined
             return value.length < SECRET_FRAME_VALUE_COPY_MIN_CHARS
               ? `Codebook needs at least ${SECRET_FRAME_VALUE_COPY_MIN_CHARS} characters to keep a typed secret out of the recording. Use a test account password of ${SECRET_FRAME_VALUE_COPY_MIN_CHARS} or more characters.`

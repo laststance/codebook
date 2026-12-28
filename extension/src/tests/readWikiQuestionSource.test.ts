@@ -25,16 +25,23 @@ async function repository(context: TestContext) {
   return { root, indexed }
 }
 
-// Value: protects=a question reads a long script without an extension (desktop-walkthrough's scripts/dw is 630,476 bytes); fails_when=the old 131,072-byte limit or the missing extension leaves it out, or a CR stays on its lines; no_claim=how its lines are chosen
-test('a script without an extension is read up to one mebibyte', async (context) => {
+// Protects: a question about any text file the Wiki indexes, a long script, a schema and a licence among them.
+test('an indexed text file of any kind is read, up to one mebibyte', async (context) => {
   // Arrange
   const { root, indexed } = await repository(context)
   const head = '#!/bin/bash\r\necho step\r\n'
   const text = head + 'x'.repeat(1_048_576 - head.length)
-  const source = await indexed('scripts/dw', text)
+  const source = await indexed('scripts/check', text)
+  const others = [
+    await indexed('db/schema.sql', 'create table doors (id int);'),
+    await indexed('LICENSE', 'MIT License'),
+  ]
 
   // Act
   const read = await readWikiQuestionSource(root, source)
+  const otherReads = await Promise.all(
+    others.map((other) => readWikiQuestionSource(root, other)),
+  )
 
   // Assert
   assert.equal(read.kind, 'ok')
@@ -42,16 +49,23 @@ test('a script without an extension is read up to one mebibyte', async (context)
     '#!/bin/bash',
     'echo step',
   ])
+  assert.deepEqual(otherReads, [
+    { kind: 'ok', lines: ['create table doors (id int);'] },
+    { kind: 'ok', lines: ['MIT License'] },
+  ])
 })
 
-// Value: protects=no prompt holds a licence, a binary, a broken text or an oversized file although the manifest lists it; fails_when=any of them is offered; no_claim=that the publisher refuses to index them
-test('a file that is no script, no text or too large is left out', async (context) => {
+// Value: protects=no prompt holds a secret, a binary, a broken text or an oversized file although the manifest lists it; fails_when=any of them is offered; no_claim=that the publisher refuses to index them
+test('a file that can hold a secret or is no text is left out, and one that is too large is told apart', async (context) => {
   // Arrange
   const { root, indexed } = await repository(context)
   const sources = [
-    await indexed('LICENSE', 'MIT License\n'),
+    await indexed('deploy/prod.env', 'TOKEN=1\n'),
     await indexed('bin/tool', Buffer.from('#!/bin/bash\r\n\0\x01\x02')),
-    await indexed('hud/Broken.swift', Buffer.from([0x66, 0xff, 0xfe, 0x0a])),
+    await indexed(
+      'overlay/Broken.swift',
+      Buffer.from([0x66, 0xff, 0xfe, 0x0a]),
+    ),
     await indexed('scripts/huge.sh', Buffer.alloc(1_048_577, 0x61)),
   ]
 
@@ -65,34 +79,16 @@ test('a file that is no script, no text or too large is left out', async (contex
     { kind: 'skip' },
     { kind: 'skip' },
     { kind: 'skip' },
-    { kind: 'skip' },
+    { kind: 'too-large' },
   ])
-})
-
-// Value: protects=notes without an extension stay out of a model prompt; fails_when=`#` on the first line and `shellcheck shell=` on the second make a script of them, with a lone carriage return between the lines too; no_claim=how other tools read a carriage return
-test('a second line does not make a file without an extension a script', async (context) => {
-  // Arrange
-  const { root, indexed } = await repository(context)
-  const sources = [
-    await indexed('notes', '#\nshellcheck shell=bash\n'),
-    await indexed('old-notes', '#\rshellcheck shell=bash\r'),
-  ]
-
-  // Act
-  const reads = await Promise.all(
-    sources.map((source) => readWikiQuestionSource(root, source)),
-  )
-
-  // Assert
-  assert.deepEqual(reads, [{ kind: 'skip' }, { kind: 'skip' }])
 })
 
 // Value: protects=a source saved after the Wiki was generated is told as changed, never quoted under the old hash; fails_when=the text of another version is returned; no_claim=the reader's freshness notice
 test('a source that changed since the generation is reported as changed', async (context) => {
   // Arrange
   const { root, indexed } = await repository(context)
-  const source = await indexed('hud/Bar.swift', 'struct Bar {}\n')
-  await writeFile(join(root, 'hud/Bar.swift'), 'struct Bar { var x = 1 }\n')
+  const source = await indexed('overlay/Bar.swift', 'struct Bar {}\n')
+  await writeFile(join(root, 'overlay/Bar.swift'), 'struct Bar { var x = 1 }\n')
 
   // Act
   const read = await readWikiQuestionSource(root, source)

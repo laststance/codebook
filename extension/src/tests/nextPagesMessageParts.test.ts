@@ -39,7 +39,7 @@ test('a same-origin redirect of the entry page is described by its redacted path
   const entry = describeNextEntryResponse(
     307,
     'http://localhost:4321/login?token=SECRET#frag',
-    'http://127.0.0.1:4321/dashboard',
+    'http://127.0.0.1:4321/reception',
     'http://127.0.0.1:4321',
   )
   // Assert
@@ -70,14 +70,14 @@ test('a redirect of the entry page to its own path and query is marked as a redi
   // Act
   const entry = describeNextEntryResponse(
     308,
-    '/dashboard?tab=1',
-    'http://127.0.0.1:4321/dashboard?tab=1',
+    '/reception?tab=1',
+    'http://127.0.0.1:4321/reception?tab=1',
     'http://127.0.0.1:4321',
   )
   // Assert
   assert.deepEqual(entry, {
     status: 308,
-    location: { sameOrigin: true, path: '/dashboard?tab=<redacted>' },
+    location: { sameOrigin: true, path: '/reception?tab=<redacted>' },
     redirectsToItself: true,
   })
 })

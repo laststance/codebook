@@ -471,7 +471,7 @@ test('a window that starts at the moment a stopped watch’s reservation is remo
 
 // Value: protects=the window that took over a run's marker which had outlasted its bound; fails_when=the first window's watch, ending late, writes its reservation over whatever the marker file holds, so the running window's marker is replaced and later removed; why_new=Cycle 0045 local review wiki-1 #7, follow-up; seam=none
 test('a watch that ends after another window took its outlasted marker over leaves that window’s marker in place', async () => {
-  // Arrange: a run that started twenty-three minutes ago, longer than any run's marker counts (21 minutes and 30 s), and a second window that took its marker over.
+  // Arrange: a run that started five hours ago, longer than any run's marker counts (4 hours, 6 minutes and 30 s), and a second window that took its marker over.
   const wiki = await createWikiFolder()
   const takingOver = {
     pid: process.pid,
@@ -486,7 +486,7 @@ test('a watch that ends after another window took its outlasted marker over leav
         pid: process.pid,
         windowId: 'window-a',
         host: 'vscode',
-        startedAtMs: Date.now() - 23 * 60_000,
+        startedAtMs: Date.now() - 300 * 60_000,
       },
       AS_THIS_WINDOW,
     )
@@ -1677,7 +1677,7 @@ test('a window that was suspended under its claim at the end of its run, while a
         pid: process.pid,
         windowId: 'window-a',
         host: 'vscode',
-        startedAtMs: Date.now() - 30 * 60_000,
+        startedAtMs: Date.now() - 300 * 60_000,
       },
       AS_THIS_WINDOW,
     )
@@ -1760,7 +1760,7 @@ test('a window that was suspended under its claim at the end of its watch, while
         pid: process.pid,
         windowId: 'window-a',
         host: 'vscode',
-        startedAtMs: Date.now() - 30 * 60_000,
+        startedAtMs: Date.now() - 300 * 60_000,
       },
       AS_THIS_WINDOW,
     )
@@ -2078,7 +2078,7 @@ test('the end of a stopped watch says that its reservation was not written while
 
 // Value: protects=the window that took over a run's marker, and the end that must stop asking: a marker that is no longer this run's leaves nothing for its end to remove; fails_when=the end answers that its marker stayed although another window's marker is in its place, so the window asks again and again for a change it may never make; why_new=Cycle 0046 second ship, red team RT3; seam=none
 test('the end of a run whose outlasted marker another window took over says that nothing of this run is left, and leaves that window’s marker in place', async () => {
-  // Arrange: a run that started twenty-three minutes ago, longer than any run's marker counts, and a second window that took its marker over.
+  // Arrange: a run that started five hours ago, longer than any run's marker counts, and a second window that took its marker over.
   const wiki = await createWikiFolder()
   try {
     const outlasted = await claimWikiUpdateMarker(
@@ -2087,7 +2087,7 @@ test('the end of a run whose outlasted marker another window took over says that
         pid: process.pid,
         windowId: 'window-a',
         host: 'vscode',
-        startedAtMs: Date.now() - 23 * 60_000,
+        startedAtMs: Date.now() - 300 * 60_000,
       },
       AS_THIS_WINDOW,
     )
@@ -2556,7 +2556,7 @@ test('a start in a second window whose open of the running window’s marker fai
           heldBy: {
             beingWrittenSinceMs: 1_790_000_000_000,
             unreadableMarkerPath: wiki.markerPath,
-            countsUntilMs: 1_790_003_690_000,
+            countsUntilMs: 1_790_014_790_000,
           },
         },
         markerAfterTheStart: 'window-a',

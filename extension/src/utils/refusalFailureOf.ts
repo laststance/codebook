@@ -247,6 +247,8 @@ function staticPageLibraryPathAbsentFailure(
     'absent',
     'too-large',
     'unreadable',
+    'imports-by-name',
+    'integrity',
   ]
   const cause = causes.find(
     (candidate) =>

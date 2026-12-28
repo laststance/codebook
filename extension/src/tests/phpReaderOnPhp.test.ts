@@ -939,6 +939,92 @@ look();
   },
 )
 
+// Value: protects=the learner reads the row of a Pest dataset as Pest's report has it; fails_when=it stands between quotes of PHPUnit's, beside those that Pest writes, or a secret in it is shown; no_claim=Pest itself
+test(
+  'the row of a Pest dataset is named as Pest names it',
+  { skip: skipBelow() },
+  async () => {
+    // Arrange
+    const phpunit = testCase(
+      `abstract class TestCase { private string $methodName; private int|string $dataName = ''; public function __construct(string $name, int|string $set = '') { $this->methodName = $name; $this->dataName = $set; } }`,
+    )
+
+    // Act
+    const { read } = await atPhpStop(
+      {
+        'main.php': `${TESTS}
+(new CartTest('__pest_evaluable_it_adds', 'dataset "one tea"'))->run();
+(new CartTest('__pest_evaluable_it_adds', '(4, \\'hunter2\\')'))->run();
+`,
+        'TestCase.php': phpunit,
+      },
+      (evaluator) =>
+        new PhpValueReader(evaluator, {
+          mask: phpMaskOf('hunter2'),
+        }).runningTest(),
+    )
+
+    // Assert
+    assert.deepEqual(
+      read.map((running) => running?.dataSet),
+      ['dataset "one tea"', "(4, '[masked]')"],
+    )
+  },
+)
+
+// Value: protects=a stop in a test of Pest 1, which PHPUnit knows by one method for all of them; fails_when=the chosen test is not known again, so its stops count as passed outside of it, a row is lost, split at words that belong to the title, or shows a secret; no_claim=Pest itself
+test(
+  'a test of Pest 1 is told by the name beside its method, and its row by what stands behind the chosen name',
+  { skip: skipBelow() },
+  async () => {
+    // Arrange
+    const phpunit = testCase(
+      `abstract class TestCase { private $name = ''; private $dataName = ''; public function __construct() { $this->name = '__test'; } }`,
+    )
+    const generated = (name: string) =>
+      `(new CartTest(${JSON.stringify(name).replaceAll('$', '\\$')}))->run();`
+
+    // Act
+    const { read } = await atPhpStop(
+      {
+        'main.php': `<?php
+namespace P\\Tests;
+require __DIR__.'/TestCase.php';
+function look(): void {
+    $here = 1; // @stop
+}
+final class CartTest extends \\PHPUnit\\Framework\\TestCase {
+    private string $__description;
+    public function __construct(string $description) { $this->__description = $description; parent::__construct(); }
+    public function run(): void { look(); }
+}
+${generated('it adds (4) with (8)')}
+${generated('it adds (4) with (8) with ("hunter2", 1)')}
+${generated('it takes')}
+`,
+        'TestCase.php': phpunit,
+      },
+      (evaluator) =>
+        new PhpValueReader(evaluator, {
+          mask: phpMaskOf('hunter2'),
+          chosenTest: 'it adds (4) with (8)',
+        }).runningTest(),
+    )
+
+    // Assert
+    const testClass = 'P\\Tests\\CartTest'
+    assert.deepEqual(read, [
+      { testClass, testName: 'it adds (4) with (8)' },
+      {
+        testClass,
+        testName: 'it adds (4) with (8)',
+        dataSet: '("[masked]", 1)',
+      },
+      { testClass, testName: 'it takes' },
+    ])
+  },
+)
+
 // Value: protects=the run that waits for its test; fails_when=a PHPUnit that moved the name of its test makes every stop count as passed outside of the test, in silence; no_claim=reading such a PHPUnit
 test(
   'a PHPUnit that keeps its names elsewhere is an error, never a pause outside of the test',

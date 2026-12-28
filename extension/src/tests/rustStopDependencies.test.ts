@@ -87,8 +87,8 @@ const buildWith =
       )
     control.stdout(
       artifactLine({
-        packageId: workspace.packageIds['fallow-types'] ?? '',
-        name: 'fallow_types',
+        packageId: workspace.packageIds['pantry-types'] ?? '',
+        name: 'pantry_types',
         kind: 'lib',
         srcPath: workspace.file('crates/types/src/lib.rs'),
         manifestPath: workspace.file('crates/types/Cargo.toml'),
@@ -227,7 +227,7 @@ test("a target whose features are off is refused in Cargo's words with the list 
     { cargoFeatures: { features: ['viz'] } },
     (control) => {
       control.stderr(
-        '\u001b[1m\u001b[91merror\u001b[0m: target `fallow_types` in package `fallow-types` requires the features: `runtime`, `engine/fast`\nConsider enabling them by passing, e.g., `--features="runtime engine/fast"`\n',
+        '\u001b[1m\u001b[91merror\u001b[0m: target `pantry_types` in package `pantry-types` requires the features: `runtime`, `engine/fast`\nConsider enabling them by passing, e.g., `--features="runtime engine/fast"`\n',
       )
       control.exit(101)
     },

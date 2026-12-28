@@ -81,9 +81,9 @@ test('a mapping of another original ends the span of the line’s mapping before
 })
 
 test('a line the map has no position on has no range, and a scan that stopped at its size limit says that it proves nothing', () => {
-  // Arrange: a small map without source line 2, and a map whose 100,000 empty generated lines end the scan before its only mapping.
+  // Arrange: a small map without source line 2, and a map whose 1,000,000 empty generated lines end the scan before its only mapping.
   const withoutLine = 'AAAA',
-    tooLarge = `${';'.repeat(100_000)}AAAA`
+    tooLarge = `${';'.repeat(1_000_000)}AAAA`
   // Act
   const absent = sourceMapGeneratedRange(withoutLine, 0, 2),
     partial = sourceMapGeneratedRange(tooLarge, 0, 1)

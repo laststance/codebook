@@ -57,7 +57,7 @@ function unloadedStopHarness(
 const untilPaused = ({ run }: ConfiguredRuntimeHarness): Promise<unknown> =>
   waitUntil(() => run.view().status === 'paused-browser', 'the page stop')
 
-// Protects from: the learner's question about a click (Solid's todos-server, 2026-12-26) ending with "Stopped at operation 2" before anything was sent, because the chat put a page stop into a component that only the server renders.
+// Protects from: the learner's question about a click ending with "Stopped at operation 2" before anything was sent, because the chat put a page stop into a component that only the server renders.
 test('a page stop in a file the page has not loaded is named as not reached, the operation is sent, and the replay keeps the rest', async (context) => {
   // Arrange
   const { harness, service, receipt, record, library, directory } =

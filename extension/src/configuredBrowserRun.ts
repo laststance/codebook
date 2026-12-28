@@ -51,6 +51,7 @@ import {
   NEXT_LIBRARY_WRAPPED_WAIT_MS,
   NEXT_ROUTER_POLL_INTERVAL_MS,
   RECORDED_STOP_REFRESH_POLL_MS,
+  NEXT_MODULE_SOURCE_PATTERN,
   NEXT_SETUP_STEPS,
   ADAPTER_PAUSE_RETIREMENT_WAIT_DESCRIPTION,
   MAX_EVENTS,
@@ -100,6 +101,7 @@ import {
   PAGE_PAINT_READ_TIMEOUT_MS,
   PAGE_PAINT_WORLD_NAME,
   SERVER_STOP_PAGE_NOT_DRAWN_TEXT,
+  REPOSITORY_MAP_LIMIT_BYTES,
   REPOSITORY_SETUP_TIMEOUT_MS,
   REPOSITORY_SOURCE_LIMIT_BYTES,
   VITE_PAGE_GENERATION_LIMIT,
@@ -110,7 +112,6 @@ import {
   REPOSITORY_UNOWNED_PAGE_PAUSE_LIMIT_MS,
   SECRET_FRAME_VALUE_COPY_MIN_CHARS,
   SIGN_IN_REPOSITORY_NAME_FALLBACK,
-  ROUTE_HANDLER_FILE_NAME,
   UI_CAUSE_MAX_CHARS,
   STATIC_PAGE_FILE_LIMIT_BYTES,
   PAGE_REQUEST_FLUSH_TIMEOUT_MS,
@@ -253,14 +254,11 @@ import { UnpaintedApplicationError } from './runtimeSupport/utils/unpaintedAppli
 import { WaitTimeoutError } from './runtimeSupport/utils/waitTimeoutError'
 import { waitTimeoutText } from './runtimeSupport/utils/waitTimeoutText'
 import { waitUntil } from './runtimeSupport/utils/waitUntil'
-import {
-  DEFAULT_SOURCE_MAP_LIMITS,
-  type SourceMapLimits,
-} from './sourceMapLimits'
 import { STATIC_PAGE_ADAPTER } from './staticPageDevAdapter'
 import { StaticPageLibraryRoute } from './staticPageLibraryRoute'
 import {
   staticPageLibraryPathAbsentFailureText,
+  type StaticPageLibraryPathCause,
   staticPageNodeModulesRefusal,
   staticPageNotReadyRefusal,
   staticPageOutsidePackageRefusal,
@@ -374,7 +372,7 @@ import { detectPackedLibraryStop } from './utils/detectPackedLibraryStop'
 import { elapsedMsSince } from './utils/elapsedMsSince'
 import { entryRoutePatternOf } from './utils/entryRoutePatternOf'
 import { bundleOfEvaluatedModule } from './utils/extractDevelopmentModule'
-import { findCdnAddresses } from './utils/findCdnPackageImports'
+import { findCdnAddresses } from './utils/findCdnAddresses'
 import { findNextRouteFolder } from './utils/findNextRouteFolder'
 import { findUnmappedDeclaredStop } from './utils/findUnmappedDeclaredStop'
 import { formatMaskedBoundedText } from './utils/formatMaskedBoundedText'
@@ -386,7 +384,6 @@ import {
   handlerKindWords,
   notReachedPossibilities,
 } from './utils/handlerNotReachedWords'
-import { holdsNextPagesRendererPatterns } from './utils/holdsNextPagesRendererPatterns'
 import { imageTimeoutMs } from './utils/imageTimeoutMs'
 import {
   inspectConfiguredValues,
@@ -429,6 +426,7 @@ import {
 import {
   appLibraryPathConflictOf,
   libraryMapOverridesFor,
+  webpackNamedLibraryOverrides,
 } from './utils/libraryMapOverrides'
 import {
   liveConditionNote,
@@ -441,6 +439,7 @@ import { maskLearnerSecretText } from './utils/maskLearnerSecretText'
 import { maskNextServerOutput } from './utils/maskNextServerOutput'
 import { maskedStateOf } from './utils/maskSavedDebugSnapshot'
 import { maskSourceMapText } from './utils/maskSourceMapText'
+import { matchCdnPackageUrl } from './utils/matchCdnPackageUrl'
 import {
   matchSignInPath,
   type SignInPageLocation,
@@ -455,6 +454,7 @@ import {
   nextEntryLeftMessage,
   type NextEntryLeftMoment,
 } from './utils/nextEntryLeftMessage'
+import { holdsNextPagesDataFunctionCall } from './utils/nextPagesDataFunctionCallAt'
 import { nextPathnameOf } from './utils/nextPathnameOf'
 import { nextServerOnlyFileReasonOfStop } from './utils/nextServerOnlyFileReason'
 import { nextServerOnlyStopMessage } from './utils/nextServerOnlyStopMessage'
@@ -516,6 +516,7 @@ import { readNodeVersion } from './utils/readNodeVersion'
 import { readPagesApiRequest } from './utils/readPagesApiRequest'
 import { readNextInstallation } from './utils/readRepositoryAdapterReadiness'
 import { readRepositoryBuildText } from './utils/readRepositoryBuildText'
+import { readStaticPageHtml } from './utils/readStaticPageHtml'
 import { staticPageEntryFile } from './utils/readStaticPageReadiness'
 import { readStaticPageScriptTexts } from './utils/readStaticPageScriptTexts'
 import { readSystemCertificates } from './utils/readSystemCertificates'
@@ -532,7 +533,7 @@ import { renderedRouteOf } from './utils/renderedRouteOf'
 import { resolveApiLoss } from './utils/resolveApiLoss'
 import { resolveArmedPlace } from './utils/resolveArmedPlace'
 import { resolveExpoWebPackage } from './utils/resolveExpoWebPackage'
-import { resolveNextClientManifest } from './utils/resolveNextClientManifest'
+import { servedNextPageOf } from './utils/resolveNextClientManifest'
 import {
   resolveNextPackage,
   rootNextPackage,
@@ -568,6 +569,7 @@ import {
 } from './utils/routeHandlerRequests'
 import {
   isRouteFileInAppTree,
+  isRouteHandlerFileName,
   routeHandlerRouteOf,
 } from './utils/routeHandlerRouteOf'
 import {
@@ -597,6 +599,7 @@ import {
   type ServerRenderHitVerdict,
 } from './utils/serverRenderHitVerdictOf'
 import { serverStopSetOf } from './utils/serverStopSetOf'
+import { settleNextPackage } from './utils/settleNextPackage'
 import {
   createSfcScopedBindingRule,
   declarationScopeForStop,
@@ -643,6 +646,7 @@ import { thrownMessage } from './utils/thrownMessage'
 import { typedFieldNoteOf, valueCheckOf } from './utils/typedTextWords'
 import { unavailableImageReasonOf } from './utils/unavailableImageReasonOf'
 import { unreadRequiredInspections } from './utils/unreadRequiredInspections'
+import { tellsWindowFocus, untilWindowFocus } from './utils/untilWindowFocus'
 import { ViteLibraryRegistry } from './utils/viteLibraryRegistry'
 import { requestViteModuleTransformEvidence } from './utils/viteModuleTransformEvidence'
 import { viteResealFailure } from './utils/viteResealFailure'
@@ -832,6 +836,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private inputsPrepared = false
   /** How many reloads before the inputs started a new page generation (a Vite dependency-optimizer reload). */
   private pageGeneration = 0
+  /** Whether the page loaded a new document as the result of the last operation: its page stops are bound to that document's scripts from then on ({@link startResultDocument}). */
+  private isResultDocument = false
+  /** Why the main frame asked for the load it commits next, in Chrome's words (`anchorClick`, `formSubmissionPost`, `scriptInitiated`, `reload`); `undefined` when the page asked for none since the last commit. Only a Vite run listens ({@link isResultNavigation}). */
+  private requestedNavigation?: Protocol.Page.ClientNavigationReason
   /** The page generation the stops' current seals were read for (0 after the first seal); {@link waitForStablePage} seals again when the stable page is a later one. */
   private sealedGeneration = 0
   private preparation?: Promise<void>
@@ -957,8 +965,6 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private readonly snapshots: ConfiguredRuntimeSnapshot[] = []
   /** The bundle each committed snapshot ran in, by snapshot id: the sealed module's, or another layer's instance whose generated code and map differ ({@link source}, F565). */
   private readonly snapshotBundles = new Map<string, BundleSource>()
-  /** The size limits the run's adapter sealed under (one adapter serves a run), set when the first stop is placed; today's shared limits until then and for every adapter that sets none. */
-  private sourceLimits: SourceMapLimits = DEFAULT_SOURCE_MAP_LIMITS
   private pendingDapStop?: {
     participant: Participant
     event: DebugProtocol.Event
@@ -1226,6 +1232,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private entryNavigation?: EntryNavigation
   /** Whether {@link launchOwnedBrowser} ran: a saved run that warms its entry opens the browser before the seal, every other run after it. */
   private browserLaunched = false
+  /** Whether the run waits for its editor window to come to the front ({@link awaitWindowInFront}); the view and an expired setup deadline then say so. */
+  private awaitsWindow?: true
   /** The secrets the learner typed for `secret: "ask-learner"` operations: in memory only, never persisted or served; the sinks that mask exact occurrences read it through {@link learnerSecrets}. */
   private readonly learnerSecretValues = new Set<string>()
 
@@ -1324,7 +1332,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.evidence = new Evidence(join(options.directory, this.id), {
       maxEvents: MAX_EVENTS,
       retainedBytes: MAX_RETAINED_EVENT_BYTES,
-      queuedBytes: MAX_QUEUED_EVIDENCE_BYTES,
+      // A source map is saved whole as evidence, so the queue holds the largest one beside the journal's own share.
+      queuedBytes: MAX_QUEUED_EVIDENCE_BYTES + REPOSITORY_MAP_LIMIT_BYTES,
     })
     // Every journal event and saved JSON file hides the window's learner secrets by value (ENG-4).
     this.evidence.learnerSecrets = () => this.windowLearnerSecrets()
@@ -1383,7 +1392,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /**
    * The folder the app runs in and every app-path reader roots at: the resolved package root of a nested Next or Vite app, else the opened workspace.
    * Repository-level services (source authoring, book, storage, Git) keep `options.workspace`.
-   * @example run.packageRoot // '/repo/examples/react/nextjs' for packageRoot "examples/react/nextjs"
+   * @example run.packageRoot // '/repo/examples/widgets-next' for packageRoot "examples/widgets-next"
    */
   get packageRoot(): string {
     return this.resolvedPackage?.packageRoot ?? this.options.workspace
@@ -1458,7 +1467,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Called by {@link resolveReactScriptsPackageOfRun}: a path written inside the app that reaches outside it through a link is not a library stop, so it keeps the refusal before any process starts.
    * @param repositoryPath - The stop's repository-relative path.
    * @returns `true` when the path lies lexically inside a nested declared `packageRoot`; `false` for a root app and every other path.
-   * @example this.isWrittenInsideDeclaredApp('examples/counter/src/App.js') // => true for packageRoot "examples/counter"
+   * @example this.isWrittenInsideDeclaredApp('examples/widgets-cra/src/App.js') // => true for packageRoot "examples/widgets-cra"
    */
   private isWrittenInsideDeclaredApp(repositoryPath: string): boolean {
     const { configuration } = this.definition
@@ -1477,7 +1486,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Called before the start (a library stop is not refused as outside the app) and when a stop is sealed or its module changed (a library stop takes the library seal and wording).
    * @param repositoryPath - The stop's repository-relative path.
    * @returns `true` inside the declared library folder; `false` for every other path and every run without a react-scripts library.
-   * @example this.isReactScriptsLibraryStopPath('src/createStore.ts') // => true for library "."
+   * @example this.isReactScriptsLibraryStopPath('src/list.ts') // => true for library "."
    */
   private isReactScriptsLibraryStopPath(repositoryPath: string): boolean {
     const folder = this.reactScriptsLibraryFolder()
@@ -1493,7 +1502,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Called by {@link sealDeclaredStop} (the stop takes the library seal) and {@link reactScriptsLibraryChanged} (a change at a pause takes the library wording).
    * @param stop - The declared stop.
    * @returns `{ reactScriptsLibraryStop }` for such a stop once the library was prepared; an empty object for every other stop.
-   * @example this.reactScriptsLibraryStopRequest(stop) // => { reactScriptsLibraryStop: { packageName: 'redux', … } }
+   * @example this.reactScriptsLibraryStopRequest(stop) // => { reactScriptsLibraryStop: { packageName: '@acme/widgets', … } }
    */
   private reactScriptsLibraryStopRequest(stop: {
     participant: string
@@ -1718,7 +1727,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Called before the start (a library stop is not refused as outside the page) and when a stop is sealed.
    * @param repositoryPath - The stop's repository-relative path.
    * @returns `true` inside the declared library folder; `false` for every other path and every run without a static-page library.
-   * @example this.isStaticPageLibraryStopPath('src/createStore.ts') // => true for library "."
+   * @example this.isStaticPageLibraryStopPath('src/list.ts') // => true for library "."
    */
   private isStaticPageLibraryStopPath(repositoryPath: string): boolean {
     const folder = this.staticPageLibraryFolder()
@@ -1779,26 +1788,50 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const files = this.staticPagePackedFiles
     const page = this.staticPagePackage
     if (!packed || !files || !page) return
+    const refuse = (path: string, cause: StaticPageLibraryPathCause): void =>
+      this.fail(
+        staticPageLibraryPathAbsentFailureText({
+          path,
+          cause,
+          library: packed.packageName,
+          packageRoot: page.packageRootRelative,
+        }),
+      )
+    const { importMapKeys, pinnedSources } = readStaticPageHtml(
+      await this.readStaticPageEntry(page),
+    )
+    const pinned = pinnedSources.find((source) =>
+      matchCdnPackageUrl(source, packed.packageName),
+    )
+    // The browser compares a pinned script with the published bytes and takes nothing else.
+    if (pinned !== undefined) {
+      refuse(pinned, 'integrity')
+      return
+    }
     this.cdnImportRedirect = new CdnImportRedirect({
       cdp,
       packageName: packed.packageName,
       files,
       record: (type, detail) => this.evidence.record(type, detail),
-      onPathAbsent: (path, cause) =>
-        this.fail(
-          staticPageLibraryPathAbsentFailureText({
-            path,
-            cause,
-            library: packed.packageName,
-            packageRoot: page.packageRootRelative,
-          }),
-        ),
+      importMapKeys,
+      onPathAbsent: refuse,
     })
     await this.cdnImportRedirect.enable()
   }
 
+  /** Reads the entry page's file. Called by {@link enableCdnImportRedirect}. @returns `''` for a page that cannot be read; the run refuses it where it loads the page. @example await this.readStaticPageEntry(page) // => '<!doctype html>…' */
+  private readStaticPageEntry(page: ResolvedPackage): Promise<string> {
+    return readRepositoryBuildText(
+      page.packageRoot,
+      staticPageEntryFile(this.definition.configuration.entryPath ?? '/') ??
+        'index.html',
+      STATIC_PAGE_FILE_LIMIT_BYTES,
+      this.abort.signal,
+    ).catch(() => '')
+  }
+
   /**
-   * Journals that a static-page run without `library` loads a published copy from a CDN, naming the first address.
+   * Journals that a static-page run without `library` loads a published package from a CDN, naming the first address.
    * Called by {@link prepareOwned} once the entry page is served; the learner reads it in the run's notes. It reads the entry page from the owned origin, so the note describes the bytes served, not the file on disk.
    * @param ownedOrigin - The origin the static server reported.
    * @example await this.noteCdnImports('http://127.0.0.1:4310')
@@ -1818,21 +1851,21 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       )
       .catch(() => undefined)
     // The page's same-origin scripts may name the CDN address too (one level, as the library seal reads).
-    const scriptTexts =
+    const scripts =
       html === undefined
-        ? []
+        ? undefined
         : await readStaticPageScriptTexts(
             this.staticPagePackage.packageRoot,
             staticPageEntryFile(
               this.definition.configuration.entryPath ?? '/',
             ) ?? 'index.html',
             html,
-          ).catch(() => [])
+          ).catch(() => undefined)
     const [first] =
-      html === undefined ? [] : findCdnAddresses(html, scriptTexts)
+      html === undefined ? [] : findCdnAddresses(html, scripts?.texts)
     if (first !== undefined)
       this.evidence.record('static-page.published-copy', {
-        note: `The page loaded a published copy from a CDN, not the checked-out library: ${first}`,
+        note: `The page loads a published package from a CDN, not source of this repository: ${first}`,
         url: first,
       })
   }
@@ -1846,7 +1879,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     return this.nextPackage ?? rootNextPackage(this.options.workspace)
   }
 
-  /** The Next app this run resolved (with its path mappers), or `undefined` before preparation resolves it and for a Vite run. @example run.resolvedNextPackage?.toPackageRelative('examples/react/nextjs/src/pages/index.tsx') // 'src/pages/index.tsx' */
+  /** The Next app this run resolved (with its path mappers), or `undefined` before preparation resolves it and for a Vite run. @example run.resolvedNextPackage?.toPackageRelative('examples/widgets-next/src/pages/index.tsx') // 'src/pages/index.tsx' */
   get resolvedNextPackage(): ResolvedNextPackage | undefined {
     return this.nextPackage
   }
@@ -1855,7 +1888,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Gives the canonical folder of a Next or Vite app below the repository root for the run view, so the study writer saves it as `packageRoot` (E10).
    * Called by the run view; a root run contributes nothing. The field keeps its Next-era name for both adapters.
    * @returns `{ nextPackageRoot }`, or an empty object for a root run.
-   * @example this.nextPackageView() // => { nextPackageRoot: 'examples/react/nextjs' }
+   * @example this.nextPackageView() // => { nextPackageRoot: 'examples/widgets-next' }
    */
   private nextPackageView(): { nextPackageRoot?: string } {
     const resolved = this.resolvedPackage
@@ -1987,7 +2020,17 @@ export class ConfiguredBrowserRun implements StudyRuntime {
               entryPath: this.definition.configuration.entryPath ?? '/',
               libraryRealFolder: library.realFolder,
               requestWalk: (entries, libraryFolder) =>
-                walk(this.app!, { entries, libraryFolder }, this.abort.signal),
+                walk(
+                  this.app!,
+                  {
+                    entries,
+                    libraryFolder,
+                    ...(packed
+                      ? {}
+                      : { stopFiles: this.viteLibraries.stopFilesOf(library) }),
+                  },
+                  this.abort.signal,
+                ),
               ...(this.maskText ? { mask: this.maskText } : {}),
               signal: this.abort.signal,
             }),
@@ -2072,7 +2115,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param resolved - The resolved nested app.
    * @param isHandled - Called for a stop outside the app; `true` keeps the stop out of the list (a Next server stop in a workspace library that is frozen instead).
    * @returns The repository-relative paths of the stop files outside the app.
-   * @example await this.stopFilesOutside(vitePackage) // => ['packages/query-core/src/queryClient.ts']
+   * @example await this.stopFilesOutside(vitePackage) // => ['packages/widgets/src/list.ts']
    */
   private async stopFilesOutside(
     resolved: ResolvedPackage,
@@ -2463,7 +2506,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       didSucceed = true
       return result
     } finally {
-      this.preparationDeadlineAt += Date.now() - startedAt
+      const pausedMs = Date.now() - startedAt
+      this.preparationDeadlineAt += pausedMs
+      // The run resource's setup deadline moves with the runtime's own.
+      this.preparationHeldMs += pausedMs
       // A step that threw (decline, unsupported, build failure, stop) is not followed by a timer: a setup timeout must not overwrite the real error.
       if (didSucceed && !this.cleaning)
         this.progressDeadline(
@@ -2982,7 +3028,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     // One shared resolver judges the selected package before any process starts: real path, Next installation, then stops outside the package.
     // It runs before the saved-session admission, which decides from the resolved package (a packageRoot that links to the root is the root run).
     if (this.definition.configuration.adapter === 'next-dev-webpack') {
-      this.nextPackage = await this.resolveNextPackageOfRun()
+      this.nextPackage = await settleNextPackage({
+        nextPackage: await this.resolveNextPackageOfRun(),
+        node: this.options.node,
+        signal: this.abort.signal,
+        record: (type, detail) => this.evidence.record(type, detail),
+      })
       this.alive()
       // A route-handler stop is refused here, before the sources are prepared, when its file, its operation or its runtime rules it out; the others stay unsealed until their pause.
       await this.collectRouteHandlerStops()
@@ -3088,7 +3139,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.ipv6Forwarder = await startIpv6LoopbackForwarder(declaredPort.port)
     this.ownsIpv6Loopback = this.ipv6Forwarder !== undefined
     this.alive()
-    this.ownedDevelopmentLock = await adapter.readOwnedLock(this.packageRoot)
+    this.ownedDevelopmentLock = await adapter.readOwnedLock(
+      this.packageRoot,
+      this.nextPackage,
+    )
     // An entry behind sign-in compiles only for a request that carries the session: the saved-session browser loads it once, before the seal reads the compiled route.
     await this.warmEntryInPreparationWindow(adapter)
     // A workspace with a Pages folder learns which router serves such an entry only now that it compiled.
@@ -3705,6 +3759,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     adapter: DevelopmentServerAdapter,
     ownedOrigin: string,
   ): Promise<void> {
+    // Read now, while the entry page is the only one Next compiled: a page opened later would hide which one answered the entry path.
+    if (adapter.name === 'next-dev-webpack' && !this.pagesRun)
+      await this.entryRoutePattern()
     for (const [index, stop] of configuredStops(
       this.definition.configuration,
     ).entries()) {
@@ -3830,7 +3887,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param root - The real path of the Next app's folder.
    * @param sourcePath - The stop file inside it.
    * @returns The text; `undefined` when the file cannot be read within the bounds.
-   * @example await this.readStopSourceText('/repo', '/repo/app/api/todos/route.ts')
+   * @example await this.readStopSourceText('/repo', '/repo/app/api/items/route.ts')
    */
   private async readStopSourceText(
     root: string,
@@ -4399,7 +4456,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param scriptUrl - The address of the paused script; `undefined` when unknown.
    * @param hitIds - The breakpoint ids the adapter's `stopped` names; none means a lone candidate is taken.
    * @returns The stop; `undefined` when no armed stop owns the pause (a pause that names a learner's breakpoint is not the stop's).
-   * @example this.armedRouteHandlerOf(session, 'webpack-internal:///(api-node)/./src/pages/api/data.ts', [1001])
+   * @example this.armedRouteHandlerOf(session, 'webpack-internal:///(api-node)/./src/pages/api/items.ts', [1001])
    */
   private armedRouteHandlerOf(
     session: vscode.DebugSession,
@@ -4533,7 +4590,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Called by {@link settleRouteHandlerHit} for an API-route hit, bounded like every classification read.
    * @param frame - The handler's call frame of the paused event.
    * @returns The request's method and url; `undefined` when the scope or the request cannot be read, so the operation window decides.
-   * @example await this.readApiRouteRequest(held.event.callFrames[0]) // { method: 'GET', url: '/api/data?clear=1' }
+   * @example await this.readApiRouteRequest(held.event.callFrames[0]) // { method: 'GET', url: '/api/items?page=2' }
    */
   private async readApiRouteRequest(
     frame: Protocol.Debugger.CallFrame | undefined,
@@ -4562,7 +4619,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Reads the route Next renders on the held server pause's top frame, for {@link settleRouteHandlerHit}.
    * @param threadId - The paused thread.
    * @returns The route, or `undefined` when the work store is absent or the read failed.
-   * @example await this.routeOfHeldPause(1) // '/api/todos'
+   * @example await this.routeOfHeldPause(1) // '/api/items'
    */
   private async routeOfHeldPause(
     threadId: DebugThreadId | undefined,
@@ -4582,7 +4639,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param hitRoute - The route the work store reports; `undefined` when unreadable.
    * @param hitRequest - API routes only: the request the paused handler holds; `undefined` when unreadable.
    * @returns The verdict after the wait.
-   * @example await this.routeHandlerVerdictOf(entry, 'POST', '/api/todos') // { action: 'publish', request }
+   * @example await this.routeHandlerVerdictOf(entry, 'POST', '/api/items') // { action: 'publish', request }
    */
   private async routeHandlerVerdictOf(
     entry: RouteHandlerStop,
@@ -4942,7 +4999,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Called by {@link prepareOwned} for the run's real entry load and by {@link warmEntryBehindSignIn} for the load that compiles the route first.
    * @param cdp - The selected page's channel.
    * @param options - `answerMayBeHeld` when a server pause may hold the page's answer: the run's deadline bounds the request instead of its own timer, and the answer is tracked rather than awaited; `awaitHeldAnswer` awaits that held answer all the same (the saved-session warm load, which must not judge the page before the server answered).
-   * @example await this.navigateToEntry(cdp) // the page loads http://localhost:3000/dashboard
+   * @example await this.navigateToEntry(cdp) // the page loads http://localhost:3000/shop
    */
   private async navigateToEntry(
     cdp: Cdp,
@@ -5223,7 +5280,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Words the failure of a browser stop at the entry load that the page never reached: an uncoded sentence naming the stop and the recovery, never `SERVER_STOP_NOT_REACHED`, which is a public code with server facts.
    * @param stop - The browser stop that was not reached.
    * @returns The failure text.
-   * @example this.entryBrowserNotReachedText(stop) // 'The entry load reached no verified pause at the declared browser stop app/ui/Posts.tsx:14 …'
+   * @example this.entryBrowserNotReachedText(stop) // 'The entry load reached no verified pause at the declared browser stop app/components/Posts.tsx:14 …'
    */
   private entryBrowserNotReachedText(stop: PreparedStop): string {
     return `The entry load reached no verified pause at the declared browser stop ${this.stopBinding.declaredAt(stop)} within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s after the page finished loading. Move the stop to a line that runs while the page loads (code that runs on mount, such as an effect), or declare it with afterOperation 1 or more after an operation that runs it, then start a new run.`
@@ -5550,7 +5607,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param event - The `stopped` event.
    * @param held - The pause held for it; after the stack read the verdict stands only while it is still the held one.
    * @returns The resume verdict naming the stop's file and line; `'gone'` when the pause left the held slot while the stack was read (resumed by the adapter, or another pause is held now), so nothing is resumed; `undefined` for any other pause, a pause that also hit a breakpoint of the learner's, a run with no entry browser stop left, or a stack that cannot be read in time.
-   * @example await this.entryBrowserCopyVerdictOf(session, event, held) // { action: 'resume', event: 'breakpoint.server-copy-resumed', file: 'app/ui/Posts.tsx', line: 14 }
+   * @example await this.entryBrowserCopyVerdictOf(session, event, held) // { action: 'resume', event: 'breakpoint.server-copy-resumed', file: 'app/components/Posts.tsx', line: 14 }
    */
   private async entryBrowserCopyVerdictOf(
     session: vscode.DebugSession,
@@ -5791,7 +5848,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Why it exists: the editor sets a browser library stop's breakpoint on the library's built file, and the debugger binds it in every copy of that file, including the one Next's server runs; in a run that also inspects the server that copy pauses for nobody. Called by {@link unexpectedHitVerdict} for the held pause and by {@link holdCopyPauseWhileIdle} to keep such a pause while no operation is active.
    * @param event - The paused event.
    * @returns `true` when the top frame's script is the server copy of a browser library stop's module ({@link isLibraryModuleIn}) and the pause is not at the place of a server stop whose breakpoint is set now; `false` otherwise.
-   * @example this.isBrowserLibraryCopy(event) // true for a pause in (pages-dir-node)/../../packages/lib/build/modern/core.js while a browser stop is declared in packages/lib/src/core.ts
+   * @example this.isBrowserLibraryCopy(event) // true for a pause in (pages-dir-node)/../../packages/lib/dist/esm/core.js while a browser stop is declared in packages/lib/src/core.ts
    */
   private isBrowserLibraryCopy(event: Protocol.Debugger.PausedEvent): boolean {
     const location = event.callFrames[0]?.location
@@ -6103,7 +6160,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Called by {@link classifyRenderHit} (App Router) and {@link classifyPagesHit}.
    * @param entryPattern - The entry route's pattern; `undefined` when the run could not resolve one.
    * @returns `true` while the browser is on (or on its way to) the entry route.
-   * @example this.isBrowserOnEntry('/dashboard') // true during the entry load before the main frame committed
+   * @example this.isBrowserOnEntry('/shop') // true during the entry load before the main frame committed
    */
   private isBrowserOnEntry(entryPattern: string | undefined): boolean {
     return (
@@ -6111,7 +6168,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       (this.entryLoad !== undefined && this.mainFrameUrl === undefined) ||
       (entryPattern !== undefined &&
         this.mainFrameUrl !== undefined &&
-        isBrowserOnEntryRoute(this.mainFrameUrl, entryPattern))
+        // A page that another route answers keeps the entry path as its address.
+        (isBrowserOnEntryRoute(this.mainFrameUrl, entryPattern) ||
+          pathnameLeftFromEntry(
+            this.mainFrameUrl,
+            this.definition.configuration.entryPath ?? '/',
+          ) === undefined))
     )
   }
 
@@ -6187,6 +6249,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
           event,
           entryRoute,
           browserOnEntryRoute: this.isBrowserOnEntry(entryRoute),
+          pageExtensions: this.nextPackageOrRoot.pageExtensions,
           group: afterOperationOf(stop) ?? 0,
         },
         this.pagesHitReader(),
@@ -6241,7 +6304,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private async readPagesManifest(): Promise<PagesManifest> {
     const text = await readRepositoryBuildText(
       this.packageRoot,
-      '.next/dev/server/pages-manifest.json',
+      `${this.nextPackageOrRoot.buildFolder}/server/pages-manifest.json`,
       REPOSITORY_CHUNK_LIMIT_BYTES,
       this.abort.signal,
     )
@@ -6285,7 +6348,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private noteRendererText(text: string): void {
     if (
-      holdsNextPagesRendererPatterns(text) ||
+      holdsNextPagesDataFunctionCall(text) ||
       this.isUnrecognisedRendererJournaled
     )
       return
@@ -6310,7 +6373,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Finds Next's Pages renderer among the synchronous frames' scripts the proxy never announced, by their text, and takes the address of each other such script from its last `sourceURL` comment.
-   * Why it exists: the readiness request compiles the page and loads the renderer before the debugger attaches, and the proxy forwards only scripts parsed after its subscription, so a synchronous frame of the renderer or of the page module would otherwise carry no address: every hit would read as `no-renderer-frame`, and a hit after the data function's `await` could not name its page from the page module. Only the frames of an event of the expected shape ({@link parsePagesPausedEvent}) are read, so a malformed frame is left to the verdict's `verdict-error`. Each unknown script is read once per hit within the hit's budget, and by later hits until one read answers; a text that holds the renderer's call site ({@link holdsNextPagesRendererPatterns}) is kept as the renderer, any other is read once per run and only its address kept. The reads are bounded twice: a hit starts at most {@link PAGES_UNANNOUNCED_SCRIPT_READ_LIMIT} of them, and a run keeps at most {@link PAGES_UNANNOUNCED_SCRIPT_RUN_READ_LIMIT} non-renderer scripts read. The per-hit bound is what lets a renderer behind many other scripts (Node's internals, `next/dist/server/*`, modules parsed before the attach) be found: a run-wide count of 16 would be spent on the first hits' scripts, and every later hit would read as `no-renderer-frame`, whereas a deep stack now advances by 16 unread scripts per hit. Called by {@link classifyPagesHit} before the verdict.
+   * Why it exists: the readiness request compiles the page and loads the renderer before the debugger attaches, and the proxy forwards only scripts parsed after its subscription, so a synchronous frame of the renderer or of the page module would otherwise carry no address: every hit would read as `no-renderer-frame`, and a hit after the data function's `await` could not name its page from the page module. Only the frames of an event of the expected shape ({@link parsePagesPausedEvent}) are read, so a malformed frame is left to the verdict's `verdict-error`. Each unknown script is read once per hit within the hit's budget, and by later hits until one read answers; a text that holds the renderer's call site ({@link holdsNextPagesDataFunctionCall}) is kept as the renderer, any other is read once per run and only its address kept. The reads are bounded twice: a hit starts at most {@link PAGES_UNANNOUNCED_SCRIPT_READ_LIMIT} of them, and a run keeps at most {@link PAGES_UNANNOUNCED_SCRIPT_RUN_READ_LIMIT} non-renderer scripts read. The per-hit bound is what lets a renderer behind many other scripts (Node's internals, `next/dist/server/*`, modules parsed before the attach) be found: a run-wide count of 16 would be spent on the first hits' scripts, and every later hit would read as `no-renderer-frame`, whereas a deep stack now advances by 16 unread scripts per hit. Called by {@link classifyPagesHit} before the verdict.
    * @param event - The paused event, as received.
    * @param budget - The hit's single time budget.
    * @example await this.identifyUnannouncedScripts(event, budget)
@@ -6344,7 +6407,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       if (read.status === 'timeout') return
       // A read that failed (`Debugger.getScriptSource` answered no text) is made again by a later hit.
       if (read.status !== 'read' || read.value === undefined) continue
-      if (holdsNextPagesRendererPatterns(read.value)) {
+      if (holdsNextPagesDataFunctionCall(read.value)) {
         this.rendererScriptIds.add(scriptId)
         continue
       }
@@ -6418,7 +6481,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param participant - The server participant.
    * @param pause - The pause identity.
    * @returns The route, or an unreadable verdict for a failed request, an absent store or no answer in time.
-   * @example await this.readRenderedRoute(this.participants.server, pause) // { state: 'read', route: '/dashboard' }
+   * @example await this.readRenderedRoute(this.participants.server, pause) // { state: 'read', route: '/shop' }
    */
   private async readRenderedRoute(
     participant: DebugParticipant,
@@ -6478,7 +6541,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /**
    * Gives the URL pattern of the entry route (the manifest key the run resolved for the entry, converted to URL form), read once from the compiled App paths manifest.
    * @returns The pattern; `undefined` when the manifest cannot be read or resolves no page, which makes every route read compare as unreadable.
-   * @example await this.entryRoutePattern() // '/dashboard'
+   * @example await this.entryRoutePattern() // '/shop'
    */
   private async entryRoutePattern(): Promise<string | undefined> {
     // Only a successful read is kept: a transient failure is retried on a later hit.
@@ -6488,7 +6551,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       const text = await this.withinClassificationBound(
         readRepositoryBuildText(
           this.packageRoot,
-          '.next/dev/server/app-paths-manifest.json',
+          `${this.nextPackageOrRoot.buildFolder}/server/app-paths-manifest.json`,
           REPOSITORY_CHUNK_LIMIT_BYTES,
           this.abort.signal,
         ),
@@ -6497,7 +6560,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       if (text === undefined) return undefined
       const manifest = z.record(z.string(), z.string()).parse(JSON.parse(text))
       this.entryPattern = entryRoutePatternOf(
-        resolveNextClientManifest(
+        servedNextPageOf(
           manifest,
           this.definition.configuration.entryPath ?? '/',
         ).key,
@@ -6580,7 +6643,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param stop - The stop that was not reached.
    * @param how - `not-hit` when the active bound expired; `hit-limit` when the resumed hits of a Pages stop reached {@link PAGES_STOP_RESUMED_HIT_LIMIT} ({@link endPagesStopAtResumedHitLimit}).
    * @returns The coded failure text.
-   * @example this.afterOperationNotReachedText(stop) // 'SERVER_STOP_NOT_REACHED: Declared stop app/lib/data.ts:154 was not reached within 20 s after operation 1. It may have run only while …'
+   * @example this.afterOperationNotReachedText(stop) // 'SERVER_STOP_NOT_REACHED: Declared stop lib/orders.ts:154 was not reached within 20 s after operation 1. It may have run only while …'
    */
   private afterOperationNotReachedText(
     stop: PreparedStop,
@@ -6646,7 +6709,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /**
    * Journals a resumed hit (`breakpoint.other-route`, `breakpoint.outside-data-function`, `breakpoint.unattributed-resumed`, `breakpoint.repeat-hit`, `breakpoint.react-copy`, `breakpoint.browser-library-copy`), each event type up to {@link SERVER_RENDER_RESUMED_HIT_JOURNAL_LIMIT}; past it only the count is kept. Routes pass the run's masking.
    * @param verdict - The resume verdict.
-   * @example this.journalResumedHit({ action: 'resume', event: 'breakpoint.other-route', route: '/dashboard/invoices' })
+   * @example this.journalResumedHit({ action: 'resume', event: 'breakpoint.other-route', route: '/shop/orders' })
    */
   private journalResumedHit(
     verdict:
@@ -6837,7 +6900,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param how - `load-first` when the page finished loading before the stop was hit; `not-hit` when the bound expired first; `hit-limit` when the resumed hits of a Pages stop reached {@link PAGES_STOP_RESUMED_HIT_LIMIT}.
    * @param limitedStop - The Pages stop whose resumed hits reached the limit ({@link endPagesStopAtResumedHitLimit}); without it the first entry-render stop not yet paused is named.
    * @returns The coded failure text.
-   * @example this.entryRenderNotReachedText('load-first') // 'SERVER_STOP_NOT_REACHED: The page finished without reaching declared stop app/lib/data.ts:91. …'
+   * @example this.entryRenderNotReachedText('load-first') // 'SERVER_STOP_NOT_REACHED: The page finished without reaching declared stop lib/orders.ts:91. …'
    */
   private entryRenderNotReachedText(
     how: 'load-first' | 'not-hit' | 'hit-limit',
@@ -6953,16 +7016,47 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Gives the exact `sourceMapPathOverrides` entries of one participant's stops in workspace libraries of a nested App Router app.
+   * Gives the exact `sourceMapPathOverrides` entries of one participant's stops in workspace libraries of a nested app.
    * Called by {@link launchOwnedBrowser} for the browser and by {@link selectServer} for the server attach; the entries come from the freeze, so a saved run that launches the browser before the seal gets the same ones. A file only the other participant declares gives this one no entry.
    * @param participant - Whose debugger the entries are for.
    * @returns One exact entry per app-resolved path ({@link libraryMapOverridesFor}); empty for a run with no such stop.
-   * @example this.appLibraryOverrides('server') // => { '/repo/src/mutation.ts': '/repo/packages/query-core/src/mutation.ts' }
+   * @example this.appLibraryOverrides('server') // => { '/repo/src/list.ts': '/repo/packages/widgets/src/list.ts' }
    */
   private appLibraryOverrides(
     participant: Participant,
   ): Record<string, string> {
-    return libraryMapOverridesFor(this.appLibraryEntries(), participant)
+    return {
+      ...libraryMapOverridesFor(this.appLibraryEntries(), participant),
+      ...webpackNamedLibraryOverrides(
+        this.packageRoot,
+        this.libraryOriginalsOf(participant),
+      ),
+    }
+  }
+
+  /**
+   * Lists the library files that the maps of one participant's stops name, with the file each stands for: the checked-out source in an App Router app, the built file in a Pages app.
+   * Called by {@link appLibraryOverrides} for the names Next before 15 writes.
+   * @param participant - Whose debugger the entries are for.
+   * @returns One entry per frozen build flavour.
+   * @example this.libraryOriginalsOf('server') // => [{ named: '/repo/packages/lib/dist/index.js', file: '/repo/packages/lib/dist/index.js' }]
+   */
+  private libraryOriginalsOf(
+    participant: Participant,
+  ): { named: string; file: string }[] {
+    return [...this.libraryFreezes.values()]
+      .filter(({ participants }) => participants.has(participant))
+      .flatMap(({ frozen, realRoot, appBrowser }) =>
+        appBrowser
+          ? frozen.candidates.map(({ mapSource }) => ({
+              named: resolve(this.packageRoot, mapSource),
+              file: appBrowser.sourceRealPath,
+            }))
+          : frozen.candidates.map(({ builtPath }) => {
+              const file = join(realRoot, builtPath)
+              return { named: file, file }
+            }),
+      )
   }
 
   /**
@@ -6989,6 +7083,29 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
+   * Waits until this editor window is in front, because the editor arranges its groups only there.
+   * Why it exists: who asked the chat often looks at another window while the application starts, and the run goes on when they come back instead of failing.
+   * Called by {@link launchOwnedBrowser} before the Application pane is made; the setup deadline ends a wait that nobody ends ({@link setupDeadlineText}).
+   * @throws The failed run's error (via {@link alive}) when the run ended meanwhile.
+   * @example await this.awaitWindowInFront()
+   */
+  private async awaitWindowInFront(): Promise<void> {
+    // Only a run that shows its page in the editor needs the window.
+    if (
+      !this.options.createViewport ||
+      this.options.host.browserBackend !== 'managed' ||
+      !tellsWindowFocus(vscode.window) ||
+      vscode.window.state.focused
+    )
+      return
+    this.awaitsWindow = true
+    this.evidence.record('presentation.window-awaited')
+    await untilWindowFocus(vscode.window, this.abort.signal)
+    this.awaitsWindow = undefined
+    this.alive()
+  }
+
+  /**
    * Launches the owned Chrome, selects its blank page and observes it; the saved-session marker is written once the main Chrome process is proven.
    * Called once by {@link prepareOwned}: before the seal for a saved run that warms its entry, after it for every other run.
    * @param adapter - The run's development-server adapter, which names the browser's debug fields.
@@ -7001,6 +7118,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     if (this.browserLaunched) return
     this.setupStep = VITE_SETUP_STEPS.openingBrowser
     this.nextSetupStep = NEXT_SETUP_STEPS.openingBrowser
+    await this.awaitWindowInFront()
     await this.browser
       .launch(
         {
@@ -7495,7 +7613,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Called by {@link onPageNavigated} for a run in the entry-load phase, after the sign-in landing was judged.
    * @param url - The URL the main frame committed.
    * @returns `true` when the run failed now.
-   * @example if (this.refuseEntryLoadRedirect('http://localhost:3000/dashboard/other')) return
+   * @example if (this.refuseEntryLoadRedirect('http://localhost:3000/shop/other')) return
    */
   private refuseEntryLoadRedirect(url: string): boolean {
     const text = this.entryRedirectFailureText(url)
@@ -7531,8 +7649,24 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Treats a main-frame page load of a Vite run: a reload before the inputs starts a new page generation, a load after them ends the run.
-   * Why: Vite's dependency optimizer can reload the page once after its first load. The stops' earlier script bindings belong to the old page, so they are discarded and bound again from the new parse (which is compared with the sealed bytes again before arming); once inputs may be in the page, a load makes the click's outcome unknown.
+   * Keeps the reason of each load the main frame asks for, for {@link isResultNavigation}; only a Vite run with operations needs it. Called by {@link observeParticipant}.
+   * @param cdp - The page's channel.
+   * @param events - The events the channel is asked for; the one this needs is added.
+   * @example this.watchRequestedNavigations(cdp, events) // a sent form gives formSubmissionPost, before its document is committed
+   */
+  private watchRequestedNavigations(cdp: Cdp, events: string[]): void {
+    if (this.adapter?.name !== 'vite-dev' || !this.operationsConfiguration)
+      return
+    cdp.on('Page.frameRequestedNavigation', (event) => {
+      if (event.frameId === this.mainFrameId)
+        this.requestedNavigation = event.reason
+    })
+    events.push('Page.frameRequestedNavigation')
+  }
+
+  /**
+   * Treats a main-frame page load. In a run with operations, a load after the last one is its result ({@link onOperationsNavigation}). In a Vite run, a reload before the inputs starts a new page generation, and a load that is no result of the last operation ends the run after them.
+   * Why: Vite's dependency optimizer can reload the page once after its first load. The stops' earlier script bindings belong to the old page, so they are discarded and bound again from the new parse (which is compared with the sealed bytes again before arming); once inputs may be in the page, a reload makes the click's outcome unknown.
    * Called by the `Page.frameNavigated` observer of {@link observeParticipant}.
    * @param event - The navigation the page committed.
    * @example
@@ -7557,8 +7691,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     if (this.onSignInLanding(event.frame.url)) return
     // A redirect away from the entry path during the entry load decides before any stop of the load does (X22).
     if (this.entryLoad && this.refuseEntryLoadRedirect(event.frame.url)) return
-    // A Next version 3 run follows client-side navigation, but a full document load before its last operation ends it; Vite keeps its own rule below.
-    if (this.operationsConfiguration && this.adapter?.name !== 'vite-dev') {
+    const isResult = this.isResultNavigation()
+    this.requestedNavigation = undefined
+    // A version 3 run follows client-side navigation, but a full document load before its last operation ends it; Vite keeps its own rule below for every load that is no result.
+    if (
+      this.operationsConfiguration &&
+      (this.adapter?.name !== 'vite-dev' || isResult)
+    ) {
       this.onOperationsNavigation()
       return
     }
@@ -7575,6 +7714,24 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.evidence.record('page.generation-started', {
       generation: this.pageGeneration,
     })
+  }
+
+  /**
+   * Tells whether the document a Vite page just committed is what the last operation led to: a followed link, a sent form or an address the page's code went to.
+   * Why it exists: Vite reloads a page by itself (`location.reload()`) when it finds a new dependency, and the page's state is lost with it. Chrome names that reason `reload`; every other one is the application's own way to its next page. Called by {@link onPageNavigated}.
+   * @returns `false` before the last operation was sent, for a reload, and for a load nobody in the page asked for.
+   * @example this.isResultNavigation() // true after a form without JavaScript was sent by the last operation
+   */
+  private isResultNavigation(): boolean {
+    const { operationsConfiguration, requestedNavigation } = this
+    return (
+      operationsConfiguration !== undefined &&
+      this.operationsDispatched > 0 &&
+      this.operationsDispatched >=
+        declaredOperationsOf(operationsConfiguration).length &&
+      requestedNavigation !== undefined &&
+      requestedNavigation !== 'reload'
+    )
   }
 
   /**
@@ -7689,6 +7846,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * this.setupDeadlineText(90_000) // => 'NEXT_SETUP_DEADLINE(router-absent): Repository setup deadline (90 s) exceeded while waiting for the page router …' for a Pages run at the router step
    */
   private setupDeadlineText(budgetMs: number): string {
+    if (this.awaitsWindow)
+      return `${UNCODED_SETUP_DEADLINE_TEXT}: the application ran, and Codebook waited for this editor window to come to the front to show it. Click in the window, then start again.`
     if (this.definition.configuration.adapter === 'vite-dev')
       return viteSetupDeadlineText(
         this.setupStep,
@@ -7817,6 +7976,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.nextSetupStep = NEXT_SETUP_STEPS.readingManifests
     const manifests = await readNextRouteManifests({
       workspace,
+      nextPackage: this.nextPackageOrRoot,
       entryPath,
       signal: this.abort.signal,
     }).catch((error: unknown) => {
@@ -8026,7 +8186,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Called by {@link prepareOwned} for a Next run, beside {@link refuseLexicalPagesServerStops}; every other server stop keeps its path.
    * @throws `NEXT_STOP_NOT_SEALED` with `details.reason` `route-handler-not-app-source` (a route file in node_modules or a workspace library), `route-handler-before-operation` (`afterOperation` 0) or `route-handler-edge-runtime` (the file declares the Edge runtime), each with `details.sideEffects` `none`.
    * @example
-   * await this.collectRouteHandlerStops() // throws for a stop in app/api/todos/route.ts declared afterOperation 0
+   * await this.collectRouteHandlerStops() // throws for a stop in app/api/items/route.ts declared afterOperation 0
    */
   private async collectRouteHandlerStops(): Promise<void> {
     const root = await realpath(this.packageRoot)
@@ -8081,7 +8241,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     // Only a server stop in a file named like a route file can be a route handler.
     if (
       stop.participant !== 'server' ||
-      !ROUTE_HANDLER_FILE_NAME.test(stop.source.path.split('/').at(-1) ?? '')
+      !isRouteHandlerFileName(
+        stop.source.path.split('/').at(-1) ?? '',
+        this.nextPackageOrRoot.pageExtensions,
+      )
     )
       return undefined
     const place = `${stop.source.path}:${stop.source.line}`
@@ -8102,7 +8265,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const route =
       packageRelative === undefined
         ? undefined
-        : routeHandlerRouteOf(packageRelative)?.route
+        : routeHandlerRouteOf(
+            packageRelative,
+            this.nextPackageOrRoot.pageExtensions,
+          )?.route
     // A file named route.ts outside the app tree (lib/route.ts) is an ordinary server stop.
     if (packageRelative === undefined || route === undefined) return undefined
     return this.finishRouteHandlerStop('app-route', stop, index, root, {
@@ -8116,7 +8282,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param stop - The configured stop.
    * @param pagesFolder - The app's Pages folder relative to the package root; `undefined` without one.
    * @returns The route pattern and the package-relative path; `undefined` for a browser stop, a stop outside the package or a file outside `<pages>/api`.
-   * @example this.pagesApiRouteOfStop(stop, 'src/pages') // { route: '/api/data', packageRelative: 'src/pages/api/data.ts' }
+   * @example this.pagesApiRouteOfStop(stop, 'src/pages') // { route: '/api/items', packageRelative: 'src/pages/api/items.ts' }
    */
   private pagesApiRouteOfStop(
     stop: ConfiguredStop,
@@ -8130,7 +8296,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const found =
       packageRelative === undefined
         ? undefined
-        : pagesApiRouteOf(packageRelative, pagesFolder)
+        : pagesApiRouteOf(
+            packageRelative,
+            pagesFolder,
+            this.nextPackageOrRoot.pageExtensions,
+          )
     return found && packageRelative
       ? { route: found.route, packageRelative }
       : undefined
@@ -8146,7 +8316,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param file - The route pattern and the package-relative path.
    * @returns The stop to arm; `undefined` when the source cannot be read (the seal at the pause refuses it then).
    * @throws `NEXT_STOP_NOT_SEALED` with the kind's `before-operation` or `edge-runtime` reason and `details.sideEffects` `none`.
-   * @example await this.finishRouteHandlerStop('pages-api', stop, 0, '/repo', { route: '/api/data', packageRelative: 'src/pages/api/data.ts' })
+   * @example await this.finishRouteHandlerStop('pages-api', stop, 0, '/repo', { route: '/api/items', packageRelative: 'src/pages/api/items.ts' })
    */
   private async finishRouteHandlerStop(
     kind: RouteHandlerKind,
@@ -8460,14 +8630,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     freeze: LibraryFreeze | undefined,
     isFirstSeal: boolean,
   ) {
-    // The adapter's limits govern every later read of this run's sealed modules.
-    this.sourceLimits = acquired.limits ?? DEFAULT_SOURCE_MAP_LIMITS
-    // A run that reads larger maps also saves them whole as evidence: its queued-write bound must hold the largest map beside the journal's own bound.
-    if (this.sourceLimits !== DEFAULT_SOURCE_MAP_LIMITS)
-      this.evidence.allowQueuedBytes(
-        this.sourceLimits.mapBytes + MAX_QUEUED_EVIDENCE_BYTES,
-      )
-    const verifier = createBundleVerifier(acquired.bundle, this.sourceLimits)
+    const verifier = createBundleVerifier(acquired.bundle)
     const library =
       freeze && acquired.libraryBuiltPath
         ? this.libraryStateOf(stop, freeze, acquired.libraryBuiltPath)
@@ -8564,7 +8727,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @returns The library state of the prepared stop.
    * @throws `NEXT_STOP_NOT_SEALED` (`library-place-ambiguous`) when the build has no line for the armed source line, or the armed source line declares a required binding.
    * @example
-   * this.libraryStateOf(stop, freeze, 'packages/lib/build/modern/core.js') // => { builtLine: 12, … }
+   * this.libraryStateOf(stop, freeze, 'packages/lib/dist/esm/core.js') // => { builtLine: 12, … }
    */
   private libraryStateOf(
     stop: ConfiguredStop,
@@ -9069,9 +9232,16 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     stop.script = event
     // The sealed copy was announced while another one was being read ({@link sealAsLoaded}): the last one counts.
     if (stop.loadedAs?.url !== stop.bundle.scriptUrl) stop.loadedAs = undefined
-    // A browser stop of the entry load is armed before its module exists, so the executed bytes are compared with the sealed ones as soon as the module is parsed.
+    // A browser stop of the entry load is armed before its module exists, so the executed bytes are compared with the sealed ones as soon as the module is parsed; so is one still ahead when the last operation loaded a new document.
     if (isEntryBrowserStop(stop))
       this.track(this.assertExecutedModuleSealed(stop, 'entry load'))
+    else if (this.isAheadInResultDocument(stop, name))
+      this.track(
+        this.assertExecutedModuleSealed(
+          stop,
+          'in the page the last operation loaded',
+        ),
+      )
     // The journal lists only the first scripts a runtime parses; the first announcement of each stop's module is always journaled and repeats are capped ({@link journalStopModule}), so a run that never pauses shows which script it was waiting in.
     this.journalStopModule('stop.module-parsed', {
       participant: name,
@@ -9081,6 +9251,18 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       scriptUrl: event.url,
     })
     this.judgeNewsRefusedBeforeModule(stop)
+  }
+
+  /** Tells {@link acceptParsedModule} whether a page stop waits for its turn in the document the last operation loaded: its file is parsed anew there, after the check before the input. @example this.isAheadInResultDocument(stop, 'browser') // false for a stop that was shown already */
+  private isAheadInResultDocument(
+    stop: PreparedStop,
+    name: Participant,
+  ): boolean {
+    return (
+      this.isResultDocument &&
+      name === 'browser' &&
+      this.stops.indexOf(stop) >= this.stopIndex
+    )
   }
 
   /**
@@ -9102,7 +9284,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Called by the script binding and the pause intake, which tell the sealed `(rsc)` module from its `(ssr)` and React copies.
    * @param stop - A declared stop.
    * @returns `true` for a `participant: "server"` stop whose library freeze is an App Router one.
-   * @example this.isAppLibraryServerStop(stop) // true for a server stop in packages/query-core/src/queryClient.ts of an App Router app
+   * @example this.isAppLibraryServerStop(stop) // true for a server stop in packages/widgets/src/list.ts of an App Router app
    */
   private isAppLibraryServerStop(stop: PreparedStop): boolean {
     return (
@@ -9274,7 +9456,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Called by {@link libraryCopyPauseOf}.
    * @param scriptId - The script a pause is in.
    * @returns The address when the script is the same library module in another webpack layer; `undefined` for the stop's own module and every other script.
-   * @example this.appLibraryCopyUrlOf('3101') // 'webpack-internal:///(ssr)/../../../packages/lib/build/modern/core.js'
+   * @example this.appLibraryCopyUrlOf('3101') // 'webpack-internal:///(ssr)/../../../packages/lib/dist/esm/core.js'
    */
   private appLibraryCopyUrlOf(scriptId: CdpScriptId): string | undefined {
     const url = this.participants.server.scriptUrls.get(scriptId)
@@ -9292,7 +9474,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Called by {@link unexpectedHitVerdict} and {@link holdCopyPauseWhileIdle}.
    * @param event - The paused event.
    * @returns The script address to journal for a copy pause; `undefined` for any other pause.
-   * @example this.libraryCopyPauseOf(event) // 'webpack-internal:///(ssr)/../../../packages/lib/build/modern/core.js'
+   * @example this.libraryCopyPauseOf(event) // 'webpack-internal:///(ssr)/../../../packages/lib/dist/esm/core.js'
    */
   private libraryCopyPauseOf(
     event: Protocol.Debugger.PausedEvent,
@@ -9369,7 +9551,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       if (!bundle) throw new Error('The script text names another address')
       instance = {
         bundle,
-        verifier: createBundleVerifier(bundle, this.sourceLimits),
+        verifier: createBundleVerifier(bundle),
         script: event,
       }
     } catch (error) {
@@ -9789,6 +9971,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     ) {
       cdp.on('Page.frameNavigated', (event) => this.onPageNavigated(event))
       events.push('Page.frameNavigated')
+      this.watchRequestedNavigations(cdp, events)
     }
     // A client-side navigation to a sign-in path commits no new document, so it is watched on its own event.
     // The same event keeps the main frame's URL current for the route rule of a render hit (D18) and for the redirect text of the bound after the entry load ({@link entryLoadedDeadlineText}), also without a sign-in path.
@@ -10272,7 +10455,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param apiRoot - The real path of `apiServer.packageRoot`, when it exists.
    * @returns The stop to arm.
    * @throws When the file cannot be read within the bounds; `INVALID_CONFIGURATION` when the file's real path lies outside the API folder (D47).
-   * @example await this.apiServerStopOf(stop, 0, '/repo', '/repo/apps/api') // { kind: 'node-api', route: 'apps/api/src/rpc/a.ts', … }
+   * @example await this.apiServerStopOf(stop, 0, '/repo', '/repo/apps/api') // { kind: 'node-api', route: 'apps/api/src/a.ts', … }
    */
   private async apiServerStopOf(
     stop: ConfiguredStop,
@@ -11377,8 +11560,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @returns {@link REPOSITORY_ADAPTER_PAUSE_LIMIT_MS} for a pause whose top frame lies in the page's stub of a declared server stop's module ({@link isPageCopyOfStopModule}) or in React's copy of a declared stop's module ({@link reactServerCopyModulePath}), and for the adapter's own pause at the first position of a module named like a declared stop's file; {@link REPOSITORY_UNOWNED_PAGE_PAUSE_LIMIT_MS} for every other pause, also one without a frame.
    * @example
    * ```ts
-   * this.unownedPagePauseLimitMs(event) // 3000 for a pause in (app-pages-browser)/./app/lib/actions.ts while a server stop is declared in app/lib/actions.ts, otherwise 250
-   * this.unownedPagePauseLimitMs(event) // 3000 for a pause in about://React/Server/webpack-internal:///(rsc)/./app/ui/invoices/table.tsx?107 while a stop is declared in app/ui/invoices/table.tsx
+   * this.unownedPagePauseLimitMs(event) // 3000 for a pause in (app-pages-browser)/./app/actions.ts while a server stop is declared in app/actions.ts, otherwise 250
+   * this.unownedPagePauseLimitMs(event) // 3000 for a pause in about://React/Server/webpack-internal:///(rsc)/./app/components/order-table.tsx?107 while a stop is declared in app/components/order-table.tsx
    * ```
    */
   private unownedPagePauseLimitMs(
@@ -11423,7 +11606,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param scriptUrl - The address the page announced for the paused script; `undefined` for a script it never announced.
    * @param stop - The declared stop whose module is asked about.
    * @returns `true` when the script is that copy in either spelling; `false` otherwise, also for a script without an address.
-   * @example this.isPageCopyOfStopModule('webpack-internal:///packages/lib/build/modern/core.js', stop) // true for a server stop in packages/lib/src/core.ts of a nested Pages app
+   * @example this.isPageCopyOfStopModule('webpack-internal:///packages/lib/dist/esm/core.js', stop) // true for a server stop in packages/lib/src/core.ts of a nested Pages app
    */
   private isPageCopyOfStopModule(
     scriptUrl: string | undefined,
@@ -11443,7 +11626,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     )
   }
 
-  /** Gives the address the page's runtime announced for the script a page pause is in, for {@link unownedPagePauseLimitMs}, {@link answeredResumeOfOpenPause}, {@link isPageEntryPause} and {@link isPagePauseInServerStub}; `undefined` for a pause without a frame and for a script the page never announced. @example this.pageScriptUrlOf(event) // 'webpack-internal:///(app-pages-browser)/./app/lib/actions.ts' */
+  /** Gives the address the page's runtime announced for the script a page pause is in, for {@link unownedPagePauseLimitMs}, {@link answeredResumeOfOpenPause}, {@link isPageEntryPause} and {@link isPagePauseInServerStub}; `undefined` for a pause without a frame and for a script the page never announced. @example this.pageScriptUrlOf(event) // 'webpack-internal:///(app-pages-browser)/./app/actions.ts' */
   private pageScriptUrlOf(
     event: Protocol.Debugger.PausedEvent,
   ): string | undefined {
@@ -11475,7 +11658,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     if (held) held.resumedByRun = stop
   }
 
-  /** Gives {@link ownPagePauseUnderResume} the declared server stop whose resume the page's open pause belongs to: the oldest resume without an answer, otherwise the one the debugger just answered when that pause lies in its stub ({@link answeredResumeOfOpenPause}); `undefined` when the pause is nobody's. @example this.stopOfPageResume() // the server stop declared at app/lib/actions.ts:27 */
+  /** Gives {@link ownPagePauseUnderResume} the declared server stop whose resume the page's open pause belongs to: the oldest resume without an answer, otherwise the one the debugger just answered when that pause lies in its stub ({@link answeredResumeOfOpenPause}); `undefined` when the pause is nobody's. @example this.stopOfPageResume() // the server stop declared at app/actions.ts:27 */
   private stopOfPageResume(): ServerStopPlace | undefined {
     return this.pageResumesUnderWay[0] ?? this.answeredResumeOfOpenPause()
   }
@@ -11485,7 +11668,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @returns The declared server stop of the last answered resume, when it was answered at most {@link REPOSITORY_ADAPTER_PAUSE_LIMIT_MS} ago and the page's open pause lies in the page's stub of that stop's module ({@link isPageCopyOfStopModule}); `undefined` otherwise, also for a pause in any other script.
    * @example
    * ```ts
-   * this.answeredResumeOfOpenPause() // the stop declared at app/lib/actions.ts:27 for a pause in (app-pages-browser)/./app/lib/actions.ts read 240 ms after the debugger's answer
+   * this.answeredResumeOfOpenPause() // the stop declared at app/actions.ts:27 for a pause in (app-pages-browser)/./app/actions.ts read 240 ms after the debugger's answer
    * ```
    */
   private answeredResumeOfOpenPause(): ServerStopPlace | undefined {
@@ -11510,7 +11693,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       : undefined
   }
 
-  /** Gives the page's pause that is open and that no declared stop owns: the timed one of a run that declares no browser stop, or the held one of a run that declares one; {@link answeredResumeOfOpenPause} and {@link pagePauseTakenUnderResume} read it. @example this.openPagePause()?.event // the paused event in the page's copy of app/lib/actions.ts */
+  /** Gives the page's pause that is open and that no declared stop owns: the timed one of a run that declares no browser stop, or the held one of a run that declares one; {@link answeredResumeOfOpenPause} and {@link pagePauseTakenUnderResume} read it. @example this.openPagePause()?.event // the paused event in the page's copy of app/actions.ts */
   private openPagePause():
     | { event: Protocol.Debugger.PausedEvent; resumedByRun?: ServerStopPlace }
     | undefined {
@@ -11819,7 +12002,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       : REPOSITORY_ADAPTER_PAUSE_LIMIT_MS
   }
 
-  /** Tells {@link adapterPauseLimitMs} whether a held pause is one of the two page pauses that are the debug adapter's to resume or to report, whatever the phase: its own pause at a module's first position ({@link isPageEntryPause}) or a pause in the page's stub of a declared server stop's module ({@link isPagePauseInServerStub}). @example this.isAdaptersPagePause('browser', held.event) // true for a pause in (app-pages-browser)/./app/lib/actions.ts while a server stop is declared in app/lib/actions.ts */
+  /** Tells {@link adapterPauseLimitMs} whether a held pause is one of the two page pauses that are the debug adapter's to resume or to report, whatever the phase: its own pause at a module's first position ({@link isPageEntryPause}) or a pause in the page's stub of a declared server stop's module ({@link isPagePauseInServerStub}). @example this.isAdaptersPagePause('browser', held.event) // true for a pause in (app-pages-browser)/./app/actions.ts while a server stop is declared in app/actions.ts */
   private isAdaptersPagePause(
     name: Participant,
     event: Protocol.Debugger.PausedEvent,
@@ -11838,7 +12021,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @returns `true` for a page pause whose script is the stub of a declared server stop's module and is not the module of the stop whose turn it is; `false` otherwise, also for every server pause.
    * @example
    * ```ts
-   * this.isPagePauseInServerStub('browser', held.event) // true for a pause in (app-pages-browser)/./app/lib/actions.ts while a server stop is declared in app/lib/actions.ts and the browser stop in app/ui/login-form.tsx
+   * this.isPagePauseInServerStub('browser', held.event) // true for a pause in (app-pages-browser)/./app/actions.ts while a server stop is declared in app/actions.ts and the browser stop in app/components/sign-in-form.tsx
    * ```
    */
   private isPagePauseInServerStub(
@@ -12046,7 +12229,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       verify: (candidate, signal) =>
         this.app!.verifyInspector(candidate, signal),
       sourceMapPathOverrides: () => ({
-        'webpack://_N_E/./*': `${this.packageRoot}/*`,
+        [NEXT_MODULE_SOURCE_PATTERN]: `${this.packageRoot}/*`,
         // Exact keys only: one per server library stop file of an App Router app.
         ...this.appLibraryOverrides('server'),
       }),
@@ -12435,7 +12618,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param correctedSelector - The selector the chat sent; `undefined` for an operation sent as declared.
    * @returns The declaration, with the corrected selector when there is one.
    * @throws `conflict:` for a correction of an operation the run did not refuse.
-   * @example this.takeCorrection(2, press, '.new-todo').selector // => '.new-todo'
+   * @example this.takeCorrection(2, press, '.new-item').selector // => '.new-item'
    */
   private takeCorrection(
     index: number,
@@ -12456,7 +12639,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Finds the armed route-handler stop of an operation (or an earlier one) that has not paused yet, for the operation's completion and its unreached wording.
    * @param index - The operation (1-based).
    * @returns The first such stop in declared order; `undefined` when none is armed and waiting.
-   * @example this.pendingRouteHandlerStop(2)?.route // '/api/todos' while the POST has not reached the handler
+   * @example this.pendingRouteHandlerStop(2)?.route // '/api/items' while the POST has not reached the handler
    */
   private pendingRouteHandlerStop(index: number): RouteHandlerStop | undefined {
     return this.routeHandlerStops.find(
@@ -12472,7 +12655,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Inputs were sent, so the failure says so and the chat never starts again unasked. The causes are possibilities, never the established one.
    * @param entry - The armed stop that never paused.
    * @returns The coded failure text.
-   * @example this.routeHandlerNotReachedText(entry) // 'SERVER_STOP_NOT_REACHED: Declared stop app/api/todos/route.ts:25 (route handler /api/todos) was not reached within 20 s after operation 2. …'
+   * @example this.routeHandlerNotReachedText(entry) // 'SERVER_STOP_NOT_REACHED: Declared stop app/api/items/route.ts:25 (route handler /api/items) was not reached within 20 s after operation 2. …'
    */
   private routeHandlerNotReachedText(entry: RouteHandlerStop): string {
     // An API stop is worded after the API process was asked: this first composition only asks {@link expireProgressDeadline} to read it, and its text is discarded.
@@ -12521,7 +12704,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Words the failure of an operation whose input or stop did not follow within the active bound, read when the progress deadline expires.
    * @param index - The operation in flight (1-based).
    * @returns The declared stop's reason when the operation's stop was not hit, otherwise that the input was not sent or acknowledged.
-   * @example this.unreachedOperationReason(2) // 'Operation 2 reached no verified pause: declared stop app/ui/form.tsx:22 was not hit within 20 s of the accepted action; its line must execute after the input'
+   * @example this.unreachedOperationReason(2) // 'Operation 2 reached no verified pause: declared stop app/components/form.tsx:22 was not hit within 20 s of the accepted action; its line must execute after the input'
    */
   private unreachedOperationReason(index: number): string {
     const stop = this.stops[this.stopIndex]
@@ -13224,7 +13407,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param index - The operation (1-based).
    * @param waiting - The wait that was running; `run-after` is the last operation's run-level after wait, worded by {@link afterDeadlineReason}.
    * @returns The coded failure text.
-   * @example this.operationDeadlineText(4, 'after') // 'OPERATION_AFTER_NOT_MET: Operation 4 (Create Invoice) was sent, but …'
+   * @example this.operationDeadlineText(4, 'after') // 'OPERATION_AFTER_NOT_MET: Operation 4 (Create Order) was sent, but …'
    */
   private operationDeadlineText(index: number, waiting: OperationWait): string {
     let refusal: OperationRefusal
@@ -13435,8 +13618,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Ends a Next version 3 run whose page loaded a new document before the last operation was sent; called for each main-frame load after the entry page.
-   * A load before the first operation is the entry page or its redirect, and a load after the last operation is the result.
+   * Ends a version 3 run whose page loaded a new document before the last operation was sent; called for each main-frame load after the entry page.
+   * A load before the first operation is the entry page or its redirect, and a load after the last operation is the result ({@link startResultDocument}).
    * @example this.onOperationsNavigation()
    */
   private onOperationsNavigation(): void {
@@ -13448,7 +13631,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const sent = this.operationsDispatched
     if (sent === 0) return
     if (sent >= total) {
-      this.evidence.record('page.navigated-after-last-operation')
+      this.startResultDocument()
       return
     }
     this.failOperation(
@@ -13458,6 +13641,18 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         { operationIndex: sent, sent: 'sent' },
       ),
     )
+  }
+
+  /**
+   * Turns the page stops to the document the last operation led to, for {@link onOperationsNavigation}: the scripts they were bound to went with the old document, and the new one parses the same files under new ids.
+   * A stop still ahead is compared with its sealed text again as soon as its file is parsed ({@link acceptParsedModule}).
+   * @example this.startResultDocument() // the reload a pressed Enter led to: a stop of that operation pauses in the new page
+   */
+  private startResultDocument(): void {
+    this.evidence.record('page.navigated-after-last-operation')
+    this.isResultDocument = true
+    for (const stop of this.stops)
+      if (stop.participant === 'browser') stop.script = undefined
   }
 
   /** Verifies sources, exact origin and a unique enabled center immediately before the one mouse sequence. The page is read once more, and only once, when the adapter's news about a server stop's breakpoint arrived during the first read and had to be judged by the debugger's break locations ({@link judgeNewsRefusedBeforeInput}); the synchronous receipt check stays the last step before the input. @example await this.dispatchInput() */
@@ -14358,7 +14553,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @returns The server stop whose breakpoint every hit id names, while the browser holds no pause, queued stop or unacknowledged continuation of its own; `undefined` otherwise.
    * @example
    * ```ts
-   * this.serverStopOfBrowserPause(session, { reason: 'breakpoint', threadId: 1, hitBreakpointIds: [12] }) // the server stop declared at app/lib/actions.ts:27 whose breakpoint the browser adapter calls 12
+   * this.serverStopOfBrowserPause(session, { reason: 'breakpoint', threadId: 1, hitBreakpointIds: [12] }) // the server stop declared at app/actions.ts:27 whose breakpoint the browser adapter calls 12
    * ```
    */
   private serverStopOfBrowserPause(
@@ -14447,7 +14642,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     })
   }
 
-  /** Gives the journal's description of the page's open pause (bounded URL, 1-based generated line and column, hit breakpoints): the pause the run holds, else the latest page pause until its runtime resumed; `undefined` while the runtime has reported none since its last resume. Called by {@link journalReactCopyResume} and {@link journalUnownedBrowserStop}. @example this.openBrowserPausePlace()?.url // 'about://React/Server/webpack-internal:///(rsc)/./app/ui/invoices/table.tsx?107' */
+  /** Gives the journal's description of the page's open pause (bounded URL, 1-based generated line and column, hit breakpoints): the pause the run holds, else the latest page pause until its runtime resumed; `undefined` while the runtime has reported none since its last resume. Called by {@link journalReactCopyResume} and {@link journalUnownedBrowserStop}. @example this.openBrowserPausePlace()?.url // 'about://React/Server/webpack-internal:///(rsc)/./app/components/order-table.tsx?107' */
   private openBrowserPausePlace(): CdpPausePlace | undefined {
     const event = this.openPagePause()?.event ?? this.lastBrowserPause
     return event
@@ -14679,7 +14874,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @returns `error` itself for a cancelled run, otherwise the error that names the page's pause, the declared stop and the failure in quotation marks ({@link pagePauseUnderResumeText}); {@link track} ends the run with it.
    * @example
    * ```ts
-   * throw this.pageResumeFailure(stop, new Error('Thread is not paused')) // 'The page paused at …, at the breakpoint of declared server stop app/lib/actions.ts:27, …. Codebook asked the debugger to resume the page, and the request failed: "Thread is not paused". Keep the declaration and start a new run.'
+   * throw this.pageResumeFailure(stop, new Error('Thread is not paused')) // 'The page paused at …, at the breakpoint of declared server stop app/actions.ts:27, …. Codebook asked the debugger to resume the page, and the request failed: "Thread is not paused". Keep the declaration and start a new run.'
    * ```
    */
   private pageResumeFailure(stop: ServerStopPlace, error: unknown): unknown {
@@ -14698,7 +14893,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @returns The declared stop as the failures name it ({@link StopBinding.declaredAt}) and the place of the page's pause ({@link placeOf}), `undefined` while that pause was not read.
    * @example
    * ```ts
-   * this.pagePauseOf(stop) // { declared: 'app/lib/actions.ts:27', place: 'webpack-internal:///(app-pages-browser)/./app/lib/actions.ts 11:116' }
+   * this.pagePauseOf(stop) // { declared: 'app/actions.ts:27', place: 'webpack-internal:///(app-pages-browser)/./app/actions.ts 11:116' }
    * ```
    */
   private pagePauseOf(stop: ServerStopPlace): PagePauseUnderResume {
@@ -14709,7 +14904,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     }
   }
 
-  /** Gives {@link pagePauseOf} and {@link openPageResume} the page pause that is open and that {@link ownPagePauseUnderResume} took for a resume of the run's own, with the declared server stop it marked: the held one of a run that declares a browser stop, or the timed one of a run that declares none; `undefined` when no such pause is open, also while the page's own pause was not read. @example this.pagePauseTakenUnderResume()?.resumedByRun // the server stop declared at app/lib/actions.ts:27 */
+  /** Gives {@link pagePauseOf} and {@link openPageResume} the page pause that is open and that {@link ownPagePauseUnderResume} took for a resume of the run's own, with the declared server stop it marked: the held one of a run that declares a browser stop, or the timed one of a run that declares none; `undefined` when no such pause is open, also while the page's own pause was not read. @example this.pagePauseTakenUnderResume()?.resumedByRun // the server stop declared at app/actions.ts:27 */
   private pagePauseTakenUnderResume():
     | { event: Protocol.Debugger.PausedEvent; resumedByRun: ServerStopPlace }
     | undefined {
@@ -15334,7 +15529,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param sideEffectRefused - The inspections V8 refused as a possible side effect.
    * @param notDefinedInFrame - The inspections whose first name the paused frame does not define.
    * @returns The same entries, the required ones with {@link requiredInspectionReason}'s sentence.
-   * @example this.withRequiredReasons(stop, 90, [{ path: 'value:todos.length', reason: '…' }], ['value:todos.length'], [])[0]?.reason // 'Required inspection value:todos.length could not be read: …'
+   * @example this.withRequiredReasons(stop, 90, [{ path: 'value:items.length', reason: '…' }], ['value:items.length'], [])[0]?.reason // 'Required inspection value:items.length could not be read: …'
    */
   private withRequiredReasons(
     stop: PreparedStop,
@@ -15926,7 +16121,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
   /**
    * Ends a version 3 run whose every input was sent and whose declared result was not seen in time: takes the last picture, names what did not hold, and completes without a verified result.
-   * Why it exists: the stops were paused and explained, and a result that did not come is an answer too (an app that refuses the save, a wrong guess of the condition); ending the run as failed made the chat start the whole flow again (Solid's todos, whose example API fails one save in three). The outcome stays `not-demonstrated`: nothing claims the result. Called by {@link observeAfter} for the run-level conditions and by {@link completeOperation} for the last operation's own `after`, which is noted already.
+   * Why it exists: the stops were paused and explained, and a result that did not come is an answer too (an app that refuses the save, a wrong guess of the condition); ending the run as failed made the chat start the whole flow again. The outcome stays `not-demonstrated`: nothing claims the result. Called by {@link observeAfter} for the run-level conditions and by {@link completeOperation} for the last operation's own `after`, which is noted already.
    * @param continuation - The last stop's continuation, which owns the completion.
    * @param failureText - What did not hold; `undefined` when the operation's record says it already.
    * @throws {@link OperationRefusal} when the run cannot say what the page shows: something is paused, the input is not acknowledged, or the page asks for sign-in.
@@ -16634,7 +16829,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
   /**
    * Requests the page's image for a capture, and tells an image the page did not deliver in time apart from every other failure.
-   * Why it exists: a browser stop that pauses right after the previous stop's continue, in the same task (`QueryCache.build`, then `Query.fetch`, in one render in native C79-2), can leave the paused page unable to answer `Page.captureScreenshot` within {@link CAPTURE_TIMEOUT_MS}, while the stop's source and values were already read; and Cursor's page has been seen to draw nothing while the server is paused at a server stop (Cycle 0095, C94-L3). Such a stop image becomes unavailable and the run goes on (decision D3). Any other failure still fails the run, and so does a timeout of an image that belongs to no stop (`before`, `after`). Called by {@link capture}.
+   * Why it exists: a browser stop that pauses right after the previous stop's continue, in the same task (two lines of one render), can leave the paused page unable to answer `Page.captureScreenshot` within {@link CAPTURE_TIMEOUT_MS}, while the stop's source and values were already read; and Cursor's page has been seen to draw nothing while the server is paused at a server stop (Cycle 0095, C94-L3). Such a stop image becomes unavailable and the run goes on (decision D3). Any other failure still fails the run, and so does a timeout of an image that belongs to no stop (`before`, `after`). Called by {@link capture}.
    * @param phase - The capture phase the image is for.
    * @returns The screenshot's base64 PNG data, or `undefined` for an image the page did not deliver within its bound ({@link imageTimeoutMs}).
    * @throws Every other failure of the request, unchanged.
@@ -16792,11 +16987,6 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         : this.snapshotBundles.get(snapshotId)
     if (!bundle) return undefined
     const archivedModule = this.archivedModuleText(bundle)
-    // Only an adapter with its own limits names them; every other run returns what it always did.
-    const limits =
-      this.sourceLimits === DEFAULT_SOURCE_MAP_LIMITS
-        ? {}
-        : { limits: this.sourceLimits }
     return archivedModule.redacted
       ? {
           ...bundle,
@@ -16807,9 +16997,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
             javascript: sha256(bundle.javascript),
             sourceMap: sha256(bundle.sourceMap),
           },
-          ...limits,
         }
-      : { ...bundle, ...limits }
+      : bundle
   }
   /**
    * Masks the env-file and script values in the module text a Vite run keeps, and says whether anything was masked.
@@ -16895,7 +17084,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     return allCaptured ? 'complete' : 'incomplete'
   }
   /**
-   * The run resource's held preparation time, left out until a preparation pause or an entry-load pause was continued.
+   * The run resource's held preparation time, left out until a preparation pause or an entry-load pause was continued, or a library was built.
    * @returns `{ preparationHeldMs }` or an empty object.
    * @example this.preparationHeldView() // => { preparationHeldMs: 120000 } after a preparation pause held for two minutes
    */
@@ -16984,7 +17173,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /**
    * Gives the run resource's account of what the run declared and did not get; called by {@link view}.
    * @returns `stopsNotReached` and `unmetDeclarations`, each left out while it is empty.
-   * @example this.unmetView() // { stopsNotReached: [{ declaredIndex: 3, afterOperation: 3, stop: 'src/todo-item.tsx:8', reason: '…' }], unmetDeclarations: ['…'] }
+   * @example this.unmetView() // { stopsNotReached: [{ declaredIndex: 3, afterOperation: 3, stop: 'src/item-row.tsx:8', reason: '…' }], unmetDeclarations: ['…'] }
    */
   private unmetView(): Pick<
     ConfiguredRuntimeView,
@@ -17055,6 +17244,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         ? { readinessRequest: this.readiness.view() }
         : {}),
       status: this.status,
+      awaitsWindow: this.awaitsWindow,
       ...this.preparationHeldView(),
       ...(configuredStops(this.definition.configuration).some(
         (stop) => stop.participant === 'server',
@@ -17719,7 +17909,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Lists the declared stops of the operation under way that the run can go on without, once their wait is over: its input was sent, acknowledged and checked, nothing is paused or being resumed, and only its stops are missing.
    * Why it exists: a line that did not run is an answer to the learner's question, not a failure of the run (Cycle 0204); while anything is paused the page did not go on, so nothing can be said and the run ends as before. Called by {@link expireProgressDeadline}.
    * @returns The stops of that operation not reached yet, each with what the run knows about it; empty when the wait was for something else, or in a run of version 1 or 2.
-   * @example this.stopsToGiveUp() // [{ declaredIndex: 3, reason: 'Declared stop src/todo-item.tsx:8 was not reached …', … }]
+   * @example this.stopsToGiveUp() // [{ declaredIndex: 3, reason: 'Declared stop src/item-row.tsx:8 was not reached …', … }]
    */
   private stopsToGiveUp(): UnreachedStop[] {
     const index = this.operationsAccepted,
@@ -17813,7 +18003,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param index - The operation (1-based) the stop was declared after.
    * @param position - The stop's place among those not reached: a later one that was never armed was not watched at all.
    * @returns One or two sentences.
-   * @example this.notReachedReason(stop, 3, 0) // 'Declared stop src/todo-item.tsx:8 was not reached in the 20 s after operation 3 was accepted.'
+   * @example this.notReachedReason(stop, 3, 0) // 'Declared stop src/item-row.tsx:8 was not reached in the 20 s after operation 3 was accepted.'
    */
   private notReachedReason(
     stop: PreparedStop,
@@ -18001,7 +18191,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @returns The text itself while the page does not stand paused under a resume of the run's own ({@link openPageResume}); otherwise the text, a period, and the sentences of {@link pagePauseUnderResumeText}, which say that the request has no answer, or that the debugger answered it and the page reported no resume.
    * @example
    * ```ts
-   * this.withPagePauseUnderResume('Repository input reached no verified pause') // '… pause. The page paused at …, at the breakpoint of declared server stop app/lib/actions.ts:27, …. Codebook asked the debugger to resume the page and got no answer, so the page stayed paused. Keep the declaration and start a new run.'
+   * this.withPagePauseUnderResume('Repository input reached no verified pause') // '… pause. The page paused at …, at the breakpoint of declared server stop app/actions.ts:27, …. Codebook asked the debugger to resume the page and got no answer, so the page stayed paused. Keep the declaration and start a new run.'
    * ```
    */
   private withPagePauseUnderResume(text: string): string {

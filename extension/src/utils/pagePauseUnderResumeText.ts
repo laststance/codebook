@@ -16,10 +16,10 @@ type PageResumeOutcome = 'unanswered' | 'answered' | { failure: string }
  * @param outcome - What became of the resume request.
  * @returns Three sentences: the pause (with its place when known), what became of the resume ({@link resumeOutcomeText}), and what to do next.
  * @example
- * pagePauseUnderResumeText({ declared: 'app/lib/actions.ts:27', place: 'webpack-internal:///(app-pages-browser)/./app/lib/actions.ts 11:116' }, 'unanswered')
- * // => "The page paused at webpack-internal:///(app-pages-browser)/./app/lib/actions.ts 11:116, at the breakpoint of declared server stop app/lib/actions.ts:27, which the debugger also sets in the page's copy of that module. Codebook asked the debugger to resume the page and got no answer, so the page stayed paused. Keep the declaration and start a new run."
- * pagePauseUnderResumeText({ declared: 'app/lib/actions.ts:27', place: undefined }, { failure: 'Thread is not paused' })
- * // => "The debugger reported that the page paused at the breakpoint of declared server stop app/lib/actions.ts:27, which it also sets in the page's copy of that module. Codebook asked the debugger to resume the page, and the request failed: \"Thread is not paused\". Keep the declaration and start a new run."
+ * pagePauseUnderResumeText({ declared: 'app/actions.ts:27', place: 'webpack-internal:///(app-pages-browser)/./app/actions.ts 11:116' }, 'unanswered')
+ * // => "The page paused at webpack-internal:///(app-pages-browser)/./app/actions.ts 11:116, at the breakpoint of declared server stop app/actions.ts:27, which the debugger also sets in the page's copy of that module. Codebook asked the debugger to resume the page and got no answer, so the page stayed paused. Keep the declaration and start a new run."
+ * pagePauseUnderResumeText({ declared: 'app/actions.ts:27', place: undefined }, { failure: 'Thread is not paused' })
+ * // => "The debugger reported that the page paused at the breakpoint of declared server stop app/actions.ts:27, which it also sets in the page's copy of that module. Codebook asked the debugger to resume the page, and the request failed: \"Thread is not paused\". Keep the declaration and start a new run."
  */
 export function pagePauseUnderResumeText(
   pause: PagePauseUnderResume,

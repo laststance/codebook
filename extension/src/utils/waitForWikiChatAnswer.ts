@@ -22,7 +22,7 @@ export type WikiChatAnswer =
 /**
  * Waits from the moment a VS Code Wiki update hands its request to the editor chat until the chat's first observable answer, the learner's cancel or the bound.
  *
- * Why: VS Code's chat command can return at once although no chat answers (Copilot Chat disabled for the launch shows "Getting chat ready…" for good); the update must not then watch for a publish for 15 minutes. With `blockOnResponse` the command settles only when the chat's response completes or waits for a confirmation, and a step the chat takes without a confirmation is reported by the caller as a sign.
+ * Why: VS Code's chat command can return at once although no chat answers (Copilot Chat disabled for the launch shows "Getting chat ready…" for good); the update must not then watch for a publish until nothing was written for 20 minutes. With `blockOnResponse` the command settles only when the chat's response completes or waits for a confirmation, and a step the chat takes without a confirmation is reported by the caller as a sign.
  * Trigger: {@link startWikiChatUpdate} calls it right after it sent the request, before the watch for the publish starts.
  *
  * @param options.reply - The chat command's own promise (`workbench.action.chat.open` with `blockOnResponse`).

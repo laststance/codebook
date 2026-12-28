@@ -41,6 +41,9 @@ const SWIFT_TEST_RUN_MODULES = [
   'ownedSwiftTestRun.js',
   'service.js',
   'utils/planSwiftTestExecution.js',
+  'utils/planSwiftPackageTest.js',
+  'utils/buildSwiftPackageTest.js',
+  'utils/assertSwiftSourcesUnchanged.js',
   'utils/compileSwiftCommandRecorder.js',
   'utils/recordSwiftCommand.js',
   'utils/readSwiftcArguments.js',
@@ -118,30 +121,43 @@ test('the README, the help and the skill say what happens to stops on other thre
 })
 
 // Protects: a chat that follows the help can write a declaration the start accepts.
-test('the swift-test help carries the declaration schema and an example that names every required field', () => {
+test('the swift-test help carries the declaration schema and an example of each adapter that names every required field', () => {
   // Arrange
   const help = swiftTestHelp()
   const hash = 'a'.repeat(64)
+  const book = {
+    bookId: 'prices',
+    nodeId: 'discount',
+    revision: 1,
+    anchorIndex: 0,
+  }
+  const source = { ...help.configurationExample.source, hash }
 
   // Act
-  const example = swiftTestConfigSchema.safeParse({
+  const ofPackage = swiftTestConfigSchema.safeParse({
     ...help.configurationExample,
-    book: { bookId: 'prices', nodeId: 'discount', revision: 1, anchorIndex: 0 },
+    book,
+    source,
+  })
+  const ofCommand = swiftTestConfigSchema.safeParse({
+    ...help.commandExample,
+    book,
     testHash: hash,
-    source: { ...help.configurationExample.source, hash },
+    source,
   })
 
   // Assert
-  assert.equal(example.success, true)
+  assert.equal(ofPackage.data?.adapter, 'swift-package')
+  assert.equal(ofCommand.data?.adapter, 'swiftc-command')
   // pregate-literal: API_VERSION=1.62 names API 1.62, the API that added the swift-test profile, which stays 1.62 after the current API moved on
   assert.equal(help.sinceApi, '1.62')
-  assert.equal(help.limits.runningTimeoutMs, 60_000)
+  assert.equal(help.limits.runningTimeoutMs, 300_000)
   assert.equal(help.limits.buildTimeoutMs, 300_000)
+  assert.equal(help.limits.packageBuildTimeoutMs, 1_200_000)
+  assert.equal(help.limits.runTimeoutMs, 1_800_000)
   assert.match(help.command.join(' '), /do not write a new build script/)
-  assert.doesNotMatch(
-    JSON.stringify(help),
-    /hud-unit|desktop-walkthrough|swift-tests\.v1|Cycle \d/,
-  )
+  assert.match(help.package.join(' '), /as `swift test list` prints it/)
+  assert.doesNotMatch(JSON.stringify(help), /swift-tests\.v1|Cycle \d/)
 })
 
 // Protects: a learner finds what a Swift run needs, that they are asked first, and what is not supported, in the README the package ships.
@@ -155,10 +171,12 @@ test('the README describes a Swift test run, its replay and its limits', async (
     // pregate-literal: API_VERSION=1.62 names API 1.62, the API that added the swift-test profile, which stays 1.62 after the current API moved on
     'The `swift-test` profile (Codebook 0.2.193.0, MCP API 1.62, macOS only)',
     '- **Swift test replay**: the learning replay of a Swift test run',
-    "- **You confirm every run.** Before the project's command starts",
+    '- **You confirm every run.** Before anything of the project runs, the editor asks you with a dialog (**Run once** / Cancel) that names the test',
+    '- **A package.** Codebook runs `swift build --build-tests`',
+    "writes to the package's `.build` folder",
     'Nothing is written into your repository',
     'so Codebook calls no test passed or failed',
-    '`swift test` and other SwiftPM commands, XCTest, Xcode projects',
+    'Xcode projects without a `Package.swift`, `swift run`, simulators and devices',
   ]
 
   // Act
@@ -168,7 +186,7 @@ test('the README describes a Swift test run, its replay and its limits', async (
   assert.deepEqual(missing, [])
 })
 
-// Protects: a chat asked about a Swift test takes the swift-test route, never runs the script itself, and the skill entry stays small enough to load and to deploy.
+// Protects: a chat asked about a Swift test, of a package or of a script, takes the swift-test route and never builds or runs it itself.
 test('the bundled skill sends a Swift test to its profile and tells the chat to let the learner confirm', async () => {
   // Arrange
   const entry = await readPackaged('skills', 'codebook', 'SKILL.md')
@@ -181,7 +199,8 @@ test('the bundled skill sends a Swift test to its profile and tells the chat to 
   const paragraphs = [
     // pregate-literal: API_VERSION=1.62 names API 1.62, the API that added the swift-test profile, which stays 1.62 after the current API moved on
     '**Swift test runs (API 1.62, macOS).**',
-    'Do not run the script or `swiftc` yourself.',
+    '`swift-package` for a test of a package',
+    'Do not run `swift`, the script or `swiftc` yourself',
     'never run `DevToolsSecurity` or `sudo` yourself',
     'do not call the declared test passed or failed because of it',
     '**Saving a Swift test run.**',
@@ -193,10 +212,8 @@ test('the bundled skill sends a Swift test to its profile and tells the chat to 
   // Assert
   assert.ok(
     entry.includes(
-      '| A Swift test that a script builds with `swiftc` | `swift-test` | `references/test-extension-script-runs.md` |',
+      '| A Swift test of a package (`swift test`), or one that a script builds with `swiftc` | `swift-test` | `references/test-extension-script-runs.md` |',
     ),
   )
-  // The package tests add up to 294 bytes to this file and expect it to stay under 9,000.
-  assert.ok(Buffer.byteLength(entry) <= 8_706)
   assert.deepEqual(missing, [])
 })

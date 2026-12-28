@@ -12,7 +12,6 @@ import {
 
 /** The react-scripts flavor: the installed-dependency relation (decision D4), the react-scripts preload and one global applied marker. */
 const REACT_SCRIPTS_FLAVOR: WebpackLibraryFlavor = {
-  dependencyRelation: 'direct-or-installed',
   preloadLabel: 'react-scripts preload',
   observesServer: false,
   buildPreload: buildReactScriptsLibraryPreloadSource,
@@ -47,7 +46,7 @@ const REACT_SCRIPTS_FLAVOR: WebpackLibraryFlavor = {
  */
 export class ReactScriptsLibraryRoute extends WebpackLibraryRoute {
   /**
-   * @param input - The run's facts and seams; the dependency relation is fixed to `direct-or-installed` here (decision D4).
+   * @param input - The run's facts and seams.
    */
   constructor(input: LibraryRouteInput) {
     super(input, REACT_SCRIPTS_FLAVOR)

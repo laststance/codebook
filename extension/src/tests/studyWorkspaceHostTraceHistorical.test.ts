@@ -1,10 +1,10 @@
 /**
- * Replays the Arrange window of the historical fourth-group take (Cursor 3.29.9, nextjs-dashboard; Cycle 0094 task 12, R13).
+ * Replays the Arrange window of the historical fourth-group take (Cursor 3.29.9).
  *
  * The take was recorded before the recorder had a Mark command, so its three marks are reconstructed from the recorded quiet gaps, not typed during the take. Each mark sits 1 ms before the first event that follows its gap, with the snapshot of the state before it:
  * - `open-study` (tMs 12815): the gap after the initial snapshot (tMs 15, 12.8 s of nothing); the first event after it is the empty group 1 becoming active at tMs 12816, the start of the Open Study Workspace bursts.
  * - `learner-group` (tMs 49606): the gap after the Study's captured source settled (tMs 13128, 36.5 s); the first event after it opens the learner's group at tMs 49607.
- * - `arrange` (tMs 95270): the gap after `data.ts` was moved into the learner's group (tMs 83217, 12 s); the first event after it is the Study group becoming active at tMs 95271, the Arrange. The Study pane's Restore that follows produced no event, so the window runs to the take's end.
+ * - `arrange` (tMs 95270): the gap after `stock.ts` was moved into the learner's group (tMs 83217, 12 s); the first event after it is the Study group becoming active at tMs 95271, the Arrange. The Study pane's Restore that follows produced no event, so the window runs to the take's end.
  * Only `arrange` is replayed here; the other two are recorded for the Open Study Workspace window, whose harness fixture still differs from the take (captured source name, chat tab names).
  *
  * The final-state equality of these tests is not independent evidence for the active group and front tabs: the replay makes the fake follow each delivered event's recorded snapshot (`applyActiveState`), so only the groups, tabs, layout and the two alignment counts are evidence; the active flags are compared as a consistency check.
@@ -24,7 +24,7 @@ import {
   startSnapshot,
 } from './utils/hostTraceReplay'
 
-/** The sanitized native take of the historical scenario (Cursor 3.29.9, nextjs-dashboard), read from the source tree because the compiled test runs from `dist`. */
+/** The sanitized native take of the historical scenario (Cursor 3.29.9), read from the source tree because the compiled test runs from `dist`. */
 const HISTORICAL_TRACE = join(
   __dirname,
   '..',
@@ -57,11 +57,11 @@ test('the historical fourth-group Arrange window replays in the recorded Cursor 
     assert.equal(harness.editor.env.appName, 'Cursor')
     replay.bypass(true)
     harness.useNativeLayout({ orientation: 0, groups: [{}] })
-    harness.focusMutableDraft('data.ts', 1)
-    harness.focusMutableDraft('cards.tsx', 1)
+    harness.focusMutableDraft('stock.ts', 1)
+    harness.focusMutableDraft('shelf.tsx', 1)
     harness.addSeparateEditorPart()
     await openRetainedStudy(harness)
-    // The learner's fourth group right of the Study: search.tsx first, then data.ts in front.
+    // The learner's fourth group right of the Study: filter.tsx first, then stock.ts in front.
     const learnerColumn = harness.groups.length
     await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
       // The take's layout at the mark: the Application above the captured source in the first column, then the Study and the learner's group.
@@ -72,8 +72,8 @@ test('the historical fourth-group Arrange window replays in the recorded Cursor 
         { size: 500 },
       ],
     })
-    harness.focusMutableDraft('search.tsx', learnerColumn)
-    harness.focusMutableDraft('data.ts', learnerColumn)
+    harness.focusMutableDraft('filter.tsx', learnerColumn)
+    harness.focusMutableDraft('stock.ts', learnerColumn)
     replay.bypass(false)
     const options = { dropTabLabels: FIXTURE_ONLY_TABS }
     assert.deepEqual(

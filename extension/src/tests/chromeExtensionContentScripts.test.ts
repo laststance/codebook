@@ -118,7 +118,7 @@ async function createUnpackedExtensionRepo(
 // ---------------------------------------------------------------------------
 
 // protects=z.toJSONSchema advertises exact pointer vs reload click shapes while parseChromeExtensionConfiguration preserves exact field paths on union errors; fails_when=a reload with selector passes JSON schema or missing title loses clicks[0].title; no_claim=MCP transport delivery
-test('chromeExtensionConfigSchema exports strict pointer/reload union in JSON Schema and preserves field paths on refusal', () => {
+test('chromeExtensionConfigSchema exports one strict shape per action kind in JSON Schema and preserves field paths on refusal', () => {
   // Arrange
   const jsonSchema = z.toJSONSchema(chromeExtensionConfigSchema, {
     io: 'input',
@@ -136,14 +136,17 @@ test('chromeExtensionConfigSchema exports strict pointer/reload union in JSON Sc
   }
   const branches = jsonSchema.properties?.clicks?.items?.anyOf ?? []
 
-  // Act & Assert: JSON Schema distinguishes pointer (requires selector) vs reload (forbids selector & inputs)
-  assert.equal(branches.length, 2)
-  const pointerBranch = branches.find((b) => b.required?.includes('selector'))
-  const reloadBranch = branches.find((b) => !b.required?.includes('selector'))
-  assert.ok(pointerBranch)
-  assert.ok(reloadBranch)
-  assert.equal('selector' in (reloadBranch.properties ?? {}), false)
-  assert.equal('inputs' in (reloadBranch.properties ?? {}), false)
+  // Act & Assert: the JSON Schema a chat reads shows the fields of each kind: a pointer action, text, choose, press and reload
+  assert.deepEqual(
+    branches.map(({ properties = {} }) => Object.keys(properties).sort()),
+    [
+      ['dialog', 'inputs', 'kind', 'selector', 'title'],
+      ['dialog', 'kind', 'selector', 'text', 'title'],
+      ['dialog', 'kind', 'selector', 'title', 'value'],
+      ['dialog', 'key', 'kind', 'selector', 'title'],
+      ['dialog', 'kind', 'title'],
+    ],
+  )
 
   // Missing title on pointer action keeps exact clicks[0].title path
   assert.throws(
@@ -543,6 +546,7 @@ test('listMappedSources tracks multi-chunk provenance and detects conflicting so
   const same = await listMappedSources({
     extensionId: EXTENSION_ID,
     loadRoot: buildDir,
+    repositoryRoot: root,
     projectRoot: root,
     entry: {
       kind: 'content-script',
@@ -566,6 +570,7 @@ test('listMappedSources tracks multi-chunk provenance and detects conflicting so
   const conflict = await listMappedSources({
     extensionId: EXTENSION_ID,
     loadRoot: buildDir,
+    repositoryRoot: root,
     projectRoot: root,
     entry: {
       kind: 'content-script',
@@ -1079,7 +1084,7 @@ test('format 3 content-script history isolates pre-reload frames by documentGene
 
   // Format 4 & unknown context fail with EXTENSION_HISTORY_FORMAT_NEWER
   assert.throws(
-    () => parseExtensionHistoryHeader({ ...format3Input, formatVersion: 4 }),
+    () => parseExtensionHistoryHeader({ ...format3Input, formatVersion: 5 }),
     /EXTENSION_HISTORY_FORMAT_NEWER/,
   )
   assert.throws(

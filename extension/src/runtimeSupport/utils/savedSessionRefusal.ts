@@ -10,7 +10,7 @@ import type { SignInLockConflict } from './signInLock'
  * @param repositoryName - The repository's folder name, shown to the learner.
  * @returns The error to throw.
  * @example
- * throw savedSessionRefusal({ code: 'SIGN_IN_IN_PROGRESS', heldBy: 'setup' }, 'dashboard')
+ * throw savedSessionRefusal({ code: 'SIGN_IN_IN_PROGRESS', heldBy: 'setup' }, 'shop')
  */
 export function savedSessionRefusal(
   conflict: SignInLockConflict,
@@ -58,7 +58,7 @@ export function savedSessionRefusal(
  * @param repositoryName - The repository's folder name.
  * @returns The error to throw.
  * @example
- * throw savedSessionUnusable('chrome-version', 'dashboard')
+ * throw savedSessionUnusable('chrome-version', 'shop')
  */
 export function savedSessionUnusable(
   reason: SavedSessionUnusableReason,

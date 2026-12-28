@@ -684,7 +684,7 @@ function summaryTransports() {
     ...browserStepMessage,
     revision: browserStepMessage.revision + 1,
     replayFamily: 'browser',
-    replayMoment: 'Recorded state · Before the database gets the new invoice',
+    replayMoment: 'Recorded state · Before the database gets the new booking',
     recording: {
       ...browserStepMessage.recording,
       revision: browserStepMessage.recording.revision + 1,

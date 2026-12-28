@@ -37,7 +37,11 @@ const INPUTS = {
   pathText: '/node/bin:relative:/usr/bin',
   platform: 'linux' as const,
   isProgramFile: (path: string) =>
-    Promise.resolve(path === '/usr/bin/pnpm' || path === '/usr/bin/npm'),
+    Promise.resolve(
+      ['pnpm', 'npm', 'yarn', 'bun'].some(
+        (name) => path === `/usr/bin/${name}`,
+      ),
+    ),
 }
 
 // protects=the packageManager field wins over a lockfile and its +hash suffix is cut from the version; fails_when=the lockfile decides or the hash stays in the version; no_claim=that the version on PATH matches
@@ -52,6 +56,7 @@ test('takes pnpm and its version from the packageManager field even beside an np
     name: 'pnpm',
     version: '11.23.0',
     executable: '/usr/bin/pnpm',
+    packsWithScripts: false,
   })
 })
 
@@ -67,43 +72,74 @@ test('takes npm from package-lock.json when no field is declared', async () => {
     name: 'npm',
     version: null,
     executable: '/usr/bin/npm',
+    packsWithScripts: false,
   })
 })
 
-// protects=a malformed field is unsupported and a Bun lockfile is unsupported; fails_when=either is guessed as pnpm or npm; no_claim=none beyond protects
-test('refuses a malformed packageManager field and a Bun lockfile as unsupported', async () => {
+// Value: protects=a repository that uses Yarn or Bun gets that manager from the file it leaves at the root, and Yarn 2's own settings file says that its pack runs prepack; fails_when=either is refused, or Yarn 1's pack options go to Yarn 2; no_claim=what the managers do with the options
+test('takes Yarn and Bun by the file each leaves at the root', async () => {
+  // Arrange
+  const yarnOne = repository(undefined, ['yarn.lock'])
+  const yarnFour = repository(undefined, ['yarn.lock', '.yarnrc.yml'])
+  const bun = repository(undefined, ['bun.lock', 'bun.lockb'])
+  // Act
+  const results = await Promise.all(
+    [yarnOne, yarnFour, bun].map((root) =>
+      resolveRepositoryPackageManager(root, INPUTS),
+    ),
+  )
+  // Assert
+  assert.deepEqual(results, [
+    {
+      ok: true,
+      name: 'yarn',
+      version: null,
+      executable: '/usr/bin/yarn',
+      packsWithScripts: false,
+    },
+    {
+      ok: true,
+      name: 'yarn',
+      version: null,
+      executable: '/usr/bin/yarn',
+      packsWithScripts: true,
+    },
+    {
+      ok: true,
+      name: 'bun',
+      version: null,
+      executable: '/usr/bin/bun',
+      packsWithScripts: false,
+    },
+  ])
+})
+
+// protects=a malformed field is unsupported although a lockfile lies beside it; fails_when=the manager is guessed; no_claim=none beyond protects
+test('refuses a malformed packageManager field as unsupported', async () => {
   // Arrange
   const malformed = repository('pnpm', ['pnpm-lock.yaml'])
-  const bun = repository(undefined, ['bun.lock'])
   // Act
-  const malformedResult = await resolveRepositoryPackageManager(
-    malformed,
-    INPUTS,
-  )
-  const bunResult = await resolveRepositoryPackageManager(bun, INPUTS)
+  const result = await resolveRepositoryPackageManager(malformed, INPUTS)
   // Assert
-  assert.deepEqual(malformedResult, {
+  assert.deepEqual(result, {
     ok: false,
     reason: 'package-manager-unsupported',
     packageManager: 'pnpm',
   })
-  assert.deepEqual(bunResult, {
-    ok: false,
-    reason: 'package-manager-unsupported',
-    packageManager: 'bun',
-  })
 })
 
-// protects=no lockfile and no field is unknown and a relative PATH entry is never searched; fails_when=a program in the project folder is taken; no_claim=Windows names
-test('refuses no lockfile as unknown and never searches a relative PATH entry', async () => {
+// Value: protects=a library that keeps no lockfile builds with npm, which comes with Node, the files of two managers decide nothing, and a relative PATH entry is never searched; fails_when=a repository without a lockfile is refused, a manager is guessed from two, or a program in the project folder is taken; no_claim=Windows names
+test('takes npm without any lockfile, refuses the files of two managers and never searches a relative PATH entry', async () => {
   // Arrange
   const none = repository(undefined, [])
+  const two = repository(undefined, ['pnpm-lock.yaml', 'yarn.lock'])
   const pnpm = repository('pnpm@11.0.0', [])
   mkdirSync(join(pnpm, 'relative'))
   // A runnable pnpm sits at the relative entry, which the current folder (the project) would resolve.
   writeFileSync(join(pnpm, 'relative', 'pnpm'), '')
   // Act
   const noneResult = await resolveRepositoryPackageManager(none, INPUTS)
+  const twoResult = await resolveRepositoryPackageManager(two, INPUTS)
   const missing = await resolveRepositoryPackageManager(pnpm, {
     pathText: 'relative',
     platform: 'linux',
@@ -111,9 +147,16 @@ test('refuses no lockfile as unknown and never searches a relative PATH entry', 
   })
   // Assert
   assert.deepEqual(noneResult, {
+    ok: true,
+    name: 'npm',
+    version: null,
+    executable: '/usr/bin/npm',
+    packsWithScripts: false,
+  })
+  assert.deepEqual(twoResult, {
     ok: false,
     reason: 'package-manager-unknown',
-    packageManager: '',
+    packageManager: 'pnpm-lock.yaml, yarn.lock',
   })
   assert.deepEqual(missing, {
     ok: false,

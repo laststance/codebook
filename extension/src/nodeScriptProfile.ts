@@ -5,7 +5,7 @@ import {
   NODE_SCRIPT_BUN_MINIMUM_VERSION,
   NODE_SCRIPT_MINIMUM_EXTENSION_VERSION,
   NODE_SCRIPT_PROFILE,
-  NODE_SCRIPT_RUN_TIMEOUT_MS,
+  PROGRAM_RUNNING_TIMEOUT_MS,
   REPOSITORY_CONFIG_LIMIT_BYTES,
   REPOSITORY_INSPECTION_LIMIT,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
@@ -53,7 +53,7 @@ export function describeNodeScriptProfile(prerequisites: {
     capturePhases: [],
     limits: {
       runTimeoutMs: REPOSITORY_RUN_TIMEOUT_MS,
-      scriptRunningTimeoutMs: NODE_SCRIPT_RUN_TIMEOUT_MS,
+      scriptRunningTimeoutMs: PROGRAM_RUNNING_TIMEOUT_MS,
       setupTimeoutMs: REPOSITORY_SETUP_TIMEOUT_MS,
       activeTimeoutMs: ACTIVE_TIMEOUT_MS,
       pauseHoldTimeoutMs: REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,

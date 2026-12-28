@@ -43,7 +43,7 @@ function recoveryOf(error: StudyError): string {
 function unsupportedRefusals(): StudyError[] {
   return [
     expoWebNotInstalledRefusal(['pnpm-lock.yaml']),
-    expoWebVersionRefusal('56.0.3'),
+    expoWebVersionRefusal('50.0.21'),
     expoWebDependenciesRefusal(['react-native-web']),
     expoWebNoPlatformRefusal(),
     expoWebNotAppRefusal('apps/api'),
@@ -88,7 +88,7 @@ test('the Expo not-installed refusal names the lockfile command and the version 
   const installCommands = lockfiles.map(
     ([files]) => expoWebNotInstalledRefusal(files).details?.installCommand,
   )
-  const version = expoWebVersionRefusal('56.0.3')
+  const version = expoWebVersionRefusal('50.0.21')
   const unreadable = expoWebVersionRefusal(undefined)
   // Assert
   assert.deepEqual(installCommands, [
@@ -100,13 +100,14 @@ test('the Expo not-installed refusal names the lockfile command and the version 
   assert.equal(EXPO_WEB_SUPPORTED_MAJOR, 57)
   assert.deepEqual(version.details, {
     reason: 'expo-version',
-    installedVersion: '56.0.3',
+    installedVersion: '50.0.21',
     supportedMajor: 57,
-    supportedMajors: [57, 58],
+    supportedMajors: [51, 52, 53, 54, 55, 56, 57, 58, 59],
     sideEffects: 'none',
   })
-  assert.ok(version.message.includes('Codebook supports Expo SDK 57 or 58.'))
-  assert.ok(unreadable.message.includes('Codebook supports Expo SDK 57 or 58.'))
+  assert.ok(version.message.includes('Expo 50.0.21 is installed'))
+  assert.ok(version.message.includes('pause on another line'))
+  assert.ok(unreadable.message.includes('Codebook supports Expo SDK 51 to 59'))
   assert.ok(
     recoveryOf(version).includes(
       'details.supportedMajors (legacy details.supportedMajor)',
@@ -199,9 +200,9 @@ test('Expo seal refusals report partial side effects after the start and name th
   // Arrange
   const stopped = 'The owned server was stopped and no input was sent.'
   const sealed = [
-    expoWebSealedOutsidePackageRefusal('apps/app', ['lib/a.ts']),
+    expoWebSealedOutsidePackageRefusal('apps/mobile', ['lib/a.ts']),
     expoWebAmbiguousSourceRefusal('src/app/index.tsx'),
-    expoWebSealedNodeModulesRefusal(['apps/app/node_modules/x/index.js']),
+    expoWebSealedNodeModulesRefusal(['apps/mobile/node_modules/x/index.js']),
     expoWebUnmappedLineRefusal('src/app/index.tsx', 12, 14),
     expoWebMapLimitRefusal('mapped-generated-lines', 1_000_000),
     expoWebMapUnreadableRefusal('the bundle names no source map'),
@@ -210,8 +211,8 @@ test('Expo seal refusals report partial side effects after the start and name th
   // Act
   const reasons = sealed.map((error) => error.details?.reason)
   const before = [
-    expoWebOutsidePackageRefusal('apps/app', ['lib/a.ts']),
-    expoWebNodeModulesRefusal(['apps/app/node_modules/x/index.js']),
+    expoWebOutsidePackageRefusal('apps/mobile', ['lib/a.ts']),
+    expoWebNodeModulesRefusal(['apps/mobile/node_modules/x/index.js']),
   ]
   // Assert
   assert.deepEqual(reasons, [

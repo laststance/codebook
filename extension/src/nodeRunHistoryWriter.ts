@@ -106,7 +106,7 @@ export abstract class NodeRunHistoryWriter<
   }
 
   /**
-   * Records one hit of a declared stop. The executed source text is written once per `(path, hash)` in a `source` entry just before the first stop that needs it (hash only with `sourceUnavailable` for a text above 512 KiB or one that does not hash to its name), and the stop keeps its top frame's source by hash.
+   * Records one hit of a declared stop. The executed source text is written once per `(path, hash)` in a `source` entry just before the first stop that needs it (hash only with `sourceUnavailable` for a text above {@link REPOSITORY_SOURCE_LIMIT_BYTES} or one that does not hash to its name), and the stop keeps its top frame's source by hash.
    * @param capture - The run's capture of the hit.
    * @returns Settles when the stop (and its source entry, if new) is durable.
    * @example await writer.appendStop({ elapsedMs: 60, declaredStopIndex: 0, hit: 1, generation: 1, source, frameName: 'handler', facts: {}, unavailable: [], snapshot })

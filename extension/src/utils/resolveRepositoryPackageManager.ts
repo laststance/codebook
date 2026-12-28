@@ -1,7 +1,13 @@
 import { access, readFile } from 'node:fs/promises'
 import { delimiter, isAbsolute, join } from 'node:path'
 
+import {
+  NODE_SCRIPT_LIBRARY_PACKAGE_MANAGERS,
+  type LibraryPackageManagerName,
+} from '../constants'
+
 import { isProgramFile } from './isProgramFile'
+import { isYarnBerryProject } from './readDeclaredDevelopmentPort'
 
 /** The most characters of a declared `packageManager` text that status and error details quote. */
 const PACKAGE_MANAGER_TEXT_LIMIT_CHARS = 200
@@ -20,9 +26,6 @@ export function boundedPackageManagerText(text: string): string {
     .slice(0, PACKAGE_MANAGER_TEXT_LIMIT_CHARS)
 }
 
-/** The package managers the library route can build with. */
-type RepositoryPackageManagerName = 'pnpm' | 'npm'
-
 /** The reasons {@link resolveRepositoryPackageManager} gives for a repository it cannot build with. */
 type PackageManagerRefusalReason =
   | 'package-manager-unsupported'
@@ -33,11 +36,13 @@ type PackageManagerRefusalReason =
 export type RepositoryPackageManagerResult =
   | {
       ok: true
-      name: RepositoryPackageManagerName
-      /** The version the root `packageManager` field declares; `null` when the manager was chosen by its lockfile. */
+      name: LibraryPackageManagerName
+      /** The version the root `packageManager` field declares; `null` without the field. */
       version: string | null
       /** The absolute path of the program found on the searched `PATH`. */
       executable: string
+      /** Whether its `pack` always runs the package's own `prepack`: Yarn 2 and later, whose `pack` also has other options than Yarn 1's. */
+      packsWithScripts: boolean
     }
   | {
       ok: false
@@ -58,17 +63,22 @@ type PackageManagerLookupInputs = {
 
 /** The manager decision before the program is looked up. */
 type ManagerDecision =
-  | { ok: true; name: RepositoryPackageManagerName; version: string | null }
+  | { ok: true; name: LibraryPackageManagerName; version: string | null }
   | { ok: false; reason: PackageManagerRefusalReason; packageManager: string }
 
-/** The lockfiles that decide the manager when the root declares none, mapped to the manager each belongs to. */
-const LOCKFILE_MANAGERS = {
-  'pnpm-lock.yaml': 'pnpm',
-  'package-lock.json': 'npm',
-  'yarn.lock': 'yarn',
-  'bun.lock': 'bun',
-  'bun.lockb': 'bun',
-} as const
+/** The files that decide the manager when the root declares none, with the manager each belongs to. */
+const MANAGER_FILES: ReadonlyArray<
+  readonly [string, LibraryPackageManagerName]
+> = [
+  ['pnpm-lock.yaml', 'pnpm'],
+  ['pnpm-workspace.yaml', 'pnpm'],
+  ['package-lock.json', 'npm'],
+  ['npm-shrinkwrap.json', 'npm'],
+  ['yarn.lock', 'yarn'],
+  ['.yarnrc.yml', 'yarn'],
+  ['bun.lock', 'bun'],
+  ['bun.lockb', 'bun'],
+]
 
 /** The shape of a `packageManager` field: a name, `@`, a version, and an optional `+hash`. */
 const PACKAGE_MANAGER_FIELD = /^([a-z][a-z0-9-]*)@(\d[0-9A-Za-z.-]*)(?:\+.+)?$/
@@ -111,9 +121,11 @@ function judgeDeclared(declared: unknown): ManagerDecision {
       reason: 'package-manager-unsupported',
       packageManager: boundedPackageManagerText(declared),
     }
-  const [, name, version] = match
-  if (name === 'pnpm' || name === 'npm')
-    return { ok: true, name, version: version ?? null }
+  const [, declaredName, version] = match
+  const name = NODE_SCRIPT_LIBRARY_PACKAGE_MANAGERS.find(
+    (known) => known === declaredName,
+  )
+  if (name !== undefined) return { ok: true, name, version: version ?? null }
   return {
     ok: false,
     reason: 'package-manager-unsupported',
@@ -121,31 +133,24 @@ function judgeDeclared(declared: unknown): ManagerDecision {
   }
 }
 
-/** Decides the manager from the declared field or, without one, the single lockfile. */
+/** Decides the manager from the declared field or, without one, from the files that a manager leaves at the root. */
 async function decideManager(repositoryRoot: string): Promise<ManagerDecision> {
   const declared = await readDeclaredField(repositoryRoot)
   if (declared !== undefined) return judgeDeclared(declared)
-  const lockfiles = Object.keys(LOCKFILE_MANAGERS) as Array<
-    keyof typeof LOCKFILE_MANAGERS
-  >
-  const found: Array<keyof typeof LOCKFILE_MANAGERS> = []
-  for (const lockfile of lockfiles)
-    if (await exists(join(repositoryRoot, lockfile))) found.push(lockfile)
-  // Both lockfiles or none cannot decide.
-  if (found.length !== 1)
+  const found = new Map<LibraryPackageManagerName, string>()
+  for (const [file, name] of MANAGER_FILES)
+    if (!found.has(name) && (await exists(join(repositoryRoot, file))))
+      found.set(name, file)
+  // The files of two managers cannot decide.
+  if (found.size > 1)
     return {
       ok: false,
       reason: 'package-manager-unknown',
-      packageManager: found.join(', '),
+      packageManager: [...found.values()].join(', '),
     }
-  const name = LOCKFILE_MANAGERS[found[0] ?? 'pnpm-lock.yaml']
-  if (name === 'pnpm' || name === 'npm')
-    return { ok: true, name, version: null }
-  return {
-    ok: false,
-    reason: 'package-manager-unsupported',
-    packageManager: name,
-  }
+  // A repository that names none, as a library that keeps no lockfile, is npm's: Node brings it.
+  const [name = 'npm'] = found.keys()
+  return { ok: true, name, version: null }
 }
 
 /** Finds a program by name in the absolute folders of `PATH`, in order. */
@@ -174,15 +179,15 @@ async function findOnPath(
 /**
  * Decides which package manager builds a repository's library and finds it on the run's `PATH`.
  *
- * The root `package.json` `packageManager` field wins (`pnpm@…` or `npm@…`); a malformed value, Yarn or Bun are unsupported. Without the field the single lockfile decides; several or none are unknown.
+ * The root `package.json` `packageManager` field wins; a malformed value or another manager than {@link NODE_SCRIPT_LIBRARY_PACKAGE_MANAGERS} is unsupported. Without the field the lockfile or the manager's own settings file decides: those of two managers are unknown, and none means npm.
  * Called by {@link prepareLibraryPackage} before the library route starts anything, and by `codebook_status` for the `node-script` prerequisite.
  * @param repositoryRoot - The opened repository's root.
  * @param inputs - The `PATH` the build runs with and, for tests, the platform and program check.
  * @returns
- * - `{ ok: true, name, version, executable }` for pnpm or npm found on `PATH`; `version` is `null` when a lockfile chose the manager
+ * - `{ ok: true, name, version, executable, packsWithScripts }` for a manager found on `PATH`; `version` is `null` when no field declares it
  * - `{ ok: false, reason, packageManager }` with `package-manager-unsupported`, `package-manager-unknown` or `package-manager-missing`
  * @example
- * await resolveRepositoryPackageManager('/repo', { pathText: '/node/bin:/usr/bin' }) // => { ok: true, name: 'pnpm', version: '11.23.0', executable: '/usr/bin/pnpm' }
+ * await resolveRepositoryPackageManager('/repo', { pathText: '/node/bin:/usr/bin' }) // => { ok: true, name: 'pnpm', version: '11.23.0', executable: '/usr/bin/pnpm', packsWithScripts: false }
  */
 export async function resolveRepositoryPackageManager(
   repositoryRoot: string,
@@ -197,5 +202,15 @@ export async function resolveRepositoryPackageManager(
       reason: 'package-manager-missing',
       packageManager: decision.name,
     }
-  return { ...decision, executable }
+  const { name, version } = decision
+  return {
+    ...decision,
+    executable,
+    packsWithScripts:
+      name === 'yarn' &&
+      (await isYarnBerryProject(
+        [repositoryRoot],
+        version === null ? undefined : `yarn@${version}`,
+      )),
+  }
 }

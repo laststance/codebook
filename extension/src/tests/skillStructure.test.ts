@@ -121,6 +121,7 @@ test('the references that SKILL.md and its list of patterns name are exactly the
     'explainer-recorded.md',
     'explainer-structure.md',
     'test-extension-script-runs.md',
+    'wiki-recovery.md',
   ])
   assert.deepEqual(files, [
     'browser-and-server-runs.md',
@@ -133,6 +134,7 @@ test('the references that SKILL.md and its list of patterns name are exactly the
     'explainer-recorded.md',
     'explainer-structure.md',
     'test-extension-script-runs.md',
+    'wiki-recovery.md',
   ])
 })
 
@@ -161,6 +163,7 @@ test('the docs tests’ list of skill files is SKILL.md plus every file of the r
     'references/explainer-recorded.md',
     'references/explainer-structure.md',
     'references/test-extension-script-runs.md',
+    'references/wiki-recovery.md',
   ])
 })
 
@@ -227,7 +230,7 @@ test('the run kinds of SKILL.md send each of nine kinds of question to its profi
       '`references/test-extension-script-runs.md`',
     ],
     [
-      'A Swift test that a script builds with `swiftc`',
+      'A Swift test of a package (`swift test`), or one that a script builds with `swiftc`',
       '`swift-test`',
       '`references/test-extension-script-runs.md`',
     ],
@@ -237,7 +240,7 @@ test('the run kinds of SKILL.md send each of nine kinds of question to its profi
       '`references/test-extension-script-runs.md`',
     ],
     [
-      'What PHP code does, through one of its PHPUnit tests',
+      'What PHP code does, through one of its tests (PHPUnit or Pest)',
       '`php-test`',
       '`references/test-extension-script-runs.md`',
     ],
@@ -270,8 +273,8 @@ test('each reference of the bundled skill opens by sending the chat to SKILL.md 
   }
 })
 
-// Value: protects=a Wiki request reaches the DeepWiki reference both from the routing bullet and from the DeepWiki heading, and reads it whole before any Wiki step; fails_when=either place stops naming references/deepwiki.md or loses its read-it-whole sentence; no_claim=that a chat reads it (native check N3)
-test('the DeepWiki routing bullet and the DeepWiki pointer of SKILL.md both send the chat to read references/deepwiki.md whole', async () => {
+// Value: protects=a Wiki request reaches the DeepWiki reference both from the routing bullet and from the Wiki heading, and reads it whole before any Wiki step; fails_when=either place stops naming references/deepwiki.md or loses its read-it-whole sentence; no_claim=that a chat reads it (native check N3)
+test('the Wiki routing bullet and the Wiki pointer of SKILL.md both send the chat to read references/deepwiki.md whole', async () => {
   // Arrange
   const lines = (await readBundledSkillFile('SKILL.md')).split('\n')
 
@@ -279,10 +282,10 @@ test('the DeepWiki routing bullet and the DeepWiki pointer of SKILL.md both send
   const routingBullet =
     lines.find((line) =>
       line.startsWith(
-        '- **DeepWiki generation, update, reading or repository questions:**',
+        '- **Wiki (LLM Wiki, DeepWiki): writing, updating, reading, or questions about the repository as a whole:**',
       ),
     ) ?? ''
-  const heading = lines.indexOf('## DeepWiki generation and update')
+  const heading = lines.indexOf('## Wiki')
   const pointer =
     lines.slice(heading + 1).find((line) => line.trim() !== '') ?? ''
 
@@ -294,7 +297,7 @@ test('the DeepWiki routing bullet and the DeepWiki pointer of SKILL.md both send
   )
   assert.equal(
     pointer,
-    "Read `references/deepwiki.md` in Codebook's skill folder, whole, before any Wiki step. Before you plan or refresh pages, read `references/explainer-patterns.md` whole too: figures the reader operates (a small model: `references/explainer-models.md`). Runtime/debug MCP, an application launch and a saved learning session are not prerequisites.",
+    "Read `references/deepwiki.md` in Codebook's skill folder, whole, before any Wiki step; before you decide on figures `references/explainer-patterns.md`, and after a refusal about a lock, a journal or line ends `references/wiki-recovery.md`.",
   )
 })
 
@@ -308,10 +311,15 @@ test('the skill-folder paragraph of SKILL.md places references beside SKILL.md, 
     lines.find((line) => line.startsWith("**Codebook's skill folder.**")) ?? ''
 
   // Assert
-  assert.equal(
-    paragraph,
-    "**Codebook's skill folder.** This file holds the routing and the rules shared across requests. The detail of each kind of request is in the `references` folder beside this `SKILL.md` (both in the installed extension and in every copy **Codebook: Set Up AI Chat** writes). For DeepWiki publishing, the installed Wiki publisher is `{{CODEBOOK_PUBLISHER_PATH}}` when that is an absolute path, or `publish-wiki.mjs` beside this `SKILL.md` while it still reads as a placeholder in double braces. This skill folder is outside the workspace: before your first read there, tell the learner that you read Codebook's guidance from it and that the editor may ask them to allow the read. Read the reference a step needs whole, with your normal file tool, before that step, and again when its text is no longer in the conversation. If a reference cannot be read, name the file and stop that branch; do not guess its rules. When the editor refused the read, ask the learner to allow reading that folder, then read it again; otherwise ask them to run **Codebook: Set Up AI Chat** again, which names a missing file and how to restore it.",
-  )
+  for (const rule of [
+    'the `references` folder beside this `SKILL.md`',
+    '`{{CODEBOOK_PUBLISHER_PATH}}` when that is an absolute path, or `publish-wiki.mjs` beside this `SKILL.md`',
+    "tell the learner that you read Codebook's guidance from it and that the editor may ask them to allow the read",
+    'If a reference cannot be read, name the file and stop that branch; do not guess its rules',
+    'When the editor refused the read, ask the learner to allow it and read again',
+    'ask them to run **Codebook: Set Up AI Chat** again',
+  ])
+    assert.ok(paragraph.includes(rule), rule)
 })
 
 // Value: protects=a Wiki chat finds the installed extension publisher from SKILL.md's substituted path (or beside the extension's references folder when loaded directly from the VSIX), never from a copied user-skill directory; fails_when=references/deepwiki.md loses the sentence directing the chat to SKILL.md's publisher path; no_claim=that the chat runs that publisher (publishWiki.test.mjs and native check N3)
@@ -322,7 +330,7 @@ test('the DeepWiki reference places the Wiki publisher at the absolute path name
   // Assert
   assert.ok(
     deepwiki.includes(
-      "Before writing Wiki content, locate the installed extension's `skills/codebook/publish-wiki.mjs`, not a copied user-skill directory: use the absolute publisher path named in `SKILL.md` (or `publish-wiki.mjs` in the folder above this file's `references` folder when `SKILL.md` was loaded directly from the installed extension).",
+      "the absolute path named in `SKILL.md`, or `publish-wiki.mjs` in the folder above this file's `references` folder when `SKILL.md` was loaded from the installed extension, never a copy in a user skill folder",
     ),
   )
 })

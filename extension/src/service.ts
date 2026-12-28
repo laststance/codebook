@@ -78,7 +78,6 @@ import {
   EXTENSION_HISTORY_START_BOUND_MS,
   NODE_SERVER_HISTORY_START_BOUND_MS,
   ONE_TIME_RUN_HISTORY_START_BOUND_MS,
-  NODE_SERVER_SIGN_IN_SECRET_MIN_CHARS,
   NODE_SCRIPT_LIBRARY_PACKAGE_LIMIT_CHARS,
   RUST_BIN_PROFILE,
   RUST_TEST_PROFILE,
@@ -86,7 +85,11 @@ import {
   PHP_TEST_PROFILE,
   RUST_WHOLE_RUN_TIMEOUT_MS,
   SWIFT_TEST_PROFILE,
+  SWIFT_WHOLE_RUN_TIMEOUT_MS,
   WHILE_EDITOR_ASKS,
+  WHILE_WINDOW_AWAITED,
+  WINDOW_AWAITED_MESSAGE,
+  PACKAGE_TEST_RUNNER_API,
 } from './constants'
 import type {
   InstanceId,
@@ -145,6 +148,7 @@ import type {
   SavedSessionOperationsQuestion,
 } from './operationsConfirmationTypes'
 import type { NodeTestSourceStop } from './ownedNodeTestRun'
+import { FOLLOWED_TEST_RUNNER_NAMES } from './packageTestRunnerConstants'
 import {
   phpTestConfigSchema,
   type PhpTestConfiguration,
@@ -167,6 +171,7 @@ import type { RecordingSeal } from './recordingSchemas'
 import type { RecordingStore, RecordingWriter } from './recordingStore'
 import { drawnFigureOf } from './replayFigures/drawnFigureOf'
 import { figuresOfSummary } from './replayFigures/figuresOfSummary'
+import { keepInspectedNames } from './replayFigures/keepInspectedNames'
 import { recordedStopsOfStudy } from './replayFigures/recordedStopsOfStudy'
 import type { SavedRecord } from './replayFigures/savedExplainers'
 import type { RepositoryBookStore } from './repositoryBook'
@@ -320,7 +325,6 @@ import { initialStudyRemovalAvailability } from './utils/initialStudyRemovalAvai
 import { isDeclaredResultNotSeen } from './utils/isDeclaredResultNotSeen'
 import { isPausedAtSnapshot } from './utils/isPausedAtSnapshot'
 import { isReportAttributedNodeTestAdapter } from './utils/isReportAttributedNodeTestAdapter'
-import { NAMED_SOURCE_LIMITS } from './utils/isShellSource'
 import { isStudyRemovalExclusion } from './utils/isStudyRemovalExclusion'
 import { isTrackedFileBuildFailure } from './utils/isTrackedFileBuildFailure'
 import { journaledBindingOfSnapshot } from './utils/journaledBindingOfSnapshot'
@@ -332,12 +336,11 @@ import {
 } from './utils/listMissingNodeExplanations'
 import type { NodeLearningCapturePart } from './utils/listMissingNodeLearning'
 import { listSavedSessionOperations } from './utils/listSavedSessionOperations'
-import type { RetryVitestListingRelease } from './utils/listVitestTestFiles'
+import type { RetryRunnerListingRelease } from './utils/listWithTestRunner'
 import type { LldbRunFailureCode } from './utils/lldbRunWords'
 import { maskLearnerSecretData } from './utils/maskLearnerSecretData'
 import { maskLearnerSecretJsonText } from './utils/maskLearnerSecretJsonText'
 import { maskLearnerSecretText } from './utils/maskLearnerSecretText'
-import { namesLineNumber } from './utils/namesLineNumber'
 import { nextBashScriptState } from './utils/nextBashScriptState'
 import { nextNodeScriptState } from './utils/nextNodeScriptState'
 import { nextNodeServerState } from './utils/nextNodeServerState'
@@ -365,6 +368,7 @@ import { prepareRustTestStudy } from './utils/prepareRustTestStudy'
 import { prepareSwiftTestStudy } from './utils/prepareSwiftTestStudy'
 import { presentFieldsOf } from './utils/presentFieldsOf'
 import { projectBashScriptState } from './utils/projectBashScriptState'
+import { projectBuildAllowanceMs } from './utils/projectBuildAllowanceMs'
 import { projectChromeExtensionHistory } from './utils/projectChromeExtensionHistory'
 import { projectChromeExtensionState } from './utils/projectChromeExtensionState'
 import { projectExplanationReceipt } from './utils/projectExplanationReceipt'
@@ -388,7 +392,7 @@ import type { RepositoryAdapterReadiness } from './utils/readRepositoryAdapterRe
 import { redactExtensionInputs } from './utils/redactExtensionInputs'
 import type { PreparedTextState } from './utils/redactPreparedTexts'
 import { refusalFailureOf } from './utils/refusalFailureOf'
-import { releaseVitestListings } from './utils/releaseVitestListings'
+import { releaseRunnerListings } from './utils/releaseRunnerListings'
 import {
   declaredDevServerStartPrerequisites,
   isRootNextStart,
@@ -435,11 +439,10 @@ import { startSwiftTestHistory } from './utils/startSwiftTestHistory'
 import { StorageLockHeldError } from './utils/storageLockHeldError'
 import { studyErrorNamingCause } from './utils/studyErrorNamingCause'
 import { systemErrorCode } from './utils/systemErrorCode'
+import { testRunnerFields } from './utils/testRunnerFields'
 import { testStopNotesOf } from './utils/testStopNotesOf'
 import { thrownMessage } from './utils/thrownMessage'
 import { typedSoFarOf } from './utils/typedTextWords'
-import { unexplainedTestEvents } from './utils/unexplainedTestEvents'
-import { vitestSearchField } from './utils/vitestSearchField'
 import { waitForNextRunState } from './utils/waitForNextRunState'
 import { waitWithin } from './utils/waitWithin'
 import { withApiOutputTail } from './utils/withApiOutputTail'
@@ -681,6 +684,10 @@ interface ChromeExtensionRecordState {
       result: Promise<NonNullable<StudyRecord['action']>['receipt']>
     }
   >
+  /** Whether the run waits for its editor window to come to the front, where alone the editor shows the extension. */
+  awaitsWindow?: boolean
+  /** Lets `codebook_start` answer when that wait begins: the run waits only a minute, and the chat has to tell the learner in time. */
+  answerStart?: () => void
   /** Stops listening to the run's changes once the run is released. */
   subscription?: { dispose(): void }
   /** The run's history, from its resolved declaration to its seal; absent when none could start ({@link historyUnavailable}). */
@@ -837,8 +844,6 @@ interface StudyRecordState {
     }
   >
   sourceReveals: Set<Promise<void>>
-  /** Per committed snapshot of a moved stop, how far {@link StudyService.explain}'s one check of the paused line has gone: `refused` after the one refusal, `explained` once an explanation was accepted, after which none is checked. */
-  placeGuards: Map<string, 'refused' | 'explained'>
   historyReceipt?: {
     revision: number
     signature: string
@@ -866,7 +871,7 @@ interface StudyRecordState {
   nodeStops?: NodeTestSourceStop[]
   nodeEvents?: { sequence: number; type: string; detail?: unknown }[]
   /** Root listings of the pre-history check whose process group could not be confirmed as ended, each with the retry that releases it: {@link StudyService.stopRecord} runs them, and the run reads stopped only once every one succeeded, so no next start runs beside a listing that may still run. */
-  unreleasedListings?: RetryVitestListingRelease[]
+  unreleasedListings?: RetryRunnerListingRelease[]
   nodeResult?: Awaited<ReturnType<NodeTestRuntime['complete']>>
   nodePhase?: 'preparing' | 'paused' | 'advancing' | 'completed' | 'failed'
   nodeHistoryWriter?: NodeTestHistoryWriter
@@ -950,6 +955,24 @@ function hasServiceParsedDeclaration(
 }
 
 /**
+ * Says whether a run's history can be saved and nobody explained it yet, for the server and the script runs.
+ * A history still recording, or one that failed, offers no Save; a sealed one whose summary cannot be read is not known to be explained.
+ * @param history - The run's history; none before it was opened.
+ * @returns `true` for a sealed history without a saved explanation.
+ * @example isSealedUnexplained({ status: 'sealed' }) // => true
+ */
+function isSealedUnexplained(
+  history:
+    | { status: string; sealed?: { summary?: { learningCoverage?: string } } }
+    | undefined,
+): boolean {
+  return (
+    history?.status === 'sealed' &&
+    history.sealed?.summary?.learningCoverage !== 'saved'
+  )
+}
+
+/**
  * Gives the fields a new run's record starts with because it is a node-server run: its events and its server state.
  * @param profile - The profile of the start.
  * @returns The fields for a node-server run; none for another profile.
@@ -993,9 +1016,12 @@ function isNodeServerRecord(
 function nodeTestReportLabel(
   adapter: NodeTestConfiguration['adapter'] | undefined,
 ): string {
-  if (adapter === 'bun-test') return "Bun's test report"
-  if (adapter === 'node-native') return "Node's test report"
-  return "Vitest's test report"
+  const runnerNames = {
+    'vitest-node': 'Vitest',
+    'bun-test': 'Bun',
+    ...FOLLOWED_TEST_RUNNER_NAMES,
+  }
+  return `${runnerNames[adapter ?? 'vitest-node']}'s test report`
 }
 
 /**
@@ -1322,11 +1348,15 @@ function assertRustTestPrerequisitesReady(prerequisites: {
     )
 }
 
-/** How long a run of a profile may take in all: a Rust run gets the time of its build on top, so a first build of minutes leaves the learner as long at the stops as any other. @example wholeRunLimitMs('rust-test') // => 1_800_000 */
-function wholeRunLimitMs(profile: string): number {
-  return profile === RUST_TEST_PROFILE || profile === RUST_BIN_PROFILE
-    ? RUST_WHOLE_RUN_TIMEOUT_MS
-    : REPOSITORY_RUN_TIMEOUT_MS
+/** How long a run may take in all: one that builds the project's code first gets the time of that build on top, so a first build of minutes leaves the learner as long at the stops as any other. @example wholeRunLimitMs({ profile: 'rust-test', configuration }) // => 1_800_000 */
+function wholeRunLimitMs(
+  run: Pick<StartIntent, 'profile' | 'configuration'>,
+): number {
+  if (run.profile === RUST_TEST_PROFILE || run.profile === RUST_BIN_PROFILE)
+    return RUST_WHOLE_RUN_TIMEOUT_MS
+  return run.profile === SWIFT_TEST_PROFILE
+    ? SWIFT_WHOLE_RUN_TIMEOUT_MS
+    : REPOSITORY_RUN_TIMEOUT_MS + projectBuildAllowanceMs(run.configuration)
 }
 
 /** Builds the whole-run deadline error of a run under `codebook-lldb`. */
@@ -1374,7 +1404,7 @@ function swiftTestRunDeadlineError(): StudyError {
     'Swift test',
     'test program',
     'swiftTest',
-    REPOSITORY_RUN_TIMEOUT_MS,
+    SWIFT_WHOLE_RUN_TIMEOUT_MS,
   )
 }
 
@@ -1492,6 +1522,34 @@ function isChromeExtensionRecord(
     record.profile === CHROME_EXTENSION_PROFILE &&
     record.chromeExtension !== undefined
   )
+}
+
+/**
+ * Tells whether a page run or a Chrome extension run waits for the editor window to come to the front.
+ * Called by {@link StudyService.state} for the run's `message` and for what the chat does meanwhile.
+ * @param reading - The run as it was read ({@link StudyService.readRun}).
+ * @returns `true` while it waits.
+ * @example isWindowAwaited(reading) // => true while the learner looks at their browser
+ */
+function isWindowAwaited({ record, runtime }: RunReading): boolean {
+  return (
+    (runtime?.awaitsWindow ?? record.chromeExtension?.awaitsWindow) === true
+  )
+}
+
+/**
+ * Words what a run waits for: a library's build, the editor window, or the next stop of a server render.
+ * Called by {@link StudyService.state} for the run's `message`.
+ * @param reading - The run as it was read ({@link StudyService.readRun}).
+ * @returns The sentence; `undefined` when the run waits for nothing it has a sentence for.
+ * @example waitingMessageOf(reading) // => 'Building @demo/lib for the Example…'
+ */
+function waitingMessageOf(reading: RunReading): string | undefined {
+  const { runtime } = reading
+  if (runtime?.libraryPhase === 'building' && runtime.library)
+    return `Building ${runtime.library.package} for the Example…`
+  if (isWindowAwaited(reading)) return WINDOW_AWAITED_MESSAGE
+  return runtime?.renderMessage
 }
 
 /**
@@ -1617,8 +1675,10 @@ type ContinueAnswer =
 type StartAnswer = ReturnType<StudyService['start']> & {
   phase?: ChromeExtensionView['phase']
   extension?: ChromeExtensionView['extension']
-  /** What a `wxt-build` run built, once the build ended. */
+  /** What built the extension, once the build ended; absent for an unpacked run. */
   build?: ChromeExtensionView['build']
+  /** What the chat tells the learner while the run waits for them, as in the run resource. */
+  whileAsking?: string
   failure?: ReturnType<StudyError['describe']>
   state?: LiveStudy
 }
@@ -1686,17 +1746,17 @@ type AnyFieldOf<Shapes> = {
 }
 
 /**
- * Adds the save of an explanation to a run's next actions while its sealed history asks for one through `codebook_explain_node_history`; called by {@link StudyService.state} for the runs the service drives through their view.
+ * Adds the save of an explanation through `codebook_explain_node_history` to a run's next actions while its sealed history has none; called by {@link StudyService.state} for the runs the service drives through their view.
  * @param nextActions - What the run itself offers.
- * @param isLearningIncomplete - Whether the history's learning material does not cover it yet.
+ * @param isUnexplained - Whether the history has no saved explanation yet.
  * @returns The actions the resource lists.
  * @example withSaveLearning(['stop'], true) // => ['stop', 'save-node-learning']
  */
 function withSaveLearning(
   nextActions: readonly string[],
-  isLearningIncomplete: boolean,
+  isUnexplained: boolean,
 ): string[] {
-  return isLearningIncomplete
+  return isUnexplained
     ? [...nextActions, 'save-node-learning']
     : [...nextActions]
 }
@@ -2416,8 +2476,8 @@ export class StudyService {
             `node-test cannot start: the saved studies and test histories take ${nodeTestCapacity.taken} places of the ${nodeTestCapacity.limit} that the Saved Study Limit allows. ${fullLibraryMessage('run', nodeTestCapacity.limit, this.removalAvailability)}`,
           ]
         : []
-    // What the readiness search for a usable Vitest found; absent for an environment that does not search.
-    const vitestSearch = vitestSearchField(nodeTestPrerequisites)
+    // What the readiness searches for test runners found; absent for an environment that does not search.
+    const testRunners = testRunnerFields(nodeTestPrerequisites)
     const nodeTestAdapter =
       this.environment.createNodeTestRun && this.nodeHistoryStore
         ? {
@@ -2428,7 +2488,7 @@ export class StudyService {
               ...nodeTestPrerequisites.missing,
               ...nodeTestCapacityMissing,
             ],
-            ...vitestSearch,
+            ...testRunners,
           }
         : {
             ready: false,
@@ -2441,7 +2501,7 @@ export class StudyService {
                 ? ['The workspace-bound Node history store is unavailable.']
                 : []),
             ],
-            ...vitestSearch,
+            ...testRunners,
           }
     return {
       instanceId: this.instanceId,
@@ -2463,7 +2523,7 @@ export class StudyService {
         {
           id: NODE_TEST_PROFILE,
           title: 'Repository Node test',
-          description: `Run one cited repository test (Vitest on Node, Bun's test runner from API ${BUN_TEST_API}, or Node's built-in test runner from API ${NODE_NATIVE_TEST_API}) with ordered native source stops.`,
+          description: `Run one cited repository test (Vitest on Node, Bun's test runner from API ${BUN_TEST_API}, Node's built-in test runner from API ${NODE_NATIVE_TEST_API}, or the project's own Jest or Mocha from API ${PACKAGE_TEST_RUNNER_API}) with ordered native source stops.`,
           requiresConfiguration: true,
           configurationVersions: [1],
           minimumExtensionVersion: NODE_TEST_MINIMUM_EXTENSION_VERSION,
@@ -2579,7 +2639,7 @@ export class StudyService {
         limits: {
           documentBytes: BOOK_INPUT_LIMIT_BYTES,
           httpEnvelopeBytes: HTTP_BODY_LIMIT_BYTES,
-          ...NAMED_SOURCE_LIMITS,
+          sourceBytes: REPOSITORY_SOURCE_LIMIT_BYTES,
           sourcesPerRevision: BOOK_MAX_SOURCES,
           booksPerWorkspace: BOOK_MAX_FILES,
         },
@@ -2800,6 +2860,12 @@ export class StudyService {
         ? {
             wxtProjects:
               profilePrerequisites[CHROME_EXTENSION_PROFILE].wxtProjects,
+          }
+        : {}),
+      ...(profilePrerequisites?.[CHROME_EXTENSION_PROFILE]?.wxtProjectsNote
+        ? {
+            wxtProjectsNote:
+              profilePrerequisites[CHROME_EXTENSION_PROFILE].wxtProjectsNote,
           }
         : {}),
       ...(profilePrerequisites?.[CHROME_EXTENSION_PROFILE]?.wxtNode
@@ -3155,44 +3221,56 @@ export class StudyService {
 
   /**
    * Waits for a chrome-extension run's preparation and answers the start with what the run loaded (CR5): the manifest's `name`, `permissions` and `host_permissions`, or the refusal with the run's state beside it, so a pre-launch refusal reaches the chat in the answer of `codebook_start` itself.
-   * The wait ends after {@link StudyService.chromeExtensionStartAnswerMs}, before an MCP client gives up on the call (CR4); the chat then reads the run resource until the run is ready.
+   * The wait ends after {@link StudyService.chromeExtensionStartAnswerMs}, before an MCP client gives up on the call (CR4), or once the run waits for its editor window; the chat then reads the run resource until the run is ready.
    * @param receipt - The receipt of {@link StudyService.start}.
    * @returns
    * - the receipt with `phase` and `extension` once the run is ready
    * - the receipt with `failure` (the described error) and `state` when the preparation ended in an error
-   * - the receipt with the preparation `phase` reached (no `extension`) when the preparation is still under way at the bound
+   * - the receipt with the preparation `phase` reached (no `extension`) when the preparation is still under way then, with `whileAsking` when it waits for the learner
    * @example await this.chromeExtensionStartAnswer(receipt) // => { ...receipt, phase: 'ready', extension: { manifest: { name: 'Demo', permissions: ['storage'], hostPermissions: [] }, … } }
    */
   private async chromeExtensionStartAnswer(
     receipt: ReturnType<StudyService['start']>,
   ): Promise<StartAnswer> {
     const record = this.record(receipt)
-    const prepared = await settledWithin(
-      record.preparation,
-      this.chromeExtensionStartAnswerMs,
-    )
-    const view = isChromeExtensionRecord(record)
-      ? record.chromeExtension.run?.view()
-      : undefined
-    // Still preparing at the bound: the phase reached, and the run resource follows the rest.
-    if (!prepared)
-      return {
-        ...receipt,
-        phase: view?.phase ?? 'starting',
-        ...(view?.build === undefined ? {} : { build: view.build }),
-      }
+    const isPrepared = await this.isExtensionPreparedInTime(record)
     if (record.error)
       return {
         ...receipt,
         failure: record.error.describe(),
         state: this.state(record),
       }
+    const view = record.chromeExtension?.run?.view()
     return {
       ...receipt,
-      phase: view?.phase,
-      extension: view?.extension,
+      phase: view?.phase ?? 'starting',
       ...(view?.build === undefined ? {} : { build: view.build }),
+      // Still preparing: the phase reached, and the run resource follows the rest.
+      ...(isPrepared
+        ? { extension: view?.extension }
+        : this.openQuestionOf(this.readRun(record), { state: 'preparing' })),
     }
+  }
+
+  /**
+   * Waits for the preparation of a chrome-extension run, but no longer than a start may take, and not while the run waits for its editor window.
+   * Called by {@link StudyService.chromeExtensionStartAnswer}.
+   * @param record - The run.
+   * @returns `true` when the preparation ended, also with an error the record holds.
+   * @example await this.isExtensionPreparedInTime(record) // => false while the learner looks at another window
+   */
+  private async isExtensionPreparedInTime(
+    record: StudyRecord,
+  ): Promise<boolean> {
+    const extension = record.chromeExtension
+    const windowAwaited = new Promise<void>((resolve) => {
+      if (extension) extension.answerStart = resolve
+    })
+    const hasNews = await settledWithin(
+      Promise.race([record.preparation, windowAwaited]),
+      this.chromeExtensionStartAnswerMs,
+    )
+    return hasNews && !extension?.awaitsWindow
   }
 
   /**
@@ -3330,7 +3408,7 @@ export class StudyService {
       throw new StudyError('BUSY', 'Another run still owns resources.')
     this.reserveRunSlot(refusal)
     const createdAt = this.now()
-    const timeout = wholeRunLimitMs(intent.profile)
+    const timeout = wholeRunLimitMs(intent)
     const record: StudyRecord = {
       ...intent,
       id: randomUUID(),
@@ -3346,7 +3424,6 @@ export class StudyService {
       explanations: new Map(),
       explanationKeys: new Map(),
       sourceReveals: new Set(),
-      placeGuards: new Map(),
       ...(intent.profile === NODE_TEST_PROFILE
         ? { nodeStops: [], nodeEvents: [], nodePhase: 'preparing' as const }
         : {}),
@@ -4128,7 +4205,7 @@ export class StudyService {
    * @param record - The Node test run.
    * @param stop - The stop the continuation reached.
    * @returns An `EVIDENCE_UNAVAILABLE` {@link StudyError} naming each required `<mode>:<path>` the stop lacks, or `undefined` when it has them all.
-   * @example this.unreadRequiredFactsRefusal(record, stop)?.message // => 'The continuation reached the stop at app/lib/actions.ts:131, but the debugger could not read its required fact value:revalidatePath.mock.calls.length. …'
+   * @example this.unreadRequiredFactsRefusal(record, stop)?.message // => 'The continuation reached the stop at app/actions.ts:131, but the debugger could not read its required fact value:revalidatePath.mock.calls.length. …'
    */
   private unreadRequiredFactsRefusal(
     record: StudyRecord,
@@ -4308,10 +4385,10 @@ export class StudyService {
 
   /**
    * Commits a labeled interpretation of one committed snapshot only after the referenced evidence and the atomic write succeed; called by the `codebook_explain` tool.
-   * A value path sent without its `value:` or `type:` prefix is saved under the one captured key that has it ({@link resolveCapturedFactPaths}). The first explanation of a stop the debugger bound on another line than declared is refused once when its interpretation lacks the paused line's number ({@link namesLineNumber}); that check is a bounded guard on prose and no proof of the place, which is why every explanation of such a stop is saved with Codebook's own {@link Explanation.boundPlace}.
+   * A value path sent without its `value:` or `type:` prefix is saved under the one captured key that has it ({@link resolveCapturedFactPaths}). An explanation of a stop the debugger bound on another line than declared is saved with Codebook's own {@link Explanation.boundPlace}, whatever its text says.
    * @param input - The run, an explanation key, the snapshot URI with its TypeScript hash, the captured fact paths and the interpretation, optionally with a complete learning summary.
    * @returns The explanation's resource URI and the captured keys it was saved under; a repeated key with the same content returns the first receipt.
-   * @throws An `INVALID_REFERENCE` {@link StudyError} for an unknown snapshot, a wrong hash, an uncaptured or ambiguous path, an unverified summary reference, and once for a moved stop whose first interpretation does not name the paused line; `IDEMPOTENCY_CONFLICT` for a key that names other content; `BUSY` during cleanup or a removal; `EVIDENCE_UNAVAILABLE` for a new key of a stopped run whose evidence failed ({@link failedEvidenceAdvice}), before the key is reserved; `LIMIT_EXCEEDED` past the explanation limit.
+   * @throws An `INVALID_REFERENCE` {@link StudyError} for an unknown snapshot, a wrong hash, an uncaptured or ambiguous path, or an unverified summary reference; `IDEMPOTENCY_CONFLICT` for a key that names other content; `BUSY` during cleanup or a removal; `EVIDENCE_UNAVAILABLE` for a new key of a stopped run whose evidence failed ({@link failedEvidenceAdvice}), before the key is reserved; `LIMIT_EXCEEDED` past the explanation limit.
    * @example await service.explain({...run, snapshotUri, sourceHash, valuePaths:['value:price'], interpretation:'Price is 24.', key:'explain-1'})
    */
   explain(input: ExplainInput): Promise<ExplanationReceipt> {
@@ -4378,11 +4455,8 @@ export class StudyService {
     if (learningSummary) this.assertSummaryReferences(record, learningSummary)
     const figures = this.summaryFiguresOf(record, input)
     const capturedFacts = capturedFactsOf(snapshot, valuePaths)
-    // The last check before the key is reserved, so the one refusal is never spent on a call that is invalid for another reason.
-    const { movedPlace, placeNamed } = this.passPlaceGuard(
-      record,
-      snapshot,
-      input.interpretation,
+    const movedPlace = explanationPlace(
+      this.boundPlace(record, snapshot, false),
     )
     const explanation: Explanation = {
       id: randomUUID(),
@@ -4410,8 +4484,6 @@ export class StudyService {
         record.runtime!.evidence.record('agent.explanation-saved', {
           id: explanation.id,
           snapshotId: snapshot.id,
-          // Recorded for the first saved explanation of a moved stop only: whether its interpretation holds the paused line's number.
-          ...(placeNamed !== undefined && { placeNamed }),
           // Every path the agent sent without its prefix, with the captured key it was saved under.
           ...(rewrittenPaths.length > 0 && { rewrittenPaths }),
         })
@@ -4548,43 +4620,6 @@ export class StudyService {
   }
 
   /**
-   * Holds the first explanation of a moved stop to the line the debugger paused on; called by {@link StudyService.explain} once every other check passed. A later one (the one after the result) is about something else and is not checked.
-   * @param record - The run, which remembers how far the check of each stop has gone ({@link StudyRecordState.placeGuards}).
-   * @param snapshot - The stop.
-   * @param interpretation - The explanation's text.
-   * @returns `movedPlace`: Codebook's own place of a moved stop, which is saved with every explanation of it, whatever the text says; `placeNamed`: whether the first explanation names the paused line, `undefined` when it was not checked.
-   * @throws `INVALID_REFERENCE` once, for a first explanation that does not name the line; the key stays free.
-   * @example this.passPlaceGuard(record, snapshot, 'The theme is dark.') // => { movedPlace: undefined, placeNamed: undefined } for a stop that did not move
-   */
-  private passPlaceGuard(
-    record: StudyRecord,
-    snapshot: RuntimeSnapshot,
-    interpretation: string,
-  ): {
-    movedPlace: ExplanationPlace | undefined
-    placeNamed: boolean | undefined
-  } {
-    const movedPlace = explanationPlace(
-      this.boundPlace(record, snapshot, false),
-    )
-    if (!movedPlace) return { movedPlace, placeNamed: undefined }
-    const placeGuard = record.placeGuards.get(snapshot.id)
-    const placeNamed =
-      placeGuard === 'explained'
-        ? undefined
-        : namesLineNumber(interpretation, movedPlace.boundLine)
-    if (placeNamed === false && placeGuard !== 'refused') {
-      record.placeGuards.set(snapshot.id, 'refused')
-      throw new StudyError(
-        'INVALID_REFERENCE',
-        `This stop paused on line ${movedPlace.boundLine} of ${movedPlace.path}; you declared line ${movedPlace.declaredLine}. Name line ${movedPlace.boundLine} as the place of the pause in the interpretation and send codebook_explain again; the same key is free.`,
-      )
-    }
-    record.placeGuards.set(snapshot.id, 'explained')
-    return { movedPlace, placeNamed }
-  }
-
-  /**
    * Finds the figures a learning summary is saved with and checks them against the run's stops so far ({@link figuresOfSummary}); called by {@link StudyService.explain} before it reserves a key.
    * What the learner typed in secret is hidden in the records and in the stops first, as the saved study hides it: a figure that needs such a value is refused now and not found empty in the replay, so a state or a guess never rests on it.
    * @param record - The run.
@@ -4614,10 +4649,14 @@ export class StudyService {
           definition.configuration,
           runtime.view().snapshots,
         )
-        // The executed text only proves which variable a stop reads and is never shown; a mask in it would move the places it is asked about.
         return maskLearnerSecretData(stops, secrets).map((stop, index) => ({
           ...stop,
+          // The executed text only proves which variable a stop reads and is never shown; a mask in it would move the places it is asked about.
           sourceText: stops[index]?.sourceText,
+          // The saved study tells an inspected value whose name is hidden by its place alone ({@link projectUnpersistedObservation}), where no figure finds it.
+          facts: stop.facts.filter(
+            ({ path }, place) => path === stops[index]?.facts[place]?.path,
+          ),
         }))
       },
       maskText: (text) => this.maskLearnerSecretsInText(text),
@@ -4765,7 +4804,7 @@ export class StudyService {
         const serverMaterial = await withKnownNodeHistory(
           serverStore,
           studyId,
-          () =>
+          async () =>
             serverStore.saveLearningMaterial(
               studyId,
               expectedRevision,
@@ -4773,7 +4812,7 @@ export class StudyService {
                 // The chat may have read a carried value at the stop that made it, before the answer said what it is.
                 this.maskLearnerSecretsInData(content),
               ),
-              this.maskLearnerSecretsInData(explainers),
+              await this.maskedServerFigures(serverStore, studyId, explainers),
             ),
         )
         await this.refreshNodeServerSummary(studyId)
@@ -4800,6 +4839,34 @@ export class StudyService {
     } catch (error) {
       throw this.describeMaterialFailure(error, identity)
     }
+  }
+
+  /**
+   * Hides what the learner typed in secret in the figures of a server's replay, but not in the name of a value the recording holds ({@link keepInspectedNames}).
+   * Called by {@link StudyService.explainNodeHistory}; the recording is read only when something is hidden.
+   */
+  private async maskedServerFigures(
+    store: NodeHistoryRepository['serverHistories'],
+    studyId: StudyId,
+    offered: ExplainNodeHistoryInput['explainers'],
+  ): Promise<ExplainNodeHistoryInput['explainers']> {
+    const masked = this.maskLearnerSecretsInData(offered)
+    if (!offered || !masked || masked === offered) return masked
+    const { entries } = await store.read(studyId)
+    return keepInspectedNames(
+      masked,
+      offered,
+      new Set(
+        entries.flatMap((entry) =>
+          // Kept by `<mode>:<path>`; a mode holds no colon.
+          entry.type === 'stop'
+            ? Object.keys(entry.facts).map((key) =>
+                key.slice(key.indexOf(':') + 1),
+              )
+            : [],
+        ),
+      ),
+    )
   }
 
   /**
@@ -4973,19 +5040,19 @@ export class StudyService {
   }
 
   /**
-   * Says whether a chrome-extension run has a sealed history whose learning material does not cover it yet, so `save-node-learning` is offered.
+   * Says whether a chrome-extension run has a sealed history without a saved explanation, so `save-node-learning` is offered.
    * @param record - The extension run.
-   * @returns `true` for a sealed, readable history with an entry whose learning coverage is not `complete`.
-   * @example this.extensionLearningIncomplete(record) // => true for a sealed history with no material
+   * @returns `true` for a sealed, readable history that nothing explains yet.
+   * @example this.isExtensionUnexplained(record) // => true for a sealed history with no material
    */
-  private extensionLearningIncomplete(record: StudyRecord): boolean {
+  private isExtensionUnexplained(record: StudyRecord): boolean {
     if (isStudyRemovalExclusion(record.historyExcluded)) return false
     const history = record.chromeExtension?.history
     if (history?.status !== 'sealed') return false
     const summary = history.sealed?.summary
     return (
       summary?.verification === 'verified' &&
-      summary.learningCoverage !== 'complete'
+      summary.learningCoverage !== 'saved'
     )
   }
 
@@ -5074,21 +5141,16 @@ export class StudyService {
   }
 
   /**
-   * Says whether a server run has a history whose learning material does not cover it yet: recording or sealed, with a request sent, and not `complete` in learning coverage.
+   * Says whether a server run has a sealed history, with a request sent, that has no saved explanation.
    * @param record - The server run.
    * @returns `true` while the chat can still save material for the history.
-   * @example this.nodeServerLearningIncomplete(record) // => true for a sealed history with no material
+   * @example this.isNodeServerUnexplained(record) // => true for a sealed history with no material
    */
-  private nodeServerLearningIncomplete(record: StudyRecord): boolean {
+  private isNodeServerUnexplained(record: StudyRecord): boolean {
     if (isStudyRemovalExclusion(record.historyExcluded)) return false
-    const history = record.nodeServer?.history
-    if (!history || history.status === 'failed') return false
-    // A history still recording offers no Save: only a sealed one can be saved.
-    if (history.status !== 'sealed') return false
+    const server = record.nodeServer
     // A run that never sent its request leaves no history to explain.
-    if (!record.nodeServer?.run?.view().request) return false
-    // A sealed history whose summary is unreadable is not known complete.
-    return history.sealed?.summary?.learningCoverage !== 'complete'
+    return isSealedUnexplained(server?.history) && !!server?.run?.view().request
   }
 
   /**
@@ -5132,18 +5194,19 @@ export class StudyService {
   }
 
   /**
-   * Says whether a script run has a history whose learning material does not cover it yet: sealed, with a stop captured, and not `complete` in learning coverage.
+   * Says whether a script run has a sealed history, with a stop captured, that has no saved explanation.
    * @param record - The script run.
    * @returns `true` while the chat can still save material for the history.
-   * @example this.nodeScriptLearningIncomplete(record) // => true for a sealed history with no material
+   * @example this.isNodeScriptUnexplained(record) // => true for a sealed history with no material
    */
-  private nodeScriptLearningIncomplete(record: StudyRecord): boolean {
+  private isNodeScriptUnexplained(record: StudyRecord): boolean {
     if (isStudyRemovalExclusion(record.historyExcluded)) return false
-    const history = record.nodeScript?.history
-    // Only a sealed history can be saved, and a run that captured no stop leaves no history to explain.
-    if (history?.status !== 'sealed') return false
-    if (!record.nodeScript?.run?.view().captures.length) return false
-    return history.sealed?.summary?.learningCoverage !== 'complete'
+    const script = record.nodeScript
+    // A run that captured no stop leaves no history to explain.
+    return (
+      isSealedUnexplained(script?.history) &&
+      !!script?.run?.view().captures.length
+    )
   }
 
   /**
@@ -5177,13 +5240,13 @@ export class StudyService {
   }
 
   /**
-   * Says whether a Rust test run has a history whose learning material does not cover it yet: sealed, with a verified summary, and not `complete` in learning coverage, so `save-node-learning` is offered.
+   * Says whether a Rust test run has a sealed history with a verified summary that has no saved explanation, so `save-node-learning` is offered.
    * The history's own summary decides, not the run's captures: an ignored test, or one that never reached a declared line, keeps its output and its end to explain, and a history that recorded nothing was removed at its seal, so it has no summary.
    * @param record - The rust-test run.
    * @returns `true` while the chat can still save material for the history.
-   * @example this.rustTestLearningIncomplete(record) // => true for a sealed history with no material
+   * @example this.isRustTestUnexplained(record) // => true for a sealed history with no material
    */
-  private rustTestLearningIncomplete(record: StudyRecord): boolean {
+  private isRustTestUnexplained(record: StudyRecord): boolean {
     if (isStudyRemovalExclusion(record.historyExcluded)) return false
     const history = record.rustTest?.history
     // Only a sealed history can be saved.
@@ -5191,7 +5254,7 @@ export class StudyService {
     const summary = history.sealed?.summary
     return (
       summary?.verification === 'verified' &&
-      summary.learningCoverage !== 'complete'
+      summary.learningCoverage !== 'saved'
     )
   }
 
@@ -5225,7 +5288,7 @@ export class StudyService {
     await this.refreshRustTestSummary(`${this.instanceId}_${record.id}`, true)
   }
 
-  /** Next actions for a `rust-bin`, `swift-test`, `bash-script` or `php-test` run resource, adding `save-node-learning` while its sealed verified history is not explained in full. */
+  /** Next actions for a `rust-bin`, `swift-test`, `bash-script` or `php-test` run resource, adding `save-node-learning` while its sealed verified history has no saved explanation. */
   private confirmedLldbNextActions(
     record: StudyRecord,
     history:
@@ -5238,11 +5301,11 @@ export class StudyService {
   ): string[] {
     const summary =
       history?.status === 'sealed' ? history.sealed?.summary : undefined
-    const isIncomplete =
+    const isUnexplained =
       !isStudyRemovalExclusion(record.historyExcluded) &&
       summary?.verification === 'verified' &&
-      summary.learningCoverage !== 'complete'
-    return isIncomplete ? [...nextActions, 'save-node-learning'] : nextActions
+      summary.learningCoverage !== 'saved'
+    return isUnexplained ? [...nextActions, 'save-node-learning'] : nextActions
   }
 
   /** Refreshes a sealed `rust-bin` history summary after material save or run resource read. */
@@ -6123,10 +6186,10 @@ export class StudyService {
         : undefined,
       historyStatus,
       historyReason,
-      // Present once the history is sealed: how much the saved learning material explains, read from the run's cache (EN2).
+      // Present once the history is sealed: whether an explanation is saved and what it leaves out, read from the run's cache.
       learningCoverage: learning?.coverage,
       learningMissing: learning?.missing,
-      // Recorded evidence the replay lacks: Save reads partially saved while any is missing, so a claim of saved learning needs this empty.
+      // Recorded evidence the replay lacks, which the chat tells the learner: Save reads partially saved while any is missing.
       captureMissing: learning?.captureMissing,
       recordingAvailable: replayAvailable,
       replayAvailable,
@@ -6134,7 +6197,7 @@ export class StudyService {
   }
 
   /**
-   * Tells the chat to save its explanation before it answers, once a run's history is sealed and while a stop of it has none.
+   * Tells the chat to save its explanation before it answers, once a run's history is sealed and while no explanation of it is saved.
    * Called by {@link StudyService.state}, so the answer of `codebook_stop` and the run resource both say it.
    * @param record - The run, of any kind that is saved from its history.
    * @param nextActions - The run's next actions; only one that offers the save can still be explained.
@@ -6151,8 +6214,7 @@ export class StudyService {
       return explainBeforeAnswering({
         studyId,
         materialRevision: record.nodeLearning.materialRevision,
-        coverage: record.nodeLearning.coverage,
-        missing: unexplainedTestEvents(record.nodeLearning),
+        hasStop: record.nodeLearning.needs.stopSequences.length > 0,
       })
     // A run has the block of its own kind only.
     const own = [
@@ -6171,31 +6233,32 @@ export class StudyService {
       explainBeforeAnswering({
         studyId,
         materialRevision: summary.materialRevision,
-        coverage: summary.learningCoverage,
-        missing: summary.learningMissing,
+        hasStop: summary.stopCount > 0,
       })
     )
   }
 
   /**
-   * Says that the editor waits for the learner's answer, and how the chat waits for it.
+   * Says that the editor waits for the learner, for an answer or for its window to come to the front, and what the chat does meanwhile.
    * Called by {@link StudyService.state}; {@link waitForRunNews} takes the sentence for the sign of an open question.
-   * @param record - The run.
+   * @param reading - The run as it was read ({@link StudyService.readRun}).
    * @param shown - Its state, and the phase of a library's build: both read `confirming` while a start waits for the learner.
    * @returns `whileAsking`, or nothing.
-   * @example this.openQuestionOf(record, { state: 'confirming' }).whileAsking // => 'The editor asks the learner now. …'
+   * @example this.openQuestionOf(reading, { state: 'confirming' }).whileAsking // => 'The editor asks the learner now. …'
    */
   private openQuestionOf(
-    record: StudyRecord,
+    reading: RunReading,
     { state, libraryPhase }: { state: string; libraryPhase?: string },
   ): { whileAsking?: string } {
+    const { record } = reading
     const isAsking =
       [state, libraryPhase].includes('confirming') ||
       record.operationAsk !== undefined ||
       // The dialog of Review again has no pending call.
       record.operationsConfirmation?.isAsking === true ||
       record.nodeServer?.isAsking === true
-    return isAsking ? { whileAsking: WHILE_EDITOR_ASKS } : {}
+    if (isAsking) return { whileAsking: WHILE_EDITOR_ASKS }
+    return isWindowAwaited(reading) ? { whileAsking: WHILE_WINDOW_AWAITED } : {}
   }
 
   /**
@@ -6292,7 +6355,7 @@ export class StudyService {
       participants: { server: server.participant },
       nextActions: withSaveLearning(
         server.nextActions,
-        this.nodeServerLearningIncomplete(record),
+        this.isNodeServerUnexplained(record),
       ),
       material: this.nodeServerMaterial(record, server),
     }
@@ -6313,7 +6376,7 @@ export class StudyService {
       participants: { server: script.participant },
       nextActions: withSaveLearning(
         script.nextActions,
-        this.nodeScriptLearningIncomplete(record),
+        this.isNodeScriptUnexplained(record),
       ),
       material: this.nodeScriptMaterial(record, script),
     }
@@ -6335,7 +6398,7 @@ export class StudyService {
       participants: { server: rust.participant },
       nextActions: withSaveLearning(
         rust.nextActions,
-        this.rustTestLearningIncomplete(record),
+        this.isRustTestUnexplained(record),
       ),
       material: this.rustTestMaterial(record, rust),
     }
@@ -6430,7 +6493,7 @@ export class StudyService {
       participants: { extension: extension.participant },
       nextActions: withSaveLearning(
         extension.nextActions,
-        this.extensionLearningIncomplete(record),
+        this.isExtensionUnexplained(record),
       ),
       material: this.chromeExtensionMaterial(record, extension),
     }
@@ -6565,12 +6628,12 @@ export class StudyService {
       owedSummary.isMissing &&
       !owedSummary.isBudgetSpent &&
       owedSummary.evidenceFailure === undefined
-    // A sealed test history whose learning material does not yet explain every stop and the result asks for codebook_explain_node_history.
+    // A sealed test history without a saved explanation asks for codebook_explain_node_history.
     // Only a history with an entry holds anything to explain or save; a history sealed with none (or removed from Saved studies) has no Save item either.
     const takesNodeLearning =
       holdsHistory &&
       record.nodeLearning !== undefined &&
-      record.nodeLearning.coverage !== 'complete' &&
+      record.nodeLearning.coverage === 'none' &&
       (record.nodeHistoryEntryCount ?? 0) > 0
     return [
       canControl && record.prepared && runtime?.status === 'ready'
@@ -6637,19 +6700,18 @@ export class StudyService {
   }
 
   /**
-   * Gives the resource's fields about what the run waits for: a server render, a library's build, and the learner's confirmation of its operations; read by {@link StudyService.state}.
+   * Gives the resource's fields about what the run waits for: a server render, the editor window, a library's build, and the learner's confirmation of its operations; read by {@link StudyService.state}.
    * @param reading - The run as it was read ({@link StudyService.readRun}).
    * @returns The fields; one the run has nothing for stays out.
    * @example this.waitingFieldsOf(reading).message // => 'Building @demo/lib for the Example…'
    */
-  private waitingFieldsOf({ record, runtime }: RunReading) {
+  private waitingFieldsOf(reading: RunReading) {
+    const { record, runtime } = reading
+    const message = waitingMessageOf(reading)
     const confirmation = this.operationsConfirmationOf(record)
     return {
-      // A server render in progress says what it waits for, and that its first execution was not observed.
-      ...(runtime?.renderMessage ? { message: runtime.renderMessage } : {}),
-      ...(runtime?.libraryPhase === 'building' && runtime.library
-        ? { message: `Building ${runtime.library.package} for the Example…` }
-        : {}),
+      ...(message ? { message } : {}),
+      // A server render in progress also says that its first execution was not observed.
       ...(runtime?.firstExecutionObserved === false
         ? { firstExecutionObserved: false as const }
         : {}),
@@ -7029,7 +7091,7 @@ export class StudyService {
     const saved = this.savedFieldsOf(reading, material, materialSignature)
     return {
       ...material,
-      ...this.openQuestionOf(record, material),
+      ...this.openQuestionOf(reading, material),
       terminalReference: this.shownTerminalReference(terminalReference),
       // Present while the run lacks a learning summary: the step to save one while explain still accepts a new key, the spent budget once it does not; gone once an explanation with a learning summary is saved.
       saveLearningSummary: learningSummaryAdvice(
@@ -8187,7 +8249,7 @@ export class StudyService {
    */
   private keepUnreleasedListing(
     record: StudyRecord,
-    retryRelease: RetryVitestListingRelease,
+    retryRelease: RetryRunnerListingRelease,
   ): void {
     record.nodeEvents?.push({
       sequence: record.nodeEvents.length + 1,
@@ -8473,7 +8535,7 @@ export class StudyService {
    * @param error - The run's error, whose bare cause reads better than its wrapped message ("The study operation failed. Cause: …").
    * @returns The sentence, its cause cut so that the whole sentence fits {@link RECORDING_REASON_LIMIT_CHARS}.
    * @example
-   * this.recordingStopReason(failedEvent, record.error) // => 'The run failed: Selected source app/ui/login-form.tsx is not in the client code … Recorded prefix retained.'
+   * this.recordingStopReason(failedEvent, record.error) // => 'The run failed: Selected source app/components/sign-in-form.tsx is not in the client code … Recorded prefix retained.'
    * this.recordingStopReason(undefined, undefined) // => 'Runtime cleanup incomplete; recorded prefix retained.'
    */
   private recordingStopReason(
@@ -8599,7 +8661,7 @@ export class StudyService {
   private async endTestRun(record: StudyRecord): Promise<void> {
     // A root listing that was not released is the run's to release: one still running fails this stop, so the run stays unstopped, the next start answers BUSY, and the next stop tries again.
     if (record.unreleasedListings)
-      await releaseVitestListings(record.unreleasedListings)
+      await releaseRunnerListings(record.unreleasedListings)
     // The continuation in flight settles first: its stop or result entry is written, or it failed (EN5).
     await record.nodeContinuation
     // A release that failed at an earlier stop is no error of the run once this stop released it (EN4).
@@ -9856,7 +9918,7 @@ export class StudyService {
    * @param ask - The environment's input box hook.
    * @param title - What the box is titled after the repository's name.
    * @param onFault - Decides what a throw of the box means when the wait was not aborted: it throws, or returns the answer to use.
-   * @param minChars - The shortest answer the box accepts; omitted keeps the box's default.
+   * @param length - `takesAnyLength` for a secret that no picture can show, so the box asks for no least length.
    * @returns The typed secret, or `undefined` when the box was dismissed, the wait ended, or `onFault` gave none.
    * @example await this.promptLearnerSecret(record, ask, 'Password', () => undefined) // => 'typed secret'
    */
@@ -9865,7 +9927,7 @@ export class StudyService {
     ask: NonNullable<StudyEnvironment['askLearnerSecret']>,
     title: string,
     onFault: (error: unknown) => undefined,
-    minChars?: number,
+    length: { takesAnyLength?: true } = {},
   ): Promise<string | undefined> {
     const signal = AbortSignal.any([
       AbortSignal.timeout(this.confirmationTimeoutMs),
@@ -9878,7 +9940,7 @@ export class StudyService {
           runId: record.id,
           repository: basename(this.environment.workspace),
           title,
-          ...(minChars === undefined ? {} : { minChars }),
+          ...length,
         },
         signal,
       )
@@ -9912,13 +9974,10 @@ export class StudyService {
       ask,
       `Sign in to ${signInPath}`,
       () => undefined,
-      NODE_SERVER_SIGN_IN_SECRET_MIN_CHARS,
+      { takesAnyLength: true },
     )
-    // An empty or too short answer (an editor that skipped the box's check) is no answer: a short value masked service-wide would corrupt ordinary words.
-    if (
-      secret === undefined ||
-      secret.length < NODE_SERVER_SIGN_IN_SECRET_MIN_CHARS
-    )
+    // An empty answer (an editor that skipped the box's check) is no answer.
+    if (!secret)
       throw new StudyError(
         'REQUEST_NOT_CONFIRMED',
         `The learner did not provide the password for the sign-in to ${signInPath}, so nothing was sent. The run stays ready.`,
@@ -10517,6 +10576,10 @@ export class StudyService {
       beginHistory: (identity) =>
         this.beginChromeExtensionHistory(record, identity),
       historyUnavailable: () => record.chromeExtension?.historyUnavailable,
+      onWindowAwaited: (isAwaited) => {
+        state.awaitsWindow = isAwaited
+        if (isAwaited) state.answerStart?.()
+      },
     })
     state.run = run
     state.subscription = run.onDidChange(() =>

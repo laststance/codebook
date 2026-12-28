@@ -9,7 +9,7 @@ import { stripTerminalControls } from './stripTerminalControls'
  * - The first candidate that holds a visible character, without control characters, on one line, cut to {@link SAVED_REPLAY_LABEL_MAX_CHARS} characters with "…" when it is longer
  * - `undefined` when no candidate does
  * @example
- * savedReplayLabel([undefined, 'How is an\ninvoice added?']) // => 'How is an invoice added?'
+ * savedReplayLabel([undefined, 'How is an\norder added?']) // => 'How is an order added?'
  * savedReplayLabel(['', undefined])                          // => undefined
  */
 export function savedReplayLabel(

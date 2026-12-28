@@ -270,7 +270,7 @@ export type ServerReplayModel = {
  * @param history - The verified history as the store reads it.
  * @param verdicts - The verdicts of the history's summary.
  * @returns The model.
- * @example const model = buildServerReplayModel(await store.read(studyId), { saved: true, captureComplete: true, learningCoverage: 'complete' })
+ * @example const model = buildServerReplayModel(await store.read(studyId), { saved: true, captureComplete: true, learningCoverage: 'saved' })
  */
 export function buildServerReplayModel(
   history: ServerHistoryShape & ReadHistoryExtras,

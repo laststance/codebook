@@ -107,7 +107,7 @@ test('the baseline popup run resolves with the id of its real path, pinned hashe
     [join(root, 'background/lib.js')]:
       'e347716ef1aa564360034e705bbdf597c8af01cd12370e68554657a1209ad305',
   })
-  assert.deepEqual(run.seed, { bookmarks: [], storage: {} })
+  assert.deepEqual(run.seed, [])
   assert.deepEqual(run.observe, { kind: 'popup' })
 })
 
@@ -421,7 +421,7 @@ test('a stop file with a sourceMappingURL comment is refused as bundled naming t
   assert.equal(refusal.code, 'BUNDLED_EXTENSION_UNSUPPORTED')
   assert.equal(
     refusal.message,
-    'Stop 1 is in a bundled file; this version explains unbundled extension sources only. Rule: a sourceMappingURL comment.',
+    "Stop 1 is in a file a build wrote (a sourceMappingURL comment), not in the project's own source. Declare the original source file with the project-build adapter, which finds it through the build's source maps.",
   )
 })
 
@@ -439,7 +439,7 @@ test('a stop whose own line is longer than 1000 characters is refused as bundled
   assert.equal(refusal.code, 'BUNDLED_EXTENSION_UNSUPPORTED')
   assert.equal(
     refusal.message,
-    "Stop 1 is in a bundled file; this version explains unbundled extension sources only. Rule: the stop's line is longer than 1000 characters.",
+    "Stop 1 is in a file a build wrote (the stop's line is longer than 1000 characters), not in the project's own source. Declare the original source file with the project-build adapter, which finds it through the build's source maps.",
   )
 })
 
@@ -702,7 +702,30 @@ test('seed, inputs, dialog and observation pass through to the resolved run', as
       inputs: [{ selector: '#q', text: 'hi' }],
     },
   ])
-  assert.deepEqual(run.seed, { bookmarks, storage: { mode: 'popup' } })
+  // The bookmark tree and the storage values reach the run as the calls that make them.
+  assert.deepEqual(run.seed, [
+    {
+      method: 'chrome.bookmarks.create',
+      arguments: [{ title: 'Work' }],
+      from: 'seed.bookmarks',
+    },
+    {
+      method: 'chrome.bookmarks.create',
+      arguments: [
+        {
+          parentId: { $call: 1, field: 'id' },
+          title: 'Docs',
+          url: 'https://example.com/',
+        },
+      ],
+      from: 'seed.bookmarks',
+    },
+    {
+      method: 'chrome.storage.local.set',
+      arguments: [{ mode: 'popup' }],
+      from: 'seed.storage',
+    },
+  ])
   assert.deepEqual(run.observe, { kind: 'storage', key: 'mode' })
 })
 

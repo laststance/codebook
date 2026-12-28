@@ -200,7 +200,7 @@ const VITEST_SCOPES = [
   { name: 'Global', variablesReference: 9, expensive: false },
 ]
 
-// Value: protects=a required fact whose root is a name the test imports from a module that vi.mock replaced is read through the module's binding: the root has no variable of its own (Vitest binds the whole module as __vi_import_<n>__, a Proxy whose exports sit under [[Target]]), and the walk then reads mock → calls → length as for a local mock; fails_when=the inspector finds roots by lexical name only, so revalidatePath.mock.calls.length is unavailable and the live run ended (N51-V5, Cycle 0052 task 5); why_new=the root cause recorded in #124 (a live V8 probe of nextjs-dashboard's actions.test.ts under Vitest 5.0.2); seam=a fake debug session answering with the probed shapes; no_claim=the native debugger's own naming of [[Target]] (N52 live)
+// Value: protects=a required fact whose root is a name the test imports from a module that vi.mock replaced is read through the module's binding: the root has no variable of its own (Vitest binds the whole module as __vi_import_<n>__, a Proxy whose exports sit under [[Target]]), and the walk then reads mock → calls → length as for a local mock; fails_when=the inspector finds roots by lexical name only, so revalidatePath.mock.calls.length is unavailable and the live run ends; seam=a fake debug session answering with the shapes that V8 gives under Vitest 5.0.2; no_claim=the native debugger's own naming of [[Target]]
 test('a Node pause reads a required value of a name the test imports from a mocked module', async () => {
   // Arrange
   const session = sessionAnswering(
@@ -251,7 +251,7 @@ test('a Node pause reads a required value of a name the test imports from a mock
         [
           {
             name: '0',
-            value: "['/dashboard/invoices']",
+            value: "['/reception/bookings']",
             variablesReference: 45,
           },
           { name: 'length', value: '1', type: 'number', variablesReference: 0 },
@@ -314,7 +314,7 @@ test('a Node pause reads a required value of a name the test imports from an unm
         5,
         [
           {
-            name: 'ITEMS_PER_PAGE',
+            name: 'SEATS_PER_ROW',
             value: '(...)',
             variablesReference: 50,
             presentationHint: { lazy: true },
@@ -325,7 +325,7 @@ test('a Node pause reads a required value of a name the test imports from an unm
         50,
         [
           {
-            name: 'ITEMS_PER_PAGE',
+            name: 'SEATS_PER_ROW',
             value: '6',
             type: 'number',
             variablesReference: 0,
@@ -339,18 +339,18 @@ test('a Node pause reads a required value of a name the test imports from an unm
   const result = await inspectNodeTestVariables(
     session,
     VITEST_SCOPES,
-    [{ path: 'ITEMS_PER_PAGE', mode: 'value', required: true }],
-    sourceImportBindings("import { ITEMS_PER_PAGE } from './data'"),
+    [{ path: 'SEATS_PER_ROW', mode: 'value', required: true }],
+    sourceImportBindings("import { SEATS_PER_ROW } from './data'"),
     AbortSignal.timeout(1_000),
   )
 
   // Assert
   assert.deepEqual(result.facts, [
-    { path: 'ITEMS_PER_PAGE', mode: 'value', display: '6', type: 'number' },
+    { path: 'SEATS_PER_ROW', mode: 'value', display: '6', type: 'number' },
   ])
 })
 
-// Value: protects=an imported name is read from its own declaration's module binding, never from another imported module that exports the same name: the fact shows the value the source actually imports; fails_when=every module binding's export of the name is a candidate, so a second module's export makes the fact unavailable or, when the right binding is out of scope, answers for it (Cycle 0052 tasks 5, 96); why_new=hosted CodeRabbit review of 267e5bce (Major, inspectNodeTestVariables.ts:245-253); seam=a fake debug session whose two module bindings both export formatCurrency, and the stopped source's import declarations; no_claim=Vite's numbering itself (sourceImportBindings tests)
+// Value: protects=an imported name is read from its own declaration's module binding, never from another imported module that exports the same name: the fact shows the value the source actually imports; fails_when=every module binding's export of the name is a candidate, so a second module's export makes the fact unavailable or, when the right binding is out of scope, answers for it (Cycle 0052 tasks 5, 96); why_new=hosted CodeRabbit review of 267e5bce (Major, inspectNodeTestVariables.ts:245-253); seam=a fake debug session whose two module bindings both export formatDuration, and the stopped source's import declarations; no_claim=Vite's numbering itself (sourceImportBindings tests)
 test('a Node pause reads an imported name from its own import declaration module, not from another module exporting the same name', async () => {
   // Arrange
   const session = sessionAnswering(
@@ -380,8 +380,8 @@ test('a Node pause reads an imported name from its own import declaration module
             variablesReference: 0,
           },
           {
-            name: 'formatCurrency',
-            value: 'ƒ formatCurrency(amount)',
+            name: 'formatDuration',
+            value: 'ƒ formatDuration(minutes)',
             variablesReference: 0,
           },
         ],
@@ -390,8 +390,8 @@ test('a Node pause reads an imported name from its own import declaration module
         7,
         [
           {
-            name: 'formatCurrency',
-            value: 'ƒ formatCurrency(cents)',
+            name: 'formatDuration',
+            value: 'ƒ formatDuration(seconds)',
             variablesReference: 0,
           },
         ],
@@ -403,9 +403,9 @@ test('a Node pause reads an imported name from its own import declaration module
   const result = await inspectNodeTestVariables(
     session,
     VITEST_SCOPES,
-    [{ path: 'formatCurrency', mode: 'value', required: true }],
+    [{ path: 'formatDuration', mode: 'value', required: true }],
     sourceImportBindings(
-      "import { formatDate } from './dates'\nimport { formatCurrency } from './utils'",
+      "import { formatDate } from './dates'\nimport { formatDuration } from './utils'",
     ),
     AbortSignal.timeout(1_000),
   )
@@ -416,9 +416,9 @@ test('a Node pause reads an imported name from its own import declaration module
     {
       facts: [
         {
-          path: 'formatCurrency',
+          path: 'formatDuration',
           mode: 'value',
-          display: 'ƒ formatCurrency(cents)',
+          display: 'ƒ formatDuration(seconds)',
         },
       ],
       unavailable: [],
@@ -451,8 +451,8 @@ test('a Node pause leaves an imported name unavailable when its own module bindi
             variablesReference: 0,
           },
           {
-            name: 'formatCurrency',
-            value: 'ƒ formatCurrency(amount)',
+            name: 'formatDuration',
+            value: 'ƒ formatDuration(minutes)',
             variablesReference: 0,
           },
         ],
@@ -464,9 +464,9 @@ test('a Node pause leaves an imported name unavailable when its own module bindi
   const result = await inspectNodeTestVariables(
     session,
     VITEST_SCOPES,
-    [{ path: 'formatCurrency', mode: 'value', required: true }],
+    [{ path: 'formatDuration', mode: 'value', required: true }],
     sourceImportBindings(
-      "import { formatDate } from './dates'\nimport { formatCurrency } from './utils'",
+      "import { formatDate } from './dates'\nimport { formatDuration } from './utils'",
     ),
     AbortSignal.timeout(1_000),
   )
@@ -474,7 +474,7 @@ test('a Node pause leaves an imported name unavailable when its own module bindi
   // Assert
   assert.deepEqual(
     { facts: result.facts, unavailable: result.unavailable },
-    { facts: [], unavailable: ['value:formatCurrency'] },
+    { facts: [], unavailable: ['value:formatDuration'] },
   )
 })
 
@@ -1045,7 +1045,7 @@ test('a Node pause reports a required imported name whose getter the debugger ca
       arguments_: { variablesReference: number },
     ) => {
       if (arguments_.variablesReference === 50)
-        throw new Error('ITEMS_PER_PAGE is not initialized')
+        throw new Error('SEATS_PER_ROW is not initialized')
       const table = new Map<number, DebugProtocol.Variable[]>([
         [
           1,
@@ -1072,7 +1072,7 @@ test('a Node pause reports a required imported name whose getter the debugger ca
           5,
           [
             {
-              name: 'ITEMS_PER_PAGE',
+              name: 'SEATS_PER_ROW',
               value: '(...)',
               variablesReference: 50,
               presentationHint: { lazy: true },
@@ -1089,10 +1089,10 @@ test('a Node pause reports a required imported name whose getter the debugger ca
     session,
     VITEST_SCOPES,
     [
-      { path: 'ITEMS_PER_PAGE', mode: 'value', required: true },
+      { path: 'SEATS_PER_ROW', mode: 'value', required: true },
       { path: 'status', mode: 'value', required: true },
     ],
-    sourceImportBindings("import { ITEMS_PER_PAGE } from './data'"),
+    sourceImportBindings("import { SEATS_PER_ROW } from './data'"),
     AbortSignal.timeout(1_000),
   )
 
@@ -1103,7 +1103,7 @@ test('a Node pause reports a required imported name whose getter the debugger ca
       facts: [
         { path: 'status', mode: 'value', display: "'paid'", type: 'string' },
       ],
-      unavailable: ['value:ITEMS_PER_PAGE'],
+      unavailable: ['value:SEATS_PER_ROW'],
     },
   )
 })
@@ -1132,7 +1132,7 @@ test('a Node pause whose imported getter the debugger never answers fails with t
       5,
       [
         {
-          name: 'ITEMS_PER_PAGE',
+          name: 'SEATS_PER_ROW',
           value: '(...)',
           variablesReference: 50,
           presentationHint: { lazy: true },
@@ -1157,8 +1157,8 @@ test('a Node pause whose imported getter the debugger never answers fails with t
   const outcome = inspectNodeTestVariables(
     session,
     VITEST_SCOPES,
-    [{ path: 'ITEMS_PER_PAGE', mode: 'value', required: true }],
-    sourceImportBindings("import { ITEMS_PER_PAGE } from './data'"),
+    [{ path: 'SEATS_PER_ROW', mode: 'value', required: true }],
+    sourceImportBindings("import { SEATS_PER_ROW } from './data'"),
     new AbortController().signal,
   ).then(
     () => 'read',
@@ -1196,7 +1196,7 @@ test('a Node pause cancelled while an imported getter is expanded ends with the 
       5,
       [
         {
-          name: 'ITEMS_PER_PAGE',
+          name: 'SEATS_PER_ROW',
           value: '(...)',
           variablesReference: 50,
           presentationHint: { lazy: true },
@@ -1223,8 +1223,8 @@ test('a Node pause cancelled while an imported getter is expanded ends with the 
   const outcome = await inspectNodeTestVariables(
     session,
     VITEST_SCOPES,
-    [{ path: 'ITEMS_PER_PAGE', mode: 'value', required: true }],
-    sourceImportBindings("import { ITEMS_PER_PAGE } from './data'"),
+    [{ path: 'SEATS_PER_ROW', mode: 'value', required: true }],
+    sourceImportBindings("import { SEATS_PER_ROW } from './data'"),
     controller.signal,
   ).then(
     () => 'read',
@@ -1254,7 +1254,7 @@ test('a Node pause whose imported getter gets a malformed debugger answer fails 
       5,
       [
         {
-          name: 'ITEMS_PER_PAGE',
+          name: 'SEATS_PER_ROW',
           value: '(...)',
           variablesReference: 50,
           presentationHint: { lazy: true },
@@ -1276,8 +1276,8 @@ test('a Node pause whose imported getter gets a malformed debugger answer fails 
   const outcome = await inspectNodeTestVariables(
     session,
     VITEST_SCOPES,
-    [{ path: 'ITEMS_PER_PAGE', mode: 'value', required: true }],
-    sourceImportBindings("import { ITEMS_PER_PAGE } from './data'"),
+    [{ path: 'SEATS_PER_ROW', mode: 'value', required: true }],
+    sourceImportBindings("import { SEATS_PER_ROW } from './data'"),
     AbortSignal.timeout(1_000),
   ).then(
     () => 'read',

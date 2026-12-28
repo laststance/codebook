@@ -376,7 +376,7 @@ test('OwnedNodeScriptRun masks a secret argument in nested debugger locals, fact
   const runId = randomUUID()
   const studyId = `${instanceId}_${runId}`
   const configuration = scriptConfig({
-    args: ['--token', sentinel, 'gret'],
+    args: ['--token', sentinel, 'plum'],
   })
   const order: string[] = []
   const events: Array<{ type: string; detail: unknown }> = []
@@ -426,7 +426,7 @@ test('OwnedNodeScriptRun masks a secret argument in nested debugger locals, fact
       },
       {
         name: 'nested',
-        value: `inner:${sentinel}:gret`,
+        value: `inner:${sentinel}:plum`,
         type: 'string',
         children: [],
       },
@@ -537,7 +537,7 @@ test('OwnedNodeScriptRun masks a secret argument in nested debugger locals, fact
 
   // Act
   await run.prepare()
-  emitOutput(`echo ${sentinel} and gret\n`)
+  emitOutput(`echo ${sentinel} and plum\n`)
   debugInstance!.hit(0)
   await settle()
   const pausedView = run.view()
@@ -594,15 +594,15 @@ test('OwnedNodeScriptRun masks a secret argument in nested debugger locals, fact
   assert.equal(headerDisk.includes('"args"'), false)
   assert.equal(
     pausedView.captures[0]?.snapshot?.variables[1]?.value,
-    'inner:[masked]:gret',
+    'inner:[masked]:plum',
   )
   assert.equal(pausedView.captures[0]?.facts['value:payload'], 'got [masked]')
   assert.equal(
-    endedView.end?.output.tail.includes('echo [masked] and gret'),
+    endedView.end?.output.tail.includes('echo [masked] and plum'),
     true,
   )
-  assert.equal(serializedReopened.includes('inner:[masked]:gret'), true)
-  assert.equal(serializedReopened.includes('echo [masked] and gret'), true)
+  assert.equal(serializedReopened.includes('inner:[masked]:plum'), true)
+  assert.equal(serializedReopened.includes('echo [masked] and plum'), true)
 
   // Assert — legacy v1 reader neither lists nor deletes the v3 history.
   const olderStore = new NodeHistoryStore(

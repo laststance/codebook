@@ -102,6 +102,7 @@ test('the pinned hash is the hash of the compared file bytes', async (context) =
       ],
     ]),
     unlisted: [],
+    unmappedFiles: new Set<string>(),
     unfollowed: [],
     projectRoot: join(root, 'project'),
   }

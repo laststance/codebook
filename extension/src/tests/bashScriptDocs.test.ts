@@ -94,7 +94,7 @@ test('the bash-script help carries the declaration schema and an example that na
   // Assert
   assert.equal(example.success, true)
   assert.equal(help.sinceApi, '1.64')
-  assert.equal(help.limits.runningTimeoutMs, 120_000)
+  assert.equal(help.limits.runningTimeoutMs, 300_000)
   assert.equal(help.limits.stops, 8)
   assert.match(
     help.confirmation.join(' '),
@@ -104,10 +104,7 @@ test('the bash-script help carries the declaration schema and an example that na
     help.walkthrough.join(' '),
     /Read the run resource with `waitSeconds: 45`: .* do not end your turn there and do not wait with a sleep command\./,
   )
-  assert.doesNotMatch(
-    JSON.stringify(help),
-    /desktop-walkthrough|scripts\/dw|bash-scripts\.v1|Cycle \d/,
-  )
+  assert.doesNotMatch(JSON.stringify(help), /bash-scripts\.v1|Cycle \d/)
 })
 
 // Protects: a learner finds what a Bash run does to their project, where it pauses and what it cannot do, in the README the package ships.

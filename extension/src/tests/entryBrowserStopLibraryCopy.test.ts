@@ -32,8 +32,8 @@ async function armedLibraryEntryRun(context: TestContext) {
     {
       participant: 'browser',
       packageRoot: PACKAGE_ROOT,
-      serverRuntime: { route: '/dashboard' },
-      entryPath: '/dashboard',
+      serverRuntime: { route: '/reception' },
+      entryPath: '/reception',
       documentReadyState: 'loading',
       mappings: THREE_LINE_MAP,
       fixture: { source: THREE_LINE_SOURCE, citationEndLine: 3 },
@@ -73,11 +73,11 @@ test('a server pause at the line of an entry-load browser stop is resumed and jo
   // Arrange
   const { harness, prepared, browserStopBreakpointId } =
     await armedLibraryEntryRun(context)
-  harness.commitMainFrame('/dashboard')
+  harness.commitMainFrame('/reception')
   const resumesBefore = harness.server!.continues.length
   // Act: the server renders the client component, and the editor's browser-stop breakpoint pauses there too
   harness.server!.hit({
-    route: '/dashboard',
+    route: '/reception',
     generated: { line: 0, column: 0 },
     source: { line: 1, column: 1 },
     hitBreakpoints: [browserStopBreakpointId],
@@ -116,10 +116,10 @@ test('a server pause away from the entry-load browser stop line still fails a li
   // Arrange
   const { harness, browserStopBreakpointId } =
     await armedLibraryEntryRun(context)
-  harness.commitMainFrame('/dashboard')
+  harness.commitMainFrame('/reception')
   // Act: the server pauses on line 3 while the editor's breakpoint is on line 1
   harness.server!.hit({
-    route: '/dashboard',
+    route: '/reception',
     generated: { line: 2, column: 0 },
     source: { line: 3, column: 1 },
     hitBreakpoints: [browserStopBreakpointId],

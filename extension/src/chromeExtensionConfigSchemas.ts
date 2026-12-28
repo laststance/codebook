@@ -3,24 +3,32 @@ import { z } from 'zod'
 import type { ExtensionSeedBookmark } from './chromeExtensionContracts'
 import {
   CHROME_EXTENSION_ADAPTERS,
+  EXTENSION_BUILD_ARGUMENT_LIMIT,
+  EXTENSION_BUILD_ARGUMENT_LIMIT_CHARS,
   EXTENSION_ACKNOWLEDGED_PERMISSION_LIMIT,
   EXTENSION_ACKNOWLEDGED_PERMISSION_LIMIT_CHARS,
   EXTENSION_CLICK_LIMIT,
+  LEARNER_LANGUAGE_NOTE,
   EXTENSION_CLICK_TITLE_LIMIT_CHARS,
+  EXTENSION_SEED_METHOD_LIMIT_CHARS,
   EXTENSION_SEED_TITLE_LIMIT_CHARS,
   EXTENSION_SEED_URL_LIMIT_CHARS,
   EXTENSION_STOP_LIMIT,
+  PRESS_KEY_LIMIT_CHARS,
   REPOSITORY_PATH_LIMIT_CHARS,
   REPOSITORY_STORAGE_KEY_LIMIT_CHARS,
 } from './constants'
 import {
+  literalSchema,
   repositoryBookSelectionSchema,
   repositoryInputsSchema,
   selectorSchema,
 } from './repositoryConfigSchemas'
 import { addContentScriptConfigIssues } from './utils/addContentScriptConfigIssues'
+import { addExtensionBuildIssues } from './utils/addExtensionBuildIssues'
 import { addExtensionSeedIssues } from './utils/addExtensionSeedIssues'
-import { addWxtStopPathIssues } from './utils/addWxtStopPathIssues'
+import { parsePressKey } from './utils/pressKey'
+import { splitExtensionPageAddress } from './utils/splitExtensionPageAddress'
 
 /** A repository-relative or extension-relative path; confinement is checked against the real file system by {@link resolveChromeExtensionRun}, so `..` and absolute paths get its worded refusal rather than a pattern error. */
 const extensionPathSchema = z
@@ -37,21 +45,82 @@ const seedNodeSchema: z.ZodType<ExtensionSeedBookmark> = z.lazy(() =>
   }),
 )
 
-const pointerClickSchema = z.strictObject({
-  title: z.string().min(1).max(EXTENSION_CLICK_TITLE_LIMIT_CHARS),
-  selector: selectorSchema,
-  kind: z.enum(['click', 'dblclick']).default('click'),
+/** What every action declares, whatever its kind. */
+const actionCommonShape = {
+  title: z
+    .string()
+    .min(1)
+    .max(EXTENSION_CLICK_TITLE_LIMIT_CHARS)
+    .describe(LEARNER_LANGUAGE_NOTE),
   dialog: z.enum(['accept', 'dismiss']).optional(),
-  inputs: repositoryInputsSchema.optional(),
-})
+}
 
-const reloadClickSchema = z.strictObject({
-  title: z.string().min(1).max(EXTENSION_CLICK_TITLE_LIMIT_CHARS),
-  kind: z.literal('reload'),
-  dialog: z.enum(['accept', 'dismiss']).optional(),
-})
+/** The key of a `press` action, spelled as a page run's press spells it (`Enter`, `Control+k`); a spelling no key has is refused with its own sentence. */
+const pressKeySchema = z
+  .string()
+  .min(1)
+  .max(PRESS_KEY_LIMIT_CHARS)
+  .superRefine((key, context) => {
+    const parsed = parsePressKey(key)
+    if (!parsed.ok)
+      context.addIssue({ code: 'custom', message: parsed.message })
+  })
 
-const clickSchema = z.union([pointerClickSchema, reloadClickSchema])
+/** One action: a pointer click (the kind when none is named), one of the page run's operations with its own field shapes, or a reload of the host page. */
+const clickSchema = z.union([
+  z.strictObject({
+    ...actionCommonShape,
+    selector: selectorSchema,
+    kind: z.enum(['click', 'dblclick']).default('click'),
+    inputs: repositoryInputsSchema.optional(),
+  }),
+  z.strictObject({
+    ...actionCommonShape,
+    kind: z.literal('text'),
+    selector: selectorSchema,
+    text: literalSchema,
+  }),
+  z.strictObject({
+    ...actionCommonShape,
+    kind: z.literal('choose'),
+    selector: selectorSchema,
+    value: literalSchema,
+  }),
+  z.strictObject({
+    ...actionCommonShape,
+    kind: z.literal('press'),
+    key: pressKeySchema,
+    selector: selectorSchema.optional(),
+  }),
+  z.strictObject({ ...actionCommonShape, kind: z.literal('reload') }),
+])
+
+/** What the `project-build` adapter builds: the folder Chrome loads afterwards, relative to `extensionRoot`, and the script of its package.json that writes it (left out: the folder is loaded as the last build left it). */
+const buildSchema = z
+  .strictObject({
+    folder: extensionPathSchema,
+    script: z.string().min(1).max(REPOSITORY_PATH_LIMIT_CHARS).optional(),
+    arguments: z
+      .array(z.string().min(1).max(EXTENSION_BUILD_ARGUMENT_LIMIT_CHARS))
+      .max(EXTENSION_BUILD_ARGUMENT_LIMIT)
+      .optional(),
+  })
+  .refine(
+    (build) => build.arguments === undefined || build.script !== undefined,
+    { path: ['arguments'], message: 'arguments need the script they go to' },
+  )
+
+/** One `chrome.*` call of the seed, its name dotted as the extension's own code writes it. */
+const seedCallSchema = z.strictObject({
+  method: z
+    .string()
+    .max(EXTENSION_SEED_METHOD_LIMIT_CHARS)
+    .regex(
+      /^chrome(?:\.[A-Za-z][A-Za-z0-9]*){2,}$/,
+      'expected a chrome.* function such as chrome.tabs.create',
+    ),
+  arguments: z.array(z.json()).default([]),
+})
 
 const stopSchema = z.strictObject({
   path: extensionPathSchema,
@@ -63,6 +132,7 @@ const seedSchema = z
   .strictObject({
     bookmarks: z.array(seedNodeSchema).optional(),
     storage: z.record(z.string(), z.json()).optional(),
+    calls: z.array(seedCallSchema).optional(),
   })
   .superRefine(addExtensionSeedIssues)
 
@@ -71,7 +141,7 @@ const surfaceSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('page'),
     path: extensionPathSchema.refine(
-      (path) => path.endsWith('.html'),
+      (address) => splitExtensionPageAddress(address).path.endsWith('.html'),
       'expected an .html file under the extension root',
     ),
   }),
@@ -96,8 +166,8 @@ const observeSchema = z.discriminatedUnion('kind', [
 ])
 
 /**
- * Bounds one chrome-extension run before anything launches: the shared book object, the adapter (`chrome-mv3-unpacked`, or `wxt-build` where `extensionRoot` is a WXT project folder and each stop path a source file under it, never in `node_modules`), the extension folder, the surface (popup, one extension page, or a local `content-script` host page), 1 to 3 declared actions (pointer clicks or host-page `reload` actions), an optional seed, 1 to 4 stops (`page`, `content-script`, or `service-worker`), and what to observe.
- * Unknown keys are refused, so an `inspections` key fails (SR11). Path confinement and file checks are made later by {@link resolveChromeExtensionRun}.
+ * Bounds one chrome-extension run before anything launches: the shared book object, the adapter (`chrome-mv3-unpacked`, or `wxt-build` and `project-build`, where `extensionRoot` is the project's folder and each stop path a source file relative to it, never in `node_modules`), the extension folder, what `project-build` builds, the surface (popup, one extension page, or a local `content-script` host page), 1 to {@link EXTENSION_CLICK_LIMIT} declared actions, an optional seed, 1 to {@link EXTENSION_STOP_LIMIT} stops (`page`, `content-script`, or `service-worker`), and what to observe.
+ * Unknown keys are refused, so an `inspections` key fails. Path confinement and file checks are made later by {@link resolveChromeExtensionRun}.
  * Parsed by {@link parseChromeExtensionConfiguration}; its issues are worded by {@link describeChromeExtensionConfigurationIssues}.
  * @example
  * chromeExtensionConfigSchema.parse({ version: 1, adapter: 'chrome-mv3-unpacked', book, extensionRoot: 'ext', surface: { kind: 'popup' }, clicks: [{ title: 'Add', selector: '#add' }], stops: [{ path: 'popup.js', line: 3, context: 'page' }], observe: { kind: 'popup' } })
@@ -108,6 +178,7 @@ export const chromeExtensionConfigSchema = z
     adapter: z.enum(CHROME_EXTENSION_ADAPTERS),
     book: repositoryBookSelectionSchema,
     extensionRoot: extensionPathSchema,
+    build: buildSchema.optional(),
     surface: surfaceSchema,
     clicks: z.array(clickSchema).min(1).max(EXTENSION_CLICK_LIMIT),
     seed: seedSchema.default({}),
@@ -120,7 +191,7 @@ export const chromeExtensionConfigSchema = z
       .max(EXTENSION_ACKNOWLEDGED_PERMISSION_LIMIT)
       .optional(),
   })
-  .superRefine(addWxtStopPathIssues)
+  .superRefine(addExtensionBuildIssues)
   .superRefine(addContentScriptConfigIssues)
 
 export type ChromeExtensionConfiguration = z.infer<

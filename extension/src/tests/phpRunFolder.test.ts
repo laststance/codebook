@@ -19,6 +19,7 @@ const INSTALLATION: PhpInstallation = {
   version: '8.5.13',
   xdebug: { file: '/opt/php/xdebug.so', isLoaded: false, version: '3.5.3' },
   scanPath: '/Users/ada/Library/Application Support/Herd/config/php/85',
+  reportsDeprecations: true,
   readingSettings: {},
 }
 

@@ -91,7 +91,7 @@ const CODE = 'export const a = 1;\n'
 const ENVIRONMENT =
   'VITE_APP_TITLE=Readlist\nACCESS_TOKEN_SECRET=fixture-only\n'
 
-// Value: protects=the owner of a repository whose tracked environment files hold credentials: in Cycle 0116 Cursor's agent excluded .env but indexed the tracked .env.e2e and .env.test of P07 nsx, so the published Wiki hashed them and could cite them; fails_when=the renderer publishes a Wiki whose includedSources names a tracked environment file, or the refusal does not name each file; why_new=Cycle 0116 (H1 E2, credential check); seam=none (the real renderer); no_claim=that the agent never read the file's values while it explored the repository
+// Value: protects=the owner of a repository whose tracked environment files hold credentials: an agent that excludes .env can still index a tracked .env.e2e or .env.test, and the published Wiki would hash them and could cite them; fails_when=the renderer publishes a Wiki whose includedSources names a tracked environment file, or the refusal does not name each file; seam=none (the real renderer); no_claim=that the agent never read the file's values while it explored the repository
 test('a Wiki whose source index holds tracked environment files is refused, and the refusal names each file', async () => {
   await inProject(async (root) => {
     // Arrange
@@ -630,7 +630,7 @@ test('Codebook links with unsupported HTML entities or invalid-byte UTF-8 suffix
     )
     const literalTrailingQueryFlag = await outcomeOf(
       await linkManifest(
-        `antigravity-ide://laststance.codebook/source?root=${encodedRoot}&path=a.ts&line=1&debug`,
+        `antigravity-ide://laststance.codebook/source?root=${encodedRoot}&path=a.ts&line=1&sha256=${createHash('sha256').update(CODE).digest('hex')}&debug`,
       ),
       root,
     )
@@ -658,19 +658,21 @@ test('Codebook links with unsupported HTML entities or invalid-byte UTF-8 suffix
   })
 })
 
-// Value: protects=a Wiki whose page holds a malformed editor link whose path decodes to a NUL byte: the editor's handler refuses such a path, so the credential check skips it as the renderer did before it resolved links, instead of failing the render with Node's ERR_INVALID_ARG_VALUE; fails_when=a page link with path=a%00b makes the renderer throw; why_new=Cycle 0116 /ship fix-check (a regression of the link resolution in 60cd55cb); seam=none (the real renderer); no_claim=how the reader shows the malformed link
-test('a page link whose path holds a NUL byte does not stop the render', async () => {
+// Value: protects=the chat that gets a sentence it can act on for a malformed editor link whose path decodes to a NUL byte; fails_when=the renderer throws Node's ERR_INVALID_ARG_VALUE for the path, or prints the control character; seam=none (the real renderer); no_claim=how the reader shows the malformed link
+test('a page link whose path holds a NUL byte is refused with a sentence that names it', async () => {
   await inProject(async (root) => {
     // Arrange
     const manifest = await manifestOf(root, { 'a.ts': CODE }, ['a.ts'])
-    manifest.pages[0].contentHtml +=
-      '<p>See <a href="vscode://laststance.codebook/source?path=a%00b&amp;line=1">a malformed link</a>.</p>'
+    manifest.pages[0].contentHtml += `<p>See <a href="vscode://laststance.codebook/source?root=${encodeURIComponent(root)}&amp;path=a%00b&amp;line=1">a malformed link</a>.</p>`
 
     // Act
     const outcome = await outcomeOf(manifest, root)
 
     // Assert
-    assert.equal(outcome, 'rendered')
+    assert.equal(
+      outcome,
+      '1 source link of an article does not open the cited line. Read the source again and correct:\n- index.html → a\ufffdb:1: the Wiki does not index this file',
+    )
   })
 })
 
@@ -694,7 +696,7 @@ test('an indexed path that is a link looping back on itself does not stop the re
   })
 })
 
-// Value: protects=a learner whose repository holds code and documents named like configuration (P07 nsx has env.ts files that read the environment): they stay in the Wiki and are explained; fails_when=the credential check refuses a code file named env.ts, environment.ts, envelope.ts, pem.ts, key.ts, credentialsForm.tsx or vite-env.d.ts, a document named keys.md, a dotfile named .envelope, or an SSH public key; why_new=Cycle 0116; seam=none (the real renderer); no_claim=that these files hold no secret value
+// Value: protects=a learner whose repository holds code and documents named like configuration (env.ts files that read the environment): they stay in the Wiki and are explained; fails_when=the credential check refuses a code file named env.ts, environment.ts, envelope.ts, pem.ts, key.ts, credentialsForm.tsx or vite-env.d.ts, a document named keys.md, a dotfile named .envelope, or an SSH public key; why_new=Cycle 0116; seam=none (the real renderer); no_claim=that these files hold no secret value
 test('code and documents whose names only resemble credential files stay indexed, and the Wiki renders', async () => {
   await inProject(async (root) => {
     // Arrange

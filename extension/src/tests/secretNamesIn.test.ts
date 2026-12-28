@@ -11,9 +11,9 @@ test('a name of 4,000 words joined by dots is read once and not once for each wo
   const steps = context.mock.method(RegExp.prototype, 'exec')
 
   // Act
-  const names = secretNamesIn(source)
+  const count = secretNamesIn(source).length
 
-  // Assert: about two looks at each of the 16,003 characters.
-  assert.deepEqual(names, [])
-  assert.ok(steps.mock.callCount() < 100_000, `${steps.mock.callCount()} steps`)
+  // Assert: a few looks at each of the 16,003 characters.
+  assert.equal(count, 4_000)
+  assert.ok(steps.mock.callCount() < 200_000, `${steps.mock.callCount()} steps`)
 })

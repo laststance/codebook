@@ -24,7 +24,7 @@ export const LAZY_SOURCE = 'export const LazyPanel = () => null\n'
 
 const MEASURED_BUILD_MANIFEST = join(
   __dirname,
-  '../../../src/tests/fixtures/next-pages/nextjs/build-manifest.json',
+  '../../../src/tests/fixtures/next-pages/reading-room/build-manifest.json',
 )
 
 /** The Pages manifest of the stand-in project: Next's own entries and the page `/`. */
@@ -94,7 +94,7 @@ export function pagesEvalModule(
  * @param moduleText - A module built by {@link pagesEvalModule}.
  * @param mappings - The new VLQ `mappings`.
  * @returns The module text with the rewritten inline map.
- * @example withMappings(pagesEvalModule(workspace, path, source, 'pages-dir-browser', 4), ';'.repeat(100_001))
+ * @example withMappings(pagesEvalModule(workspace, path, source, 'pages-dir-browser', 4), ';'.repeat(1_000_001))
  */
 export function withMappings(moduleText: string, mappings: string): string {
   return moduleText.replace(
@@ -209,7 +209,7 @@ export async function writePagesServerBuild(
 }
 
 /**
- * Creates a temporary Pages project with a `.next/dev` build in Next 16's measured layout: the P02 build manifest (`/` loads `webpack.js`, `main.js`, `pages/index.js`; `/_app` loads `pages/_app.js`), the page module in `static/chunks/pages/index.js` and `_app` in `static/chunks/pages/_app.js`. `webpack.js` and `main.js` are folders, so any read of them fails.
+ * Creates a temporary Pages project with a `.next/dev` build in Next 16's measured layout: the build manifest a real dev server wrote (`/` loads `webpack.js`, `main.js`, `pages/index.js`; `/_app` loads `pages/_app.js`), the page module in `static/chunks/pages/index.js` and `_app` in `static/chunks/pages/_app.js`. `webpack.js` and `main.js` are folders, so any read of them fails.
  * @param context - The test, which removes the project afterwards.
  * @param packageFolder - A repository-relative folder to build the Next app in (a nested app such as `examples/app`); empty builds it at the repository root. `workspace` stays the app's folder, `repository` is the folder above it.
  * @returns The workspace, helpers to write build files and the selected stops of the stand-in sources.

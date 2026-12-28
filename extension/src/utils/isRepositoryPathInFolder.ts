@@ -9,7 +9,7 @@
  * @example
  * isRepositoryPathInFolder('apps/api', 'apps/api/src/server.ts') // => true
  * isRepositoryPathInFolder('apps/api', 'apps/api2/src/server.ts') // => false
- * isRepositoryPathInFolder('.', 'apps/app/App.tsx') // => true
+ * isRepositoryPathInFolder('.', 'apps/mobile/App.tsx') // => true
  */
 export function isRepositoryPathInFolder(
   folder: string,

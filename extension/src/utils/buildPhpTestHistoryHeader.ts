@@ -46,7 +46,7 @@ export function buildPhpTestHistoryHeader(
   }))
   return {
     profile: 'php-test',
-    adapter: 'phpunit',
+    adapter: configuration.adapter,
     workspaceKey: input.workspaceKey,
     studyId: `${instanceId}_${runId}`,
     instanceId,

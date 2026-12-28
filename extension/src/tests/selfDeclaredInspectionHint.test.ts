@@ -109,7 +109,7 @@ test('a required value declared on a later line of the citation than the paused 
   // Arrange: the debugger paused on line 1; line 2 declares state, and the citation ends on line 3.
   const source = [
     "const callbackUrl = searchParams.get('callbackUrl')",
-    'const [state, dispatch] = useActionState(authenticate, undefined)',
+    'const [state, dispatch] = useActionState(checkInGuest, undefined)',
     'return state',
   ].join('\n')
   // Act

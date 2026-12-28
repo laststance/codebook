@@ -88,11 +88,13 @@ import { declaredStopOfSnapshot } from './utils/declaredStopOfSnapshot'
 import { describeOperationsConfirmationNotice } from './utils/describeOperationsConfirmationNotice'
 import { describeRepositoryPackageManager } from './utils/describeRepositoryPackageManager'
 import { editorHost } from './utils/editorHost'
+import { isPackageTestRunner } from './utils/isPackageTestRunner'
 import { listVitestForRootClaim } from './utils/listVitestForRootClaim'
 import {
   MANAGED_RUN_PREPARING_MESSAGE,
   MANAGED_RUN_RELEASING_MESSAGE,
 } from './utils/managedRunStateMessages'
+import { missingVitestOf } from './utils/missingVitestOf'
 import { nodeServerMachineGaps } from './utils/nodeServerMachineGaps'
 import type { NodeServerOrphanStore } from './utils/nodeServerOrphanRecords'
 import { nodeTestVitestFailure } from './utils/nodeTestVitestFailure'
@@ -102,6 +104,7 @@ import {
   planNodeTestExecution,
   type NodeTestRunPlan,
 } from './utils/planNodeTestExecution'
+import { planPackageTestExecution } from './utils/planPackageTestExecution'
 import { readChromeVersion } from './utils/readChromeVersion'
 import { readRepositoryAdapterReadiness } from './utils/readRepositoryAdapterReadiness'
 import { readStatusAdapterReadiness } from './utils/readStatusAdapterReadiness'
@@ -117,6 +120,7 @@ import { probeSwiftToolchain } from './utils/resolveSwiftToolchain'
 import { createRootHider, sanitizeCause } from './utils/sanitizeCause'
 import type { CauseRoots } from './utils/sanitizeCause'
 import { savedSessionPortOf } from './utils/savedSessionPortOf'
+import { searchRepositoryTestRunners } from './utils/searchRepositoryTestRunners'
 import { searchRepositoryVitest } from './utils/searchRepositoryVitest'
 import { showPlainNotice } from './utils/showPlainNotice'
 import { REAL_DEADLINE_TIMERS } from './utils/slotDeadline'
@@ -532,9 +536,9 @@ export async function createEnvironment(
   }
   /**
    * Refuses a node-test run whose prerequisites for its plan are missing, or whose window's workspace changed, before anything is created; called by the node-test run factory.
-   * Vitest and `node-native` plans need the editor's prerequisites and the external Node ({@link requireNodeRunPrerequisites}). A Bun plan runs on the learner's Bun, which its pre-history check found, and needs the editor's prerequisites alone: no Node is looked up.
+   * Every plan but Bun's needs the editor's prerequisites and the external Node ({@link requireNodeRunPrerequisites}). A Bun plan runs on the learner's Bun, which its pre-history check found, and needs the editor's prerequisites alone: no Node is looked up.
    * @param plan - The run's plan from its pre-history check.
-   * @returns The Node executable the owned run gets: the external Node for Vitest and `node-native` plans, {@link BUN_RUN_NODE_EXECUTABLE} for a Bun plan.
+   * @returns The Node executable the owned run gets: the external Node, or {@link BUN_RUN_NODE_EXECUTABLE} for a Bun plan.
    * @throws `PREREQUISITE_MISSING` naming every gap (the workspace's identity among the editor's); `STALE_INSTANCE` after a workspace change during the Node lookup.
    * @example await requireNodeTestRunPrerequisites(bunPlan) // => '' in the trusted window that still has the workspace open
    */
@@ -763,6 +767,7 @@ export async function createEnvironment(
         },
         checkedConfigured,
         vitestSearch,
+        testRunners,
         machineMissing,
         scriptMachineMissing,
         rustToolchain,
@@ -779,12 +784,14 @@ export async function createEnvironment(
           () => [],
           (error) => [String(error)],
         ),
-        // A usable Vitest at the root or in a package up to two levels below it is named before any start (X9); a start checks its test's own.
+        // A usable Vitest anywhere in the repository is named before any start; a start checks its test's own.
         searchRepositoryVitest(workspace).catch((error: unknown) => ({
           vitestSearch: 'incomplete' as const,
           // The reason reaches the agent in codebook_status, so it names no private path (F10).
           missing: `node-test could not finish looking for Vitest in the repository: ${sanitizeCause(error, causeRootsFor([], workspace))}. A start still checks the cited test's own package.`,
         })),
+        // Jest, Mocha and the runners whose test file Node runs by itself; a failed search names none, and a start looks for itself.
+        searchRepositoryTestRunners(workspace).catch(() => ({})),
         // The machine's part of node-server: a supported system, a listener tool and ps.
         nodeServerMachineGaps(),
         // The machine's part of node-script: the same system and ps, but no listener tool.
@@ -905,9 +912,10 @@ export async function createEnvironment(
               vitestSearch.vitestSearch === 'usable',
             missing: [
               ...nodeMissing,
-              ...('missing' in vitestSearch ? [vitestSearch.missing] : []),
+              ...missingVitestOf(vitestSearch, testRunners),
             ],
             vitestSearch: vitestSearch.vitestSearch,
+            testRunners,
           },
           'node-server': {
             ready: nodeMissing.length === 0 && machineMissing.length === 0,
@@ -1102,6 +1110,16 @@ export async function createEnvironment(
         assertBunTestPreparationActive(control, configuration.testFile)
         return plan
       }
+      // The project's own Jest or Mocha is asked how it runs the file.
+      const { adapter } = configuration
+      if (isPackageTestRunner(adapter))
+        return planPackageTestExecution({
+          root,
+          testFile,
+          configuration: { ...configuration, adapter },
+          readNode: configuredNodeExecutable,
+          control,
+        })
       // A node-native test runs on the external Node 24+ in its nearest package working folder, with no Vitest search or Bun lookup.
       if (configuration.adapter === 'node-native') {
         assertNodeNativeTestPreparationActive(control, configuration.testFile)
@@ -1454,13 +1472,21 @@ export async function createEnvironment(
         import('./ownedChromeExtensionRun.js'),
         import('./chromeExtensionRunDependencies.js'),
       ])
+      const createExtensionViewport =
+        presentation?.createChromeExtensionViewport
       return createOwnedChromeExtensionRun({
         ...input,
         workspace,
         chromeVersion: chrome.version,
-        ...(presentation?.createChromeExtensionViewport
-          ? { createViewport: presentation.createChromeExtensionViewport }
-          : {}),
+        createViewport:
+          createExtensionViewport &&
+          ((runId, signal, observer) =>
+            createExtensionViewport(
+              runId,
+              signal,
+              observer,
+              input.onWindowAwaited,
+            )),
         dependencies: createProductChromeExtensionRunDependencies({
           workspace,
           chromeExecutable: chrome.binary,

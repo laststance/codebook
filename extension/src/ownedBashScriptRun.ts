@@ -10,7 +10,7 @@ import type {
 } from './bashScriptRuntimeTypes'
 import {
   BASH_DEBUG_TYPE,
-  BASH_SCRIPT_RUN_TIMEOUT_MS,
+  PROGRAM_RUNNING_TIMEOUT_MS,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
 } from './constants'
 import { StudyError } from './errors'
@@ -87,7 +87,7 @@ export class OwnedBashScriptRun
       deps,
       {
         runProfile: 'bash-script',
-        runTimeoutMs: BASH_SCRIPT_RUN_TIMEOUT_MS,
+        runTimeoutMs: PROGRAM_RUNNING_TIMEOUT_MS,
         sanitizeText: (hideRoots) =>
           createCliArgSanitizer(hideRoots, deps.configuration.args),
       },

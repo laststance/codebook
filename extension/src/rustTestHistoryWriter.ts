@@ -66,7 +66,7 @@ export class RustTestHistoryWriter extends RustRunHistoryWriterBase<
    * Queues the `target` entry: what Cargo resolved and the run used. Written once, before the test is launched and before any source, stop or output.
    * @param facts - The resolved package, target, tool versions and formatter state, with their time since launch.
    * @returns Settles when the entry is durable; rejects when the rules or the disk refuse it; settles at once when the writer is already closed by `end`.
-   * @example await writer.appendTarget({ elapsedMs: 0, packageName: 'fallow-types', target: { kind: 'lib', name: 'fallow_types' }, toolchain: { cargoVersion: '1.100.0' }, prettyPrintersLoaded: true })
+   * @example await writer.appendTarget({ elapsedMs: 0, packageName: 'pantry-types', target: { kind: 'lib', name: 'pantry_types' }, toolchain: { cargoVersion: '1.100.0' }, prettyPrintersLoaded: true })
    */
   // Called by the Rust sink through its writer port, which static analysis cannot trace to this class.
   // fallow-ignore-next-line unused-class-member

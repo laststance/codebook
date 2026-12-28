@@ -56,7 +56,7 @@ async function readInside(
 }
 
 /** Why a path of the packed copy cannot be served: `absent` (no such file, or it leaves the folder), `too-large` (over {@link STATIC_PAGE_CDN_FILE_LIMIT_BYTES}) or `unreadable` (a directory or a read error). */
-export type PackedFileAbsenceCause = 'absent' | 'too-large' | 'unreadable'
+type PackedFileAbsenceCause = 'absent' | 'too-large' | 'unreadable'
 
 /** A `sourceMappingURL` that carries the map itself: a base64 JSON data URL. */
 const INLINE_MAP_REFERENCE =

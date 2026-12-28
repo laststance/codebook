@@ -21,14 +21,14 @@ import {
 } from './utils/reactScriptsFixture'
 
 const LIBRARY_TEXT = [
-  'export function createStore() {',
+  'export function createBox() {',
   '  const state = 1',
   '  return state',
   '}',
   '',
 ].join('\n')
 const LIBRARY_FOLDER = 'packages/lib'
-const STOP_FILE = `${LIBRARY_FOLDER}/src/createStore.ts`
+const STOP_FILE = `${LIBRARY_FOLDER}/src/createBox.ts`
 
 /** Stages a checked-out library file and its packed copy next to a staged Example, and seals the stop against a served map. */
 async function stageLibrarySeal(
@@ -43,8 +43,8 @@ async function stageLibrarySeal(
   const repository = await createReactScriptsRepository(context)
   const libraryRoot = join(repository.root, LIBRARY_FOLDER)
   const packedRoot = join(repository.root, 'private/node_modules/lib')
-  const checkedOut = join(libraryRoot, 'src/createStore.ts')
-  const packed = join(packedRoot, 'src/createStore.ts')
+  const checkedOut = join(libraryRoot, 'src/createBox.ts')
+  const packed = join(packedRoot, 'src/createBox.ts')
   const checkedOutText = options.checkedOutText ?? LIBRARY_TEXT
   await mkdir(dirname(checkedOut), { recursive: true })
   await writeFile(checkedOut, checkedOutText)
@@ -61,7 +61,7 @@ async function stageLibrarySeal(
       {
         appRoot: libraryRoot,
         packageRootRelative: LIBRARY_FOLDER,
-        packageRelativePath: 'src/createStore.ts',
+        packageRelativePath: 'src/createBox.ts',
         source: {
           path: STOP_FILE,
           hash: sha256(checkedOutText),
@@ -75,7 +75,7 @@ async function stageLibrarySeal(
       },
       {
         packageName: 'lib',
-        examplePackageRoot: 'examples/counter',
+        examplePackageRoot: 'examples/clicker',
         packedRoot,
       },
     )
@@ -220,7 +220,7 @@ test('a stop whose file the packed copy does not hold is refused with library-no
 test('a library build change keeps its code, library and file through the failure text', () => {
   // Arrange
   const failure = reactScriptsLibraryBuildChangedFailure({
-    packageRoot: 'examples/counter',
+    packageRoot: 'examples/clicker',
     library: 'lib',
     file: STOP_FILE,
   })
@@ -236,7 +236,7 @@ test('a library build change keeps its code, library and file through the failur
   assert.equal(restored?.code, 'RUNTIME_FAILED')
   assert.deepEqual(restored?.libraryDetails, {
     reason: 'library-build-changed',
-    packageRoot: 'examples/counter',
+    packageRoot: 'examples/clicker',
     library: 'lib',
     file: STOP_FILE,
     sideEffects: 'partial',

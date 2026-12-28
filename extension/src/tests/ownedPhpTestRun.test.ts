@@ -51,6 +51,7 @@ test('the learner is asked about the test that then runs, once, with its records
       xdebugVersion: '3.5.3',
       testClass: 'Shop\\Tests\\CartTest',
       testName: 'testTotal',
+      testFile: 'tests/CartTest.php',
       packageRoot: '.',
     },
   ])
@@ -408,6 +409,7 @@ test('the dialog names the test, the PHP and what the test may do, and a late an
     xdebugVersion: '3.5.3',
     testClass: 'Shop\\Tests\\CartTest',
     testName: 'testTotal',
+    testFile: 'apps/api/tests/CartTest.php',
     packageRoot: 'apps/api',
   }
   const ended = new AbortController()
@@ -416,7 +418,10 @@ test('the dialog names the test, the PHP and what the test may do, and a late an
   const asked = ask(question, new AbortController().signal)
   answer('Run once')
   const agreed = await asked
-  const late = ask(question, ended.signal)
+  const late = ask(
+    { ...question, testClass: undefined, testName: 'it adds two prices' },
+    ended.signal,
+  )
   ended.abort()
   const lateAnswer = await late
   answer('Run once')
@@ -427,10 +432,15 @@ test('the dialog names the test, the PHP and what the test may do, and a late an
   assert.equal(lateAnswer, false)
   assert.deepEqual(notices, ['01234567'])
   assert.deepEqual(shown[0], [
-    'Run testTotal once?',
-    'Codebook will run the PHPUnit test Shop\\Tests\\CartTest::testTotal (folder apps/api) once with PHP 8.5.13 (~/bin/php) and Xdebug 3.5.3, under its debugger, for run 01234567. All its data sets run. Codebook writes nothing into the project; the test does what it does: it may write logs, cache files, and rows of the database it is set up for. If the editor is closed by force, the test may run on, and can end in the middle. Run it only if that is safe here. If this question stays after Codebook gave up waiting, Cancel it: an answer to it starts nothing.',
+    'Run the test testTotal once?',
+    'Codebook will run the PHPUnit test Shop\\Tests\\CartTest::testTotal once, in apps/api, with PHP 8.5.13 (~/bin/php) and Xdebug 3.5.3, under its debugger, for run 01234567. All its data sets run. Codebook writes nothing into the project; the test does what it does: it may write logs, cache files, and rows of the database it is set up for. If the editor is closed by force, the test may run on, and can end in the middle. Run it only if that is safe here. If this question stays after Codebook gave up waiting, Cancel it: an answer to it starts nothing.',
     'Run once',
   ])
+  assert.equal(shown[1]?.[0], 'Run the test "it adds two prices" once?')
+  assert.match(
+    String(shown[1]?.[1]),
+    /^Codebook will run the Pest test "it adds two prices" of apps\/api\/tests\/CartTest\.php once, in apps\/api, /,
+  )
 })
 
 // Value: protects=a folder that was replaced after the learner agreed is named in this run's own words; fails_when=a PHP learner reads about Cargo and a binary; no_claim=when the folder counts as replaced

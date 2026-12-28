@@ -6,7 +6,7 @@ import { isEditorUncoveredByMove } from '../utils/isEditorUncoveredByMove'
 import { describePlacementRefusal } from '../utils/placementRefusalReport'
 
 const DATA = 'file:///work/data.ts'
-const CARDS = 'file:///work/cards.tsx'
+const CARDS = 'file:///work/tiles.tsx'
 
 // Value: protects=the move watch's reading of the file that Codebook's own move of the Application uncovers in the learner's group as the move's effect, whatever the editor reported at arming; fails_when=the rule needs "no text editor" at arming, so Cursor's report of another editor before the move makes the uncovered file a learner's choice and the Recording is refused; why_new=Cycle 0072 task 5 native C72-2; seam=isEditorUncoveredByMove called with hand-built group states; no_claim=how the editor reports the file in a native run
 test('accepts the file in front of the Application group since the pane left it although another editor was reported at arming', () => {
@@ -122,7 +122,7 @@ test('prints the active text editor at arming and at refusal in the refusal entr
     after: [],
     editors: {
       atArming: { name: 'data.ts', viewColumn: 2 },
-      atRefusal: { name: 'cards.tsx', viewColumn: 2 },
+      atRefusal: { name: 'tiles.tsx', viewColumn: 2 },
     },
     events: [],
   }
@@ -134,7 +134,7 @@ test('prints the active text editor at arming and at refusal in the refusal entr
   assert.ok(report.includes('Failed checks: active text editor'))
   assert.ok(report.includes('Active text editor at arming: data.ts (column 2)'))
   assert.ok(
-    report.includes('Active text editor at refusal: cards.tsx (column 2)'),
+    report.includes('Active text editor at refusal: tiles.tsx (column 2)'),
   )
 })
 
@@ -150,7 +150,7 @@ test('cuts a long editor file name to the label length, keeps the column and omi
     after: [],
     editors: {
       atArming: { name: longName, viewColumn: 3 },
-      atRefusal: { name: 'cards.tsx', viewColumn: undefined },
+      atRefusal: { name: 'tiles.tsx', viewColumn: undefined },
     },
     events: [],
   }
@@ -169,6 +169,6 @@ test('cuts a long editor file name to the label length, keeps the column and omi
       `Active text editor at arming: ${'n'.repeat(REFUSAL_REPORT_LABEL_CHARS)} (column 3)`,
     ),
   )
-  assert.ok(report.includes('Active text editor at refusal: cards.tsx\n'))
+  assert.ok(report.includes('Active text editor at refusal: tiles.tsx\n'))
   assert.ok(reportWithNone.includes('Active text editor at refusal: none\n'))
 })

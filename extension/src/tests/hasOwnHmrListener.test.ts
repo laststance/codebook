@@ -4,7 +4,7 @@ import test from 'node:test'
 import { hasOwnHmrListener } from '../utils/hasOwnHmrListener'
 
 test('a Vite 8 default hmr whose listener keys are present but undefined is not refused as its own listener', () => {
-  // Arrange: the shape Vite 8.3.5 resolves for a config without server.hmr (observed on P07 nsx).
+  // Arrange: the shape Vite 8.3.5 resolves for a config without server.hmr.
   const resolvedDefault = {
     protocol: undefined,
     host: undefined,

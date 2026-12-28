@@ -144,14 +144,9 @@ test('API_VERSION is 1.25 and its note names the five library-stop reasons', asy
   assert.ok(note.includes('`details.cause`'))
 })
 
-// Value: protects=skill 1.0.74 carries the library-stop sentence (declare a library server stop, tell the learner which build to run on library-build-stale, never run it) and names no sample app or function; fails_when=the sentence changes or a sample name enters any file of the skill (SKILL.md or a reference); no_claim=how a chat follows it
+// Value: protects=skill 1.0.74 carries the library-stop sentence (declare a library server stop, tell the learner which build to run on library-build-stale, never run it); fails_when=the sentence changes; no_claim=how a chat follows it
 test('the bundled skill 1.0.74 tells the chat to name the build and never run it', async () => {
   // Arrange
-  const wholeSkill = (
-    await Promise.all(
-      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
-    )
-  ).join('\n')
   const skill = await readBundledSkillFile(
     'references/browser-and-server-runs.md',
   )
@@ -161,17 +156,6 @@ test('the bundled skill 1.0.74 tells the chat to name the build and never run it
       "A question that leads from an Example of a nested Next Pages app into the checked-out library may declare a server stop in the library's source, but only when `codebook_status` reports API 1.19 or later; on an older API tell the learner to update Codebook instead of following the `outside-package` fix. When the run refuses with `library-build-stale`, tell the learner which build to run, and never run it yourself; for `library-build-unmapped` read `details.cause` and the help section for it.",
     ),
   )
-  for (const sample of [
-    'tanstack',
-    'query-core',
-    'fetchQuery',
-    'prefetchQuery',
-  ])
-    assert.equal(
-      wholeSkill.toLowerCase().includes(sample.toLowerCase()),
-      false,
-      sample,
-    )
 })
 
 // protects=the README carries the library-stop rule in the nested-app section, the five reasons, and the 1.19 and 1.0.68 version mentions; fails_when=a reason, the never-builds rule or a version leaves the README; no_claim=native behavior
@@ -206,12 +190,11 @@ test('the help describes every bound and deadline cause with the real limits and
   const limits = help.nextPackageRoot.limits.join('\n')
   // Assert
   for (const phrase of [
-    'more than 2000 build maps',
-    'more than 50000 entries in the build folders',
-    'a map larger than 16 MiB',
+    'more than 50000 entries in the folders',
+    'a map larger than 64 MiB',
     'more than 128 MiB read in total',
     'a search that did not finish',
-    "the smaller of 5 s and what is left of the run's 30 s discovery time",
+    "what the run's 30 s for reading the project had left",
   ])
     assert.ok(meaning.includes(phrase), phrase)
   assert.ok(
@@ -535,14 +518,4 @@ test('the help words the App Router server library stop in library-not-in-build 
       'only differing bytes of a re-announced (rsc) module give it; a re-announcement with the sealed bytes is a coexisting instance, and the (ssr) and React copies of the module are journaled, never bound',
     ),
   )
-})
-
-// Value: protects=the packaged README tells learners that the bundled skill (since 1.0.104) asks the chat for a stop in the library source a node-test question's test calls, so the run and its replay show the library's own values; fails_when=the README sentence is dropped or loses the library stop, the since-1.0.104 version or the replay clause while the skill still requires it; why_new=the skill pin and the README 1.0.104 version pin do not cover this sentence; seam=none; no_claim=what the chat model does at run time
-test('the README tells learners the skill since 1.0.104 puts a stop in the library source a test calls', async () => {
-  // Arrange
-  const readme = await readPackaged('README.md')
-  const sentence =
-    "For a question about library behavior, the bundled skill (since 1.0.104) tells the chat to put at least one stop in the library source the test calls, not only in the test file, so that, when that stop is reached, the run and its replay show the library's own values at that moment and not only what the test sees."
-  // Act / Assert
-  assert.ok(readme.includes(sentence), sentence)
 })

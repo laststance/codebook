@@ -104,7 +104,7 @@ test('Generate LLM Wiki asks once which chat writes it, fills Claude Code’s pr
     ),
     false,
   )
-  assert.equal(row?.description, 'Ready in Claude Code · 0 min of 55')
+  assert.equal(row?.description, 'Ready in Claude Code · 0 min')
   // An earlier Codebook knows only `vscode` and `cursor`, and still honors the run.
   assert.deepEqual(
     { host: marker.host, editorHost: marker.editorHost },
@@ -526,8 +526,8 @@ test('a Claude Code retry that fails before its draft leaves the wait for the st
   )
 })
 
-// Value: protects=a Wiki that Claude Code still writes after its window crashed (it goes on after a reload): a second window starts no second run on the same folder; fails_when=the marker of the crashed window counts as nobody's at once, or holds the Wiki for longer than a generation lasts
-test('a generation in Claude Code whose window crashed holds back other windows for the 55 minutes it may last, and no longer', async (context) => {
+// Value: protects=a Wiki that Claude Code still writes after its window crashed (it goes on after a reload): a second window starts no second run on the same folder; fails_when=the marker of the crashed window counts as nobody's at once, or holds the Wiki although it writes nothing
+test('a generation in Claude Code whose window crashed holds back other windows for 20 minutes, and no longer', async (context) => {
   // Arrange
   const project = await openVsCodeWithBothChats(context, {
     wikiChat: 'claude-code',
@@ -546,11 +546,11 @@ test('a generation in Claude Code whose window crashed holds back other windows 
       }),
     )
   // Act
-  await leaveCrashedRun(54)
+  await leaveCrashedRun(19)
   await project.runCommand(GENERATE_COMMAND)
   const refusal = project.errors.at(-1) ?? ''
   const requestsWhileHeld = project.chatRequests.length
-  await leaveCrashedRun(56)
+  await leaveCrashedRun(21)
   await project.runCommand(GENERATE_COMMAND)
   // Assert
   assert.match(

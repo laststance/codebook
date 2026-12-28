@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
-import { BASELINE_TIER_OFF_IMPORT_URL } from '../constants'
+import { NEXT_DEBUG_IMPORT_URL } from '../constants'
 import type { RepositoryOperation } from '../repositoryConfigSchemas'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
@@ -106,8 +106,8 @@ test('a Next library run with browser-only stops opens the server inspector and 
     join(library.privateFolder, 'preload.cjs'),
   )
   assert.equal(
-    Reflect.get(Object(launch[8]), 'baselineTierOffImport'),
-    BASELINE_TIER_OFF_IMPORT_URL,
+    Reflect.get(Object(launch[8]), 'debugImport'),
+    NEXT_DEBUG_IMPORT_URL,
   )
   assert.equal(attachedWhileRequestIsOpen, 1)
 })

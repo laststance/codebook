@@ -10,7 +10,7 @@ import {
 } from '../utils/inspectConfiguredValues'
 
 /**
- * Evaluates on a scripted paused frame as V8 answers `Debugger.evaluateOnCallFrame`: a value comes back by value, and a thrown error comes back in `exceptionDetails` with its class and message (`ReferenceError: revenue is not defined`).
+ * Evaluates on a scripted paused frame as V8 answers `Debugger.evaluateOnCallFrame`: a value comes back by value, and a thrown error comes back in `exceptionDetails` with its class and message (`ReferenceError: arrivals is not defined`).
  * @param frame - The bindings the paused frame holds.
  * @returns The evaluator {@link inspectConfiguredValues} calls.
  */
@@ -78,18 +78,18 @@ async function missingValueReasonAt(
   )
 }
 
-// Value: protects=a chat whose required value is a name the paused frame does not define (V8's `ReferenceError: revenue is not defined`), as at a stop inside a callback whose code does not use that outer name, learning why the run failed and what to require instead (Issue 429, criterion 2 and review-round finding of ocr1; Devin Local run 6f290e55 required value:revenue.length inside the revenue.map callback); fails_when=the failure for an undefined name ends after "readable." or words the callback sentence differently from the inspection rule; no_claim=that the stop is inside a callback (the sentence follows V8's answer, not a callback detection) and V8's real scope pruning: the scripted frame holds only the callback's month, and the native check observes the real frame
+// Value: protects=a chat whose required value is a name the paused frame does not define (V8's `ReferenceError: arrivals is not defined`), as at a stop inside a callback whose code does not use that outer name, learning why the run failed and what to require instead (Issue 429, criterion 2 and review-round finding of ocr1; Devin Local run 6f290e55 required value:arrivals.length inside the arrivals.map callback); fails_when=the failure for an undefined name ends after "readable." or words the callback sentence differently from the inspection rule; no_claim=that the stop is inside a callback (the sentence follows V8's answer, not a callback detection) and V8's real scope pruning: the scripted frame holds only the callback's month, and the native check observes the real frame
 test('a required value whose name the paused frame does not define says what a stop inside a callback reads and what to require instead', async () => {
-  // Arrange: the frame holds the callback's month and no revenue, so reading revenue.length throws V8's undeclared-name error.
-  const frame = { month: { revenue: 2_000 } }
+  // Arrange: the frame holds the callback's month and no arrivals, so reading arrivals.length throws V8's undeclared-name error.
+  const frame = { month: { arrivals: 2_000 } }
 
   // Act
-  const message = await missingValueReasonAt(frame, 'revenue.length')
+  const message = await missingValueReasonAt(frame, 'arrivals.length')
 
   // Assert
   assert.equal(
     message,
-    "Required inspection value:revenue.length could not be read at this stop. A stop inside a callback (a function passed to map, forEach or then, or an event handler) reads that callback's parameters, the bindings its own body declares and those names of the enclosing functions that the callback's own code uses; an outer name the callback does not use can be unavailable there, so require a name the callback uses, declare the outer value optional (required: false), or declare a stop on a line of the enclosing function for it.",
+    "Required inspection value:arrivals.length could not be read at this stop. A stop inside a callback (a function passed to map, forEach or then, or an event handler) reads that callback's parameters, the bindings its own body declares and those names of the enclosing functions that the callback's own code uses; an outer name the callback does not use can be unavailable there, so require a name the callback uses, declare the outer value optional (required: false), or declare a stop on a line of the enclosing function for it.",
   )
 })
 

@@ -21,7 +21,7 @@ test('a server replay hands a stop its recorded value and type facts in recorded
   const built = buildServerReplayModel(history, {
     saved: true,
     captureComplete: true,
-    learningCoverage: 'complete',
+    learningCoverage: 'saved',
   })
   const model = {
     ...built,
@@ -61,7 +61,7 @@ test('a server replay skips a fact with an empty path or an over-long path or di
   const built = buildServerReplayModel(history, {
     saved: true,
     captureComplete: true,
-    learningCoverage: 'complete',
+    learningCoverage: 'saved',
   })
   const model = {
     ...built,

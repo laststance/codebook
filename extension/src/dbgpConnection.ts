@@ -21,7 +21,7 @@ export type DbgpPlace = { path: string | undefined; line: OneBasedLine }
 /** One frame of a paused process as Xdebug names it, the paused one first. */
 export type DbgpFrame = {
   level: number
-  /** `Illuminate\Pipeline\Pipeline->then`, `include`, `{main}`. */
+  /** `Shop\Cart->total`, `include`, `{main}`. */
   where: string
   path?: string
   line: OneBasedLine

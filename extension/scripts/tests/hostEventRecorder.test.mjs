@@ -204,12 +204,12 @@ test('a group event carrying tab inputs with absolute paths is written as group 
     isActive: false,
     tabs: [
       {
-        label: 'data.ts',
+        label: 'stock.ts',
         isActive: true,
         isPreview: false,
         input: {
           kind: 'text',
-          uri: { scheme: 'file', path: '/work/repo/app/lib/data.ts' },
+          uri: { scheme: 'file', path: '/work/repo/app/server/stock.ts' },
         },
       },
     ],
@@ -292,14 +292,14 @@ test('a diff tab is written as kind diff and a codebook-source tab keeps its fil
           },
         },
         {
-          label: 'Captured-cards.tsx',
+          label: 'Captured-shelf.tsx',
           isActive: false,
           isPreview: false,
           input: {
             kind: 'text',
             uri: {
               scheme: 'codebook-source',
-              path: '/study/repository%2Fa/hash/app/ui/Captured-cards.tsx',
+              path: '/study/repository%2Fa/hash/app/components/Captured-shelf.tsx',
             },
           },
         },
@@ -317,8 +317,8 @@ test('a diff tab is written as kind diff and a codebook-source tab keeps its fil
     original: 'a.ts',
     modified: 'b.ts',
   })
-  assert.equal(virtualTab.label, 'Captured-cards.tsx')
-  assert.equal(virtualTab.input.uri, 'codebook-source:Captured-cards.tsx')
+  assert.equal(virtualTab.label, 'Captured-shelf.tsx')
+  assert.equal(virtualTab.input.uri, 'codebook-source:Captured-shelf.tsx')
 })
 
 // Value: protects=the trace header telling the editor product version, not the VS Code API version (Cursor 3.29.9 reported 1.128.0 through vscode.version); fails_when=the version is not read from product.json or a missing or broken file does not give unknown; why_new=Cycle 0094 task 12 host version; seam=extension.js reads product.json and passes the text; no_claim=that appRoot resolves to the product folder in every host
@@ -484,7 +484,7 @@ test('a mark is written with only its label and a snapshot of the tab groups aft
 test('the label of a tab without a resource and of kind unknown or terminal becomes its input kind', () => {
   // Arrange
   const chatTab = {
-    label: 'Dashboard total amount calculation',
+    label: 'Order total amount calculation',
     isActive: true,
     isPreview: false,
     input: { kind: 'unknown' },
@@ -511,7 +511,7 @@ test('the label of a tab without a resource and of kind unknown or terminal beco
       changed: [
         {
           groupIndex: 0,
-          label: 'Invoice update process',
+          label: 'Order update process',
           inputKind: 'unknown',
         },
       ],
@@ -636,14 +636,14 @@ test('a codebook-source uri with backslash separators keeps only its file name',
   // Arrange
   const uri = {
     scheme: 'codebook-source',
-    path: '\\study\\repository\\app\\ui\\Captured-cards.tsx',
+    path: '\\study\\repository\\app\\components\\Captured-shelf.tsx',
   }
 
   // Act
   const sanitized = sanitizeUri(uri, context)
 
   // Assert
-  assert.equal(sanitized, 'codebook-source:Captured-cards.tsx')
+  assert.equal(sanitized, 'codebook-source:Captured-shelf.tsx')
 })
 
 // Value: protects=a mark label or sequence name never carrying a path or a name into a trace; fails_when=a label with slashes, a name or more than 64 characters is written as typed; why_new=Cycle 0094 task 12 review finding (label charset); seam=none; no_claim=the input box validation (hostEventRecorderExtension.test.mjs)

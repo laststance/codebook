@@ -58,7 +58,7 @@ export function withoutLastStop(study: ConfiguredStudy): ConfiguredStudy {
 
 /** What {@link withoutDeclaredResult}'s last operation keeps. */
 export const RESULT_NOT_SEEN_REASON =
-  'Operation 4 (Create Invoice) was sent, but the declared result was not seen: condition 1 (visible) selector-missing.'
+  'Operation 4 (Create Booking) was sent, but the declared result was not seen: condition 1 (visible) selector-missing.'
 
 /** A run that went to its end although its declared result was never seen. @example withoutDeclaredResult(createOperationsStudy()).finalOutcome // => 'not-demonstrated' */
 export function withoutDeclaredResult(study: ConfiguredStudy): ConfiguredStudy {

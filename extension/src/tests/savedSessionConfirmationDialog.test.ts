@@ -13,7 +13,7 @@ import { defer } from './utils/defer'
 import { loadModule } from './utils/loadModule'
 
 const FOUR_LINES = [
-  { index: 1, kind: 'choose', title: 'Customer', value: 'Evil Rabbit' },
+  { index: 1, kind: 'choose', title: 'Attendee', value: 'Ada Quillen' },
   { index: 2, kind: 'text', title: 'Amount', value: '120' },
   { index: 3, kind: 'click', title: 'Pending' },
   { index: 4, kind: 'text', title: 'Password', value: '(hidden)' },
@@ -24,20 +24,20 @@ test('the confirmation text lists the count, repository, the page already opened
   // Arrange
   const question = {
     runId: 'r1',
-    repository: 'nextjs-dashboard',
-    entryPath: '/dashboard/invoices/create',
+    repository: 'nextjs-reception',
+    entryPath: '/reception/bookings/create',
     operations: FOUR_LINES,
   }
   // Act
   const text = describeSavedSessionOperations(question)
   // Assert
   assert.deepEqual(text, {
-    message: 'Run 4 operations in nextjs-dashboard as your saved session?',
+    message: 'Run 4 operations in nextjs-reception as your saved session?',
     detail: [
-      'Page already opened with your saved session: /dashboard/invoices/create',
+      'Page already opened with your saved session: /reception/bookings/create',
       "Changes this run makes to the app's data are real; the replay does not undo them.",
       'The app keeps the data it already had.',
-      '1. choose Customer: Evil Rabbit',
+      '1. choose Attendee: Ada Quillen',
       '2. text Amount: 120',
       '3. click Pending',
       '4. text Password: (hidden)',
@@ -83,7 +83,7 @@ test('the confirmation drops bidirectional, zero-width and control characters fr
       {
         index: 1,
         kind: 'choose' as const,
-        title: 'Cus\u200btomer\u202e',
+        title: 'Atten\u200bdee\u202e',
         value: 'Alice­\r\n2. click Delete all\u0007',
       },
       {
@@ -108,7 +108,7 @@ test('the confirmation drops bidirectional, zero-width and control characters fr
       'Page already opened with your saved session: /cart Page:/admin',
       "Changes this run makes to the app's data are real; the replay does not undo them.",
       'The app keeps the data it already had.',
-      '1. choose Customer: Alice 2. click Delete all',
+      '1. choose Attendee: Alice 2. click Delete all',
       `2. click ${'b'.repeat(80)}`,
       `3. text Note: ${'c'.repeat(80)}…`,
     ].join('\n'),
@@ -120,7 +120,7 @@ test('the confirmation drops bidirectional, zero-width and control characters fr
 test('listed values hide secrets, show a choice by its label and say chosen when sent for an option not on the page yet', () => {
   // Arrange
   const operations: RepositoryOperation[] = [
-    { kind: 'choose', title: 'Customer', selector: '#c', value: 'c1' },
+    { kind: 'choose', title: 'Attendee', selector: '#c', value: 'c1' },
     { kind: 'choose', title: 'Plan', selector: '#plan', value: 'p9' },
     { kind: 'choose', title: 'Key', selector: '#api', value: 'k-secret-value' },
     { kind: 'text', title: 'Amount', selector: '#a', text: '120' },
@@ -164,8 +164,8 @@ test('the confirmation text shows a press as its title and canonical key beside 
   // Arrange
   const question = {
     runId: 'r1',
-    repository: 'nextjs-dashboard',
-    entryPath: '/dashboard',
+    repository: 'nextjs-reception',
+    entryPath: '/reception',
     operations: [
       { index: 1, kind: 'click', title: 'Pending' },
       {
@@ -182,7 +182,7 @@ test('the confirmation text shows a press as its title and canonical key beside 
   assert.equal(
     text.detail,
     [
-      'Page already opened with your saved session: /dashboard',
+      'Page already opened with your saved session: /reception',
       "Changes this run makes to the app's data are real; the replay does not undo them.",
       'The app keeps the data it already had.',
       '1. click Pending',
@@ -218,7 +218,7 @@ test("a secret select shows (hidden) even with an option label, and another oper
   // Arrange
   const operations: RepositoryOperation[] = [
     { kind: 'choose', title: 'Key', selector: '#api', value: 'k1' },
-    { kind: 'choose', title: 'Customer', selector: '#c', value: 'c1' },
+    { kind: 'choose', title: 'Attendee', selector: '#c', value: 'c1' },
   ]
   const facts = [
     { index: 1, found: true, secret: true, optionLabel: 'Secret Label' },

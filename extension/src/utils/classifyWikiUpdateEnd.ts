@@ -20,8 +20,10 @@ export type WikiUpdateEndFacts = {
   host: WikiUpdateHost
   /** The learner (or the closing window) stopped the run. */
   cancelled: boolean
-  /** The run's bound passed. */
+  /** A limit of the run passed. */
   timedOut: boolean
+  /** Set with `timedOut` when nothing was written for too long, and not the whole run took too long. */
+  wasSilent?: boolean
   /** Publish token ({@link readWikiPublishToken}) when the run started. */
   tokenAtStart: string | undefined
   /** Publish token when the run stopped; undefined when no readable manifest file is there. */
@@ -246,7 +248,12 @@ function stoppedEnd(
       site,
       ...(facts.wasRequestNeverSent ? { wasRequestNeverSent: true } : {}),
     }
-  if (facts.timedOut) return { state: 'timed-out', site }
+  if (facts.timedOut)
+    return {
+      state: 'timed-out',
+      site,
+      ...(facts.wasSilent ? { wasSilent: true } : {}),
+    }
   return undefined
 }
 
@@ -526,7 +533,7 @@ function unpublishedGenerationEnd(
 
 /**
  * Decides how a generation ended that nobody stopped; called by {@link classifyWikiUpdateEnd} after the cancel and the bound, for a run of kind `generate`.
- * Why: a first Wiki has nothing to keep, and a learner's edit during its up to 55 minutes does not make a usable Wiki a failure, so success is a new publication of this project with its entry page, with the freshness reported beside it (Cycle 0055, Eng decision 75).
+ * Why: a first Wiki has nothing to keep, and a learner's edit while it runs does not make a usable Wiki a failure, so success is a new publication of this project with its entry page, with the freshness reported beside it.
  * @param facts - What the host observed when the run stopped.
  * @param site - Whether a manifest appeared during the run.
  * @returns In this order: the end of {@link generatedEnd} for a new publication, the end of {@link blockedEnd}, the failure of {@link unpublishedGenerationEnd}.

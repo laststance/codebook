@@ -8,15 +8,15 @@ import type { ChromeExtensionPhase, ChromeExtensionView } from '../runtime'
 
 import { classifyChromeExtensionFailure } from './classifyChromeExtensionFailure'
 
-/** The fixed next-step line of a failure (DR10): pre-launch refusals, refused clicks and ended runs each have their own. */
+/** The fixed next-step line of a failure: pre-launch refusals, refused clicks and ended runs each have their own. */
 export type ChromeExtensionFailureKind =
   'before-launch' | 'refused-click' | 'ended'
 
 /** What the status texts are computed from; the run fills it from its view. */
 export type ChromeExtensionStatusInput = {
   phase: ChromeExtensionPhase
-  /** The WXT version the run is building with, while `phase` is `building`. */
-  buildVersion?: string
+  /** What builds the extension while `phase` is `building`: `WXT 0.21.4` or `script build`. */
+  buildingWith?: string
   surfaceKind: ExtensionSurfaceKind
   clicksDeclared: number
   clicksPerformed: number
@@ -33,7 +33,7 @@ export type ChromeExtensionStatusInput = {
   failureKind?: ChromeExtensionFailureKind
 }
 
-/** The two texts of one state: the status item's and the viewport's phase element (C4). */
+/** The two texts of one state: the status item's and the viewport's phase element. */
 type ChromeExtensionStatusText = {
   statusItem: string
   viewportPhase: string
@@ -46,7 +46,7 @@ const FAILURE_NEXT_STEP: Record<ChromeExtensionFailureKind, string> = {
 }
 
 /**
- * Gives the fixed next-step line of a failure kind (DR10), for the viewport's failure state that shows the sentence and the line apart.
+ * Gives the fixed next-step line of a failure kind, for the viewport's failure state that shows the sentence and the line apart.
  * @param kind - The failure kind.
  * @returns The line.
  * @example chromeExtensionFailureNextStep('ended') // => 'Start a new run to try again.'
@@ -58,10 +58,10 @@ export function chromeExtensionFailureNextStep(
 }
 
 /**
- * Words a failure for the viewport and the status item: the refusal sentence, then its fixed DR10 line.
+ * Words a failure for the viewport and the status item: the refusal sentence, then its fixed next-step line.
  * Called by {@link describeChromeExtensionStatus} for a failed run and by the run for a refused click that leaves it `ready`.
  * @param sentence - The refusal sentence of the {@link StudyError}.
- * @param kind - Which DR10 line follows.
+ * @param kind - Which next-step line follows.
  * @returns `<sentence> <next step>`.
  * @example
  * describeChromeExtensionFailure('A click is still in progress.', 'refused-click')
@@ -94,7 +94,7 @@ function describeLivePhase(input: ChromeExtensionStatusInput): string {
   const fixed = FIXED_LIVE_PHASE_TEXT[input.phase]
   if (fixed !== undefined) return fixed
   if (input.phase === 'building') {
-    return `Building the extension (WXT${input.buildVersion === undefined ? '' : ` ${input.buildVersion}`})…`
+    return `Building the extension${input.buildingWith === undefined ? '' : ` (${input.buildingWith})`}…`
   }
   if (input.phase === 'opening' || input.phase === 'attaching') {
     // Attaching the debugger is part of the surface's opening for the learner.
@@ -110,21 +110,21 @@ function describeLivePhase(input: ChromeExtensionStatusInput): string {
   return describeReady(input)
 }
 
-/** The `ready` text: waiting for the next click, or the click that was just dispatched (DR2). */
+/** The `ready` text: waiting for the next action, or the action that was just dispatched. */
 function describeReady(input: ChromeExtensionStatusInput): string {
   if (input.dispatchedClickTitle !== undefined)
-    return `Clicked "${input.dispatchedClickTitle}" (${input.clicksPerformed} of ${input.clicksDeclared})`
-  return `Waiting for chat · next click ${input.clicksPerformed + 1} of ${input.clicksDeclared}`
+    return `Performed "${input.dispatchedClickTitle}" (${input.clicksPerformed} of ${input.clicksDeclared})`
+  return `Waiting for chat · next action ${input.clicksPerformed + 1} of ${input.clicksDeclared}`
 }
 
 /**
- * Words the phase of a chrome-extension run for the status item and the Application view's phase element (C4, SR24, DR2, DR3, DR5, DR10).
- * Called by the run after every change of its view; the viewport receives `viewportPhase`, the status bar `statusItem`. The word `complete` never stands alone and no text offers a save action (DR9).
+ * Words the phase of a chrome-extension run for the status item and the Application view's phase element.
+ * Called by the run after every change of its view; the viewport receives `viewportPhase`, the status bar `statusItem`. The word `complete` never stands alone and no text offers a save action.
  * @param input - The phase and progress of the run.
  * @returns Both texts; they differ only for a completed run.
  * @example
  * describeChromeExtensionStatus({ phase: 'ready', surfaceKind: 'popup', clicksDeclared: 2, clicksPerformed: 0, stopsDeclared: 1, stopsNotReached: 1 })
- * // => { statusItem: 'Waiting for chat · next click 1 of 2', viewportPhase: 'Waiting for chat · next click 1 of 2' }
+ * // => { statusItem: 'Waiting for chat · next action 1 of 2', viewportPhase: 'Waiting for chat · next action 1 of 2' }
  */
 export function describeChromeExtensionStatus(
   input: ChromeExtensionStatusInput,
@@ -141,7 +141,7 @@ export function describeChromeExtensionStatus(
     const result = `result ${input.observationResult ?? 'unavailable'}`
     return {
       statusItem: `Run finished · ${stops} · ${result}`,
-      viewportPhase: `clicks ${input.clicksPerformed}/${input.clicksDeclared} · ${stops} · ${result}`,
+      viewportPhase: `actions ${input.clicksPerformed}/${input.clicksDeclared} · ${stops} · ${result}`,
     }
   }
   const text = describeLivePhase(input)
@@ -155,7 +155,7 @@ export function describeChromeExtensionStatus(
  * @param clickTitles - The declared click titles in order; a title names the click just dispatched.
  * @returns Both texts.
  * @example
- * describeChromeExtensionViewStatus(view, ['Add folder']).statusItem // => 'Waiting for chat · next click 1 of 1'
+ * describeChromeExtensionViewStatus(view, ['Add folder']).statusItem // => 'Waiting for chat · next action 1 of 1'
  */
 export function describeChromeExtensionViewStatus(
   view: ChromeExtensionView,
@@ -172,9 +172,9 @@ export function describeChromeExtensionViewStatus(
   const failure = view.phase === 'failed' ? view.runFailure : undefined
   return describeChromeExtensionStatus({
     phase: view.phase,
-    ...(view.buildingVersion === undefined
+    ...(view.buildingWith === undefined
       ? {}
-      : { buildVersion: view.buildingVersion }),
+      : { buildingWith: view.buildingWith }),
     surfaceKind: view.extension?.surface.kind ?? 'popup',
     clicksDeclared: procedure.clicksDeclared,
     clicksPerformed: procedure.clickInFlight ?? procedure.clicksPerformed,

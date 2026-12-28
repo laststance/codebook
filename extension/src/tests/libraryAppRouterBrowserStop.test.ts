@@ -144,12 +144,13 @@ test('a browser stop in a workspace library of a nested App Router app pauses in
   assert.deepEqual(
     plain(harness.launchConfigurations[0]!.sourceMapPathOverrides),
     {
-      'webpack://_N_E/./*': `${await realpath(harness.directory)}/${LIBRARY_APP_FOLDER}/*`,
+      'webpack://?:*/./*': `${await realpath(harness.directory)}/${LIBRARY_APP_FOLDER}/*`,
       [appResolved]: checkedOut,
       [resolve(
         join(harness.directory, LIBRARY_APP_FOLDER),
         '../../src/core.ts',
       )]: checkedOut,
+      'webpack://?:*/../../src/core.ts': checkedOut,
     },
   )
   await harness.run.continue('browser', stop.pause)
@@ -520,17 +521,18 @@ test('the server attach of a mixed App Router run carries no library override wh
   assert.equal(harness.serverLaunches.length, 1)
   assert.equal(harness.serverLaunches[0]!.type, 'pwa-node')
   assert.deepEqual(plain(harness.serverLaunches[0]!.sourceMapPathOverrides), {
-    'webpack://_N_E/./*': `${realRoot}/${LIBRARY_APP_FOLDER}/*`,
+    'webpack://?:*/./*': `${realRoot}/${LIBRARY_APP_FOLDER}/*`,
   })
   assert.deepEqual(
     plain(harness.launchConfigurations[0]!.sourceMapPathOverrides),
     {
-      'webpack://_N_E/./*': `${realRoot}/${LIBRARY_APP_FOLDER}/*`,
+      'webpack://?:*/./*': `${realRoot}/${LIBRARY_APP_FOLDER}/*`,
       [appResolved]: checkedOut,
       [resolve(
         join(harness.directory, LIBRARY_APP_FOLDER),
         '../../src/core.ts',
       )]: checkedOut,
+      'webpack://?:*/../../src/core.ts': checkedOut,
     },
   )
 })
@@ -565,7 +567,7 @@ test('a library-path browser stop of a root app is read by the app reader and la
   assert.equal(harness.readerRoots.developmentBundle.length, 1)
   assert.deepEqual(
     Object.keys(plain(harness.launchConfigurations[0]!.sourceMapPathOverrides)),
-    ['webpack://_N_E/./*'],
+    ['webpack://?:*/./*'],
   )
 })
 
@@ -584,6 +586,6 @@ test('a version 2 browser stop in a library path is read by the app reader and l
   assert.equal(harness.readerRoots.developmentBundle.length, 1)
   assert.deepEqual(
     Object.keys(plain(harness.launchConfigurations[0]!.sourceMapPathOverrides)),
-    ['webpack://_N_E/./*'],
+    ['webpack://?:*/./*'],
   )
 })

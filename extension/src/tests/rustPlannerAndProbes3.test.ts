@@ -51,7 +51,7 @@ function additionalStopAt(
 ): NonNullable<RustTestConfiguration['additionalStops']>[number] {
   return {
     path,
-    hash: workspace.hash('crates/types/src/levenshtein.rs'),
+    hash: workspace.hash('crates/types/src/near_misses.rs'),
     line,
     column: 13,
     anchorIndex: 0,
@@ -67,7 +67,7 @@ test('two declared stops on one line of one file are refused before Cargo runs',
   const workspace = await createRustWorkspace(context)
   const configuration = rustConfiguration(workspace, {
     additionalStops: [
-      additionalStopAt(workspace, 'crates/types/src/levenshtein.rs', 18),
+      additionalStopAt(workspace, 'crates/types/src/near_misses.rs', 18),
     ],
   })
 
@@ -81,12 +81,12 @@ test('two declared stops on one line of one file are refused before Cargo runs',
   assert.deepEqual(failure.details, {
     reason: 'stop-file',
     sideEffects: 'none',
-    path: 'crates/types/src/levenshtein.rs',
+    path: 'crates/types/src/near_misses.rs',
     line: 18,
   })
   assert.equal(
     failure.message,
-    'Stops 0 and 1 both pause at line 18 of "crates/types/src/levenshtein.rs". A line holds one stop: declare the line once and put the inspections of both stops in that stop. Nothing was built or run.',
+    'Stops 0 and 1 both pause at line 18 of "crates/types/src/near_misses.rs". A line holds one stop: declare the line once and put the inspections of both stops in that stop. Nothing was built or run.',
   )
   assert.equal(cargo.requests.length, 0)
 })
@@ -96,7 +96,7 @@ test('two declared stops on one line of one file spelled two ways are refused', 
   // Arrange
   const workspace = await createRustWorkspace(context)
   await symlink(
-    workspace.file('crates/types/src/levenshtein.rs'),
+    workspace.file('crates/types/src/near_misses.rs'),
     workspace.file('crates/types/src/typo_alias.rs'),
   )
   const configuration = rustConfiguration(workspace, {
@@ -115,7 +115,7 @@ test('two declared stops on one line of one file spelled two ways are refused', 
   assert.equal(failure.details?.reason, 'stop-file')
   assert.equal(
     failure.message,
-    'Stops 0 and 1 both pause at line 18 of "crates/types/src/levenshtein.rs". A line holds one stop: declare the line once and put the inspections of both stops in that stop. Nothing was built or run.',
+    'Stops 0 and 1 both pause at line 18 of "crates/types/src/near_misses.rs". A line holds one stop: declare the line once and put the inspections of both stops in that stop. Nothing was built or run.',
   )
   assert.equal(cargo.requests.length, 0)
 })
@@ -126,7 +126,7 @@ test('two declared stops on different lines of one file are both planned', async
   const workspace = await createRustWorkspace(context)
   const configuration = rustConfiguration(workspace, {
     additionalStops: [
-      additionalStopAt(workspace, 'crates/types/src/levenshtein.rs', 19),
+      additionalStopAt(workspace, 'crates/types/src/near_misses.rs', 19),
     ],
   })
 
@@ -142,8 +142,8 @@ test('two declared stops on different lines of one file are both planned', async
       line,
     })),
     [
-      { index: 0, declaredPath: 'crates/types/src/levenshtein.rs', line: 18 },
-      { index: 1, declaredPath: 'crates/types/src/levenshtein.rs', line: 19 },
+      { index: 0, declaredPath: 'crates/types/src/near_misses.rs', line: 18 },
+      { index: 1, declaredPath: 'crates/types/src/near_misses.rs', line: 19 },
     ],
   )
 })

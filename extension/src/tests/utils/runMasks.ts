@@ -20,6 +20,7 @@ export function runMasks(
   return {
     text,
     data: (value) => maskLearnerSecretData(value, secrets),
+    path: text,
     outputStage: () =>
       createKnownValueMaskStage({
         mask: text,

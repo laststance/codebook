@@ -21,5 +21,7 @@ export function wikiCitationUri(
     line: String(citation.line),
     sha256: citation.sha256,
   })
-  return `${editorScheme}://laststance.codebook/source?${parameters}`
+  // The editor reads the percent codes and leaves a `+` as it is, so only a `+` of the name may be one.
+  const query = String(parameters).replaceAll('+', '%20')
+  return `${editorScheme}://laststance.codebook/source?${query}`
 }

@@ -84,7 +84,7 @@ const OUTSIDE_PACKAGE_RECOVERY =
  * @param files - Every offending repository-relative stop file, in declared order, without repeats.
  * @returns The `NEXT_STOP_NOT_SEALED` error: `details.reason: "outside-package"`, `files`, `packageRoot`, `sideEffects: "none"` and no `router`.
  * @example
- * throw outsidePackageRefusal('examples/react/nextjs', ['packages/ui/src/button.tsx'])
+ * throw outsidePackageRefusal('examples/widgets-next', ['packages/ui/src/button.tsx'])
  */
 export function outsidePackageRefusal(
   packageRoot: string,
@@ -217,7 +217,7 @@ const ROUTE_HANDLER_REFUSAL_TEXT: Record<RouteHandlerRefusalReason, string> = {
  * @param index - The stop's zero-based declared index.
  * @returns The `NEXT_STOP_NOT_SEALED` error with `details.reason`, `stopIndex`, `file` and `sideEffects: "none"`.
  * @example
- * throw routeHandlerStopRefusal('route-handler-before-operation', 'app/api/todos/route.ts:25', 0)
+ * throw routeHandlerStopRefusal('route-handler-before-operation', 'app/api/items/route.ts:25', 0)
  */
 export function routeHandlerStopRefusal(
   reason: RouteHandlerRefusalReason,
@@ -373,7 +373,7 @@ export type LibraryBuildUnmappedCause =
  * @param file - The repository-relative stop file.
  * @returns The `NEXT_STOP_NOT_SEALED` error: `details.reason: "library-build-stale"`, `sideEffects: "none"`, a message that names the build to run.
  * @example
- * throw libraryBuildStaleRefusal('examples/react/nextjs', '@scope/core', 'packages/core/src/a.ts')
+ * throw libraryBuildStaleRefusal('examples/widgets-next', '@scope/core', 'packages/core/src/a.ts')
  */
 export function libraryBuildStaleRefusal(
   packageRoot: string,
@@ -401,7 +401,7 @@ export function libraryBuildStaleRefusal(
  * @param cause - Why the build cannot carry the stop.
  * @returns The `NEXT_STOP_NOT_SEALED` error: `details.reason: "library-build-unmapped"`, `details.cause`, `sideEffects: "none"`.
  * @example
- * throw libraryBuildUnmappedRefusal('examples/react/nextjs', '@scope/core', 'packages/core/src/a.ts', 'no-map')
+ * throw libraryBuildUnmappedRefusal('examples/widgets-next', '@scope/core', 'packages/core/src/a.ts', 'no-map')
  */
 export function libraryBuildUnmappedRefusal(
   packageRoot: string,
@@ -443,7 +443,7 @@ type LibraryRuntimeReason = (typeof LIBRARY_RUNTIME_REASONS)[number]
  * @param mapSource - The path the one module's map named, when the module was found but its map does not name the stop's checked-out file (`app-pages-browser` and `rsc` only).
  * @returns The `NEXT_STOP_NOT_SEALED` error: `details.reason: "library-not-in-build"`, `details.candidates`, the stop details (`sideEffects: "unknown"`; `router: "app"` and `mapSource` when the layer is `app-pages-browser` or `rsc`).
  * @example
- * throw libraryNotInBuildRefusal('examples/app', 'lib', 'packages/lib/src/core.ts', ['packages/lib/build/modern/core.js', 'packages/lib/build/legacy/core.js'])
+ * throw libraryNotInBuildRefusal('examples/app', 'lib', 'packages/lib/src/core.ts', ['packages/lib/dist/esm/core.js', 'packages/lib/dist/cjs/core.js'])
  */
 export function libraryNotInBuildRefusal(
   packageRoot: string,

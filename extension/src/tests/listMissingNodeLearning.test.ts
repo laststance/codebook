@@ -125,8 +125,8 @@ test('a sealed test replay without learning material lacks its summary, every st
   assert.equal(missing.coverage, 'none')
 })
 
-// Value: protects=coverage that grows with the saved material until nothing is missing; fails_when=a stop the material cites is still listed, one it does not cite is not, or coverage stays partial once every stop and the result are cited; why_new=AC1's none → partial → complete; seam=none; no_claim=the store's reference checks
-test('learning material that cites more stops leaves fewer explanations missing until coverage is complete', () => {
+// Value: protects=a saved explanation counting as saved whatever it cites, with the stops and the result it leaves out named beside it; fails_when=an explanation that leaves out a stop reads worse than one that cites all, or a stop it cites is still listed; seam=none; no_claim=the store's reference checks
+test('an explanation of one stop is saved, and the stop and the result it leaves out are only named', () => {
   // Arrange
   const history = sealedHistory()
   const firstStopOnly = materialCiting([
@@ -147,9 +147,9 @@ test('learning material that cites more stops leaves fewer explanations missing 
     { kind: 'stop', stop: 2 },
     { kind: 'result' },
   ])
-  assert.equal(partly.coverage, 'partial')
+  assert.equal(partly.coverage, 'saved')
   assert.deepEqual(fully.explanations, [])
-  assert.equal(fully.coverage, 'complete')
+  assert.equal(fully.coverage, 'saved')
 })
 
 // Value: protects=capture gaps that no explanation can close: a stop without frames, a stop whose captured source was edited, and a history that ended before its result; fails_when=a capture gap is listed as an explanation, or a sealed failing run with its result is said to lack execution evidence; why_new=Save named capture and explanation gaps in one list (DS9, X3); seam=none; no_claim=how the replay shows those stops
@@ -224,20 +224,8 @@ test('the explanation check over stop and result sequences agrees with the check
 })
 
 // Value: protects=the words every surface uses for a missing part; fails_when=a part reads otherwise than the String catalog; why_new=the parts are structured and worded in one place (Design 1, String catalog); seam=none; no_claim=which surface shows them
-test('each missing part reads as the String catalog words it', () => {
+test('each part a recording lacks reads as the String catalog words it', () => {
   // Arrange / Act / Assert
-  assert.equal(
-    describeNodeLearningPart({ kind: 'summary' }),
-    'learning summary and sequence',
-  )
-  assert.equal(
-    describeNodeLearningPart({ kind: 'stop', stop: 2 }),
-    'an explanation step for stop 2',
-  )
-  assert.equal(
-    describeNodeLearningPart({ kind: 'result' }),
-    'an explanation step for the result',
-  )
   assert.equal(
     describeNodeLearningPart({ kind: 'stop-state', stop: 1 }),
     'recorded debugger state of stop 1',

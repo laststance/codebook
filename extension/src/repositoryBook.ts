@@ -256,7 +256,7 @@ export class RepositoryBookStore {
       if (priorRevisions.length >= BOOK_MAX_REVISIONS)
         throw new StudyError(
           'LIMIT_EXCEEDED',
-          'Book already retains 20 revisions; no revision was removed.',
+          `Book already retains ${BOOK_MAX_REVISIONS} revisions; no revision was removed. Write the next one as a second book.`,
         )
       const sourceChecks = await prepared.revalidate()
       // Final checkpoint checks share the same writer ownership as archive/learner/recorder saves.
@@ -280,6 +280,7 @@ export class RepositoryBookStore {
         this.library.workspaceKey,
         intent.bookId,
       )
+      this.assertBookFits(book)
       await prepared.verifyIdentities()
       this.assertActive(deadlineAt, signal)
       // Once the atomic writer begins, await its actual outcome even if its requester disconnects.
@@ -303,6 +304,15 @@ export class RepositoryBookStore {
       throw new StudyError(
         'LIMIT_EXCEEDED',
         `Repository library already retains ${BOOK_MAX_FILES} books; no book was removed.`,
+      )
+  }
+
+  /** Refuses a revision that the book's file has no room for beside the earlier ones; called by {@link publishOwned} before it writes the file, whose own check of the size names no code. @throws A `LIMIT_EXCEEDED` {@link StudyError}. @example this.assertBookFits(book) */
+  private assertBookFits(book: RepositoryBook): void {
+    if (Buffer.byteLength(JSON.stringify(book)) > BOOK_FILE_LIMIT_BYTES)
+      throw new StudyError(
+        'LIMIT_EXCEEDED',
+        `With this revision the book exceeds ${BOOK_FILE_LIMIT_BYTES} bytes; previous revisions remain intact. Every revision keeps the whole text of every cited file: cite fewer long files, or write a second book.`,
       )
   }
 
@@ -336,7 +346,7 @@ export class RepositoryBookStore {
     if (Buffer.byteLength(JSON.stringify(revision)) > BOOK_REVISION_LIMIT_BYTES)
       throw new StudyError(
         'LIMIT_EXCEEDED',
-        `Book revision exceeds ${BOOK_REVISION_LIMIT_BYTES} bytes; previous revisions remain intact.`,
+        `Book revision exceeds ${BOOK_REVISION_LIMIT_BYTES} bytes; previous revisions remain intact. It keeps the whole text of every cited file: cite fewer long files, or write a second book for some of them.`,
       )
     return revision
   }

@@ -149,7 +149,7 @@ test('a carriage return inside a line counts toward the line bound once the next
 
 // ------------------------------------------------------------------ libtest's last section
 
-const TEST_NAME = 'levenshtein::tests::closest_match_finds_typo'
+const TEST_NAME = 'near_misses::tests::nearest_label_finds_typo'
 
 const OK_SUMMARY =
   'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 41 filtered out; finished in 0.00s'
@@ -235,7 +235,7 @@ test("the test's status line printed after the summary does not confirm the run"
 // ------------------------------------------------------------------ debug information a workspace profile strips
 
 /**
- * Builds the fixture's test on the given system with stops in `fallow-types` and `fallow-core`, with a fake Cargo.
+ * Builds the fixture's test on the given system with stops in `pantry-types` and `pantry-core`, with a fake Cargo.
  * @returns The `cargo test` selection of the build (after its own flags) and the selection of the environment capture (before Codebook's runner).
  */
 async function selectionsOn(
@@ -246,7 +246,7 @@ async function selectionsOn(
   const cargo = createRustSpawner(workspace)
   await buildAndVerifyRustTestBinary(
     { cargo: 'cargo', rustc: 'rustc' },
-    rustPlan(workspace, { debugInfoPackages: ['fallow-types', 'fallow-core'] }),
+    rustPlan(workspace, { debugInfoPackages: ['pantry-types', 'pantry-core'] }),
     new AbortController().signal,
     {
       spawner: cargo.spawner,
@@ -279,20 +279,24 @@ test('on macOS the build and the capture keep debug information unstripped for e
   // Assert
   assert.deepEqual(selections.build, [
     '--package',
-    'fallow-types',
+    'pantry-types',
     '--lib',
     '--config',
-    'profile.test.package.fallow-types.debug=true',
+    'profile.test.package.pantry-types.debug=true',
     '--config',
-    'profile.test.package.fallow-types.strip="none"',
+    'profile.test.package.pantry-types.strip="none"',
     '--config',
-    'profile.test.package.fallow-types.split-debuginfo="unpacked"',
+    'profile.test.package.pantry-types.opt-level=0',
     '--config',
-    'profile.test.package.fallow-core.debug=true',
+    'profile.test.package.pantry-types.split-debuginfo="unpacked"',
     '--config',
-    'profile.test.package.fallow-core.strip="none"',
+    'profile.test.package.pantry-core.debug=true',
     '--config',
-    'profile.test.package.fallow-core.split-debuginfo="unpacked"',
+    'profile.test.package.pantry-core.strip="none"',
+    '--config',
+    'profile.test.package.pantry-core.opt-level=0',
+    '--config',
+    'profile.test.package.pantry-core.split-debuginfo="unpacked"',
   ])
   assert.deepEqual(selections.capture, selections.build)
 })
@@ -308,16 +312,20 @@ test('on Linux the build and the capture keep debug information unstripped and l
   // Assert
   assert.deepEqual(selections.build, [
     '--package',
-    'fallow-types',
+    'pantry-types',
     '--lib',
     '--config',
-    'profile.test.package.fallow-types.debug=true',
+    'profile.test.package.pantry-types.debug=true',
     '--config',
-    'profile.test.package.fallow-types.strip="none"',
+    'profile.test.package.pantry-types.strip="none"',
     '--config',
-    'profile.test.package.fallow-core.debug=true',
+    'profile.test.package.pantry-types.opt-level=0',
     '--config',
-    'profile.test.package.fallow-core.strip="none"',
+    'profile.test.package.pantry-core.debug=true',
+    '--config',
+    'profile.test.package.pantry-core.strip="none"',
+    '--config',
+    'profile.test.package.pantry-core.opt-level=0',
   ])
   assert.deepEqual(selections.capture, selections.build)
 })
@@ -441,7 +449,7 @@ test('a test file two targets share as their root is refused as target-ambiguous
       targets: Array<{ name: string; kind: string[]; src_path: string }>
     }>
   } = JSON.parse(workspace.metadataJson())
-  const sharedRoot = workspace.file('crates/types/src/levenshtein.rs')
+  const sharedRoot = workspace.file('crates/types/src/near_misses.rs')
   metadata.packages[0]?.targets.push(
     { name: 'api', kind: ['test'], src_path: sharedRoot },
     { name: 'smoke', kind: ['test'], src_path: sharedRoot },
@@ -471,8 +479,8 @@ test('a test file two targets share as their root is refused as target-ambiguous
   assert.deepEqual(failure.details, {
     reason: 'target-ambiguous',
     sideEffects: 'none',
-    package: 'fallow-types',
-    path: 'crates/types/src/levenshtein.rs',
+    package: 'pantry-types',
+    path: 'crates/types/src/near_misses.rs',
     candidates: [
       { kind: 'test', name: 'api' },
       { kind: 'test', name: 'smoke' },

@@ -133,7 +133,7 @@ test('the start receipt answers at once and the run resource follows confirming 
     library: { packageRoot: 'packages/widgets' },
     describeLibrary: async () => ({
       package: '@acme/widgets',
-      packageManager: 'pnpm',
+      buildCommand: 'pnpm run build in packages/widgets',
     }),
     prepareLibrary: () => build.promise,
   })
@@ -377,7 +377,7 @@ test('a script exit through the service ends in the fixed order and the resource
     },
     {
       package: '@acme/widgets',
-      version: '2.14.0',
+      version: '2.6.0',
       prepared: true,
       observation: 'complete',
       loaded: true,

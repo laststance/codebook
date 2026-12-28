@@ -25,7 +25,7 @@ type InstalledPackageManifest = {
  * @param packageName - The package name, scoped names included.
  * @returns The nearest readable manifest, or `undefined` when no ancestor holds one.
  * @example
- * await readInstalledPackageManifest('/repo/packages/toolkit', 'redux') // => { manifestPath: '/repo/node_modules/redux/package.json', version: '5.0.1' }
+ * await readInstalledPackageManifest('/repo/packages/widgets', 'react') // => { manifestPath: '/repo/node_modules/react/package.json', version: '19.2.0' }
  */
 export async function readInstalledPackageManifest(
   fromFolder: string,

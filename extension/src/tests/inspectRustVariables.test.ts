@@ -761,7 +761,7 @@ test('of two bindings of one name the one the stopped line reads is given, also 
       undefined,
       stopLine === undefined
         ? undefined
-        : { line: stopLine, path: 'hud/Glow.swift' },
+        : { line: stopLine, path: 'overlay/Glow.swift' },
     )
 
   // Act

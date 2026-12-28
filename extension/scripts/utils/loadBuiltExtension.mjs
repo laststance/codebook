@@ -55,6 +55,18 @@ const NODE_NATIVE_TEST_BOOTSTRAP_PROBE = [
   '}))',
 ].join('\n')
 
+/** Probe run after `--require dist/<name>.js` outside the checkout, as a Jest or Mocha run loads its preload: what the file leaves for the runner that asks for it again, and whether it took its variables away. */
+const packageTestRunnerProbe = (name) =>
+  [
+    `const left = require(require('node:path').join(process.cwd(), 'dist/${name}.js'))`,
+    `const reader = globalThis['__codebookNodeNativeTestWindow_${PACKAGED_NODE_NATIVE_WINDOW_PROBE_ID}']`,
+    'process.stdout.write(JSON.stringify({',
+    '  left: typeof left,',
+    '  phase: reader?.().phase ?? null,',
+    '  variables: Object.keys(process.env).filter((key) => key.startsWith("CODEBOOK_")),',
+    '}))',
+  ].join('\n')
+
 /** Probe checking that `dist/nodeNativeTestReporter.js` exports a callable async-generator function under both CJS `require` and ESM `import()` (as Node 24's `--test-reporter=<fileUrl>` loads it). */
 const NODE_NATIVE_TEST_REPORTER_PROBE = [
   "const { pathToFileURL } = require('node:url')",
@@ -88,7 +100,7 @@ const WIKI_FIGURE_PROBE = [
   "const records = [{ id: 'open', kind: 'numbered-callouts', title: 'Open', point: 'It opens.', code: { path: 'figure.ts', line: 1, endLine: 6 }, callouts: [callout(1, 'function open'), callout(3, 'if (!user)'), callout(5, 'return page')] }]",
   "const page = { path: 'index.html', title: 'Open', section: 'Guide', sources: [{ path: 'figure.ts', line: 1 }], outline: [], contentHtml: '<figure data-codebook-explainer=\"open\"></figure>', explainers: { version: 1, records } }",
   "const manifest = { readerVersion: 2, generated: { at: '2026-12-26T00:00:00Z' }, pages: [page], includedSources: [{ path: 'figure.ts', sha256: createHash('sha256').update(source).digest('hex') }] }",
-  "const pages = await renderWikiPages(manifest, { projectRoot: process.cwd(), outputDirectory: join(process.cwd(), 'no-wiki') })",
+  "const { pages } = await renderWikiPages(manifest, { projectRoot: process.cwd(), outputDirectory: join(process.cwd(), 'no-wiki') })",
   'const lines = [...pages.get(\'index.html\').matchAll(/data-line="2"[^>]*>([^<]*)/g)].map(([, text]) => text.trim())',
   'process.stdout.write(JSON.stringify(lines))',
 ].join('\n')
@@ -253,6 +265,56 @@ export async function loadBuiltExtension(entries) {
         stderr: '',
       },
       'The packaged Node-native test reporter did not load as a callable reporter function outside the checkout.',
+    )
+    // A Jest or Mocha test run requires its preload into the learner's Node, and the runner then takes a function from the same file.
+    for (const name of ['jestTestBootstrap', 'mochaTestBootstrap']) {
+      const preload = await runPackagedNode(
+        [
+          '--require',
+          join(directory, `dist/${name}.js`),
+          '-e',
+          packageTestRunnerProbe(name),
+        ],
+        directory,
+        {
+          CODEBOOK_NODE_NATIVE_TEST_WINDOW:
+            PACKAGED_NODE_NATIVE_WINDOW_PROBE_ID,
+          CODEBOOK_TEST_RUNNER_SETUP: JSON.stringify({
+            report: join(directory, 'report.ndjson'),
+            runnerModule: 'the-runner-of-the-project',
+          }),
+        },
+      )
+      assert.deepEqual(
+        preload,
+        {
+          code: 0,
+          stdout: '{"left":"function","phase":"outside","variables":[]}',
+          stderr: '',
+        },
+        `The packaged ${name} did not load as a preload that leaves a function outside the checkout.`,
+      )
+    }
+    // Mocha's launcher is asked for its command with this preload, which answers a start of a process with that command.
+    const commandProbe = await runPackagedNode(
+      [
+        '--require',
+        join(directory, 'dist/mochaCommandProbe.js'),
+        '-e',
+        "require('node:child_process').spawn('node', ['--flag', 'cli.js'])",
+      ],
+      directory,
+      { CODEBOOK_MOCHA_COMMAND_ANSWER: join(directory, 'command.json') },
+    )
+    assert.deepEqual(
+      [
+        commandProbe,
+        await readFile(join(directory, 'command.json'), 'utf8').catch(
+          () => 'no answer',
+        ),
+      ],
+      [{ code: 0, stdout: '', stderr: '' }, '["--flag","cli.js"]'],
+      "The packaged Mocha command probe did not answer a launcher's command.",
     )
     // The Wiki publisher runs in the learner's own Node from the installed folder and hides possible secrets in a figure's lines with the extension's own reading of source files, which ships as a bundle of its own.
     await writeFile(join(directory, 'figure-probe.mjs'), WIKI_FIGURE_PROBE)

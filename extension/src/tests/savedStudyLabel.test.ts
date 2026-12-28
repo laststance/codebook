@@ -36,7 +36,7 @@ test('a study whose name is known starts with it in Saved studies', () => {
       format: 'v4',
       savedAt,
       outcome: 'demonstrated',
-      label: 'Adding an invoice',
+      label: 'Adding a booking',
     },
     'Repository browser study',
   )
@@ -54,7 +54,7 @@ test('a study whose name is known starts with it in Saved studies', () => {
   // Assert
   assert.equal(
     browserRow,
-    `Adding an invoice · Repository browser study · ${new Date(savedAt).toLocaleString()} · demonstrated · 9f3c2d1e`,
+    `Adding a booking · Repository browser study · ${new Date(savedAt).toLocaleString()} · demonstrated · 9f3c2d1e`,
   )
   assert.equal(
     testRow,

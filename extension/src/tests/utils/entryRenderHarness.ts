@@ -30,7 +30,7 @@ export function entryControl(
 }
 
 /**
- * Opens the entry-render run of Cycle 0071's AC 2: entry `/dashboard`, one server stop sealed in `(rsc)` and declared `afterOperation: 0`; `operations` is omitted unless the options bring their own.
+ * Opens the entry-render run of Cycle 0071's AC 2: entry `/reception`, one server stop sealed in `(rsc)` and declared `afterOperation: 0`; `operations` is omitted unless the options bring their own.
  * Why it exists: every entry-render integration test starts the same way; the options add what differs (a held navigation, a saved session, operations).
  * @param context - The test.
  * @param extra - Harness options that replace the defaults (`operations` replaces the zero-operation list).
@@ -47,8 +47,8 @@ export async function entryRenderHarness(
   return configuredRuntimeHarness(context, control, additionalStops, {
     participant: 'server',
     serverSeal: 'rsc',
-    serverRuntime: { route: '/dashboard' },
-    entryPath: '/dashboard',
+    serverRuntime: { route: '/reception' },
+    entryPath: '/reception',
     documentReadyState: 'loading',
     operations: {
       operations: [],
@@ -84,7 +84,7 @@ export async function armedEntry(harness: EntryRenderHarness): Promise<void> {
  */
 export async function heldEntryPause(
   harness: EntryRenderHarness,
-  route = '/dashboard',
+  route = '/reception',
 ) {
   await armedEntry(harness)
   harness.server!.hit({ route })

@@ -76,6 +76,41 @@ for (const mutation of [
     assert.equal(learningSummarySchema.safeParse(content).success, false)
   })
 
+// Value: protects=the learner whose question leads through many services; fails_when=a ninth participant, a 65th step or a label of a whole sentence refuses the save, or a summary of any size is taken; why_new=a path through nine services was refused; seam=none
+test('a learning summary holds as many participants and steps as its path has, up to its size in bytes', () => {
+  // Arrange
+  const summaryWith = (participants: number, steps: number, label: string) => ({
+    ...summaryFor('codebook://snapshot', 'a'.repeat(64)),
+    participants: Array.from({ length: participants }, (_, index) => ({
+      id: `service${index}`,
+      label: `Service ${index}`,
+    })),
+    steps: Array.from({ length: steps }, (_, index) => ({
+      id: `step${index}`,
+      from: `service${index % participants}`,
+      to: `service${(index + 1) % participants}`,
+      label,
+      explanation: 'Read from the source.',
+      evidence: 'unknown',
+    })),
+  })
+
+  // Act
+  const long = learningSummarySchema.safeParse(
+    summaryWith(12, 90, 'asks the next service. '.repeat(15)),
+  )
+  const flood = learningSummarySchema.safeParse(
+    summaryWith(12, 90, 'asks the next service. '.repeat(80)),
+  )
+
+  // Assert
+  assert.equal(long.success, true)
+  assert.deepEqual(
+    flood.error?.issues.map(({ message }) => message),
+    ['Learning summary exceeds its total byte limit.'],
+  )
+})
+
 test('old recordings keep an explicit absent summary while saved learning survives archive and recording-context decoding', () => {
   // Arrange
   const study = createConfiguredStudy(),

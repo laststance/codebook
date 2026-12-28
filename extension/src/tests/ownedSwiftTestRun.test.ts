@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { access, readdir } from 'node:fs/promises'
-import { basename } from 'node:path'
+import { basename, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import { StudyError } from '../errors'
 import { OwnedSwiftTestRun } from '../ownedSwiftTestRun'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import type { SwiftTestConfiguration } from '../swiftTestConfigSchemas'
 import type {
   SwiftTestEnd,
   SwiftTestHistorySink,
@@ -17,7 +18,12 @@ import type { ToolProbe } from '../utils/lldbToolProbe'
 import type { RustLldbLaunchInput } from '../vscodeRustLldbDebugger'
 
 import { FakeRustDebugger } from './utils/rustTestRunHarness'
-import { noSwiftTools, swiftRepository } from './utils/swiftRepositoryFixture'
+import { swiftPackageRepository } from './utils/swiftPackageFixture'
+import {
+  noSwiftTools,
+  noXctest,
+  swiftRepository,
+} from './utils/swiftRepositoryFixture'
 
 /** A debugger that runs the built program without debugging it, so the test needs no permission of the system; the test reports the stops. */
 class RunningDebugger extends FakeRustDebugger {
@@ -26,15 +32,20 @@ class RunningDebugger extends FakeRustDebugger {
     signal: AbortSignal,
   ): Promise<void> {
     await super.launch(input, signal)
-    input.onTestEntered?.('closure #2 in main')
-    input.onUnattributedHit?.(0)
-    input.onUnattributedHit?.(0)
+    // Only a program that runs all its tests has another test's hits to tell apart.
+    if (input.testEntry) {
+      input.onTestEntered?.('closure #2 in main')
+      input.onUnattributedHit?.(0)
+      input.onUnattributedHit?.(0)
+    }
     const program = spawn(input.executable, [...(input.args ?? [])], {
       cwd: input.cwd,
       env: input.environment,
-      stdio: ['ignore', 'pipe', 'inherit'],
+      stdio: ['ignore', 'pipe', 'pipe'],
     })
-    program.stdout.on('data', (chunk: Buffer) => this.output(String(chunk)))
+    // The debugger hands on both channels; the test libraries write to the second one.
+    for (const channel of [program.stdout, program.stderr])
+      channel.on('data', (chunk: Buffer) => this.output(String(chunk)))
     program.on('close', (code) => this.end(code))
   }
 }
@@ -60,6 +71,13 @@ function probeAnswering(developerMode: 'enabled' | 'disabled'): ToolProbe {
   })
 }
 
+/** A fresh repository with a program that holds its own tests, and the declaration of one of them. */
+async function commandTarget(context: TestContext) {
+  const repository = await swiftRepository()
+  context.after(() => repository.remove())
+  return { root: repository.root, configuration: repository.declaration() }
+}
+
 /** A run over a fresh repository, its confirmation answered as told, with what its history heard. */
 async function swiftRun(
   context: TestContext,
@@ -68,10 +86,11 @@ async function swiftRun(
     developerMode?: 'enabled' | 'disabled'
     /** Whether the machine's own tools are probed; their Developer Mode reads enabled. */
     usesRealTools?: boolean
+    /** The repository and what is declared of it; a program that holds its own tests by default. */
+    target?: { root: string; configuration: SwiftTestConfiguration }
   },
 ) {
-  const repository = await swiftRepository()
-  context.after(() => repository.remove())
+  const target = options.target ?? (await commandTarget(context))
   const lldb = new RunningDebugger()
   const questions: SwiftTestRunQuestion[] = []
   const told = {
@@ -91,8 +110,8 @@ async function swiftRun(
   const answering = probeAnswering(options.developerMode ?? 'enabled')
   const run = new OwnedSwiftTestRun({
     runId: 'swift-run-1',
-    workspace: repository.root,
-    configuration: repository.declaration(),
+    workspace: target.root,
+    configuration: target.configuration,
     citedSources: [],
     debugger: lldb,
     confirmRun: async (question) => {
@@ -138,7 +157,7 @@ async function swiftRun(
     lldb,
     questions,
     told,
-    repository,
+    root: target.root,
     hasStartedHistory: () => hasStartedHistory,
   }
 }
@@ -163,9 +182,11 @@ test('a run the learner declines starts no command and leaves no history', async
   assert.deepEqual(questions, [
     {
       runId: 'swift-run-1',
+      adapter: 'swiftc-command',
       command: 'scripts/unit-tests',
-      testName: 'P2',
       testFile: 'Tests/main.swift',
+      testName: 'P2',
+      testLine: 13,
     },
   ])
   assert.equal(hasStartedHistory(), false)
@@ -203,7 +224,7 @@ test(
   { skip: noSwiftTools() },
   async (context) => {
     // Arrange
-    const { run, lldb, told, repository } = await swiftRun(context, {
+    const { run, lldb, told, root } = await swiftRun(context, {
       confirms: true,
       usesRealTools: true,
     })
@@ -229,7 +250,7 @@ test(
     assert.deepEqual(run.view().unattributedHits, [{ stopIndex: 0, hits: 2 }])
     assert.deepEqual(told.unattributedHits, [0, 0])
     assert.equal(launched.runProfile, 'swift-test')
-    assert.equal(launched.cwd, repository.root)
+    assert.equal(launched.cwd, root)
     assert.deepEqual(launched.args, ['--all'])
     assert.equal(launched.environment.PRICE_CURRENCY, 'EUR')
     assert.equal(launched.testEntry?.line, 13)
@@ -240,11 +261,89 @@ test(
     ])
     assert.equal(told.end[0]?.kind, 'exited')
     await assert.rejects(access(launched.executable), { code: 'ENOENT' })
-    assert.deepEqual((await readdir(repository.root)).sort(), [
+    assert.deepEqual((await readdir(root)).sort(), [
       'Sources',
       'Tests',
       'scripts',
     ])
     assert.equal(run.view().cleanupConfirmed, true)
+  },
+)
+
+// Protects from: a package's test that is built or started in another way than `swift test` does it, so that nothing runs, all tests run, or the replay says nothing about the declared one.
+test(
+  'one test of a package, of either test library, is built, run alone, and quoted',
+  { skip: noXctest() },
+  async (context) => {
+    // Arrange
+    const repository = await swiftPackageRepository()
+    context.after(() => repository.remove())
+    const bundles: unknown[] = []
+    const results: unknown[] = []
+
+    // Act
+    for (const testName of [
+      'PriceTests.DiscountTests/testCutsPrice',
+      'PriceTests.DiscountSuite/cutsPrice()',
+    ]) {
+      const { run, lldb, told } = await swiftRun(context, {
+        confirms: true,
+        usesRealTools: true,
+        target: {
+          root: repository.root,
+          configuration: repository.declaration({ testName }),
+        },
+      })
+      await run.prepare()
+      await waitUntil(
+        () => run.view().state === 'ended',
+        'the end of the test runner',
+      )
+      await run.stop()
+      const { result } = run.view()
+      bundles.push([
+        lldb.input?.cwd,
+        lldb.input?.testEntry,
+        lldb.input?.testBundle?.path.startsWith(
+          join(repository.packageFolder, '.build'),
+        ),
+        'sourceFileCount' in (told.target[0] ?? {}),
+      ])
+      results.push({
+        testReached: result?.testReached,
+        exitCode: result?.exitCode,
+        // The library adds how long the test took.
+        testLines: result?.testLines.map((line) =>
+          line.replace(/^\W+|[ (]+(?:after )?\d.*$/g, ''),
+        ),
+        ranTheOther: told.output.join('').includes('testKeepsPrice'),
+      })
+    }
+
+    // Assert
+    assert.deepEqual(bundles, [
+      [repository.packageFolder, undefined, true, false],
+      [repository.packageFolder, undefined, true, false],
+    ])
+    assert.deepEqual(results, [
+      {
+        testReached: true,
+        exitCode: 0,
+        testLines: [
+          "Test Case '-[PriceTests.DiscountTests testCutsPrice]' started.",
+          "Test Case '-[PriceTests.DiscountTests testCutsPrice]' passed",
+        ],
+        ranTheOther: false,
+      },
+      {
+        testReached: true,
+        exitCode: 0,
+        testLines: [
+          'Test "a discount cuts the price" started.',
+          'Test "a discount cuts the price" passed',
+        ],
+        ranTheOther: false,
+      },
+    ])
   },
 )

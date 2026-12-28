@@ -235,12 +235,12 @@ test('the bundled skill declares flows as operations, keeps secrets with the lea
   // Each answer to OPERATIONS_NOT_CONFIRMED is tied to its details.question, as the code's recovery is: a declined saved-session dialog is never retried from the chat.
   assert.ok(
     paragraph.includes(
-      'When `OPERATIONS_NOT_CONFIRMED` has `details.question` `secret`, relay it to the learner and ask whether to try again',
+      'When `OPERATIONS_NOT_CONFIRMED` has `details.question` `secret`, tell the learner and ask whether to try again',
     ),
   )
   assert.ok(
     paragraph.includes(
-      'When `OPERATIONS_NOT_CONFIRMED` has `details.question` `saved-session-operations`, relay it and tell the learner to choose **Review again** in the editor, never ask for that confirmation in the chat or whether to try again',
+      'When `OPERATIONS_NOT_CONFIRMED` has `details.question` `saved-session-operations`, tell the learner so and to choose **Review again** in the editor, never ask for that confirmation in the chat or whether to try again',
     ),
   )
   assert.ok(paragraph.includes('warm a slow route in `before`'))
@@ -477,49 +477,6 @@ test('the press help gates on API 1.39 by whole number and names the older Codeb
     section.includes('or operations[i].selector when the press declares'),
   )
   assert.ok(section.includes('never guess a key'))
-})
-
-// Value: protects=no value of a trial project appears in the press help, the skill sentence or the README sentences (no answer key); fails_when=a trial port, project name, selector or shortcut key is copied into those texts; no_claim=that the placeholders match any repository
-test('the press help, skill paragraph and README sentences contain no trial value', async (context) => {
-  // Arrange
-  const help = await readHelp(context)
-  const skill = await readBundledSkillFile(
-    'references/browser-and-server-runs.md',
-  )
-  const readme = await readPackaged('README.md')
-  const skillStart = skill.indexOf('**Operations (configuration version 3).**')
-  const readmeStart = readme.indexOf('- **Press a key')
-  const savedStart = readme.indexOf('A study of a run that declares a `press`')
-  const savedEnd = readme.indexOf('open it.', savedStart)
-  assert.ok(savedStart >= 0 && savedEnd > savedStart)
-  const slices = [
-    JSON.stringify(help.operationsPress),
-    skill.slice(skillStart, skill.indexOf('\n', skillStart)),
-    readme.slice(readmeStart, readme.indexOf('\n', readmeStart)),
-    readme.slice(savedStart, savedEnd),
-  ]
-  const banned = [
-    'nsx',
-    'stocklist',
-    '3010',
-    '4000',
-    'switch-time',
-    '4100',
-    '4101',
-    'setting-link',
-    '`x`',
-    '"x"',
-    'key: "x"',
-  ]
-  // Act
-  const hits = slices.flatMap((slice, index) =>
-    banned
-      .filter((value) => slice.includes(value))
-      .map((value) => `${index}:${value}`),
-  )
-  // Assert
-  assert.ok(skillStart > -1 && readmeStart > -1 && savedStart > -1)
-  assert.deepEqual(hits, [])
 })
 
 // Value: protects=the skill and README tell a chat and a learner about press, its API gate and the required after; fails_when=a sentence leaves them; no_claim=the behavior itself

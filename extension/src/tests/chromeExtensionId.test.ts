@@ -10,14 +10,14 @@ import {
 
 import { createRepositoryFixture } from './utils/chromeExtensionFixture'
 
-test('the id of the task 0 path equals the id Chrome returned for it', () => {
-  // protects=SR28 path rule against the measured Chrome id; fails_when=the hash, the 32-digit cut or the 0-f to a-p mapping changes; no_claim=other platforms or Windows paths
+test('the id of a path equals the id Chrome 159 returned for an extension loaded from there', () => {
+  // protects=the path rule against the measured Chrome id; fails_when=the hash, the 32-digit cut or the 0-f to a-p mapping changes; no_claim=other platforms or Windows paths
   // Arrange
-  const canonicalPath = '/Users/lume/qa/c61/bookmark-xp-explorer'
+  const canonicalPath = '/private/tmp/codebook-id/desk-extension'
   // Act
   const extensionId = chromeExtensionIdFromPath(canonicalPath)
   // Assert
-  assert.equal(extensionId, 'kgdakicbeoenmomkdpkiobphgcknpomd')
+  assert.equal(extensionId, 'mkghdbdjipfifkeldbamjjplpapkmfdn')
 })
 
 test('an id is 32 letters from a to p', () => {

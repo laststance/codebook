@@ -18,7 +18,7 @@ import type { ExtensionJournalProgress } from './utils/extensionHistoryJournalRu
 
 /**
  * One chrome-extension history as the library and the history resources read it: the question, the extension, the surface, how far the run got and what the capture misses. A history whose journal does not verify reads `unavailable` with its header's identity and the reason.
- * `learningCoverage`, `learningMissing`, the title and the material revision are the saved learning material's verdicts (`none` before the chat saved any).
+ * `learningCoverage`, `learningMissing`, the title and the material revision come from the saved learning material (`none` before the chat saved any).
  */
 export type ExtensionHistorySummary = HistorySummaryBase & {
   profile: 'chrome-extension'

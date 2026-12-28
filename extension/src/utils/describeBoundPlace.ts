@@ -80,17 +80,17 @@ function declaredAndBoundSentence(
 }
 
 /**
- * Words the sentence that tells an agent which line a moved stop paused on and which line to name; called by {@link describeBoundPlace} only for a stop that paused on another line than the declared one.
+ * Words the sentence that tells an agent which line a moved stop paused on and which line to explain; called by {@link describeBoundPlace} only for a stop that paused on another line than the declared one.
  * @param declared - The snapshot's declared stop.
  * @param bound - The position the snapshot was committed at: where the debugger paused at the stop's breakpoint.
  * @param pausable - Where the requested line can pause; the sentence then ends with which column (and, for another line than the declared one, which line) to declare to stop there.
  * @param armed - Where Codebook requested the breakpoint, when the caller knows it ({@link declaredAndBoundSentence}).
- * @returns The sentence: the paused place, the declared line with its configuration path, the line Codebook requested when it is not the declared one, the line to name, and the pausable column when there is one.
+ * @returns The sentence: the paused place, the declared line with its configuration path, the line Codebook requested when it is not the declared one, the line to explain, and the pausable column when there is one.
  * @example
  * describeMovedStop(declared, { line: 23, column: 5 }, undefined, undefined)
- * // => 'src/mode.ts: this stop paused on line 23, column 5. You declared line 22 (configuration.additionalStops[1].source); the debugger paused at its breakpoint on line 23. Name line 23 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner.'
+ * // => 'src/mode.ts: this stop paused on line 23, column 5. You declared line 22 (configuration.additionalStops[1].source); the debugger paused at its breakpoint on line 23. Explain line 23, where the program stands.'
  * describeMovedStop(declared, { line: 23, column: 5 }, undefined, { line: 23 })
- * // => 'src/mode.ts: this stop paused on line 23, column 5. You declared line 22 (configuration.additionalStops[1].source); Codebook requested the breakpoint on line 23 and the debugger paused at it on line 23. Name line 23 …'
+ * // => 'src/mode.ts: this stop paused on line 23, column 5. You declared line 22 (configuration.additionalStops[1].source); Codebook requested the breakpoint on line 23 and the debugger paused at it on line 23. Explain line 23 …'
  */
 function describeMovedStop(
   declared: DeclaredStopOfSnapshot,
@@ -102,7 +102,7 @@ function describeMovedStop(
   return [
     `${source.path}: this stop paused on line ${bound.line}, column ${bound.column}.`,
     declaredAndBoundSentence(declared, bound, armed),
-    `Name line ${bound.line} as the place of this pause in the interpretation, in the learning summary and in your answer to the learner.`,
+    `Explain line ${bound.line}, where the program stands.`,
     // A stop requested after its unmapped declared line is told which line to declare as well, because Codebook chose that line.
     ...(pausable
       ? [
@@ -123,10 +123,10 @@ function describeMovedStop(
  * @returns The places; `place` holds the sentence only when the paused line differs from the declared line, so a stop that paused on its declared line (also at another column) carries none.
  * @example
  * describeBoundPlace({ declared, bound: { line: 23, column: 5 } }).place
- * // => 'src/mode.ts: this stop paused on line 23, column 5. You declared line 22 (configuration.additionalStops[1].source); the debugger paused at its breakpoint on line 23. Name line 23 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner.'
+ * // => 'src/mode.ts: this stop paused on line 23, column 5. You declared line 22 (configuration.additionalStops[1].source); the debugger paused at its breakpoint on line 23. Explain line 23, where the program stands.'
  * describeBoundPlace({ declared, bound: { line: 22, column: 12 } }).place // => undefined
  * describeBoundPlace({ declared, bound: { line: 23, column: 5 }, pausable: { line: 22, column: 3 } }).place
- * // => '… Name line 23 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner. Line 22 can pause at column 3; declare that column to stop there.'
+ * // => '… Explain line 23, where the program stands. Line 22 can pause at column 3; declare that column to stop there.'
  */
 export function describeBoundPlace(input: {
   declared: DeclaredStopOfSnapshot

@@ -126,7 +126,7 @@ async function observedReadinessRequest(
   }
 }
 
-/** Acquires one owned process group synchronously for {@link ConfiguredBrowserRun}, exposing cancellable readiness and bounded shutdown. @param inspectServer - Whether to open the native server inspector. @param port - The project's own port ({@link readDeclaredDevelopmentPort}); required, so no caller can skip the lookup and the app is never started on another port. @param nextExecutable - The verified `dist/bin/next` the launch runs ({@link ResolvedNextPackage.nextExecutable}); defaults to the one under `target`'s own `node_modules`, today's launch. @param outputMask - For the Next server only (no `spec`): masks values the shared redactor leaves in the output it journals and quotes, such as cookie and query values ({@link maskNextServerOutput}); a Next run passes it for a workspace with a Pages folder. @param nextOptions - For the Next server only: {@link NextLaunchOptions}, such as the library run's `--require` preload. @example const app = launchDevelopmentServer(target, node, record, false, 3165); await app.ready(signal) */
+/** Acquires one owned process group synchronously for {@link ConfiguredBrowserRun}, exposing cancellable readiness and bounded shutdown. @param inspectServer - Whether the server's inspector is waited for: the launch's own arguments open it ({@link NEXT_DEBUG_IMPORT_URL} for Next). @param port - The project's own port ({@link readDeclaredDevelopmentPort}); required, so no caller can skip the lookup and the app is never started on another port. @param nextExecutable - The verified `dist/bin/next` the launch runs ({@link ResolvedNextPackage.nextExecutable}); defaults to the one under `target`'s own `node_modules`, today's launch. @param outputMask - For the Next server only (no `spec`): masks values the shared redactor leaves in the output it journals and quotes, such as cookie and query values ({@link maskNextServerOutput}); a Next run passes it for a workspace with a Pages folder. @param nextOptions - For the Next server only: {@link NextLaunchOptions}, such as the library run's `--require` preload. @example const app = launchDevelopmentServer(target, node, record, false, 3165); await app.ready(signal) */
 export function launchDevelopmentServer(
   target: string,
   node: string,
@@ -148,7 +148,6 @@ export function launchDevelopmentServer(
   // A launcher's own mask wins; the Next server takes the caller's output mask, extended with the identity secret.
   const nextOutput = nextOutputHandling(outputMask, identitySecret)
   const mask = spec?.mask ?? nextOutput.mask
-  if (inspectServer && !spec) arguments_.push('--inspect', '127.0.0.1:0')
   const serverName = spec?.name ?? 'Next'
   const child = spawn(node, arguments_, {
     cwd: target,
@@ -304,10 +303,14 @@ export function launchDevelopmentServer(
         // A launcher that knows its own listening evidence says so; the origin is still the declared port.
         if (spec?.isListening?.(log.toString('utf8')))
           return `http://127.0.0.1:${declaredPort}`
-        // Process chunks may split a port; only a received delimiter proves its complete value. Only the declared port counts: another local URL in the log (an API, a proxy) is not the app's origin (F552).
-        return new RegExp(`http://127\\.0\\.0\\.1:${declaredPort}(?=\\D)`).exec(
-          log.toString('utf8'),
-        )?.[0]
+        // Next says `Local: http://localhost:<port>` once it listens. Process chunks may split a port; only a received delimiter proves its complete value. Only that line with the declared port counts: the project's own settings may print the same address earlier, and another local URL (an API, a proxy) is not the app's origin (F552).
+        if (
+          new RegExp(`Local:\\s+http://localhost:${declaredPort}(?=\\D)`).test(
+            log.toString('utf8'),
+          )
+        )
+          return `http://127.0.0.1:${declaredPort}`
+        return undefined
       },
       `owned ${serverName} listener`,
       REPOSITORY_SETUP_TIMEOUT_MS,
@@ -558,7 +561,7 @@ export function launchDevelopmentServer(
      * @returns The origin and the structured answer.
      * @throws What the listener wait throws (an exit before listening carries the masked output tail), and a failed request.
      * @example
-     * await app.readyEntry(signal, '/dashboard') // => { origin: 'http://127.0.0.1:3000', entry: { status: 307, location: { sameOrigin: true, path: '/login' } } }
+     * await app.readyEntry(signal, '/shop') // => { origin: 'http://127.0.0.1:3000', entry: { status: 307, location: { sameOrigin: true, path: '/login' } } }
      */
     async readyEntry(
       signal: AbortSignal,

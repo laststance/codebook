@@ -1,9 +1,4 @@
-import {
-  access,
-  constants as fsConstants,
-  mkdir,
-  readFile,
-} from 'node:fs/promises'
+import { access, constants as fsConstants, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
@@ -13,8 +8,8 @@ import {
   SWIFT_TEST_BUILD_FAILURE_LINES,
   SWIFT_TEST_BUILD_TIMEOUT_MS,
 } from '../constants'
-import { sha256 } from '../runtimeSupport/utils/sha256'
 
+import { assertSwiftSourcesUnchanged } from './assertSwiftSourcesUnchanged'
 import type { BuildClock, BuildSpawner } from './buildProcessTypes'
 import type { SwiftTestPlan } from './planSwiftTestExecution'
 import { type FileIdentity, readFileIdentity } from './readFileIdentity'
@@ -104,19 +99,6 @@ function assertCompiled(end: RustCommandEnd, says: string): void {
     )
 }
 
-/** Reads every cited file again: the program must hold the lines the article shows. */
-async function assertSourcesUnchanged(plan: SwiftTestPlan): Promise<void> {
-  for (const file of [plan.test, ...plan.stops]) {
-    const bytes = await readFile(file.realPath).catch(() => undefined)
-    if (!bytes || sha256(bytes) !== file.hash)
-      throw swiftBuildError(
-        'source-changed',
-        `"${file.declaredPath}" changed while the test program was compiled, so the program may not hold the cited lines; the test did not run.`,
-        { path: file.declaredPath },
-      )
-  }
-}
-
 /** Says whether a file can be read, and for a program, run. */
 function isUsable(path: string, mode: number): Promise<boolean> {
   return access(path, mode).then(
@@ -176,7 +158,7 @@ export async function buildSwiftTestProgram(
     end,
     compilerSays(end, { workspace: plan.workspace, folders: [folder] }),
   )
-  await assertSourcesUnchanged(plan)
+  await assertSwiftSourcesUnchanged([plan.test, ...plan.stops])
   const executableIdentity = readFileIdentity(executable)
   if (!executableIdentity || !(await isUsable(executable, fsConstants.X_OK)))
     throw swiftBuildError(

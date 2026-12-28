@@ -13,14 +13,14 @@ const upTo =
 // protects=the learner who reads a function's or a file's name over a narrow column; fails_when=the name is cut in the middle of one of its parts although the part has a line of its own.
 for (const { word, characters, lines } of [
   {
-    word: 'fetchFilteredInvoices',
+    word: 'fetchReservedBookings',
     characters: 9,
-    lines: ['fetch', 'Filtered', 'Invoices'],
+    lines: ['fetch', 'Reserved', 'Bookings'],
   },
   {
-    word: 'app/lib/data.test.ts',
+    word: 'app/desk/data.test.ts',
     characters: 9,
-    lines: ['app/lib/', 'data.', 'test.ts'],
+    lines: ['app/desk/', 'data.', 'test.ts'],
   },
   { word: 'PostgreSQL', characters: 7, lines: ['Postgre', 'SQL'] },
   { word: 'HTTPServer', characters: 6, lines: ['HTTP', 'Server'] },
@@ -45,10 +45,10 @@ test('a word without parts is broken between its letters', () => {
 // protects=names that have room; fails_when=a word that fits is broken all the same.
 test('a word that fits its column stays whole', () => {
   // Act
-  const broken = breakWideWord('createInvoice', upTo(13))
+  const broken = breakWideWord('createBooking', upTo(13))
 
   // Assert
-  assert.deepEqual(broken, ['createInvoice'])
+  assert.deepEqual(broken, ['createBooking'])
 })
 
 // protects=the page, which must not hang or lose a name in a column narrower than a letter; fails_when=the function drops the letters that fit no line.
@@ -64,9 +64,9 @@ test('a column narrower than a letter still gets every letter', () => {
 test('a word is broken by the function’s own text alone, as the page runs it', () => {
   // Arrange
   const asInPage: unknown = runInNewContext(
-    `(${breakWideWord.toString()})('createInvoice', (text) => text.length <= 7).join('|')`,
+    `(${breakWideWord.toString()})('createBooking', (text) => text.length <= 7).join('|')`,
   )
 
   // Assert
-  assert.equal(asInPage, 'create|Invoice')
+  assert.equal(asInPage, 'create|Booking')
 })

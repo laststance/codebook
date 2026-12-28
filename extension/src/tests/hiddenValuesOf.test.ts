@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { giverOf } from '../utils/giverOf'
 import { looseTextOf } from '../utils/looseTextOf'
-import { textRegionsOf } from '../utils/textRegionsOf'
 import { readFigureSource } from '../wikiFigureSource'
 
 /** A name that stands for a secret, in pieces, so that no scan takes this file for one that holds one. */
@@ -45,31 +43,46 @@ test('the value of a password is read in every language a project writes one in,
   assert.deepEqual(missed, [])
 })
 
-// Value: protects=the reader of the code beside a password: what can be told from a secret stays; fails_when=the reach of a value does not follow from who gives it; why_new=the search hides whole lines, and most of what they hold is no secret; seam=none
-test('a text is hidden everywhere, in code or only beside another version, by who gives it', () => {
+// Value: protects=the reader of the code beside a password: what can be told from a secret stays; fails_when=a short word that is a password hides every line of the project that holds it, or a text beside the password counts as one; why_new=the search hides whole lines, and most of what they hold is no secret; seam=none
+test('a password is hidden everywhere, a short one only beside another version of its file, and the texts beside it nowhere', () => {
   // Act
   const values = {
     given: valuesOf('a.ts', `const ${NAME} = 'sunflower'`),
+    small: valuesOf('a.ts', `const ${NAME} = 'dev'`),
+    number: valuesOf('a.py', `${NAME} = '777'`),
+    shownElsewhere: valuesOf('a.ts', `const ${NAME} = 'admin'`, "is('admin')"),
     passed: valuesOf('a.ts', `connect('winter-lake', 'pin-77', ${NAME})`),
     class: valuesOf('a.tsx', `<A ${NAME}={p} className="pin-77" />`),
     label: valuesOf('a.tsx', `<A ${NAME}={p} label="winter-lake" />`),
     module: valuesOf('a.ts', `import { ${NAME} } from './winter-lake'`),
     kind: valuesOf('a.ts', `const ${NAME} = 'string'`),
-    small: valuesOf('a.ts', `const ${NAME} = 'dev'`),
-    again: valuesOf('a.ts', `ask(${NAME}Of(x), 'Try')`, "say('Try')"),
   }
 
   // Assert
   assert.deepEqual(values, {
     given: ['sunflower | everywhere'],
-    passed: ['winter-lake | code', 'pin-77 | everywhere'],
+    small: ['dev | versions'],
+    number: ['777 | versions'],
+    shownElsewhere: [],
+    passed: [],
     class: [],
-    label: ['winter-lake | versions'],
+    label: [],
     module: [],
     kind: [],
-    small: ['dev | versions'],
-    again: [],
   })
+})
+
+// Value: protects=a password that the code puts together from pieces; fails_when=only the pieces are looked for, so another file shows the whole of it; why_new=each piece is hidden by itself since the code around it stays; seam=none
+test('a password written in pieces is known as a whole, too', () => {
+  // Act
+  const values = valuesOf('a.ts', `const ${NAME} = 'winter-' + 'lake-77'`)
+
+  // Assert
+  assert.deepEqual(values, [
+    'winter- | everywhere',
+    'lake-77 | everywhere',
+    'winter-lake-77 | everywhere',
+  ])
 })
 
 // Value: protects=the figures of a project that holds a very long hidden text, such as a key or a whole page in a string; fails_when=a pattern is built from the text and the engine refuses it, so no figure of the page can be drawn; why_new=found by a probe over this repository; seam=none
@@ -111,40 +124,42 @@ test('a text is read without what joins and escapes it, and keeps the signs that
   assert.deepEqual(looseTextOf('a%23b').places, [0, 1, 4, 5])
 })
 
-// Value: protects=the decision which text of a hidden line is the secret; fails_when=the name of another field, the argument of another function or a type between a name and its sign is taken for the giver; why_new=the reach of every value rests on it; seam=the reading by itself
-test('the name that gives a value is found through types, choices, arrows, lists and calls', () => {
-  // Arrange: the value is '@'.
-  const cases: [text: string, giver: string][] = [
-    [`const ${NAME} = '@'`, 'secret'],
-    [`const ${NAME}: string = '@'`, 'secret'],
-    [`const ${NAME} = isOld ? 'a' : '@'`, 'secret'],
-    [`const ${NAME} = () => '@'`, 'secret'],
-    [`const ${NAME} =\n  'a' +\n  '@'`, 'secret'],
-    [`login(${NAME}, '@')`, 'secret'],
-    [`set${NAME}('@')`, 'nobody'],
-    [`set_${NAME}('@')`, 'secret'],
-    [`if (${NAME} === '@') open()`, 'secret'],
-    ["headers.set('x-api-key', '@')", 'secret'],
-    [`<A ${NAME}={'@'} />`, 'secret'],
-    ["const tokens = { room: 'a', door: '@' }", 'under'],
-    [`<A ${NAME} = "a" label="@" />`, 'other'],
-    [`<A ${NAME}="a" class="@" />`, 'public'],
-    [`<A ${NAME} type="a" value="@" />`, 'nobody'],
-    [`connect('admin', '@', ${NAME})`, 'nobody'],
-    [`const ${NAME} = 'a'; log('@')`, 'nobody'],
+// Value: protects=the decision which text of a line is the secret; fails_when=a type, a choice, an arrow or a call between a name and its text hides the giver, or the argument of another function or the text of another field is taken for a secret; why_new=what is hidden rests on it; seam=none
+test('the text that the name of a secret gives is found through types, choices, arrows, lists and calls, and no other text is taken for one', () => {
+  // Arrange
+  const given = [
+    `const ${NAME} = 'sunflower'`,
+    `const ${NAME}: string = 'sunflower'`,
+    `const ${NAME} = isOld ? 'a' : 'sunflower'`,
+    `const ${NAME} = () => 'sunflower'`,
+    `const ${NAME} =\n  'a' +\n  'sunflower'`,
+    `set${NAME[0]!.toUpperCase()}${NAME.slice(1)}('sunflower')`,
+    `set_${NAME}('sunflower')`,
+    `if (${NAME} === 'sunflower') open()`,
+    "headers.set('x-api-key', 'sunflower')",
+    `<A ${NAME}={'sunflower'} />`,
+    `const ${NAME}s = { room: 'a', door: 'sunflower' }`,
   ]
+  const beside = [
+    `login(${NAME}, 'sunflower')`,
+    `<A ${NAME} = "a" label="sunflower" />`,
+    `<A ${NAME}="a" class="sunflower" />`,
+    `<A ${NAME} type="a" title="sunflower" />`,
+    `connect('admin', 'sunflower', ${NAME})`,
+    `const ${NAME} = 'a'; log('sunflower')`,
+    `const ${NAME} = read('sunflower')`,
+    `if (${NAME}) open('sunflower')`,
+  ]
+  const isHidden = (text: string): boolean =>
+    valuesOf('a.tsx', ...text.split('\n')).some((value) =>
+      value.startsWith('sunflower'),
+    )
 
   // Act
-  const givers = cases.map(([text]) => {
-    const ends = new Map(
-      textRegionsOf(text, 'a.tsx').map((region) => [region.end, region]),
-    )
-    return giverOf(text, text.indexOf('@') - 1, (end) => ends.get(end))
-  })
+  const missed = given.filter((text) => !isHidden(text))
+  const taken = beside.filter(isHidden)
 
   // Assert
-  assert.deepEqual(
-    givers,
-    cases.map(([, giver]) => giver),
-  )
+  assert.deepEqual(missed, [])
+  assert.deepEqual(taken, [])
 })

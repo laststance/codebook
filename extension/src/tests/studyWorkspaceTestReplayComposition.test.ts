@@ -1930,7 +1930,7 @@ test('an agent’s Return to Live that supersedes an entering test replay leaves
       {
         testReplay: harness.reader.inspect().view?.nodeHistory?.header.studyId,
         summaryHoldsReaderDocument: harness.summary.webview.html.includes(
-          'id="learning-title"',
+          'id="learning-material"',
         ),
       },
       { testReplay: undefined, summaryHoldsReaderDocument: false },
@@ -2064,7 +2064,7 @@ test('an agent’s Return to Live that supersedes an entering and a waiting test
       {
         testReplay: harness.reader.inspect().view?.nodeHistory?.header.studyId,
         summaryHoldsReaderDocument: harness.summary.webview.html.includes(
-          'id="learning-title"',
+          'id="learning-material"',
         ),
       },
       { testReplay: undefined, summaryHoldsReaderDocument: false },

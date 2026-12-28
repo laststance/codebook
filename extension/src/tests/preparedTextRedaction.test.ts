@@ -103,14 +103,14 @@ test('an extension password input is masked in the served manifest configuration
   const pendingClick = pending?.configuration.clicks[0]
   const typedClick = typed?.configuration.clicks[0]
   assert.deepEqual(
-    pendingClick?.kind === 'reload' ? undefined : pendingClick?.inputs,
+    pendingClick?.kind === 'click' ? pendingClick.inputs : undefined,
     [
       { selector: '#user', text: '[pending]' },
       { selector: '#pw', text: '[pending]' },
     ],
   )
   assert.deepEqual(
-    typedClick?.kind === 'reload' ? undefined : typedClick?.inputs,
+    typedClick?.kind === 'click' ? typedClick.inputs : undefined,
     [
       { selector: '#user', text: 'learner@example.invalid' },
       { selector: '#pw', text: '[masked]' },

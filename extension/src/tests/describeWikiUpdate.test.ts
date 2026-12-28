@@ -70,25 +70,25 @@ test('the running line of a VS Code update ends with what to do after a refused 
   // Assert
   assert.equal(
     sentenceOf(requested),
-    'Updating LLM Wiki… The request went to the VS Code chat at 21:03. Follow it there and approve the steps it asks for. Codebook watches for the new site for up to 10 minutes. This site stays readable. After a refused step press Cancel in the editor’s status bar; otherwise Codebook keeps watching for the whole 10 minutes.',
+    'Updating LLM Wiki… The request went to the VS Code chat at 21:03. Follow it there and approve the steps it asks for. Codebook watches for the new site until nothing is written for 10 minutes. This site stays readable. After a refused step press Cancel in the editor’s status bar; otherwise Codebook keeps watching until nothing is written for 10 minutes.',
   )
   assert.equal(
     sentenceOf(staged),
-    'Updating LLM Wiki… The VS Code chat is preparing a new site (request sent 21:03). Approve the steps it asks for. Codebook watches for the publish for up to 10 minutes. This site stays readable. After a refused step press Cancel in the editor’s status bar; otherwise Codebook keeps watching for the whole 10 minutes.',
+    'Updating LLM Wiki… The VS Code chat is preparing a new site (request sent 21:03). Approve the steps it asks for. Codebook watches for the publish until nothing is written for 10 minutes. This site stays readable. After a refused step press Cancel in the editor’s status bar; otherwise Codebook keeps watching until nothing is written for 10 minutes.',
   )
   assert.equal(
     sentenceOf(inCursor),
-    'Updating LLM Wiki… Cursor Agent started at 21:03 and may take up to 10 minutes. Cancel it from the notification in Cursor. This site stays readable.',
+    'Updating LLM Wiki… Cursor Agent started at 21:03. Codebook stops it when it writes nothing for 10 minutes. Cancel it from the notification in Cursor. This site stays readable.',
   )
 })
 
-test('a running VS Code update sends the learner to the chat and names the 15 minute watch', () => {
+test('a running VS Code update sends the learner to the chat and names how long it is watched', () => {
   // Arrange
   const status = {
     state: 'running',
     host: 'vscode',
     startedAt: '2026-10-03T12:03:00.000Z',
-    timeoutMs: 900_000,
+    timeoutMs: 1_200_000,
     candidateStaged: false,
     ...place,
   } as const
@@ -102,7 +102,7 @@ test('a running VS Code update sends the learner to the chat and names the 15 mi
   // Assert
   assert.deepEqual(described, {
     lead: 'Updating LLM Wiki…',
-    rest: ' The request went to the VS Code chat at 21:03. Follow it there and approve the steps it asks for. Codebook watches for the new site for up to 15 minutes. This site stays readable. If you refuse a step of the chat, press Cancel in the editor’s status bar; otherwise Codebook keeps watching for the whole 15 minutes.',
+    rest: ' The request went to the VS Code chat at 21:03. Follow it there and approve the steps it asks for. Codebook watches for the new site until nothing is written for 20 minutes. This site stays readable. If you refuse a step of the chat, press Cancel in the editor’s status bar; otherwise Codebook keeps watching until nothing is written for 20 minutes.',
     detail: [],
     output: 'Output: .codebook/wiki',
     offerReload: false,
@@ -114,7 +114,7 @@ test('a running update whose agent has staged a candidate says a new site is bei
   const running = {
     state: 'running',
     startedAt: '2026-10-03T12:03:00.000Z',
-    timeoutMs: 900_000,
+    timeoutMs: 1_200_000,
     candidateStaged: true,
     ...place,
   } as const
@@ -127,11 +127,11 @@ test('a running update whose agent has staged a candidate says a new site is bei
   // Assert
   assert.equal(
     sentenceOf(inVsCode),
-    'Updating LLM Wiki… The VS Code chat is preparing a new site (request sent 21:03). Approve the steps it asks for. Codebook watches for the publish for up to 15 minutes. This site stays readable. If you refuse a step of the chat, press Cancel in the editor’s status bar; otherwise Codebook keeps watching for the whole 15 minutes.',
+    'Updating LLM Wiki… The VS Code chat is preparing a new site (request sent 21:03). Approve the steps it asks for. Codebook watches for the publish until nothing is written for 20 minutes. This site stays readable. If you refuse a step of the chat, press Cancel in the editor’s status bar; otherwise Codebook keeps watching until nothing is written for 20 minutes.',
   )
   assert.equal(
     sentenceOf(inCursor),
-    'Updating LLM Wiki… Cursor Agent is preparing a new site (started 21:03, up to 15 minutes). Cancel it from the notification in Cursor. This site stays readable.',
+    'Updating LLM Wiki… Cursor Agent is preparing a new site (started 21:03). Codebook stops it when it writes nothing for 20 minutes. Cancel it from the notification in Cursor. This site stays readable.',
   )
 })
 
@@ -141,7 +141,7 @@ test('a running Cursor update names the agent, its bound and where to cancel it'
     state: 'running',
     host: 'cursor',
     startedAt: '2026-10-03T12:03:00.000Z',
-    timeoutMs: 900_000,
+    timeoutMs: 1_200_000,
     candidateStaged: false,
     ...place,
   } as const
@@ -155,7 +155,7 @@ test('a running Cursor update names the agent, its bound and where to cancel it'
   // Assert
   assert.equal(
     sentenceOf(described),
-    'Updating LLM Wiki… Cursor Agent started at 21:03 and may take up to 15 minutes. Cancel it from the notification in Cursor. This site stays readable.',
+    'Updating LLM Wiki… Cursor Agent started at 21:03. Codebook stops it when it writes nothing for 20 minutes. Cancel it from the notification in Cursor. This site stays readable.',
   )
 })
 
@@ -275,7 +275,7 @@ test('a failure after the site was replaced says so and never claims the old sit
     host: 'vscode',
     finishedAt,
     reason:
-      'The editor agent published a new Wiki, but 2 source files changed while it worked (first: app/lib/actions.ts). Press Update LLM Wiki again.',
+      'The editor agent published a new Wiki, but 2 source files changed while it worked (first: app/desk/actions.ts). Press Update LLM Wiki again.',
     site: 'replaced',
     ...place,
   } as const
@@ -286,7 +286,7 @@ test('a failure after the site was replaced says so and never claims the old sit
   // Assert
   assert.equal(
     sentenceOf(described),
-    'Update needs another run (21:10): The editor agent published a new Wiki, but 2 source files changed while it worked (first: app/lib/actions.ts). Press Update LLM Wiki again. This run replaced the site on disk.',
+    'Update needs another run (21:10): The editor agent published a new Wiki, but 2 source files changed while it worked (first: app/desk/actions.ts). Press Update LLM Wiki again. This run replaced the site on disk.',
   )
 })
 
@@ -412,7 +412,8 @@ test('a VS Code watch that ran out says what held when it stopped in words a lat
     state: 'timed-out',
     host: 'vscode',
     finishedAt,
-    timeoutMs: 900_000,
+    timeoutMs: 1_200_000,
+    wasSilent: true,
     site: 'kept',
     ...place,
   } as const
@@ -426,8 +427,41 @@ test('a VS Code watch that ran out says what held when it stopped in words a lat
   // Assert
   assert.equal(
     sentenceOf(described),
-    'No new site appeared within 15 minutes, so Codebook stopped watching at 21:18. Nothing had been replaced by then. Check the VS Code chat: answer it if it waits for you; let it finish if it is still working (it can still publish, and the Wiki page says when it has). If it stopped or reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for that chat.',
+    'No new site appeared: nothing was written for 20 minutes, so Codebook stopped watching at 21:18. Nothing had been replaced by then. Check the VS Code chat: answer it if it waits for you; let it finish if it is still working (it can still publish, and the Wiki page says when it has). If it stopped or reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for that chat.',
   )
+})
+
+test('an update that kept writing until its last limit is said to have taken too long, not to have written nothing', () => {
+  // Arrange
+  const ended = {
+    state: 'timed-out',
+    finishedAt,
+    timeoutMs: 14_400_000,
+    site: 'kept',
+    ...place,
+  } as const
+
+  // Act
+  const [cursor, vscode, devin] = (['cursor', 'vscode', 'devin'] as const).map(
+    (host) =>
+      sentenceOf(
+        describeWikiUpdate(
+          { ...ended, host },
+          { ...wording, formatTime: () => '21:18' },
+        ),
+      ) ?? '',
+  )
+
+  // Assert
+  assert.match(
+    cursor ?? '',
+    /^Update timed out: Cursor Agent did not finish within 240 minutes and was stopped at 21:18\./,
+  )
+  for (const sentence of [vscode, devin])
+    assert.match(
+      sentence ?? '',
+      /^No new site appeared within 240 minutes, so Codebook stopped watching at 21:18\./,
+    )
 })
 
 test('a Cursor update that ran past its bound says the agent was stopped and the site is kept', () => {
@@ -436,7 +470,8 @@ test('a Cursor update that ran past its bound says the agent was stopped and the
     state: 'timed-out',
     host: 'cursor',
     finishedAt,
-    timeoutMs: 900_000,
+    timeoutMs: 1_200_000,
+    wasSilent: true,
     site: 'kept',
     ...place,
   } as const
@@ -450,7 +485,7 @@ test('a Cursor update that ran past its bound says the agent was stopped and the
   // Assert
   assert.equal(
     sentenceOf(described),
-    'Update timed out: Cursor Agent did not finish within 15 minutes and was stopped at 21:18. The last usable site is kept. Press Update LLM Wiki to try again.',
+    'Update timed out: Cursor Agent wrote nothing for 20 minutes and was stopped at 21:18. The last usable site is kept. Press Update LLM Wiki to try again.',
   )
 })
 
@@ -688,7 +723,7 @@ test('the bound a running update names is counted in the minute length its calle
   // Assert
   assert.equal(
     sentenceOf(described),
-    'Updating LLM Wiki… Cursor Agent started at 21:10 and may take up to 3 minutes. Cancel it from the notification in Cursor. This site stays readable.',
+    'Updating LLM Wiki… Cursor Agent started at 21:10. Codebook stops it when it writes nothing for 3 minutes. Cancel it from the notification in Cursor. This site stays readable.',
   )
 })
 
@@ -719,11 +754,23 @@ test('a watch that ran out, a Cursor run past its bound and a file conflict that
 
   // Act
   const watchThatRanOut = describeWikiUpdate(
-    { state: 'timed-out', host: 'vscode', timeoutMs: 900_000, ...replaced },
+    {
+      state: 'timed-out',
+      host: 'vscode',
+      timeoutMs: 1_200_000,
+      wasSilent: true,
+      ...replaced,
+    },
     wording,
   )
   const cursorPastItsBound = describeWikiUpdate(
-    { state: 'timed-out', host: 'cursor', timeoutMs: 900_000, ...replaced },
+    {
+      state: 'timed-out',
+      host: 'cursor',
+      timeoutMs: 1_200_000,
+      wasSilent: true,
+      ...replaced,
+    },
     wording,
   )
   const fileConflict = describeWikiUpdate(
@@ -740,11 +787,11 @@ test('a watch that ran out, a Cursor run past its bound and a file conflict that
   // Assert
   assert.equal(
     sentenceOf(watchThatRanOut),
-    'No new site appeared within 15 minutes, so Codebook stopped watching at 21:10. The site on disk changed during the watch; check the freshness label above.',
+    'No new site appeared: nothing was written for 20 minutes, so Codebook stopped watching at 21:10. The site on disk changed during the watch; check the freshness label above.',
   )
   assert.equal(
     sentenceOf(cursorPastItsBound),
-    'Update timed out: Cursor Agent did not finish within 15 minutes and was stopped at 21:10 after it replaced the site on disk; check the freshness label above.',
+    'Update timed out: Cursor Agent wrote nothing for 20 minutes and was stopped at 21:10 after it replaced the site on disk; check the freshness label above.',
   )
   assert.equal(
     sentenceOf(fileConflict),
@@ -923,7 +970,7 @@ test('the running line of a VS Code update whose output lies outside the project
     state: 'running',
     host: 'vscode',
     startedAt: '2026-10-03T12:00:00.000Z',
-    timeoutMs: 900_000,
+    timeoutMs: 1_200_000,
     candidateStaged: false,
     isOutputOutsideProject: true,
     outputDirectory: '/srv/wiki',
@@ -936,7 +983,7 @@ test('the running line of a VS Code update whose output lies outside the project
   // Assert
   assert.equal(
     sentenceOf(described),
-    'Updating LLM Wiki… The request went to the VS Code chat at 21:10. Follow it there and approve the steps it asks for. Codebook watches for the new site for up to 15 minutes. This site stays readable. This Wiki’s output lies outside the project, so the chat will ask to approve each step there; an output inside the project (codebook.wikiOutputDirectory) needs none. If you refuse a step of the chat, press Cancel in the editor’s status bar; otherwise Codebook keeps watching for the whole 15 minutes.',
+    'Updating LLM Wiki… The request went to the VS Code chat at 21:10. Follow it there and approve the steps it asks for. Codebook watches for the new site until nothing is written for 20 minutes. This site stays readable. This Wiki’s output lies outside the project, so the chat will ask to approve each step there; an output inside the project (codebook.wikiOutputDirectory) needs none. If you refuse a step of the chat, press Cancel in the editor’s status bar; otherwise Codebook keeps watching until nothing is written for 20 minutes.',
   )
 })
 
@@ -1050,7 +1097,7 @@ test('a generation’s running and ended states show no update sentence on the p
         runKind: 'generate',
         host: 'vscode',
         startedAt: finishedAt,
-        timeoutMs: 3_300_000,
+        timeoutMs: 1_200_000,
         candidateStaged: false,
         ...place,
       },

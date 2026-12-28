@@ -160,7 +160,7 @@ test('the stamp names a file id above 2^53 exactly, so a manifest written anew w
   }
 })
 
-// Value: protects=the looks of an update's watch, one every two seconds for fifteen minutes, in a project whose Wiki folder's path holds a link; fails_when=each look lists the folder the link leads to with all its subfolders (2.2 s a look for a link to /usr), row 185; why_new=Cycle 0046 row 185; seam=none (a junction on Windows, which needs no right)
+// Value: protects=the looks of an update's watch, one every two seconds, in a project whose Wiki folder's path holds a link; fails_when=each look lists the folder the link leads to with all its subfolders (2.2 s a look for a link to /usr), row 185; seam=none (a junction on Windows, which needs no right)
 test('the stamp of a Wiki folder whose own path holds a link counts no folder of the folder the link leads to', async () => {
   // Arrange: a folder with two subfolders and no manifest, and a link to it where the Wiki folder would be.
   const project = await mkdtemp(join(tmpdir(), 'codebook-wiki-stamp-'))

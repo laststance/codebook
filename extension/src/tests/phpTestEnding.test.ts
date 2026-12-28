@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { PHP_TEST_RUN_TIMEOUT_MS } from '../constants'
+import { PROGRAM_RUNNING_TIMEOUT_MS } from '../constants'
 import { StudyError } from '../errors'
 import type { PhpRunOutcome } from '../phpDebugTypes'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
@@ -230,7 +230,7 @@ test('a test that runs into its time limit fails once, also when it ends in the 
     runClock: {
       now: () => performance.now(),
       set: (callback, delayMs) => {
-        if (delayMs > 100_000 && delayMs <= PHP_TEST_RUN_TIMEOUT_MS)
+        if (delayMs > 250_000 && delayMs <= PROGRAM_RUNNING_TIMEOUT_MS)
           expire = callback
         return () => undefined
       },
@@ -250,7 +250,7 @@ test('a test that runs into its time limit fails once, also when it ends in the 
   // Assert
   assert.equal(
     view.runFailure?.message,
-    'The PHP test ran for 120 seconds in all, outside its pauses, without ending.',
+    'The PHP test ran for 300 seconds in all, outside its pauses, without ending.',
   )
   assert.deepEqual(heard.end, [
     {

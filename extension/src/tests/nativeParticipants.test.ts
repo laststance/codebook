@@ -2051,7 +2051,7 @@ test('a pause the debugger makes for itself in the browser while a server stop i
   harness.announceScript(
     'browser',
     'actions',
-    'webpack-internal:///(app-pages-browser)/./app/lib/actions.ts',
+    'webpack-internal:///(app-pages-browser)/./app/desk/actions.ts',
   )
   // Act: the browser's adapter hits its own entry breakpoint and resumes it.
   harness.emitUnannouncedPause('browser', {
@@ -2084,12 +2084,13 @@ test('a pause the debugger makes for itself in the browser while a server stop i
     { ...detail, pausedForMs: 'an integer, checked above' },
     {
       participant: 'browser',
-      url: 'webpack-internal:///(app-pages-browser)/./app/lib/actions.ts',
+      url: 'webpack-internal:///(app-pages-browser)/./app/desk/actions.ts',
       line: 1,
       column: 1,
       functionName: '',
       hitBreakpoints: ['br:2:0:0:actions'],
-      place: 'webpack-internal:///(app-pages-browser)/./app/lib/actions.ts 1:1',
+      place:
+        'webpack-internal:///(app-pages-browser)/./app/desk/actions.ts 1:1',
       pausedForMs: 'an integer, checked above',
     },
   )
@@ -2199,7 +2200,7 @@ test('a pause the debugger makes for itself in the browser while a server stop i
   harness.announceScript(
     'browser',
     'actions',
-    'webpack-internal:///(app-pages-browser)/./app/lib/actions.ts',
+    'webpack-internal:///(app-pages-browser)/./app/desk/actions.ts',
   )
   // Act: the browser's adapter hits its own entry breakpoint and resumes it; then both declared stops are continued.
   harness.emitUnannouncedPause('browser', {
@@ -3085,7 +3086,7 @@ test('a server stop whose binding is first known at its pause and lies past a li
   assert.ok('text' in inspection)
   assert.equal(
     JSON.parse(JSON.parse(inspection.text).content).place,
-    'src/mode.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); the debugger paused at its breakpoint on line 2. Name line 2 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner. Line 1 can pause at column 1; declare that column to stop there.',
+    'src/mode.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); the debugger paused at its breakpoint on line 2. Explain line 2, where the program stands. Line 1 can pause at column 1; declare that column to stop there.',
   )
   assert.equal(harness.run.view().failures.length, 0)
 })
@@ -3434,7 +3435,7 @@ test('a server stop the debugger binds and pauses across a line that has a mappe
   assert.equal(harness.run.view().snapshots.length, 0)
 })
 
-// Cycle 0046 (row 8, F21-F2): red while the rule counted every mapped line between: a server stop declared above `export async function authenticate(` was bound at its first statement and refused at the pause, after the input, with "line 27 between the declared line 26 and line 32 has a mapped position" (VS Code).
+// Cycle 0046 (row 8, F21-F2): red while the rule counted every mapped line between: a server stop declared above `export async function checkInGuest(` was bound at its first statement and refused at the pause, after the input, with "line 27 between the declared line 26 and line 32 has a mapped position" (VS Code).
 test('a server stop on a function head whose lines have mapped positions but no break locations is captured where the debugger paused, and the journal names the break locations that decided it', async (context) => {
   // Arrange: lines 1 to 3 are the function's head, its parameter and `) {`, line 4 its first statement; every line is mapped, and the debugger lists a break location on line 4 only. The breakpoint requested at 1:1 binds at 4:1 and the runtime pauses there.
   const harness = await nativeParticipantsHarness(context, ['server'], {
@@ -3442,7 +3443,7 @@ test('a server stop on a function head whose lines have mapped positions but no 
     fixture: {
       server: {
         source:
-          'export async function authenticate(\n  mode,\n) {\n  return mode\n}\n',
+          'export async function checkInGuest(\n  mode,\n) {\n  return mode\n}\n',
         citationEndLine: 5,
       },
     },
@@ -3494,7 +3495,7 @@ for (const moment of ['after the input', 'before the input'] as const)
       fixture: {
         server: {
           source:
-            'export async function authenticate(\n  mode,\n) {\n  return mode\n}\n',
+            'export async function checkInGuest(\n  mode,\n) {\n  return mode\n}\n',
           citationEndLine: 5,
         },
       },
@@ -3541,7 +3542,7 @@ test('a server stop whose pending breakpoint the debugger reports verified past 
     fixture: {
       server: {
         source:
-          'export async function authenticate(\n  mode,\n) {\n  return mode\n}\n',
+          'export async function checkInGuest(\n  mode,\n) {\n  return mode\n}\n',
         citationEndLine: 5,
       },
     },
@@ -3595,7 +3596,7 @@ test('a server stop whose pending breakpoint the debugger reports verified past 
     fixture: {
       server: {
         source:
-          'export async function authenticate(\n  mode,\n) {\n  return mode\n}\n',
+          'export async function checkInGuest(\n  mode,\n) {\n  return mode\n}\n',
         citationEndLine: 5,
       },
     },
@@ -3681,7 +3682,7 @@ test('a server stop bound past a line of its function where the debugger can pau
     fixture: {
       server: {
         source:
-          'export async function authenticate(\n  mode,\n) {\n  return mode\n}\n',
+          'export async function checkInGuest(\n  mode,\n) {\n  return mode\n}\n',
         citationEndLine: 5,
       },
     },
@@ -3714,7 +3715,7 @@ test('a server stop bound past a line of its function where the debugger can pau
 test('a server stop the debugger binds and pauses two lines below fails when the sealed map is too large to scan the line between', async (context) => {
   // Arrange: the scan stops at its generated-line limit before the only mapped segment.
   const harness = await nativeParticipantsHarness(context, ['server'], {
-    mappings: { server: `${';'.repeat(100_000)}AAAA` },
+    mappings: { server: `${';'.repeat(1_000_000)}AAAA` },
     fixture: {
       server: { source: THREE_LINE_SERVER_SOURCE, citationEndLine: 3 },
     },
@@ -3743,7 +3744,7 @@ test('a server stop the debugger binds and pauses two lines below fails when the
 test('a server stop on the first line of a declaration over several lines in a partly scanned module the server has not loaded is refused before the input, naming the line after the statement', async (context) => {
   // Arrange: lines 1 to 3 declare mode through a call over several lines and line 4 reads it; the citation covers lines 1 to 4. The scan stops at its segment limit before any mapping, and the server loads the module only when the input runs.
   const harness = await nativeParticipantsHarness(context, ['server'], {
-    mappings: { server: `${'A,'.repeat(200_000)}A;AACA;AACA;AACA` },
+    mappings: { server: `${'A,'.repeat(4_000_000)}A;AACA;AACA;AACA` },
     fixture: {
       server: {
         source: 'export const mode = pick(\n  "display",\n)\nuse(mode)\n',
@@ -3778,7 +3779,7 @@ test('a later server stop on a line that declares the binding it requires, in a 
     context,
     ['browser', 'server'],
     {
-      mappings: { server: `${'A,'.repeat(200_000)}A;AACA` },
+      mappings: { server: `${'A,'.repeat(4_000_000)}A;AACA` },
       fixture: {
         server: {
           source: 'export const mode = "display";\nuse(mode)\n',
@@ -3820,7 +3821,7 @@ test('a later server stop on the first line of a declaration over several lines,
     context,
     ['browser', 'server'],
     {
-      mappings: { server: `${'A,'.repeat(200_000)}A;AACA;AACA;AACA` },
+      mappings: { server: `${'A,'.repeat(4_000_000)}A;AACA;AACA;AACA` },
       fixture: {
         server: {
           source: 'export const mode = pick(\n  "display",\n)\nuse(mode)\n',
@@ -4202,7 +4203,7 @@ test('the runtime’s own instrumentation pause and resume in the browser while 
   harness.announceScript(
     'browser',
     'chunk',
-    'webpack-internal:///(app-pages-browser)/./app/ui/chunk.ts',
+    'webpack-internal:///(app-pages-browser)/./app/view/chunk.ts',
   )
   // Act: the browser runtime pauses for a source map and is resumed; then both declared stops are continued.
   harness.emitUnannouncedPause('browser', {
@@ -4623,7 +4624,7 @@ test('130 instrumentation pauses of the runtime leave the journal room for a lat
   harness.announceScript(
     'server',
     'chunk',
-    'webpack-internal:///(action-browser)/./app/lib/chunk.ts',
+    'webpack-internal:///(action-browser)/./app/desk/chunk.ts',
   )
   // Act: the runtime pauses 130 times for a source map and is resumed each time; then the debugger pauses once for its entry breakpoint and resumes it.
   for (let turn = 0; turn < 130; turn++) {

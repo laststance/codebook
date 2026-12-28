@@ -4,6 +4,7 @@ import {
   CHROME_EXTENSION_HISTORY_HEADER_FORMATS,
   CHROME_EXTENSION_HISTORY_SEAL_VERSION,
   CHROME_EXTENSION_PROFILE,
+  EXTENSION_HISTORY_EARLY_STOP_LIMIT,
   EXTENSION_HISTORY_FORMAT_NEWER_TEXT,
   EXTENSION_HISTORY_KNOWN_CONTEXTS,
   EXTENSION_HISTORY_MAX_ENTRIES,
@@ -73,7 +74,7 @@ const extensionPageSurfaceShape = {
       }),
     )
     .min(1)
-    .max(EXTENSION_STOP_LIMIT),
+    .max(EXTENSION_HISTORY_EARLY_STOP_LIMIT),
 }
 
 /** Surface and stop contexts allowed in format 3 (content-script host page). */
@@ -92,6 +93,25 @@ const contentScriptSurfaceShape = {
       }),
     )
     .min(1)
+    .max(EXTENSION_HISTORY_EARLY_STOP_LIMIT),
+}
+
+/** Surface and stop contexts of format 4: any surface with any of the known contexts, up to today's stop limit. */
+const generalSurfaceShape = {
+  surface: z.strictObject({
+    kind: z.enum(['popup', 'page', 'content-script']),
+    path: repositoryPath,
+  }),
+  declaredStops: z
+    .array(
+      z.strictObject({
+        index: stopIndex,
+        path: repositoryPath,
+        line: z.number().int().positive(),
+        context: z.enum(['page', 'service-worker', 'content-script']),
+      }),
+    )
+    .min(1)
     .max(EXTENSION_STOP_LIMIT),
 }
 
@@ -100,10 +120,16 @@ const extensionHistoryBuildSchema = z.strictObject({
   tool: z.literal('wxt'),
   version: z.string().min(1).max(64),
 })
+/** The build a `project-build` run loaded, recorded by header format 4: the folder, and the script that wrote it when the run started one. */
+const projectHistoryBuildSchema = z.strictObject({
+  tool: z.literal('project'),
+  folder: repositoryPath,
+  script: z.string().min(1).max(REPOSITORY_PATH_LIMIT_CHARS).optional(),
+})
 
 /**
  * The header of a chrome-extension history: the run's identity, its question, the extension (name and version from its manifest), the surface it opened, the declared stops, the repository revision and the Chrome that ran it.
- * Format 1 (unpacked popup/page) forbids `build`; format 2 (`wxt-build` popup/page) requires `build`; format 3 (`content-script` surface, unpacked or WXT) allows optional `build`.
+ * Format 1 (unpacked popup/page) forbids `build`; format 2 (`wxt-build` popup/page) requires `build`; format 3 (`content-script` surface, unpacked or WXT) allows optional `build`; format 4 holds a `project-build` run and any run with more stops than the others hold.
  * @example extensionHistoryHeaderSchema.parse({ formatVersion: 1, profile: 'chrome-extension', … })
  */
 const extensionHistoryHeaderSchema = z
@@ -130,6 +156,17 @@ const extensionHistoryHeaderSchema = z
       ...extensionHistoryHeaderCommon,
       ...contentScriptSurfaceShape,
       build: extensionHistoryBuildSchema.optional(),
+    }),
+    z.strictObject({
+      formatVersion: z.literal(CHROME_EXTENSION_HISTORY_HEADER_FORMATS.general),
+      ...extensionHistoryHeaderCommon,
+      ...generalSurfaceShape,
+      build: z
+        .discriminatedUnion('tool', [
+          extensionHistoryBuildSchema,
+          projectHistoryBuildSchema,
+        ])
+        .optional(),
     }),
   ])
   .refine(
@@ -217,12 +254,12 @@ export const extensionHistorySealSchema = buildStructuredHistorySealSchema(
   EXTENSION_HISTORY_MAX_ENTRIES,
 )
 
-/** A stored header of format 1, 2, or 3, kept as one shape so `Omit<ExtensionHistoryHeader, 'formatVersion'>` preserves optional `build` and all surface/context unions while {@link extensionHistoryHeaderSchema} enforces each format's exact rules at runtime. */
+/** A stored header of any format, kept as one shape so `Omit<ExtensionHistoryHeader, 'formatVersion'>` preserves optional `build` and all surface/context unions while {@link extensionHistoryHeaderSchema} enforces each format's exact rules at runtime. */
 export type ExtensionHistoryHeader = Omit<
   Extract<z.infer<typeof extensionHistoryHeaderSchema>, { formatVersion: 1 }>,
   'formatVersion' | 'surface' | 'declaredStops'
 > & {
-  formatVersion: 1 | 2 | 3
+  formatVersion: 1 | 2 | 3 | 4
   surface: { kind: 'popup' | 'page' | 'content-script'; path: string }
   declaredStops: {
     index: number
@@ -230,7 +267,9 @@ export type ExtensionHistoryHeader = Omit<
     line: OneBasedLine
     context: string
   }[]
-  build?: z.infer<typeof extensionHistoryBuildSchema>
+  build?:
+    | z.infer<typeof extensionHistoryBuildSchema>
+    | z.infer<typeof projectHistoryBuildSchema>
 }
 export type ExtensionHistoryEntry = z.infer<typeof extensionHistoryEntrySchema>
 export type ExtensionHistorySeal = z.infer<typeof extensionHistorySealSchema>
@@ -271,13 +310,13 @@ function assertKnownExtensionContext(value: unknown): void {
  * Refuses a header format above the newest this build reads, with the format-newer code, so a history a later Codebook recorded lists as unavailable and is never deleted.
  * Called by {@link parseExtensionHistoryHeader} before the schema runs.
  * @param value - The `formatVersion` of a stored header.
- * @throws An error that starts with `EXTENSION_HISTORY_FORMAT_NEWER` for a number above format 3.
- * @example assertKnownHeaderFormat(4) // throws 'EXTENSION_HISTORY_FORMAT_NEWER: Recorded by a newer Codebook; …'
+ * @throws An error that starts with `EXTENSION_HISTORY_FORMAT_NEWER` for a number above the newest format.
+ * @example assertKnownHeaderFormat(5) // throws 'EXTENSION_HISTORY_FORMAT_NEWER: Recorded by a newer Codebook; …'
  */
 function assertKnownHeaderFormat(value: unknown): void {
   if (
     typeof value === 'number' &&
-    value > CHROME_EXTENSION_HISTORY_HEADER_FORMATS.contentScript
+    value > CHROME_EXTENSION_HISTORY_HEADER_FORMATS.general
   )
     throw new Error(
       `${EXTENSION_HISTORY_REASON_CODES.formatNewer}: ${EXTENSION_HISTORY_FORMAT_NEWER_TEXT}`,
@@ -288,7 +327,7 @@ function assertKnownHeaderFormat(value: unknown): void {
  * Parses a stored header; the one reader behind the descriptor, so a header with an unknown declared context is refused (and never listed or deleted).
  * @param value - The parsed JSON of a header file.
  * @returns The header.
- * @throws The format-newer error for a header format above 3 or an unknown context; the schema's error otherwise.
+ * @throws The format-newer error for a header format above 4 or an unknown context; the schema's error otherwise.
  * @example parseExtensionHistoryHeader(JSON.parse(text)).extension.name // => 'Notes'
  */
 export function parseExtensionHistoryHeader(

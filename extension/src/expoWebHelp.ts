@@ -1,17 +1,18 @@
 import { apiServerHelp } from './apiServerHelp'
 import {
-  EXPO_WEB_58_MINIMUM_API,
+  EXPLAIN_A_STOP,
   EXPO_WEB_API_SERVER_MINIMUM_API,
   EXPO_WEB_API_SERVER_STUDY_VERSION,
   EXPO_WEB_APP_SELECTION_RULE,
   EXPO_WEB_MINIMUM_API,
+  EXPO_WEB_OTHER_MAJORS_REASON,
   EXPO_WEB_STUDY_VERSION,
   EXPO_WEB_SUPPORTED_MAJORS,
   MILLISECONDS_PER_SECOND,
   NEXT_PACKAGE_DISCOVERY_APP_LIMIT,
-  NEXT_PACKAGE_DISCOVERY_MAX_DEPTH,
   REPOSITORY_OPERATION_ACTION,
   REPOSITORY_SETUP_TIMEOUT_MS,
+  SINGLE_BUNDLE_SIZE_LIMIT_NOTE,
 } from './constants'
 import {
   EXPO_WEB_REFUSAL_CODES,
@@ -20,6 +21,7 @@ import {
 } from './expoWebRefusals'
 import { packageRootAnchor } from './nextHelp'
 import { PAGE_REQUESTS_FORMAT_CLAUSE } from './pageRequestsHelp'
+import { majorRange } from './utils/majorRange'
 import { VITE_NESTED_CONFIGURATION } from './viteHelp'
 
 /**
@@ -54,14 +56,14 @@ export const EXPO_WEB_API_SERVER_CONFIGURATION = {
   },
 } as const
 
-const EXPO_WEB_SUPPORTED_LABEL = EXPO_WEB_SUPPORTED_MAJORS.join(' or ')
+const EXPO_WEB_SUPPORTED_LABEL = majorRange(EXPO_WEB_SUPPORTED_MAJORS)
 
 /** The reasons of each refusal code with what each means, what the chat does and what started; the keys of the inner objects are the `details.reason` values. */
 const EXPO_WEB_REFUSAL_REASON_TEXTS = {
   EXPO_WEB_UNSUPPORTED: {
     'not-installed':
       "expo is not installed inside the repository for the app folder. Ask the learner to run the app's own install command (details.installCommand); never run it yourself. Nothing started.",
-    'expo-version': `The installed expo is not SDK ${EXPO_WEB_SUPPORTED_LABEL} (details.installedVersion, absent when unreadable; authoritative details.supportedMajors, legacy details.supportedMajor). Tell the learner; never change the app's dependencies. Nothing started.`,
+    'expo-version': `The installed expo is not SDK ${EXPO_WEB_SUPPORTED_LABEL} (details.installedVersion, absent when unreadable; authoritative details.supportedMajors, legacy details.supportedMajor): ${EXPO_WEB_OTHER_MAJORS_REASON}. Tell the learner; never change the app's dependencies. Nothing started.`,
     'web-dependencies':
       "react-dom or react-native-web does not resolve from the app folder (details.missing). Ask the learner to install the web dependencies the app's own Expo setup names; never install them yourself. Nothing started.",
     'no-web-platform':
@@ -151,7 +153,7 @@ function expoWebApiServerHelp() {
 }
 
 /**
- * Builds the `expoWebQuickStart` key of `codebook://help/repository-browser`: how to run an Expo SDK 57 or 58 web app (Metro) at or below the repository root (API 1.30; SDK 58 since API 1.61).
+ * Builds the `expoWebQuickStart` key of `codebook://help/repository-browser`: how to run an Expo web app (Metro) at or below the repository root (API 1.30).
  *
  * Why it exists: a chat that meets an Expo app (a monorepo's `apps/` folder) needs the selection rule, the exact configuration shape, the refusal fixes and the limits before it reads the long sections. Called by the resource reader for the repository-browser help, which spreads the result among its keys.
  *
@@ -164,16 +166,16 @@ export function expoWebHelp() {
     expoWebQuickStart: {
       anchor: packageRootAnchor('expo-web-quick-start'),
       minimumApi: EXPO_WEB_MINIMUM_API,
-      summary: `For an Expo app (SDK ${EXPO_WEB_SUPPORTED_LABEL}, served by Metro; SDK 58 since API ${EXPO_WEB_58_MINIMUM_API}) at the repository root or below it: configure adapter "expo-web-dev" in a version 3 configuration and use the same tools in the same order as for a Vite app. Use it only when profiles[].prerequisites.adapters["expo-web-dev"].ready is true, or the packages entry of the app the question is about is ready, in codebook_status. Codebook starts the app's own expo start --web on the port its web script declares, the app is ready when Metro has served its entry bundle and source map (flattening Metro's ECMA-426 indexed source maps on SDK 58 under the Expo limits), and a browser stop in the app's own source pauses in the native debugger. A server stop needs apiServer (API ${EXPO_WEB_API_SERVER_MINIMUM_API}): Codebook then starts the app's own Node API beside Metro. Never start Metro or expo start yourself.`,
+      summary: `For an Expo app (SDK ${EXPO_WEB_SUPPORTED_LABEL}, served by Metro) at the repository root or below it: configure adapter "expo-web-dev" in a version 3 configuration and use the same tools in the same order as for a Vite app. Use it only when profiles[].prerequisites.adapters["expo-web-dev"].ready is true, or the packages entry of the app the question is about is ready, in codebook_status. Codebook starts the app's own expo start --web on the port its web script declares, the app is ready when Metro has served its entry bundle and source map, and a browser stop in the app's own source pauses in the native debugger. A server stop needs apiServer (API ${EXPO_WEB_API_SERVER_MINIMUM_API}): Codebook then starts the app's own Node API beside Metro. Never start Metro or expo start yourself.`,
       selectionRule: EXPO_WEB_APP_SELECTION_RULE,
-      versionCheck: `expo-web-dev exists only in configuration version 3 and only when codebook_status reports API ${EXPO_WEB_MINIMUM_API} or later (compare the number after the dot as a whole number; Expo SDK 58 needs API ${EXPO_WEB_58_MINIMUM_API} or later). On an older API, or when a start refuses the adapter name, tell the learner to update Codebook and do not run the app by another route.`,
+      versionCheck: `expo-web-dev exists only in configuration version 3 and only when codebook_status reports API ${EXPO_WEB_MINIMUM_API} or later (compare the number after the dot as a whole number). On an older API, or when a start refuses the adapter name, tell the learner to update Codebook and do not run the app by another route.`,
       status: {
-        supportedMajors: `expo-web-dev readiness: array of supported Expo SDK majors ([${EXPO_WEB_SUPPORTED_MAJORS.join(', ')}] since API ${EXPO_WEB_58_MINIMUM_API}).`,
+        supportedMajors: `expo-web-dev readiness: array of supported Expo SDK majors.`,
         rootIsApp:
           'expo-web-dev readiness: true when the root package.json declares expo. Only then is the root a candidate.',
-        packages: `Array of the Expo apps below the root that tracked package.json files declare (depth ${NEXT_PACKAGE_DISCOVERY_MAX_DEPTH} or less, at most ${NEXT_PACKAGE_DISCOVERY_APP_LIMIT}): { packageRoot, installed, ready, version?, missing[], webScript?, port? }. packageRoot is the exact value to declare; webScript is the script (web, else start) the start would run and port the port it declares (Expo's 8081 when none); missing lists expo-installed, expo-sdk (not SDK ${EXPO_WEB_SUPPORTED_MAJORS.join('/')}), web-dependencies, web-platform, dynamic-config, server-output, web-script, pre-script or not-an-expo-app.`,
+        packages: `Array of the Expo apps below the root that tracked package.json files declare, at any depth (at most ${NEXT_PACKAGE_DISCOVERY_APP_LIMIT}, nearest to the root first): { packageRoot, installed, ready, version?, missing[], webScript?, port? }. packageRoot is the exact value to declare; webScript is the script (web, else start) the start would run and port the port it declares (Expo's 8081 when none); missing lists expo-installed, expo-sdk (not SDK ${EXPO_WEB_SUPPORTED_MAJORS.join('/')}), web-dependencies, web-platform, dynamic-config, server-output, web-script, pre-script or not-an-expo-app.`,
         packagesTruncated:
-          'true when the list is incomplete; packagesTruncatedReason says why. When it is true and the app the question names is not in packages, declare its repository-relative packageRoot from the repository files; the start checks it.',
+          'true when the list is incomplete; packagesTruncatedReason and a sentence in notes say why. Whenever the app the question names is not in packages, one Git does not track for example, declare its repository-relative packageRoot from the repository files; the start checks it.',
       },
       configurationNested: EXPO_WEB_NESTED_CONFIGURATION,
       example:
@@ -181,9 +183,9 @@ export function expoWebHelp() {
       callOrder: [
         'codebook_status: confirm the expo-web-dev readiness (ready, or the packages entry) and copy instanceId.',
         'codebook_sources, then codebook_source: read the file the stop is in; copy its path, full SHA-256 and the line and column from numberedText.',
-        'codebook_publish_book: publish a source-only article whose node cites that file.',
+        'codebook_publish_book: publish an article whose node cites that file (one short sentence of text is enough).',
         'codebook_start: profile repository-browser, the configuration above with the copied values and a stable key.',
-        `Poll the run resource until it reads ready, paused or an error; read its nextActions (it offers ${REPOSITORY_OPERATION_ACTION} while an operation is left) and send codebook_action ${REPOSITORY_OPERATION_ACTION} once per declared operation, each with a new stable key; at each held pause explain the values, then codebook_continue with the current continueArguments. A stop declared with hold: "record" (API 1.43) is never paused, so do not wait for it and do not call codebook_continue for it; after the operation's result read recordedStops and the recorded observations, then explain them.`,
+        `Poll the run resource until it reads ready, paused or an error; read its nextActions (it offers ${REPOSITORY_OPERATION_ACTION} while an operation is left) and send codebook_action ${REPOSITORY_OPERATION_ACTION} once per declared operation, each with a new stable key; at each held pause ${EXPLAIN_A_STOP}. Then codebook_continue with the current continueArguments. A stop declared with hold: "record" (API 1.43) is never paused, so do not wait for it and do not call codebook_continue for it; after the operation's result read recordedStops and the recorded observations, then explain them.`,
       ],
       refusals: Object.fromEntries(
         EXPO_WEB_REFUSAL_CODES.map((code) => [
@@ -201,7 +203,7 @@ export function expoWebHelp() {
         'The web script (else start) must be exactly expo start --web, optionally with --port N or -p N and NAME=value assignments; any other form (cross-env, extra arguments, a wrapper) is refused, and so is a preweb or prestart script. Codebook runs no project script.',
         "Codebook runs the app's own Expo CLI from its node_modules with CI=1, BROWSER=none and EXPO_NO_TELEMETRY=1 over the script's assignments of the same names, on the port the script declares (else 8081), and never moves the port. It does not reload the app during a run.",
         "Where a stop pauses: declare it on a statement inside the handler's body, never on the line that creates the handler (an inline arrow passed as a prop or hook argument), because that line maps into render code and pauses at a re-render. The call stack may show React Compiler names such as t6; name the function from the source.",
-        'Cursor reads the script source of the entry bundle through a debugger bridge whose frames are limited to 16 MiB, so a bundle over 16 MiB cannot be read in Cursor and the stops of such an app do not pause there. Codebook itself reads a served entry bundle of up to 32 MiB and its source map of up to 64 MiB, and refuses a larger one (EXPO_WEB_SEAL_FAILED, map-limit or map-unreadable).',
+        `${SINGLE_BUNDLE_SIZE_LIMIT_NOTE} (EXPO_WEB_SEAL_FAILED, map-limit or map-unreadable).`,
         'Codebook binds Metro to the loopback address only (--localhost), so the app is not reachable from the network during a run.',
         "A screen behind sign-in needs the app's own API: declare apiServer when the API is a Node server in the repository; otherwise tell the learner to start it, use signInPaths or initialStorage as for the other adapters, and report a failed request as the observed outcome, never as Codebook's failure. When apiServer applies, reach the screen by signing in through the app's own form within the run (see apiServer.signInInRun), at the repository root or in a nested app, with no saved session.",
         'A saved-session setup does not start Expo. When only an Expo app is ready and a root run without session "fresh" lands on a sign-in path (SIGN_IN_REQUIRED), the usual saved-session recovery cannot run for it. This does not make a screen behind sign-in unreachable: with apiServer, sign in within the run (apiServer.signInInRun) and no saved session is needed; otherwise tell the learner, and either declare initialStorage or explain from the source instead.',

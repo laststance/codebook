@@ -11,6 +11,7 @@ import type { PhpRunMask } from '../phpTestRuntimeTypes'
 
 import { decodePhpBytes } from './decodePhpBytes'
 import { isSecretPhpName } from './isSecretPhpName'
+import { saysNoValue } from './saysNoValue'
 import { shownPhpNumber } from './shownPhpNumber'
 import { writtenPhpText } from './writtenPhpText'
 import { writtenWithoutCredentials } from './writtenWithoutCredentials'
@@ -125,7 +126,7 @@ export function shownPhpValue(
 }
 
 /**
- * Stands for a value that a name calls secret: nothing of it is told but its type.
+ * Stands for a value that a name calls secret: nothing of it is told but its type, and that it is missing where nothing stands there ({@link saysNoValue}).
  * Called by {@link PhpValueReader} for each such value.
  * @example maskedPhpValue('$token', { kind: 'string', size: 7 }, mask) // => { name: '$token', value: '[masked]', type: 'string' }
  */
@@ -134,6 +135,10 @@ export function maskedPhpValue(
   value: PhpValue,
   mask: PhpRunMask,
 ): ShownPhpVariable {
-  const { type } = describedValue(value, (text) => mask.hide(text))
-  return { name, value: REDACTION_MASK, type }
+  const shown = describedValue(value, (text) => mask.hide(text))
+  return {
+    name,
+    ...shown,
+    ...(saysNoValue(shown.value) ? {} : { value: REDACTION_MASK }),
+  }
 }

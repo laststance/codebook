@@ -18,7 +18,7 @@ import {
   type ServedMapOptions,
 } from './utils/reactScriptsFixture'
 
-const APP_FOLDER = 'examples/counter'
+const APP_FOLDER = 'examples/clicker'
 
 /** Seals the stop in `src/App.js` of a staged app against a served map. */
 async function seal(
@@ -202,7 +202,7 @@ test('a map whose scan stops at a limit is refused with map-limit, not unmapped-
   const { sealing } = await seal(context, repository, (stopPath) => ({
     sources: [stopPath],
     sourcesContent: [repository.sourceText],
-    mappings: ';'.repeat(100_002),
+    mappings: ';'.repeat(1_000_002),
   }))
   // Act
   const refusal = await refusalOf(sealing)

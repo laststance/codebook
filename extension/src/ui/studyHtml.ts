@@ -337,7 +337,7 @@ export function studyHtml(
 <p id="explanation-status" class="visually-hidden" role="status" aria-live="polite"></p><p id="errors" class="error" role="status" aria-live="polite"></p><button data-action="retry" hidden>Retry storage / refresh</button>
 <div id="replay-notices"></div>
 <div ${markupOnlyIn(kind, 'moments', 'hidden')}>
-<section id="learning-material" hidden><h2 id="learning-title"></h2>${clampedText('learning-question', 'muted clamp')}<div id="learning-bets"></div>${heldExplanationHtml}<div id="learning-explanation">${clampedText('learning-summary', 'clamp')}<div id="learning-figures"></div><div id="learning-sequence"></div><div id="learning-step-place" class="step-place"><div><div id="learning-step" hidden><h3 id="learning-step-heading" class="step-heading"></h3><small id="learning-step-evidence" class="step-evidence"></small><p id="learning-step-explanation" class="step-text"></p><div class="step-links"><button id="learning-step-link" type="button" class="link" hidden></button><button id="learning-step-operation" type="button" class="link" hidden></button></div><label><input id="learning-step-understood" type="checkbox" aria-describedby="learning-step-state"><span>${STUDY_UI_OPTIONS.stepUnderstanding.label}</span></label><p id="learning-step-state" class="muted" role="status" aria-live="polite"></p><p id="learning-step-progress" class="muted"></p></div><p id="learning-step-none" class="muted" tabindex="-1" data-focus-fallback>${STUDY_UI_OPTIONS.learningSteps.none}</p></div></div>${allSteps('learning')}</div></section><p id="learning-unavailable" class="muted" hidden>No processing summary or sequence was saved with this recording.</p>
+<section id="learning-material" hidden>${clampedText('learning-question', 'muted clamp')}<div id="learning-bets"></div>${heldExplanationHtml}<div id="learning-explanation">${clampedText('learning-summary', 'clamp')}<div id="learning-figures"></div><div id="learning-sequence"></div><div id="learning-step-place" class="step-place"><div><div id="learning-step" hidden><h3 id="learning-step-heading" class="step-heading"></h3><small id="learning-step-evidence" class="step-evidence"></small><p id="learning-step-explanation" class="step-text"></p><div class="step-links"><button id="learning-step-link" type="button" class="link" hidden></button><button id="learning-step-operation" type="button" class="link" hidden></button></div><label><input id="learning-step-understood" type="checkbox" aria-describedby="learning-step-state"><span>${STUDY_UI_OPTIONS.stepUnderstanding.label}</span></label><p id="learning-step-state" class="muted" role="status" aria-live="polite"></p><p id="learning-step-progress" class="muted"></p></div><p id="learning-step-none" class="muted" tabindex="-1" data-focus-fallback>${STUDY_UI_OPTIONS.learningSteps.none}</p></div></div>${allSteps('learning')}</div></section><p id="learning-unavailable" class="muted" hidden>No processing summary or sequence was saved with this recording.</p>
 <div id="content-tabs" role="tablist" aria-label="Study content"><button id="overview-tab" role="tab" data-tab="overview" aria-controls="overview" aria-selected="true">Overview</button><button id="live-tab" role="tab" data-tab="live" aria-controls="live-content" aria-selected="false" tabindex="-1">Live</button><button id="recording-tab" role="tab" data-tab="recording" aria-controls="live-content" aria-selected="false" tabindex="-1">Recording</button></div>
 <div id="moment-room"><div><div id="loading" class="status" hidden>Loading the selected observation…</div><div id="selected"><div class="status" id="observation"></div><div id="overview" role="tabpanel" aria-labelledby="overview-tab"><h2>Source-derived overview</h2><p id="overview-text"></p><button class="link" data-action="source">Read the linked source</button></div><div id="live-content" role="tabpanel" aria-labelledby="live-tab"><section id="interpretation-section"><h2>Agent interpretation</h2><div id="interpretations" role="region" aria-label="Agent interpretation" tabindex="0"></div></section></div>
 <details id="later-annotations" hidden><summary>Later annotations — not available at this recorded time</summary><p class="muted">These explanations were added later. They do not change what was observed in the recording.</p><div id="later-interpretations"></div></details>
@@ -346,7 +346,7 @@ export function studyHtml(
 <details id="study-controls"><summary>Study controls</summary><div id="next-scenario"><div class="row"><button class="primary" data-action="connect">Connect your editor agent</button><button data-action="click">Perform configured action once</button></div><p class="muted" id="profile-description">Ask your editor agent to explain a code path in the open repository.</p></div></details>
 <section id="workspace-panes"><h2>Workspace panes</h2><div class="row"><button data-action="focus-app">Focus application</button><button data-action="source">Focus source</button><button data-action="focus-context">Focus explanation</button><button data-action="outline">Show learning outline</button><button data-action="arrange">${STUDY_RESTORE_CONTROL_LABEL}</button></div></section></div>
 <p id="recording-save-state" class="status" role="status" aria-live="polite"></p><details id="evidence-details" hidden><summary id="evidence-summary">Evidence status</summary><p id="study-state" class="status" hidden></p></details>
-<section id="node-history"><h2 id="node-history-heading">${STUDY_UI_OPTIONS.testReplay.heading}</h2><section id="node-history-learning" hidden><h3 id="node-learning-title"></h3></section><p id="node-history-library" class="muted"></p>${clampedText('node-history-capture-reason', 'muted clamp')}<p id="node-history-timeout-note" class="muted"></p><div id="node-history-material" hidden>${clampedText('node-learning-question', 'muted clamp')}<div id="node-learning-bets"></div>${heldExplanationHtml}<div id="node-learning-explanation">${clampedText('node-learning-summary', 'clamp')}<div id="node-learning-figures"></div><div id="node-learning-sequence" aria-label="Test replay learning sequence"></div></div></div><p id="node-history-no-material" class="muted" hidden>${STUDY_UI_OPTIONS.testReplay.noMaterial}</p><div id="node-step-place" class="step-place"><div><div id="node-history-moment" role="status" aria-live="polite"><h3 id="node-history-step-heading" class="step-heading" tabindex="-1" data-focus-fallback hidden></h3><small id="node-history-step-evidence" class="step-evidence"></small><p id="node-history-position" class="status" tabindex="-1" data-focus-fallback></p><p id="node-history-attribution" class="muted"></p><p id="node-history-explanation" class="step-text"></p></div><div id="node-step" hidden><div class="step-links"><button id="node-step-link" type="button" class="link" hidden></button></div><label><input id="node-step-understood" type="checkbox" aria-describedby="node-step-state"><span>${STUDY_UI_OPTIONS.stepUnderstanding.label}</span></label><p id="node-step-state" class="muted" role="status" aria-live="polite"></p><p id="node-step-progress" class="muted"></p></div><p id="node-history-not-recorded" class="muted"></p><p id="node-history-unverified" class="muted"></p></div></div>${allSteps('node-learning')}<div id="node-inspect-room" class="kept-room"><div><p id="node-history-hint" class="muted" role="status" aria-live="polite"></p><button id="node-history-show-variables" type="button" data-action="show-variables" hidden>Show Variables</button><button id="node-history-inspect" type="button" hidden>Inspect in native debugger</button></div></div><p id="node-history-status" class="status" role="status"></p><p id="node-history-pointer" class="muted"></p><div id="node-history-closed" class="row" hidden><button type="button" data-action="focus-app">${STUDY_UI_OPTIONS.testReplay.showRecordedOutput}</button></div><label><input id="node-history-understood" type="checkbox"><span><span id="node-history-understanding-label">${STUDY_UI_OPTIONS.testReplay.understanding}</span> <span id="node-history-understanding-state" class="muted"></span></span></label><details id="node-history-events-details"><summary id="node-history-events-summary">Events</summary><div class="row"><span id="node-history-page" class="muted"></span><button id="node-history-previous" type="button">Previous page</button><button id="node-history-next" type="button">Next page</button></div><div id="node-history-events"></div></details></section>
+<section id="node-history"><h2 id="node-history-heading">${STUDY_UI_OPTIONS.testReplay.heading}</h2><section id="node-history-learning" hidden><p id="node-learning-run" class="muted"></p></section><p id="node-history-library" class="muted"></p>${clampedText('node-history-capture-reason', 'muted clamp')}<p id="node-history-timeout-note" class="muted"></p><div id="node-history-material" hidden>${clampedText('node-learning-question', 'muted clamp')}<div id="node-learning-bets"></div>${heldExplanationHtml}<div id="node-learning-explanation">${clampedText('node-learning-summary', 'clamp')}<div id="node-learning-figures"></div><div id="node-learning-sequence" aria-label="Test replay learning sequence"></div></div></div><p id="node-history-no-material" class="muted" hidden>${STUDY_UI_OPTIONS.testReplay.noMaterial}</p><div id="node-step-place" class="step-place"><div><div id="node-history-moment" role="status" aria-live="polite"><h3 id="node-history-step-heading" class="step-heading" tabindex="-1" data-focus-fallback hidden></h3><small id="node-history-step-evidence" class="step-evidence"></small><p id="node-history-position" class="status" tabindex="-1" data-focus-fallback></p><p id="node-history-attribution" class="muted"></p><p id="node-history-explanation" class="step-text"></p></div><div id="node-step" hidden><div class="step-links"><button id="node-step-link" type="button" class="link" hidden></button></div><label><input id="node-step-understood" type="checkbox" aria-describedby="node-step-state"><span>${STUDY_UI_OPTIONS.stepUnderstanding.label}</span></label><p id="node-step-state" class="muted" role="status" aria-live="polite"></p><p id="node-step-progress" class="muted"></p></div><p id="node-history-not-recorded" class="muted"></p><p id="node-history-unverified" class="muted"></p></div></div>${allSteps('node-learning')}<div id="node-inspect-room" class="kept-room"><div><p id="node-history-hint" class="muted" role="status" aria-live="polite"></p><button id="node-history-show-variables" type="button" data-action="show-variables" hidden>Show Variables</button><button id="node-history-inspect" type="button" hidden>Inspect in native debugger</button></div></div><p id="node-history-status" class="status" role="status"></p><p id="node-history-pointer" class="muted"></p><div id="node-history-closed" class="row" hidden><button type="button" data-action="focus-app">${STUDY_UI_OPTIONS.testReplay.showRecordedOutput}</button></div><label><input id="node-history-understood" type="checkbox"><span><span id="node-history-understanding-label">${STUDY_UI_OPTIONS.testReplay.understanding}</span> <span id="node-history-understanding-state" class="muted"></span></span></label><details id="node-history-events-details"><summary id="node-history-events-summary">Events</summary><div class="row"><span id="node-history-page" class="muted"></span><button id="node-history-previous" type="button">Previous page</button><button id="node-history-next" type="button">Next page</button></div><div id="node-history-events"></div></details></section>
 <section id="observed-moments"><h2>Observed moments</h2><p class="muted" id="moments-caption">Select a captured observation or open Recording to follow its time.</p><div id="moments" class="moments"></div></section>
 <section id="saved-studies"><h2>Saved studies</h2><select id="studies" aria-label="Saved study"><option value="">No saved study yet</option></select><p id="study-unopenable" class="muted" hidden></p><p id="study-newer" class="muted" hidden></p><p id="study-repairable" class="muted" hidden></p><div id="delete-study-row" class="row" hidden><button id="repair-study" class="primary" type="button" data-action="retry" aria-describedby="study-repairable" hidden>Repair saved study</button><button id="delete-study" type="button" aria-describedby="delete-study-reason delete-study-status">Delete saved study…</button></div><p id="delete-study-reason" class="muted" hidden></p><p id="delete-study-status" role="status" aria-live="polite"></p><details id="study-files" hidden><summary>Remove by hand</summary><p id="study-files-note" role="status" aria-live="polite"></p><ul id="study-files-list" class="muted" aria-label="Files of the chosen saved study"></ul><div class="row"><button id="copy-study-files" type="button">Copy paths</button><button type="button" data-action="retry">Retry storage / refresh</button></div><p id="copy-study-files-status" role="status" aria-live="polite"></p></details><details id="removed-replays" hidden><summary id="removed-replays-summary"></summary><p class="muted">${STUDY_UI_OPTIONS.removedReplays.note}</p><ul id="removed-replays-list" class="muted" aria-label="Folders of deleted replays"></ul><div class="row"><button type="button" data-action="retry">Retry storage / refresh</button></div></details></section>
 <details id="replay-more" hidden><summary>${STUDY_UI_OPTIONS.replayMore}</summary></details>
@@ -1416,7 +1416,7 @@ function studyClient(
    * The line of what the run declared and did not get at the selected moment, under the page request line of the selected-observation text.
    * @param message - The Study message.
    * @returns `\\n` and the sentences after `Limits: ` for a moment with any, else an empty string.
-   * @example selectedUnmetLine(message) // => "\\nLimits: Declared stop src/todo-item.tsx:8 was not reached …"
+   * @example selectedUnmetLine(message) // => "\\nLimits: Declared stop src/item-row.tsx:8 was not reached …"
    */
   const selectedUnmetLine = (message: StudyViewMessage): string => {
     const sentence = selectedMoment(message)?.unmetSentence
@@ -1427,7 +1427,7 @@ function studyClient(
    * @param message - The Study message.
    * @param momentLine - The line that names the moment, with the saved words it quotes (the pause name, the API request note).
    * @returns The moment's line with each line break as one space ({@link oneLineText}), then the page request line and the limits line when the moment has them.
-   * @example selectedObservationText(message, '… sent after operation 4 "Add\ninvoice" …') // => '… sent after operation 4 "Add invoice" …\nPage requests: …'
+   * @example selectedObservationText(message, '… sent after operation 4 "Add\norder" …') // => '… sent after operation 4 "Add order" …\nPage requests: …'
    */
   const selectedObservationText = (
     message: StudyViewMessage,
@@ -3800,7 +3800,7 @@ function studyClient(
    * @param value - The text to break.
    * @param maxPx - The most pixels a line holds.
    * @returns The lines, one empty line for empty text.
-   * @example wrapSequenceText('fetch filtered invoices', 80) // => ['fetch', 'filtered', 'invoices']
+   * @example wrapSequenceText('fetch filtered orders', 80) // => ['fetch', 'filtered', 'orders']
    */
   const wrapSequenceText = (value: string, maxPx: number): string[] => {
     const fits = (text: string): boolean => sequenceTextWidthPx(text) <= maxPx
@@ -4019,6 +4019,9 @@ function studyClient(
       role: 'img',
       'aria-label': `Sequence for ${content.title}. Numbered interactions are described below.`,
     })
+    // On top of the steps, which pass below the names while the region is scrolled ({@link keepNamesInView}).
+    const names = drawingPart('g', { class: 'sequence-names' })
+    names.append(drawingPart('rect', { width: widthPx, height: lifelineYpx }))
     for (const { xPx, lines } of placed) {
       const name = drawingPart('text', {
         x: xPx,
@@ -4026,8 +4029,8 @@ function studyClient(
         'text-anchor': 'middle',
       })
       writeSequenceLines(name, xPx, lines, true)
+      names.append(name)
       drawing.append(
-        name,
         drawingPart('line', {
           x1: xPx,
           x2: xPx,
@@ -4056,8 +4059,14 @@ function studyClient(
       writeSequenceLines(label, row.labelXpx, row.lines, false)
       drawing.append(arrow, label)
     }
+    drawing.append(names)
     return drawing
   }
+  /** Moves the participants' names down with the region's scroll, so a reader of a long path still sees whose lifeline an arrow leaves. Called as the region scrolls and by {@link drawAtWidth} for a new drawing. @example region.addEventListener('scroll', () => keepNamesInView(region)) */
+  const keepNamesInView = (region: Element): void =>
+    region
+      .querySelector('.sequence-names')
+      ?.setAttribute('transform', `translate(0 ${region.scrollTop})`)
   /** The sequence diagrams that stand in the page, by the id of their place: what each shows, the width it was drawn for and the step it marks, so that another width can draw it again ({@link fitSequence}). */
   const drawnSequences = new Map<
     string,
@@ -4079,6 +4088,7 @@ function studyClient(
       drawnSequences.set(placeId, { content, widthPx: 0 })
       const region = document.createElement('div')
       region.className = 'sequence-diagram'
+      region.addEventListener('scroll', () => keepNamesInView(region))
       return [region]
     })
     fitSequence(placeId)
@@ -4093,6 +4103,7 @@ function studyClient(
     if (widthPx === drawn.widthPx) return false
     drawn.widthPx = widthPx
     region.replaceChildren(sequenceDrawing(drawn.content, widthPx))
+    keepNamesInView(region)
     return true
   }
   /**
@@ -4378,7 +4389,7 @@ function studyClient(
     const { top, bottom } = control.getBoundingClientRect()
     return top >= 0 && bottom <= readingEndPx()
   }
-  /** Gives the control the learner is at: the title they just pressed, also while the replay loads its moment, which disables it and takes its focus, else the one that has the keyboard. Read by {@link readingPlace}. @example heldControl()?.textContent // => '4. Insert invoice observed' */
+  /** Gives the control the learner is at: the title they just pressed, also while the replay loads its moment, which disables it and takes its focus, else the one that has the keyboard. Read by {@link readingPlace}. @example heldControl()?.textContent // => '4. Insert order observed' */
   const heldControl = (): HTMLElement | undefined =>
     askedStep?.control ?? focusedControl()
   /** Something the learner has before them, and where it stood before a change of the page. */
@@ -4650,7 +4661,7 @@ function studyClient(
     text('node-history-understanding-label', replayWords.understanding)
   }
   /**
-   * Gives the reader's heading: a test replay's summary is headed by its test, as Saved studies names it (DS-B); any other reader by the selected article; read on every Study message.
+   * Gives the reader's heading: the title of what a replay explains, which is what the learner asked about; without an explanation, a test's replay is headed by its test, as Saved studies names it, and any other by the selected article. Read on every Study message.
    * @param message - The current Study message.
    * @param articleTitle - The selected article's title, when there is one.
    * @returns The heading text.
@@ -4659,10 +4670,18 @@ function studyClient(
   const readerHeading = (
     message: StudyViewMessage,
     articleTitle: string | undefined,
-  ): string =>
-    replayFamilyOf(message) === 'test'
-      ? testReplayTitle(message)
-      : (articleTitle ?? 'Codebook study')
+  ): string => {
+    if (replayFamilyOf(message) === 'test')
+      return (
+        message.nodeHistoryLearningSummary?.content.title ??
+        testReplayTitle(message)
+      )
+    return (
+      message.recording?.learningSummary?.content.title ??
+      articleTitle ??
+      'Codebook study'
+    )
+  }
   /**
    * Takes the saved study's own lines off a test replay's summary, which reads the replay alone (DS-B): Open article, the study's state line, its recording save line and its evidence details; called on every Study message after those lines are set.
    * @param replayFamily - The family the summary composition shows ({@link replayFamilyOf}).
@@ -4727,7 +4746,7 @@ function studyClient(
    * Names the shown test replay by its test file and title path, as Saved studies and a failed open's notification do; read by {@link readerHeading} for the summary's heading (DS-B).
    * @param message - The current Study message.
    * @returns The test file and titles joined with ` › `, or the section's heading when the catalog does not list the replay.
-   * @example testReplayTitle(message) // => 'app/lib/data.test.ts › invoice data queries'
+   * @example testReplayTitle(message) // => 'lib/orders.test.ts › order data queries'
    */
   const testReplayTitle = (message: StudyViewMessage): string => {
     const profile: NodeHistoryProfile = message.nodeReplayProfile ?? 'node-test'
@@ -5270,18 +5289,6 @@ function studyClient(
     writeReadout(positionMs, endMs ?? positionMs)
   }
   /**
-   * Says whether the page's heading reads the learning title already, as it does for a replay that is no test with a name of its own; read by {@link renderTestReplayLearning}, which then shows the title once.
-   * @param message - The current Study message.
-   * @param title - The learning title.
-   * @returns `true` in the summary of a replay the catalog names by that title.
-   * @example isHeadingLearningTitle(message, 'Seeding the store') // => true for the script replay 'Seeding the store'
-   */
-  const isHeadingLearningTitle = (
-    message: StudyViewMessage,
-    title: string,
-  ): boolean =>
-    replayFamilyOf(message) === 'test' && testReplayTitle(message) === title
-  /**
    * Lists the titles of a test replay's steps, again only when the material or the steps' actions change; called by {@link renderTestReplayLearning}.
    * @param learning - The projected material.
    * @param section - The section's worded view, which holds each step's action label.
@@ -5326,28 +5333,28 @@ function studyClient(
     renderTestReplayStep(message, section, learning)
     if (!learning) {
       replace('node-learning-steps', undefined, () => [])
+      // The name of an earlier replay does not stay in the page, hidden or not.
+      writeRunName('', '')
       return
     }
     writeLearningWords('node-learning', learning.content)
-    element('node-learning-title').hidden = isHeadingLearningTitle(
-      message,
-      learning.content.title,
-    )
+    writeRunName(testReplayTitle(message), learning.content.title)
     drawTestReplaySteps(learning, section)
     markTestReplaySteps(section, replaying)
   }
-  /** Writes the title, the question and the answer of an explanation; called by {@link renderTestReplayLearning} and {@link drawBrowserLearning}. @example writeLearningWords('learning', learning.content) */
+  /** Names what ran under the page's heading, which is the explanation's title; a script's replay bears that title itself, so nothing is said twice. Called by {@link renderTestReplayLearning}. @example writeRunName('src/cart.test.ts › adds an item', 'How an item gets into the cart') */
+  const writeRunName = (name: string, title: string): void => {
+    const run = element('node-learning-run')
+    run.hidden = name === title
+    run.textContent = name
+    // The name is clamped to two lines; its tooltip keeps the whole of it.
+    run.title = name
+  }
+  /** Writes the question and the answer of an explanation; called by {@link renderTestReplayLearning} and {@link drawBrowserLearning}. @example writeLearningWords('learning', learning.content) */
   const writeLearningWords = (
     pane: 'learning' | 'node-learning',
-    {
-      title,
-      question,
-      summary,
-    }: { title: string; question: string; summary: string },
+    { question, summary }: { question: string; summary: string },
   ): void => {
-    text(`${pane}-title`, title)
-    // The title is clamped to two lines in a narrow summary (DS19); its tooltip keeps the whole sentence.
-    element(`${pane}-title`).title = title
     text(`${pane}-question`, `Question: ${question}`)
     text(`${pane}-summary`, summary)
   }
@@ -5390,7 +5397,7 @@ function studyClient(
    * @param word - The replay family's word for a step.
    * @param learning - The explanation the step belongs to.
    * @param step - The selected step, if any.
-   * @example writeStepHeading('learning', 'Step', learning, step) // 'Step 4 · Insert invoice' and 'observed'
+   * @example writeStepHeading('learning', 'Step', learning, step) // 'Step 4 · Insert order' and 'observed'
    */
   const writeStepHeading = (
     pane: 'learning' | 'node-history',
@@ -5690,7 +5697,7 @@ function studyClient(
   }
   wireStepCheck('learning-step-understood')
   wireStepCheck('node-step-understood')
-  /** Names a selected step's link after the file its moment paused in, as region 2 of the approved image does; a press brings the recorded source to the front. A moment without a recorded source has no such link. Called by {@link linkShownStep} and {@link renderTestReplayStep}. @example linkToSource('node-step-link', 'app/lib/actions.ts') */
+  /** Names a selected step's link after the file its moment paused in, as region 2 of the approved image does; a press brings the recorded source to the front. A moment without a recorded source has no such link. Called by {@link linkShownStep} and {@link renderTestReplayStep}. @example linkToSource('node-step-link', 'app/actions.ts') */
   const linkToSource = (linkId: string, path: string | undefined): void => {
     const link = element(linkId)
     link.hidden = !path
@@ -5705,7 +5712,7 @@ function studyClient(
    * @param step - The selected step, if any.
    * @param learning - The browser replay's learning summary, if any.
    * @param message - The current Study message, whose recording the operation's link can move only while it is ready.
-   * @example linkShownStep(step, learning, message) // 'app/lib/actions.ts'
+   * @example linkShownStep(step, learning, message) // 'app/actions.ts'
    */
   const linkShownStep = (
     step: ReplayLearningStep | undefined,
@@ -6167,11 +6174,7 @@ function studyClient(
    * @example offerClampedTitles()
    */
   const offerClampedTitles = (): void => {
-    for (const heading of [
-      element('title'),
-      element('learning-title'),
-      element('node-learning-title'),
-    ]) {
+    for (const heading of [element('title'), element('node-learning-run')]) {
       if (document.activeElement === heading) continue
       if (heading.scrollHeight > heading.clientHeight) heading.tabIndex = 0
       // A heading that takes a lost focus (the summary's title, DS-E) stays focusable by script, out of the tab order.
@@ -6912,7 +6915,7 @@ function studyClient(
     )
   }
   /**
-   * Writes a browser replay's learning material: title, question, summary, the sequence and the titles of its steps; called by {@link renderBrowserLearning}.
+   * Writes a browser replay's learning material: question, summary, the sequence and the titles of its steps; called by {@link renderBrowserLearning}.
    * @param learning - The replay's learning summary.
    * @param recording - The browser replay's state, whose operation marks the steps link to.
    * @example drawBrowserLearning(recording.learningSummary, recording)

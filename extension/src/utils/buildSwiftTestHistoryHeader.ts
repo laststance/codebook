@@ -4,12 +4,14 @@ import type {
   SwiftTestHistoryHeader,
   SwiftTestHistoryHeaderDraft,
 } from '../swiftTestHistorySchemas'
+import type { SwiftTestIdentity } from '../swiftTestRuntimeTypes'
 
 import { recordedPath } from './recordedPath'
 import {
   dedupeRecordedSources,
   recordedRustQuestion,
 } from './rustHistoryShared'
+import { swiftTestIdentityOf } from './swiftTestIdentityOf'
 
 /** What {@link buildSwiftTestHistoryHeader} builds from. */
 export type SwiftTestHistoryHeaderInput = {
@@ -22,6 +24,20 @@ export type SwiftTestHistoryHeaderInput = {
   configurationHash: string
   repositoryRevision: SwiftTestHistoryHeader['repositoryRevision']
   hideRoots: (text: string) => string
+}
+
+/** Keeps the test's identity with its paths as a history records them. */
+function recordedIdentity(
+  identity: SwiftTestIdentity,
+  path: (value: string) => string,
+): SwiftTestIdentity {
+  return identity.adapter === 'swift-package'
+    ? { ...identity, packageRoot: path(identity.packageRoot) }
+    : {
+        ...identity,
+        command: path(identity.command),
+        testFile: path(identity.testFile),
+      }
 }
 
 /**
@@ -37,20 +53,20 @@ export function buildSwiftTestHistoryHeader(
   const { configuration, hideRoots, instanceId, runId } = input
   const path = (value: string): string => recordedPath(value, hideRoots)
   const stops = [configuration.source, ...(configuration.additionalStops ?? [])]
-  const { command, testFile, testHash } = configuration
+  // A package's test is named without its file.
+  const testFiles =
+    configuration.adapter === 'swift-package'
+      ? []
+      : [{ path: configuration.testFile, hash: configuration.testHash }]
   return {
     profile: 'swift-test',
-    adapter: 'swiftc-command',
     workspaceKey: input.workspaceKey,
     studyId: `${instanceId}_${runId}`,
     instanceId,
     runId,
     createdAt: new Date(input.createdAtMs).toISOString(),
     question: recordedRustQuestion(input.question, 'Swift test run', hideRoots),
-    command: path(command),
-    testFile: path(testFile),
-    testName: configuration.testName,
-    testLine: configuration.testLine,
+    ...recordedIdentity(swiftTestIdentityOf(configuration), path),
     configurationHash: input.configurationHash,
     declaredStops: stops.map(({ path: file, line }) => ({
       path: path(file),
@@ -58,7 +74,7 @@ export function buildSwiftTestHistoryHeader(
     })),
     repositoryRevision: input.repositoryRevision,
     sourceHashes: dedupeRecordedSources(
-      [{ path: testFile, hash: testHash }, ...stops].map((file) => ({
+      [...testFiles, ...stops].map((file) => ({
         path: path(file.path),
         hash: file.hash,
       })),

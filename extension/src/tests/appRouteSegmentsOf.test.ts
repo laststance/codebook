@@ -55,9 +55,9 @@ test('a folder named page inside an App key stays a URL segment', () => {
 // Value: protects=a parallel route slot stays a segment, unchanged from the App matcher before the helper; fails_when=the @slot segment is dropped or changed; why_new=Cycle 0066 task 18 (appRouteSegmentsOf contract: @slot handling unchanged, not in scope); seam=none; no_claim=how Next serves a parallel route
 test('a parallel route slot in an App key stays a segment as before', () => {
   // Arrange
-  const key = '/dashboard/@team/page'
+  const key = '/reception/@team/page'
   // Act
   const segments = appRouteSegmentsOf(key)
   // Assert
-  assert.deepEqual(segments, ['dashboard', '@team'])
+  assert.deepEqual(segments, ['reception', '@team'])
 })

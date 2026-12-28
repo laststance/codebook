@@ -17,13 +17,13 @@ import { captureReplayDebugSnapshot } from '../utils/captureReplayDebugSnapshot'
 import { shouldCaptureReplayScope } from '../utils/shouldCaptureReplayScope'
 
 const source = {
-  name: 'app/lib/actions.ts',
-  text: 'const amountInCents = amount * 100;',
-  hash: sha256('const amountInCents = amount * 100;'),
+  name: 'app/desk/actions.ts',
+  text: 'const weightInGrams = weight * 100;',
+  hash: sha256('const weightInGrams = weight * 100;'),
   line: 1,
 }
 const stack: DebugProtocol.StackTraceResponse['body'] = {
-  stackFrames: [{ id: 77, name: 'createInvoice', line: 1, column: 1 }],
+  stackFrames: [{ id: 77, name: 'createBooking', line: 1, column: 1 }],
   totalFrames: 1,
 }
 /** Builds isolated historical data for protocol behavior tests, never an executable target. @example recorded().frames[0]?.name */
@@ -32,14 +32,14 @@ function recorded(): ReplayDebugSnapshot {
     version: 1,
     frames: [
       {
-        name: 'createInvoice',
+        name: 'createBooking',
         line: 1,
         column: 1,
         source: { ...source },
         scopes: [{ name: 'Locals', variables: [0] }],
       },
     ],
-    variables: [{ name: 'amount', value: '120', type: 'number', children: [] }],
+    variables: [{ name: 'weight', value: '120', type: 'number', children: [] }],
     limitations: [],
   }
 }
@@ -79,7 +79,7 @@ test('native replay inspection becomes ready only after current top-frame values
     snapshot = recorded()
   snapshot.frames[0]!.scopes[0]!.variables.push(1)
   snapshot.variables.push(
-    { name: 'invoice', value: 'Object', children: [2] },
+    { name: 'booking', value: 'Object', children: [2] },
     { name: 'quantity', value: '2', children: [] },
     { name: 'callerValue', value: '9', children: [] },
   )
@@ -201,7 +201,7 @@ test('a recorded frame without captured scopes never tells the reader that value
   adapter.select(
     {
       version: 1,
-      frames: [{ name: 'createInvoice', line: 1, column: 1, scopes: [] }],
+      frames: [{ name: 'createBooking', line: 1, column: 1, scopes: [] }],
       variables: [],
       limitations: [],
     },
@@ -239,7 +239,7 @@ test('a recorded frame with no captured scopes becomes inspectable without inven
   adapter.select(
     {
       version: 1,
-      frames: [{ name: 'createInvoice', line: 1, column: 1, scopes: [] }],
+      frames: [{ name: 'createBooking', line: 1, column: 1, scopes: [] }],
       variables: [],
       limitations: [],
     },
@@ -390,15 +390,15 @@ test('historical stack, source and values remain inspectable without a live debu
     variablesReference: scopes[0].variablesReference,
   }).body.variables
   // Assert
-  assert.equal(frames[0].name, 'createInvoice')
+  assert.equal(frames[0].name, 'createBooking')
   assert.equal(frames[0].source.path, undefined)
   assert.equal(
     request('source', { sourceReference: frames[0].source.sourceReference })
       .body.content,
-    'const amountInCents = amount * 100;',
+    'const weightInGrams = weight * 100;',
   )
   assert.deepEqual(variables, [
-    { name: 'amount', value: '120', type: 'number', variablesReference: 0 },
+    { name: 'weight', value: '120', type: 'number', variablesReference: 0 },
   ])
 })
 
@@ -515,7 +515,7 @@ test('historical jumps ask native debugging to keep the keyboard on replay contr
   )
   assert.equal(
     request('stackTrace', { threadId: 3 }).body.stackFrames[0].name,
-    'createInvoice',
+    'createBooking',
   )
 })
 
@@ -620,7 +620,7 @@ for (const command of [
     )
     assert.equal(
       request('stackTrace', { threadId: 1 }).body.stackFrames[0].name,
-      'createInvoice',
+      'createBooking',
     )
   })
 }
@@ -668,10 +668,10 @@ test('live capture serializes nested scope values without retaining DAP handles'
       return Promise.resolve({
         variables:
           arguments_.variablesReference === 555
-            ? [{ name: 'invoice', value: 'Object', variablesReference: 888 }]
+            ? [{ name: 'booking', value: 'Object', variablesReference: 888 }]
             : [
                 {
-                  name: 'amount',
+                  name: 'weight',
                   value: '120',
                   type: 'number',
                   variablesReference: 0,
@@ -686,14 +686,14 @@ test('live capture serializes nested scope values without retaining DAP handles'
   ])
   assert.deepEqual(actual.variables, [
     {
-      name: 'invoice',
+      name: 'booking',
       value: 'Object',
       type: undefined,
       children: [1],
       unavailable: undefined,
     },
     {
-      name: 'amount',
+      name: 'weight',
       value: '120',
       type: 'number',
       children: [],
@@ -715,7 +715,7 @@ test('a live browser or server stop never copies global, closure or caller-frame
     totalFrames: 2,
   }
   const references = new Map([
-    [11, [{ name: 'amount', value: '120', variablesReference: 0 }]],
+    [11, [{ name: 'weight', value: '120', variablesReference: 0 }]],
     [
       12,
       [
@@ -743,7 +743,7 @@ test('a live browser or server stop never copies global, closure or caller-frame
           scopes:
             arguments_.frameId === 77
               ? [
-                  { name: 'Local: createInvoice', variablesReference: 11 },
+                  { name: 'Local: createBooking', variablesReference: 11 },
                   { name: 'Closure', variablesReference: 12 },
                   { name: 'Global', variablesReference: 13 },
                 ]
@@ -757,12 +757,12 @@ test('a live browser or server stop never copies global, closure or caller-frame
   // Assert
   assert.deepEqual(
     actual.variables.map((variable) => `${variable.name}=${variable.value}`),
-    ['amount=120'],
+    ['weight=120'],
   )
   assert.deepEqual(
     actual.frames[0]?.scopes.map((scope) => [scope.name, scope.unavailable]),
     [
-      ['Local: createInvoice', undefined],
+      ['Local: createBooking', undefined],
       [
         'Closure',
         "This scope was not captured; replay keeps only the stopped frame's local values.",
@@ -811,7 +811,7 @@ test('a failed scope read preserves the frame with an explicit capture limitatio
     },
   })
   // Assert
-  assert.equal(actual.frames[0]!.name, 'createInvoice')
+  assert.equal(actual.frames[0]!.name, 'createBooking')
   assert.equal(actual.frames[0]!.unavailable, 'Scope unavailable')
   assert.deepEqual(actual.frames[0]!.scopes, [])
 })
@@ -949,7 +949,7 @@ test('a Node stop retains block-scoped data beside local values without copying 
   }
   const references = new Map([
     [11, [{ name: 'data', value: 'Array(1)', variablesReference: 0 }]],
-    [12, [{ name: 'id', value: 'invoice-456', variablesReference: 0 }]],
+    [12, [{ name: 'id', value: 'booking-456', variablesReference: 0 }]],
     [13, [{ name: 'secret', value: 'private', variablesReference: 0 }]],
   ])
   // Act
@@ -971,8 +971,8 @@ test('a Node stop retains block-scoped data beside local values without copying 
       if (command === 'scopes')
         return Promise.resolve({
           scopes: [
-            { name: 'Block: fetchInvoiceById', variablesReference: 11 },
-            { name: 'Local: fetchInvoiceById', variablesReference: 12 },
+            { name: 'Block: fetchBookingById', variablesReference: 11 },
+            { name: 'Local: fetchBookingById', variablesReference: 12 },
             { name: 'Global', variablesReference: 13 },
           ],
         })
@@ -984,7 +984,7 @@ test('a Node stop retains block-scoped data beside local values without copying 
   // Assert
   assert.deepEqual(
     actual.frames[0]?.scopes.map((scope) => scope.name),
-    ['Block: fetchInvoiceById', 'Local: fetchInvoiceById', 'Global'],
+    ['Block: fetchBookingById', 'Local: fetchBookingById', 'Global'],
   )
   assert.deepEqual(
     actual.variables.map((variable) => variable.name),
@@ -1010,7 +1010,7 @@ test('a replay stop keeps its local values when the editor shows localized scope
   // Arrange: js-debug translates scope names but keeps the language-neutral "locals" hint.
   const requests: string[] = []
   const references = new Map([
-    [12, [{ name: 'amount', value: '120', variablesReference: 0 }]],
+    [12, [{ name: 'weight', value: '120', variablesReference: 0 }]],
     [
       13,
       [
@@ -1036,7 +1036,7 @@ test('a replay stop keeps its local values when the editor shows localized scope
         return Promise.resolve({
           scopes: [
             {
-              name: 'ローカル: createInvoice',
+              name: 'ローカル: createBooking',
               presentationHint: 'locals',
               variablesReference: 12,
             },
@@ -1056,7 +1056,7 @@ test('a replay stop keeps its local values when the editor shows localized scope
   // Assert
   assert.deepEqual(
     actual.variables.map((variable) => `${variable.name}=${variable.value}`),
-    ['amount=120'],
+    ['weight=120'],
   )
   assert.deepEqual(
     requests.filter((request) => request.startsWith('variables:')),
@@ -1075,7 +1075,7 @@ test('a caller scope filter cannot widen replay capture to globals or caller fra
     totalFrames: 2,
   }
   const references = new Map([
-    [12, [{ name: 'amount', value: '120', variablesReference: 0 }]],
+    [12, [{ name: 'weight', value: '120', variablesReference: 0 }]],
     [
       13,
       [
@@ -1118,7 +1118,7 @@ test('a caller scope filter cannot widen replay capture to globals or caller fra
   // Assert
   assert.deepEqual(
     actual.variables.map((variable) => `${variable.name}=${variable.value}`),
-    ['amount=120'],
+    ['weight=120'],
   )
   assert.deepEqual(requests, ['scopes:77', 'variables:12', 'scopes:78'])
 })
@@ -1135,7 +1135,7 @@ test('historical frames reuse the matching owned source document without suppres
   assert.deepEqual(
     request('stackTrace', { threadId: 1 }).body.stackFrames[0].source,
     {
-      name: 'app/lib/actions.ts',
+      name: 'app/desk/actions.ts',
       path: 'codebook-source:/recorded/actions.ts',
       sourceReference: 0,
     },
@@ -1156,7 +1156,7 @@ test('a different source document never substitutes for the recorded source', ()
   assert.equal(
     request('source', { sourceReference: frame.source.sourceReference }).body
       .content,
-    'const amountInCents = amount * 100;',
+    'const weightInGrams = weight * 100;',
   )
 })
 
@@ -1192,7 +1192,7 @@ test('revisiting a recorded moment replaces the missing-history thread label and
   assert.equal(request('stackTrace', { threadId: 2 }).success, false)
   assert.equal(
     request('stackTrace', { threadId: 3 }).body.stackFrames[0].name,
-    'createInvoice',
+    'createBooking',
   )
 })
 
@@ -1231,7 +1231,7 @@ test('recorded history cannot cancel the editor cleanup of a missing-history sto
   assert.equal(request('stackTrace', { threadId: 1 }).success, false)
   assert.equal(
     request('stackTrace', { threadId: 2 }).body.stackFrames[0].name,
-    'createInvoice',
+    'createBooking',
   )
 })
 
@@ -1242,7 +1242,7 @@ test('native debugger paging returns only the requested recorded frames and valu
     version: 1,
     frames: [
       {
-        name: 'createInvoice',
+        name: 'createBooking',
         line: 1,
         column: 1,
         scopes: [{ name: 'Locals', variables: [0, 1, 2] }],
@@ -1251,7 +1251,7 @@ test('native debugger paging returns only the requested recorded frames and valu
       { name: 'dispatch', line: 9, column: 2, scopes: [] },
     ],
     variables: [
-      { name: 'amount', value: '120', type: 'number', children: [] },
+      { name: 'weight', value: '120', type: 'number', children: [] },
       { name: 'currency', value: '"USD"', type: 'string', children: [] },
       { name: 'status', value: '"pending"', type: 'string', children: [] },
     ],
@@ -1338,7 +1338,7 @@ test('a stop whose top frame has no source is inspected when Variables loads the
   request('variables', { variablesReference: scope.variablesReference })
 
   // Assert
-  assert.equal(withSource.name, 'createInvoice')
+  assert.equal(withSource.name, 'createBooking')
   assert.equal(adapter.inspectionReady, true)
   assert.equal(reports, 1)
 })
@@ -1522,7 +1522,7 @@ test('a Bearer token straddling the cut of a variable type is captured masked', 
         })
       return Promise.resolve({
         variables: [
-          { name: 'amount', value: '120', type, variablesReference: 0 },
+          { name: 'weight', value: '120', type, variablesReference: 0 },
         ],
       })
     },
@@ -1537,7 +1537,7 @@ function callerLocationSnapshot(): ReplayDebugSnapshot {
   const snapshot = recorded()
   snapshot.frames = [
     {
-      name: 'createInvoice',
+      name: 'createBooking',
       line: 1,
       column: 1,
       scopes: [{ name: 'Locals', variables: [0] }],
@@ -1568,7 +1568,7 @@ test('live capture keeps the reported location of a caller frame so the replay C
   const snapshot = await captureReplayDebugSnapshot({
     stack: {
       stackFrames: [
-        { id: 77, name: 'createInvoice', line: 1, column: 1 },
+        { id: 77, name: 'createBooking', line: 1, column: 1 },
         {
           id: 78,
           name: 'handleSubmit',
@@ -2020,7 +2020,7 @@ test('the recorded inspections sit on the first frame with source when the top f
     scopes: [{ name: 'Internal', variables: [1] }],
   })
   adapter.select(snapshot, 'Recorded', undefined, [
-    { path: 'amount', mode: 'value', display: '120', type: 'number' },
+    { path: 'weight', mode: 'value', display: '120', type: 'number' },
   ])
   request('configurationDone')
   const frames = request('stackTrace', { threadId: 1 }).body.stackFrames
@@ -2055,7 +2055,7 @@ test('the recorded inspections sit on the top frame when the first frame with so
   )
   snapshot.frames.unshift(...libraryFrames)
   adapter.select(snapshot, 'Recorded', undefined, [
-    { path: 'amount', mode: 'value', display: '120', type: 'number' },
+    { path: 'weight', mode: 'value', display: '120', type: 'number' },
   ])
   request('configurationDone')
   const frames = request('stackTrace', { threadId: 1 }).body.stackFrames

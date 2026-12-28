@@ -29,14 +29,14 @@ function newLog(
   })
 }
 
-/** Makes the `Network.requestWillBeSent` fields of a fetch of `/dashboard/invoices` sent 1.5 s after operation 1's input, changed by `overrides`. */
+/** Makes the `Network.requestWillBeSent` fields of a fetch of `/reception/bookings` sent 1.5 s after operation 1's input, changed by `overrides`. */
 function requestEvent(
   overrides: Partial<PageRequestEvent> = {},
 ): PageRequestEvent {
   return {
     requestId: 'r1',
     method: 'GET',
-    url: `${APPLICATION_ORIGIN}/dashboard/invoices`,
+    url: `${APPLICATION_ORIGIN}/reception/bookings`,
     type: 'Fetch',
     wallTime: 1_003.5,
     ...overrides,
@@ -92,7 +92,7 @@ test('a document, an XHR and a fetch request to the application are accepted and
       accepted: true,
       journal: {
         method: 'GET',
-        path: '/dashboard/invoices',
+        path: '/reception/bookings',
         type: 'document',
         window: 1,
         sentAfterMs: 500,
@@ -102,7 +102,7 @@ test('a document, an XHR and a fetch request to the application are accepted and
       accepted: true,
       journal: {
         method: 'POST',
-        path: '/dashboard/invoices',
+        path: '/reception/bookings',
         type: 'xhr',
         window: 1,
         sentAfterMs: 1_000,
@@ -112,7 +112,7 @@ test('a document, an XHR and a fetch request to the application are accepted and
       accepted: true,
       journal: {
         method: 'GET',
-        path: '/dashboard/invoices',
+        path: '/reception/bookings',
         type: 'fetch',
         window: 1,
         sentAfterMs: 1_250,
@@ -122,21 +122,21 @@ test('a document, an XHR and a fetch request to the application are accepted and
   assert.deepEqual(fact.available && fact.requests, [
     {
       method: 'GET',
-      path: '/dashboard/invoices',
+      path: '/reception/bookings',
       type: 'document',
       sentAfterMs: 500,
       state: 'unanswered',
     },
     {
       method: 'POST',
-      path: '/dashboard/invoices',
+      path: '/reception/bookings',
       type: 'xhr',
       sentAfterMs: 1_000,
       state: 'unanswered',
     },
     {
       method: 'GET',
-      path: '/dashboard/invoices',
+      path: '/reception/bookings',
       type: 'fetch',
       sentAfterMs: 1_250,
       state: 'unanswered',
@@ -150,8 +150,8 @@ test('a request to another origin, or of a data or blob URL of the page, is not 
   const log = logAfterOperation1()
   // Act
   const results = [
-    log.start(requestEvent({ url: 'http://example.test/dashboard/invoices' })),
-    log.start(requestEvent({ url: 'http://app.test:9999/dashboard/invoices' })),
+    log.start(requestEvent({ url: 'http://example.test/reception/bookings' })),
+    log.start(requestEvent({ url: 'http://app.test:9999/reception/bookings' })),
     log.start(requestEvent({ url: 'data:text/plain,hello' })),
     log.start(
       requestEvent({ url: `blob:${APPLICATION_ORIGIN}/6f0c-avatar-crop` }),
@@ -265,13 +265,13 @@ test('a path that holds an ignored prefix further in, and Next page data, are ac
     log.start(
       requestEvent({
         requestId: 'a',
-        url: `${APPLICATION_ORIGIN}/dashboard/_next/static/a.js`,
+        url: `${APPLICATION_ORIGIN}/reception/_next/static/a.js`,
       }),
     ),
     log.start(
       requestEvent({
         requestId: 'b',
-        url: `${APPLICATION_ORIGIN}/_next/data/build/dashboard.json`,
+        url: `${APPLICATION_ORIGIN}/_next/data/build/reception.json`,
       }),
     ),
   ]
@@ -345,7 +345,7 @@ test('a URL with a query and a fragment keeps only its path', () => {
   // Act
   const result = log.start(
     requestEvent({
-      url: `${APPLICATION_ORIGIN}/dashboard/invoices?query=lee&page=2#top`,
+      url: `${APPLICATION_ORIGIN}/reception/bookings?query=ada&page=2#top`,
     }),
   )
   const fact = log.factAt({
@@ -353,14 +353,14 @@ test('a URL with a query and a fragment keeps only its path', () => {
     settled: true,
   })
   // Assert
-  assert.deepEqual(result.journal?.path, '/dashboard/invoices')
+  assert.deepEqual(result.journal?.path, '/reception/bookings')
   assert.deepEqual(
     fact.available && fact.requests.map((request) => request.path),
-    ['/dashboard/invoices'],
+    ['/reception/bookings'],
   )
   assert.equal(
     fact.sentence,
-    "Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: GET /dashboard/invoices (1500 ms after the input, no answer yet).",
+    "Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: GET /reception/bookings (1500 ms after the input, no answer yet).",
   )
 })
 
@@ -433,29 +433,29 @@ test('a path of exactly the bound whose last segment a mask hides keeps nothing 
 
 // Value: protects=a request is shown to the run's masks only when its text after the origin (path, query and fragment as sent) is at most 16,384 characters long: at exactly that length the path is still judged and kept when no mask touches it, and one character longer keeps nothing of the path, so a page cannot make every mask run over a text as long as it likes (Cycle 0167 ship review pass 3, D19's second bound); fails_when=the second bound is missing, so a plain path with a 16,385-character sent text is kept, or the bound is off by one, so the path of a 16,384-character sent text reads `/[masked]`; why_new=no bound limited the query and the fragment before D19; seam=none; no_claim=how long the masks take on such a text
 test('a request whose text after the origin is one character over the bound keeps nothing of its path, and one of exactly the bound is still judged', () => {
-  // Arrange: `/dashboard/invoices?q=` is 22 characters, so the query value makes the sent text exactly 16,384 or 16,385 characters long
+  // Arrange: `/reception/bookings?q=` is 22 characters, so the query value makes the sent text exactly 16,384 or 16,385 characters long
   const log = logAfterOperation1()
   // Act
   const atTheBound = log.start(
     requestEvent({
       requestId: 'at',
-      url: `${APPLICATION_ORIGIN}/dashboard/invoices?q=${'a'.repeat(16_362)}`,
+      url: `${APPLICATION_ORIGIN}/reception/bookings?q=${'a'.repeat(16_362)}`,
     }),
   )
   const pastTheBound = log.start(
     requestEvent({
       requestId: 'past',
-      url: `${APPLICATION_ORIGIN}/dashboard/invoices?q=${'a'.repeat(16_363)}`,
+      url: `${APPLICATION_ORIGIN}/reception/bookings?q=${'a'.repeat(16_363)}`,
     }),
   )
   // Assert
   assert.deepEqual(
     [atTheBound.journal?.path, pastTheBound.journal?.path],
-    ['/dashboard/invoices', '/[masked]'],
+    ['/reception/bookings', '/[masked]'],
   )
 })
 
-// Value: protects=a request path that starts with a value the run's mask hides (a Vite `.env` value `VITE_API_BASE=/api/v1`, or a whole path such as `/graphql`) reads `/[masked]` with its leading "/", so the pause's fact parses with the saved schema and a study of that run still saves (Cycle 0167 review: every checkpoint of such a run failed with "History not saved"; ship review pass 3, D19: a path any mask touches reads `/[masked]` whole, the accepted cost of an env value at a path's start); fails_when=the mask takes the path's leading "/" with the value, so the kept path reads `[masked]/invoices` or `[masked]` and pageRequestsFactSchema refuses the fact, or the path is kept partly masked as before D19 (`/[masked]/invoices`); seam=none; no_claim=which values a launcher loads into the run's mask (the test's mask knows two values)
+// Value: protects=a request path that starts with a value the run's mask hides (a Vite `.env` value `VITE_API_BASE=/api/v1`, or a whole path such as `/graphql`) reads `/[masked]` with its leading "/", so the pause's fact parses with the saved schema and a study of that run still saves (Cycle 0167 review: every checkpoint of such a run failed with "History not saved"; ship review pass 3, D19: a path any mask touches reads `/[masked]` whole, the accepted cost of an env value at a path's start); fails_when=the mask takes the path's leading "/" with the value, so the kept path reads `[masked]/bookings` or `[masked]` and pageRequestsFactSchema refuses the fact, or the path is kept partly masked as before D19 (`/[masked]/bookings`); seam=none; no_claim=which values a launcher loads into the run's mask (the test's mask knows two values)
 test('a request path that starts with a masked value reads /[masked] with its leading slash, so the fact parses with the saved schema', () => {
   // Arrange
   const log = newLog([
@@ -468,8 +468,8 @@ test('a request path that starts with a masked value reads /[masked] with its le
   const journaledPaths = [
     log.start(
       requestEvent({
-        requestId: 'invoices',
-        url: `${APPLICATION_ORIGIN}/api/v1/invoices`,
+        requestId: 'bookings',
+        url: `${APPLICATION_ORIGIN}/api/v1/bookings`,
       }),
     ).journal?.path,
     log.start(
@@ -502,25 +502,25 @@ test('a request path that starts with a masked value reads /[masked] with its le
   assert.equal(pageRequestsFactSchema.safeParse(fact).success, true)
 })
 
-// Value: protects=whatever a run's mask writes into a request path, the log keeps only a path the saved schema accepts and a one-line sentence can name: the mask's answer is read only for where it differs from the path, never kept, so a path the mask gave a "?", a "#", a control character or a line separator reads `/[masked]` (Cycle 0167 ship review pass 3, D19: a path any mask touches reads `/[masked]` whole); fails_when=the log keeps any text of the mask's answer, so the fact fails the saved schema (and with it the save) or its sentence breaks a line in the Study pane, or the path is kept partly masked as before D19 (`/dashboard/[masked]`); seam=none; no_claim=that the run's own masks write such characters (they write `[masked]`), so this pins the reading with a mask the test writes
+// Value: protects=whatever a run's mask writes into a request path, the log keeps only a path the saved schema accepts and a one-line sentence can name: the mask's answer is read only for where it differs from the path, never kept, so a path the mask gave a "?", a "#", a control character or a line separator reads `/[masked]` (Cycle 0167 ship review pass 3, D19: a path any mask touches reads `/[masked]` whole); fails_when=the log keeps any text of the mask's answer, so the fact fails the saved schema (and with it the save) or its sentence breaks a line in the Study pane, or the path is kept partly masked as before D19 (`/reception/[masked]`); seam=none; no_claim=that the run's own masks write such characters (they write `[masked]`), so this pins the reading with a mask the test writes
 test('a request path a mask gives a query mark, a fragment mark, a control character or a line separator reads /[masked], and the fact parses', () => {
   // Arrange
   const log = newLog([
     (text) =>
       text
-        .replace('invoices', 'in?voices')
-        .replace('customers', 'cus#tomers')
+        .replace('bookings', 'in?voices')
+        .replace('attendees', 'cus#tomers')
         .replace('orders', 'or\x07ders')
         .replace('items', 'it\u{2028}ems'),
   ])
   log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
   // Act
-  const journaledPaths = ['invoices', 'customers', 'orders', 'items'].map(
+  const journaledPaths = ['bookings', 'attendees', 'orders', 'items'].map(
     (name, index) =>
       log.start(
         requestEvent({
           requestId: name,
-          url: `${APPLICATION_ORIGIN}/dashboard/${name}`,
+          url: `${APPLICATION_ORIGIN}/reception/${name}`,
           wallTime: 1_003 + index / 10,
         }),
       ).journal?.path,
@@ -754,7 +754,7 @@ test('a hidden value the page sent in a spelling of its own leaves nothing of th
   )
 })
 
-// Value: protects=a plain request path is compared once, on its original text, and is kept exactly as sent or not at all (Cycle 0167 ship review pass 3, D19): a plain path no mask touches is kept as sent, and a hidden value that starts the path, sits in the middle of a segment, appears twice, spans two segments, runs on raw into the query, or is a secret typed in an earlier run that runs into the query in its HTML-escaped form makes the whole path read `/[masked]`; fails_when=any part of such a path is kept, as the segment masking before D19 kept `/[masked]/invoices`, `/users/[masked]/settings`, `/a/[masked]/c`, `/api/[masked]/edit`, `/api/[masked]` and `/x/[masked]`, or a value continuing into the query is looked for in the path alone, so `/api/plain/words` or `/x/ab` is kept; why_new=D19 replaced the segment masking, so every row but `plain characters only` was red at 964be98df; seam=none; no_claim=a value the application rewrites before it sends it (the stated boundary)
+// Value: protects=a plain request path is compared once, on its original text, and is kept exactly as sent or not at all (Cycle 0167 ship review pass 3, D19): a plain path no mask touches is kept as sent, and a hidden value that starts the path, sits in the middle of a segment, appears twice, spans two segments, runs on raw into the query, or is a secret typed in an earlier run that runs into the query in its HTML-escaped form makes the whole path read `/[masked]`; fails_when=any part of such a path is kept, as the segment masking before D19 kept `/[masked]/bookings`, `/users/[masked]/settings`, `/a/[masked]/c`, `/api/[masked]/edit`, `/api/[masked]` and `/x/[masked]`, or a value continuing into the query is looked for in the path alone, so `/api/plain/words` or `/x/ab` is kept; why_new=D19 replaced the segment masking, so every row but `plain characters only` was red at 964be98df; seam=none; no_claim=a value the application rewrites before it sends it (the stated boundary)
 test('a plain request path is kept as sent when no mask touches it, and a hidden value anywhere in it leaves nothing of it', () => {
   // Arrange
   const rows: HiddenValuePathRow[] = [
@@ -762,14 +762,14 @@ test('a plain request path is kept as sent when no mask touches it, and a hidden
       name: 'plain characters only: kept as sent',
       envValues: [ENV_VALUE],
       earlierRunSecrets: [],
-      url: `${APPLICATION_ORIGIN}/dashboard/invoices_2024-01.v2~x,y@z:w=1`,
-      keptPath: '/dashboard/invoices_2024-01.v2~x,y@z:w=1',
+      url: `${APPLICATION_ORIGIN}/reception/bookings_2024-01.v2~x,y@z:w=1`,
+      keptPath: '/reception/bookings_2024-01.v2~x,y@z:w=1',
     },
     {
       name: 'a hidden value that starts the path',
       envValues: ['/api/v1'],
       earlierRunSecrets: [],
-      url: `${APPLICATION_ORIGIN}/api/v1/invoices`,
+      url: `${APPLICATION_ORIGIN}/api/v1/bookings`,
       keptPath: '/[masked]',
     },
     {
@@ -875,33 +875,33 @@ test('a value one mask hides leaves nothing of the request path, whatever anothe
   )
 })
 
-// Value: protects=only a change wholly inside the origin keeps the request path (Cycle 0167 ship review pass 3, D19; Cycle 0167 final-range check, D21): a plain path no mask touches is kept as sent, a query no mask changes is no reason to hide it, a mask that changes only the origin (an env value that is the application's origin, with or without its closing slash, alone or both in one list) keeps the path as sent, and any change after the origin makes it read `/[masked]`: the origin and the path's first segment, only the query, a value from the path into the query, the same value when a longer value that lies only in the query is replaced before it, and a value from the origin into the path when the longer origin value is replaced before it; fails_when=a change wholly in the query keeps the path, so a value that runs from the path into the query and is eaten by a longer query value leaves `/dashboard/invoices` holding its start, or a change wholly in the origin keeps the path although a value from the origin into the path was eaten by it (`test:4321/dashboard`), or a change wholly in the origin hides the path, so every request of a run whose env file names its own origin reads `/[masked]`; why_new=the rows `a mask that changes only the query` (changed from `/dashboard/invoices`), `a value from the path into the query that a longer value in the query eats` and `a value from the origin into the path that the longer origin value eats` read `/dashboard/invoices` at 5118f9a84; the row `a change that starts in the path and runs on into the query` read `/dashboard/[masked]` at 964be98df; the row `a longer value from the origin into the path beside the origin` already read `/[masked]` at 5118f9a84 (the longer value is replaced first); the other rows pin behavior that already held there and are shown red by a mutant that answers `/[masked]` for every path; seam=none; no_claim=a value the application rewrites before it sends it
+// Value: protects=only a change wholly inside the origin keeps the request path (Cycle 0167 ship review pass 3, D19; Cycle 0167 final-range check, D21): a plain path no mask touches is kept as sent, a query no mask changes is no reason to hide it, a mask that changes only the origin (an env value that is the application's origin, with or without its closing slash, alone or both in one list) keeps the path as sent, and any change after the origin makes it read `/[masked]`: the origin and the path's first segment, only the query, a value from the path into the query, the same value when a longer value that lies only in the query is replaced before it, and a value from the origin into the path when the longer origin value is replaced before it; fails_when=a change wholly in the query keeps the path, so a value that runs from the path into the query and is eaten by a longer query value leaves `/reception/bookings` holding its start, or a change wholly in the origin keeps the path although a value from the origin into the path was eaten by it (`test:4321/reception`), or a change wholly in the origin hides the path, so every request of a run whose env file names its own origin reads `/[masked]`; why_new=the rows `a mask that changes only the query` (changed from `/reception/bookings`), `a value from the path into the query that a longer value in the query eats` and `a value from the origin into the path that the longer origin value eats` read `/reception/bookings` at 5118f9a84; the row `a change that starts in the path and runs on into the query` read `/reception/[masked]` at 964be98df; the row `a longer value from the origin into the path beside the origin` already read `/[masked]` at 5118f9a84 (the longer value is replaced first); the other rows pin behavior that already held there and are shown red by a mutant that answers `/[masked]` for every path; seam=none; no_claim=a value the application rewrites before it sends it
 test('a mask that changes only the origin keeps the request path, and any change after the origin hides it', () => {
   // Arrange
   const rows: MaskersPathRow[] = [
     {
       name: 'a plain path no mask touches',
       maskers: [(text) => maskEnvValues(text, ['unrelated-value'])],
-      url: `${APPLICATION_ORIGIN}/dashboard/invoices`,
-      keptPath: '/dashboard/invoices',
+      url: `${APPLICATION_ORIGIN}/reception/bookings`,
+      keptPath: '/reception/bookings',
     },
     {
       name: 'a query no mask changes',
       maskers: [(text) => maskEnvValues(text, ['unrelated-value'])],
-      url: `${APPLICATION_ORIGIN}/dashboard/invoices?query=Lee&page=1`,
-      keptPath: '/dashboard/invoices',
+      url: `${APPLICATION_ORIGIN}/reception/bookings?query=Ada&page=1`,
+      keptPath: '/reception/bookings',
     },
     {
       name: 'a mask that changes only the origin',
       maskers: [(text) => maskEnvValues(text, [APPLICATION_ORIGIN])],
-      url: `${APPLICATION_ORIGIN}/dashboard/invoices`,
-      keptPath: '/dashboard/invoices',
+      url: `${APPLICATION_ORIGIN}/reception/bookings`,
+      keptPath: '/reception/bookings',
     },
     {
       name: 'a mask that changes the origin with its closing slash',
       maskers: [(text) => maskEnvValues(text, [`${APPLICATION_ORIGIN}/`])],
-      url: `${APPLICATION_ORIGIN}/dashboard/invoices`,
-      keptPath: '/dashboard/invoices',
+      url: `${APPLICATION_ORIGIN}/reception/bookings`,
+      keptPath: '/reception/bookings',
     },
     {
       name: 'the origin with and without its closing slash in one list',
@@ -909,54 +909,54 @@ test('a mask that changes only the origin keeps the request path, and any change
         (text) =>
           maskEnvValues(text, [APPLICATION_ORIGIN, `${APPLICATION_ORIGIN}/`]),
       ],
-      url: `${APPLICATION_ORIGIN}/dashboard/invoices`,
-      keptPath: '/dashboard/invoices',
+      url: `${APPLICATION_ORIGIN}/reception/bookings`,
+      keptPath: '/reception/bookings',
     },
     {
       name: 'a mask that changes the origin and the first segment',
       maskers: [
-        (text) => maskEnvValues(text, [`${APPLICATION_ORIGIN}/dashboard`]),
+        (text) => maskEnvValues(text, [`${APPLICATION_ORIGIN}/reception`]),
       ],
-      url: `${APPLICATION_ORIGIN}/dashboard/invoices`,
+      url: `${APPLICATION_ORIGIN}/reception/bookings`,
       keptPath: '/[masked]',
     },
     {
       name: 'a mask that changes only the query',
       maskers: [(text) => maskEnvValues(text, ['page=2&view=full'])],
-      url: `${APPLICATION_ORIGIN}/dashboard/invoices?page=2&view=full`,
+      url: `${APPLICATION_ORIGIN}/reception/bookings?page=2&view=full`,
       keptPath: '/[masked]',
     },
     {
       name: 'a change that starts in the path and runs on into the query',
-      maskers: [(text) => maskEnvValues(text, ['invoices?page=2'])],
-      url: `${APPLICATION_ORIGIN}/dashboard/invoices?page=2`,
+      maskers: [(text) => maskEnvValues(text, ['bookings?page=2'])],
+      url: `${APPLICATION_ORIGIN}/reception/bookings?page=2`,
       keptPath: '/[masked]',
     },
     {
       name: 'a value from the path into the query that a longer value in the query eats',
       maskers: [
         (text) =>
-          maskEnvValues(text, ['invoices?page=2', 'page=2&view=full-detail']),
+          maskEnvValues(text, ['bookings?page=2', 'page=2&view=full-detail']),
       ],
-      url: `${APPLICATION_ORIGIN}/dashboard/invoices?page=2&view=full-detail`,
+      url: `${APPLICATION_ORIGIN}/reception/bookings?page=2&view=full-detail`,
       keptPath: '/[masked]',
     },
     {
       name: 'a longer value from the origin into the path beside the origin',
       maskers: [
         (text) =>
-          maskEnvValues(text, [APPLICATION_ORIGIN, 'app.test:4321/dashboard']),
+          maskEnvValues(text, [APPLICATION_ORIGIN, 'app.test:4321/reception']),
       ],
-      url: `${APPLICATION_ORIGIN}/dashboard/invoices`,
+      url: `${APPLICATION_ORIGIN}/reception/bookings`,
       keptPath: '/[masked]',
     },
     {
       name: 'a value from the origin into the path that the longer origin value eats',
       maskers: [
         (text) =>
-          maskEnvValues(text, [APPLICATION_ORIGIN, 'test:4321/dashboard']),
+          maskEnvValues(text, [APPLICATION_ORIGIN, 'test:4321/reception']),
       ],
-      url: `${APPLICATION_ORIGIN}/dashboard/invoices`,
+      url: `${APPLICATION_ORIGIN}/reception/bookings`,
       keptPath: '/[masked]',
     },
   ]
@@ -1173,7 +1173,7 @@ test('a learner secret in a request path leaves nothing of the path, and no quer
     {
       name: 'made of a .. segment: every path reads /[masked]',
       secrets: ['x/../y'],
-      url: `${APPLICATION_ORIGIN}/dashboard/yearly`,
+      url: `${APPLICATION_ORIGIN}/reception/yearly`,
       keptPath: '/[masked]',
     },
     {
@@ -1217,7 +1217,7 @@ test('a secret that is one character long without its tabs cuts the request path
   log.noteDispatch(1, OPERATION_1_DISPATCHED_MS)
   // Act
   const result = log.start(
-    requestEvent({ url: `${APPLICATION_ORIGIN}/dashboard/yearly` }),
+    requestEvent({ url: `${APPLICATION_ORIGIN}/reception/yearly` }),
   )
   const otherText = maskLearnerSecretText('paused-browser', secrets)
   // Assert
@@ -1317,7 +1317,7 @@ test('a second entry request starts window 0 afresh, so the earlier load’s req
   log.start(
     requestEvent({
       requestId: 'entry',
-      url: `${APPLICATION_ORIGIN}/dashboard`,
+      url: `${APPLICATION_ORIGIN}/reception`,
       type: 'Document',
       wallTime: 1_001.25,
     }),
@@ -1333,7 +1333,7 @@ test('a second entry request starts window 0 afresh, so the earlier load’s req
     requests: [
       {
         method: 'GET',
-        path: '/dashboard',
+        path: '/reception',
         type: 'document',
         sentAfterMs: 250,
         state: 'unanswered',
@@ -1343,7 +1343,7 @@ test('a second entry request starts window 0 afresh, so the earlier load’s req
     settled: true,
     basis: 'observed',
     sentence:
-      'Between the start of the entry load and this pause, Codebook observed the page send 1 request to the application: GET /dashboard (250 ms after the start of the entry load, no answer yet).',
+      'Between the start of the entry load and this pause, Codebook observed the page send 1 request to the application: GET /reception (250 ms after the start of the entry load, no answer yet).',
   })
   assert.deepEqual(log.summary(), { accepted: 10, journaled: 10 })
 })
@@ -1356,7 +1356,7 @@ test('a late request of the warm-up load is neither listed nor counted as omitte
   log.start(
     requestEvent({
       requestId: 'warm',
-      url: `${APPLICATION_ORIGIN}/dashboard`,
+      url: `${APPLICATION_ORIGIN}/reception`,
       type: 'Document',
       loaderId: 'warm',
       wallTime: 1_000.1,
@@ -1375,7 +1375,7 @@ test('a late request of the warm-up load is neither listed nor counted as omitte
   log.start(
     requestEvent({
       requestId: 'entry',
-      url: `${APPLICATION_ORIGIN}/dashboard`,
+      url: `${APPLICATION_ORIGIN}/reception`,
       type: 'Document',
       loaderId: 'entry',
       wallTime: 1_001.25,
@@ -1398,7 +1398,7 @@ test('a late request of the warm-up load is neither listed nor counted as omitte
       fact.requests.map(({ path, sentAfterMs }) => [path, sentAfterMs]),
       fact.omitted,
     ],
-    [[['/dashboard', 250]], 0],
+    [[['/reception', 250]], 0],
   )
   assert.deepEqual(log.summary(), { accepted: 3, journaled: 3 })
 })
@@ -1446,7 +1446,7 @@ test('the real entry document stamped a few milliseconds before the entry reques
   log.start(
     requestEvent({
       requestId: 'entry',
-      url: `${APPLICATION_ORIGIN}/dashboard`,
+      url: `${APPLICATION_ORIGIN}/reception`,
       type: 'Document',
       loaderId: 'entry',
       wallTime: 999.995,
@@ -1459,7 +1459,7 @@ test('the real entry document stamped a few milliseconds before the entry reques
       fact.requests.map(({ path, sentAfterMs }) => [path, sentAfterMs]),
       fact.omitted,
     ],
-    [[['/dashboard', 0]], 0],
+    [[['/reception', 0]], 0],
   )
 })
 
@@ -1859,7 +1859,7 @@ test('an operation sent after the pause time leaves the fact in the pause’s ow
       fact.sinceOperation,
       fact.requests.map((request) => request.path),
     ],
-    [1, ['/dashboard/invoices']],
+    [1, ['/reception/bookings']],
   )
 })
 

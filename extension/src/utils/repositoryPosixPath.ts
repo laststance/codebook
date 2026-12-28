@@ -7,7 +7,7 @@ import { relative, sep } from 'node:path'
  * @param path - A real path inside the root, or the root itself.
  * @returns The root-relative POSIX path, or `.` for the root.
  * @example
- * repositoryPosixPath('/repo', '/repo/packages/query-core') // => 'packages/query-core'
+ * repositoryPosixPath('/repo', '/repo/packages/widgets') // => 'packages/widgets'
  * repositoryPosixPath('/repo', '/repo')                     // => '.'
  */
 export function repositoryPosixPath(root: string, path: string): string {

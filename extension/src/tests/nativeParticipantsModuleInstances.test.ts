@@ -40,9 +40,9 @@ const SERVER_MODULE_URL = 'webpack-internal:///(action-browser)/./src/mode.ts'
  */
 const APPENDED_REGISTRATION_MODULE = {
   source:
-    '/**\n * Authenticates.\n */\nexport async function authenticate(\n  mode,\n) {\n  return mode\n}\n',
+    '/**\n * Takes a guest.\n */\nexport async function checkInGuest(\n  mode,\n) {\n  return mode\n}\n',
   javascript:
-    '/**\n * Authenticates.\n */\nexport async function authenticate(\n  mode,\n) {\n  return mode\n}\nregisterServerReference(authenticate)\n',
+    '/**\n * Takes a guest.\n */\nexport async function checkInGuest(\n  mode,\n) {\n  return mode\n}\nregisterServerReference(checkInGuest)\n',
   mappings: ';;CAEC;OACM,eAAe;EACpB;AACF;EACE;AACF;AAJsB',
 }
 

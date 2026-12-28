@@ -66,7 +66,7 @@ const reportSchema = z.discriminatedUnion('type', [
     requestId: z.number().int(),
     modules: z.array(z.string()),
     optimizedLibrary: z.boolean(),
-    bound: z.enum(['modules', 'bytes', 'deadline']).optional(),
+    bound: z.enum(['bytes', 'deadline']).optional(),
   }),
   z.object({
     type: z.literal(VITE_LAUNCHER_MESSAGES.moduleTransformEvidenceResult),

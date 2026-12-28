@@ -2,6 +2,7 @@ import { relative } from 'node:path'
 
 import { PHP_MASKED_VALUE_MIN_CHARS } from './constants'
 import type { PhpRunMask } from './phpTestRuntimeTypes'
+import { foldersUpTo } from './utils/foldersUpTo'
 import { withRootHiddenForms } from './utils/maskRustBinArgValues'
 import { PhpSecretFinder } from './utils/phpSecretFinder'
 import { unreadablePhpSettings } from './utils/phpTestRefusal'
@@ -59,7 +60,7 @@ export class PhpRunSecrets {
   /**
    * Reads the project's settings files; what is new is added, and nothing is taken away.
    * Called for the plan, and once more right before the test starts: a file can have changed while the learner was asked.
-   * @param input - The repository's real root, the package's real folder, and what its PHPUnit configurations set.
+   * @param input - The repository's real root, the real folder the test starts in, and what the project's PHPUnit configurations set. The `.env` files of both folders and of those between them count: a package's test can start the application above it.
    * @returns Every setting it read, those of the PHPUnit configurations first; one name can have several values.
    * @throws `PHP_TEST_SOURCE_REFUSED` (`settings-unreadable`) for a file that is there and cannot be read: a mask with a hole would not say so.
    */
@@ -69,7 +70,7 @@ export class PhpRunSecrets {
     settings: readonly PhpunitSetting[]
   }): Promise<NamedValue[]> {
     const found: NamedValue[] = [...input.settings]
-    for (const folder of new Set([input.packageRoot, input.root]))
+    for (const folder of foldersUpTo(input.packageRoot, input.root))
       found.push(
         ...(await readPhpEnvFileValues(folder, (name, why) =>
           unreadablePhpSettings(

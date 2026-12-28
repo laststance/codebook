@@ -15,7 +15,7 @@ import type { StudyError } from './errors'
 import type { CdpTargetInfo } from './runtimeSupport/utils/cdpFieldReaders'
 import type { CauseRoots } from './utils/sanitizeCause'
 
-/** The arguments the chat copies from the run resource to continue one extension pause (DXR5); a pause of a replaced worker or an earlier hold never matches again. */
+/** The arguments the chat copies from the run resource to continue one extension pause; a pause of a replaced worker or an earlier hold never matches again. */
 export type ExtensionContinueArguments = {
   participant: 'extension'
   sessionId: DebugSessionId
@@ -27,7 +27,7 @@ export type ExtensionContinueArguments = {
 type ExtensionPauseStatus =
   'capturing' | 'captured' | 'capture-failed' | 'not-captured'
 
-/** One open pause as the run resource lists it (ER16). */
+/** One open pause as the run resource lists it. */
 export type ExtensionPauseView = {
   /** Identifies this pause until it ends; also the `generation` of its continue arguments. */
   generation: number
@@ -36,7 +36,7 @@ export type ExtensionPauseView = {
   context: ExtensionStopContext
   /** The adapter's stopped reason, such as `breakpoint`, `pause` or `exception`. */
   reason: string
-  /** `declared` for the hit of a declared stop Codebook captures; `learner` for a pause that stays the learner's (ER13). */
+  /** `declared` for the hit of a declared stop Codebook captures; `learner` for a pause that stays the learner's. */
   kind: 'declared' | 'learner'
   /** 1-based index of the declared stop; only for a declared pause. */
   stopIndex?: StopNumber
@@ -77,7 +77,7 @@ export type ExtensionActionGuard = {
   end(): void
 }
 
-/** One Codebook intervention in the extension's lifecycle, listed in the run resource (CR10). */
+/** One Codebook intervention in the extension's lifecycle, listed in the run resource. */
 export type ExtensionIntervention = { kind: string; time: string }
 
 /**
@@ -94,9 +94,9 @@ export interface ChromeExtensionDebugger {
   armStops(signal: AbortSignal): Promise<void>
   /** From now on a declared hit is a stop offered to the chat; before it, a hit is a prepare-pause that is resumed. */
   markReady(): void
-  /** Before each click: the worker thread exists and its stops are verified, else the worker is started again (SR1). @throws `SERVICE_WORKER_NOT_ATTACHED`, `STOP_NOT_BOUND`. */
+  /** Before each click: the worker thread exists and its stops are verified, else the worker is started again. @throws `SERVICE_WORKER_NOT_ATTACHED`, `STOP_NOT_BOUND`. */
   ensureWorkerReady(signal: AbortSignal): Promise<void>
-  /** Starts watching the worker generation for one action (ER17). */
+  /** Starts watching the worker generation for one action. */
   beginAction(): ExtensionActionGuard
   readonly pauseState: ExtensionPauseState
   /** Every open pause, in the order they began. */
@@ -134,26 +134,29 @@ export type ExtensionDebuggerInput = {
     | 'surface'
     | 'stops'
     | 'workerPath'
+    | 'sourceMapPathOverrides'
     | 'build'
   >
   /** The owned browser's debugging port. */
   port: number
   /** Target id of the open surface; the page child is adopted only while this is the single page target matching the surface URL (js-debug's child sessions carry their own session ids, so the session cannot name its target). */
   surfaceTargetId: string
+  /** The address the surface's tab shows while the debugger attaches, when that is not the surface's own; see `OwnedExtensionBrowser.waitingSurfaceUrl`. */
+  waitingSurfaceUrl?: string
   /** Optional target id of the hidden extension-origin `manifest.json` helper tab used to auto-attach the service worker on a `content-script` surface. */
   workerHostTargetId?: string
   /** Reads the owned browser's targets over Codebook's own connection (`Target.getTargets`), to tie js-debug's child sessions to the surface and the extension's worker. */
   readTargets(timeoutMs?: number): Promise<readonly CdpTargetInfo[]>
   /** Starts the extension's service worker and waits for its target until `deadlineAt` (`performance.now()` reading); same contract as the owned browser's startWorker. */
   startWorker(deadlineAt: number, signal?: AbortSignal): Promise<WorkerStart>
-  /** Refuses (`SOURCE_CHANGED`) while the disk or an open editor document differs from the pinned bytes (ER20). */
+  /** Refuses (`SOURCE_CHANGED`) while the disk or an open editor document differs from the pinned bytes. */
   assertSourcesUnchanged(): void | Promise<void>
   /** Private roots hidden from journaled output. */
   roots: CauseRoots
   record: (type: string, detail?: unknown) => unknown
   /** Clock for timestamps; defaults to `Date.now`. */
   now?: () => number
-  /** Told when `attaching`, `waking` (only with a service-worker stop) and `arming` start, with the monotonic milliseconds since `phaseStartedAtMs`; a throwing callback is ignored (CR15). */
+  /** Told when `attaching`, `waking` (only with a service-worker stop) and `arming` start, with the monotonic milliseconds since `phaseStartedAtMs`; a throwing callback is ignored. */
   onPhase?: ExtensionPhaseReporter
   /** The `performance.now()` reading of the run's launch start, so launch and debugger phases share one elapsed clock; the debugger's creation when omitted. */
   phaseStartedAtMs?: number

@@ -7,7 +7,12 @@ import { LearningLibrary } from '../learningLibrary'
 import type { RepositoryOperation } from '../repositoryConfigSchemas'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { assertStudyCheckpoint } from '../utils/assertStudyCheckpoint'
-import { captureStudy } from '../utils/captureStudy'
+import {
+  captureStudy,
+  captureStudyRaw,
+  projectCapturedStudy,
+} from '../utils/captureStudy'
+import { commitStudyCheckpoint } from '../utils/commitStudyCheckpoint'
 import { typedSoFarOf } from '../utils/typedTextWords'
 import { unmetNoteOf } from '../utils/unmetNoteOf'
 
@@ -38,7 +43,7 @@ const create: RepositoryOperation = {
 /** An own `after` of the last operation, which the page never shows. */
 const TYPED_IS_SHOWN = [{ kind: 'visible', selector: '#typed' }] as const
 
-/** Hosts a run and saves its study as the Study pane does: each checkpoint is captured beside the one saved before it, and a refused save throws. */
+/** Hosts a run and saves its study as the Study pane does: each checkpoint is committed beside the one saved before it, together with what the recording keeps of it, and a refused save throws. */
 async function savedRun(
   context: TestContext,
   open: () => Promise<ConfiguredRuntimeHarness>,
@@ -65,16 +70,29 @@ async function savedRun(
       waitUntil(() => harness.run.view().status === status, `status ${status}`),
     /** Saves the study at this moment and says what it keeps of one operation. */
     async save(operation: number): Promise<string> {
-      const archive = await captureStudy(
+      const raw = await captureStudyRaw(service, record, library.workspaceKey, [
+        ...(record.runtime?.structuralEvents?.() ?? []),
+      ])
+      assert.ok(raw)
+      const { archive, contextFailure } = await commitStudyCheckpoint({
+        library,
+        recordings: service.recordings,
         service,
         record,
-        library.workspaceKey,
-        {
+        previewArchive: projectCapturedStudy(raw, library.workspaceKey, {
           priorArchive: saved.at(-1),
-        },
-      )
-      assert.ok(archive?.profile === 'repository-browser')
-      await library.saveStudy(archive)
+          secrets: new Set<string>(),
+        }),
+        raw,
+        checkpointRevision: service.beginHistory(
+          record,
+          raw.materialSignature,
+        )!,
+        isTakenAfterSealedStop: false,
+      })
+      // The replay needs the recording's part too.
+      if (contextFailure) throw contextFailure
+      assert.ok(archive.profile === 'repository-browser')
       saved.push(archive)
       const kept = archive.operations![operation - 1]!
       return [
@@ -314,6 +332,34 @@ test('a run whose declared result was not seen can be saved while it takes its l
     // Assert
     assert.deepEqual(seen, moments)
   }
+})
+
+// Protects from: a replay that stays at the first stop: once a declared part did not come, every later checkpoint was refused, because the recording took the stop's added number for a changed fact.
+test('a run saved at a stop is saved again after its declared result was not seen', async (context) => {
+  // Arrange
+  const run = await savedRun(context, () =>
+    configuredRuntimeHarness(context, undefined, [], {
+      operations: { operations: [typeTodo, create], stopOperations: [2] },
+    }),
+  )
+  const { harness } = run
+  await run.act('type')
+  await run.until('ready')
+  await run.act('create')
+  await run.until('paused-browser')
+
+  // Act
+  const atTheStop = await run.save(2)
+  harness.failAfterWith({ conditionIndex: 0, reason: 'not-visible' })
+  await run.continueStop()
+  await run.until('completed')
+  await run.stop()
+  const atTheEnd = await run.save(2)
+
+  // Assert
+  assert.equal(atTheStop, 'format 26, paused')
+  assert.equal(atTheEnd, 'format 31, done, after not met')
+  assert.equal((await run.reopen()).observations[0]?.declaredIndex, 0)
 })
 
 // Protects from: the replay of a flow whose last operation led to the sign-in page: the run said both that the operation's after did not hold and that the learner has to sign in, and its study was refused.

@@ -9,6 +9,7 @@ import {
   assertCitedSourceStops,
   CitedStopMismatchError,
 } from './assertConfiguredDescriptor'
+import { assertPausableStops } from './assertPausableStops'
 import { citationContext } from './citationContext'
 import {
   describeCitedStopMismatch,
@@ -32,7 +33,7 @@ export type CitedStopDeclaration = Pick<
  * @param assertActive - Throws when the preparation expired or was cancelled; called after each awaited read.
  * @param refusalProfile - The profile a cited-stop refusal's opening names ({@link describeCitedStopMismatch}); `node-test` unless a Rust test preparation passes `rust-test`.
  * @returns The article node's descriptor with its cited sources at the retained revision.
- * @throws `BOOK_UNAVAILABLE` for a missing node, `INVALID_CONFIGURATION` for a node with another identity or a stop that is no exact position of a citation, the source service's refusals for a changed file.
+ * @throws `BOOK_UNAVAILABLE` for a missing node, `INVALID_CONFIGURATION` for a node with another identity, a stop in a file no debugger pauses in or one that is no exact position of a citation, the source service's refusals for a changed file.
  * @example
  * const descriptor = await pinCitedBookNode(config, books, control, 'Node server', assertActive)
  */
@@ -54,6 +55,10 @@ export async function pinCitedBookNode(
   assertActive: () => void,
   refusalProfile: CitedStopRefusalProfile = NODE_TEST_PROFILE,
 ) {
+  assertPausableStops([
+    configuration.source,
+    ...(configuration.additionalStops ?? []),
+  ])
   const selected = await books.readDefinition(
     configuration.book.bookId,
     configuration.book.revision,

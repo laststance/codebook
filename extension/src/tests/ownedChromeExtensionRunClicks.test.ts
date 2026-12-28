@@ -58,7 +58,7 @@ test('answers each click with its 1-based index and counts performed clicks', as
       'Open dialog',
       'Confirm',
     ]).statusItem,
-    'Waiting for chat · next click 2 of 2',
+    'Waiting for chat · next action 2 of 2',
   )
   await harness.run.stop()
 })
@@ -95,7 +95,7 @@ test('a click that answered running offers the next click once its work has fini
       'Open dialog',
       'Confirm',
     ]).statusItem,
-    'Waiting for chat · next click 2 of 2',
+    'Waiting for chat · next action 2 of 2',
   )
   await harness.run.stop()
 })
@@ -552,10 +552,10 @@ test('the viewport shows waiting, then the finished result line, and never a sav
   const phases = harness.viewportCalls
     .filter(([name]) => name === 'setPhase')
     .map(([, text]) => String(text))
-  assert.equal(phases.includes('Waiting for chat · next click 1 of 2'), true)
+  assert.equal(phases.includes('Waiting for chat · next action 1 of 2'), true)
   assert.equal(
     harness.viewportCalls.find(([name]) => name === 'end')?.[1],
-    'clicks 2/2 · stops 2/2 · result changed',
+    'actions 2/2 · stops 2/2 · result changed',
   )
   assert.equal(
     phases.some((text) => /save/i.test(text)),

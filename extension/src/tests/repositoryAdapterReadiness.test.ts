@@ -53,7 +53,7 @@ test('a Vite workspace reports vite-dev ready and next-dev-webpack missing Next'
   assert.equal(readiness['vite-dev'].version, '8.3.5')
   assert.equal(readiness['vite-dev'].supported, true)
   assert.equal(readiness['vite-dev'].supportedMajor, 8)
-  assert.deepEqual(readiness['vite-dev'].supportedMajors, [6, 7, 8])
+  assert.deepEqual(readiness['vite-dev'].supportedMajors, [4, 5, 6, 7, 8])
   assert.equal(readiness['vite-dev'].enginesNode, '^20.19.0 || >=22.12.0')
   assert.equal(readiness['vite-dev'].nodeSatisfiesEngines, true)
   assert.deepEqual(readiness['vite-dev'].devScript, { form: 'accepted' })
@@ -99,7 +99,7 @@ test('a Vite workspace with an unsupported major and a refused script lists ever
   // Arrange
   const repository = await createViteRepository(context, {
     dev: 'SECRET_TOKEN=hunter2hunter2 vite --open && echo done',
-    viteVersion: '5.4.0',
+    viteVersion: '3.2.0',
     engines: '>=99.0.0',
   })
   // Act
@@ -120,7 +120,7 @@ test('a Vite workspace with an unsupported major and a refused script lists ever
   assert.equal(report.missing.length, 3)
   assert.equal(
     report.missing[0],
-    'Vite 5.4.0 is installed; Codebook supports Vite 6, 7, 8 only.',
+    'Vite 3.2.0 is installed; Codebook supports Vite 4 to 8: the source maps of Vite 3 and older name a file in a form that Codebook cannot tie to the module the page loaded; a newer major than these has not been tried with Codebook.',
   )
   assert.ok(!JSON.stringify(report).includes('hunter2'))
 })
@@ -366,7 +366,7 @@ test('a Next workspace with a pages folder reports router kind pages and stays r
   assert.deepEqual(readiness['next-dev-webpack'].missing, [])
 })
 
-// Value: protects=the P02 form (src/pages) is labeled pages; fails_when=only the root pages folder counts; why_new=Cycle 0065 Pages Router support; seam=none; no_claim=route resolution
+// Value: protects=an app with its pages in src/pages is labeled pages; fails_when=only the root pages folder counts; seam=none; no_claim=route resolution
 test('a Next workspace with a src/pages folder reports router kind pages', async (context) => {
   // Arrange
   const root = await createNextRepository(context)
@@ -435,7 +435,7 @@ test('a plain next dev script reports no skipped preparation', async (context) =
   assert.equal(readiness['next-dev-webpack'].notes, undefined)
 })
 
-// Value: protects=a preparation step before next dev, which Codebook does not run, is counted and named before a start; fails_when=the step is missed, miscounted, or the sentence differs, or ready changes; why_new=Cycle 0065 preparation states (P01 runs a step before next dev); seam=none; no_claim=whether the step was done
+// Value: protects=a preparation step before next dev, which Codebook does not run, is counted and named before a start; fails_when=the step is missed, miscounted, or the sentence differs, or ready changes; seam=none; no_claim=whether the step was done
 test('a statement before next dev in scripts.dev is reported as one skipped preparation statement', async (context) => {
   // Arrange
   const root = await createNextRepository(context)
@@ -453,7 +453,7 @@ test('a statement before next dev in scripts.dev is reported as one skipped prep
     statements: 1,
   })
   assert.deepEqual(readiness['next-dev-webpack'].notes, [
-    'Codebook starts Next with --webpack and skips 1 statement(s) before `next dev` in package.json scripts.dev. Whether that preparation is done has not been checked.',
+    'Codebook starts Next itself, with webpack, and skips 1 statement(s) before `next dev` in package.json scripts.dev. Whether that preparation is done has not been checked.',
   ])
   assert.equal(readiness['next-dev-webpack'].ready, true)
   assert.deepEqual(readiness['next-dev-webpack'].missing, [])
@@ -567,7 +567,7 @@ test('a concurrently dev script reports preparation unknown with the could-not-r
     status: 'unknown',
   })
   assert.deepEqual(readiness['next-dev-webpack'].notes, [
-    'Codebook starts Next with --webpack and could not read package.json scripts.dev; whether it runs preparation before `next dev` has not been checked.',
+    'Codebook starts Next itself, with webpack, and could not read package.json scripts.dev; whether it runs preparation before `next dev`, or a server of its own, has not been checked.',
   ])
   assert.equal(readiness['next-dev-webpack'].ready, true)
 })
@@ -740,7 +740,7 @@ test('a predev script in a pnpm 8 project whose .npmrc enables pre scripts is re
     statements: 1,
   })
   assert.deepEqual(readiness['next-dev-webpack'].notes, [
-    'Codebook starts Next with --webpack and skips 1 statement(s) before `next dev` in package.json scripts.dev. Whether that preparation is done has not been checked.',
+    'Codebook starts Next itself, with webpack, and skips 1 statement(s) before `next dev` in package.json scripts.dev. Whether that preparation is done has not been checked.',
   ])
 })
 
@@ -890,7 +890,7 @@ test('a predev script in a project with no packageManager and no lockfile is cou
     statements: 1,
   })
   assert.deepEqual(readiness['next-dev-webpack'].notes, [
-    'Codebook starts Next with --webpack and skips 1 statement(s) before `next dev` in package.json scripts.dev. Whether that preparation is done has not been checked.',
+    'Codebook starts Next itself, with webpack, and skips 1 statement(s) before `next dev` in package.json scripts.dev. Whether that preparation is done has not been checked.',
     'Codebook could not tell which package manager, or which version of it, runs these scripts, so a pre script counted among the skipped statements (such as predev) may or may not run.',
   ])
   assert.equal(readiness['next-dev-webpack'].ready, true)

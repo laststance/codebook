@@ -1,6 +1,7 @@
 import {
   VITE_REQUEST_STAMP_HEADER,
   VITE_SERVER_STOP_MINIMUM_API,
+  VITE_SERVER_STOP_MINIMUM_MAJOR,
   VITE_SERVER_STUDY_VERSION,
 } from './constants'
 import { packageRootAnchor } from './nextHelp'
@@ -70,7 +71,7 @@ export function viteServerStopsHelp() {
     configuration: VITE_SERVER_STOP_CONFIGURATION,
     declare: [
       'afterOperation is the operation whose request runs the line, 1 or more. The server render of the entry page is not paused: to observe a load function, start on another page and declare a click on the link that leads to it.',
-      'Declare a link or a form that the framework answers inside the loaded page. A plain link or form that loads a new document still pauses at its server stops, then the run ends with VITE_PAGE_RELOADED.',
+      'Declare any link or form. One that loads a new document (a form without JavaScript, for example) has to be the last operation: its server stops pause, and so do its page stops in the document it opens.',
       'Put the stop inside the function that serves the request, never on a top-level line: those run once, when the module loads.',
       'A JavaScript or TypeScript file anywhere in the repository, never in node_modules. A file with a server function may hold a page stop and a server stop; each pauses on its own side.',
       'Order the stops as they run: the page code that sends the request, the server code, then the page code that takes the answer.',
@@ -78,13 +79,14 @@ export function viteServerStopsHelp() {
       'Several server stops may follow one operation: the function, then the store it calls.',
       'Not together with library or apiServer in one run.',
     ],
-    request: `Every such pause carries apiRequest; relay its sentence. State attributed (basis server-request): the code ran for this request of the page, sent after the operation and not answered yet; code that works for several requests at once (a batch, a data loader) names the one that started it, so do not say that it served no other. State unattributed (basis timing): the pause only came after the operation in time, because nothing ties the code to one request of the page (a timer, a worker, another tab, the server's own call, or an answer that is already under way, such as an open event stream): explain its values, and never say that the click caused it. A request the page sent before the operation is resumed and not shown. To know a request on both sides, the run's browser adds a one-time header (${VITE_REQUEST_STAMP_HEADER}) to the page's document, fetch and event-stream requests to its own server, and the server's launcher takes it off before any code of the app runs.`,
+    request: `Every such pause carries apiRequest, which says which request of the page it belongs to. State attributed (basis server-request): the code ran for this request of the page, sent after the operation and not answered yet; code that works for several requests at once (a batch, a data loader) names the one that started it, so do not say that it served no other. State unattributed (basis timing): the pause only came after the operation in time, because nothing ties the code to one request of the page (a timer, a worker, another tab, the server's own call, or an answer that is already under way, such as an open event stream): explain its values, and never say that the click caused it. A request the page sent before the operation is resumed and not shown. To know a request on both sides, the run's browser adds a one-time header (${VITE_REQUEST_STAMP_HEADER}) to the page's document, fetch and event-stream requests to its own server, and the server's launcher takes it off before any code of the app runs.`,
     whileItPauses:
       'The Vite dev server answers nothing while its code is paused, so the page waits: explain, then continue.',
     proof:
       'The stop is shown only when the script the server ran carries an inline source map whose text is the cited file, shifted by exactly the lines Vite put before the module, and the line that ran holds the words of the line shown. Otherwise the run ends with VITE_SEAL_FAILED (details.participant viteServer): source-drift when the server ran another version of the file, source-unverifiable when nothing proves which line ran, as on a line of markup (JSX), which becomes other code: stop in the function around it.',
     refused: [
       'VITE_UNSUPPORTED with details.reason server-code-outside-vite: the app runs its server code outside the Vite process, named in details.runtimes: Nitro (SolidStart 2 and TanStack Start with nitro/vite) in a worker thread, the Cloudflare plugin in workerd. Nothing listened. Explain that code from its source, say it was not observed, and pause the page side of the click.',
+      `VITE_UNSUPPORTED with details.reason server-stop-vite-version: the app's Vite is older than ${VITE_SERVER_STOP_MINIMUM_MAJOR}, and Codebook cannot prove which line of its server code ran. Nothing listened. Pause the page side of the click, and explain the server code from its source as not observed.`,
       'VITE_UNSUPPORTED with details.reason server-stop-path-with-space: the path of details.file has a space in it (often in the name of the folder that holds the repository), and the debugger cannot place a stop in server code from such a path. Nothing was started. Page stops work there: pause the page side of the click, or let the learner open a copy of the repository in a folder without a space.',
       'afterOperation 0 on a server stop, a server stop in a file that is no JavaScript or TypeScript (a .svelte or .vue file too), and one beside library (INVALID_CONFIGURATION names the field).',
     ],

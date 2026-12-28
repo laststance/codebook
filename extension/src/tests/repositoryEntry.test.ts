@@ -7,7 +7,7 @@ import { Cdp } from '../runtimeSupport/cdp'
 import { prepareRepositoryInputs } from '../utils/prepareRepositoryInputs'
 import { resolveNextClientManifest } from '../utils/resolveNextClientManifest'
 
-for (const path of ['/login', '/invoices/42/edit?tab=details', '/'])
+for (const path of ['/login', '/bookings/42/edit?tab=details', '/'])
   test(`same-origin entry ${path} is accepted`, () => {
     assert.equal(repositoryEntryPathSchema.parse(path), path)
   })
@@ -34,10 +34,10 @@ test('non-root route discovery selects the compiled page instead of assuming the
   const routes = { '/page': 'app/page.js', '/login/page': 'app/login/page.js' }
   // Act / Assert
   assert.deepEqual(
-    resolveNextClientManifest(routes, '/login?callbackUrl=%2Fdashboard'),
+    resolveNextClientManifest(routes, '/login?callbackUrl=%2Freception'),
     {
       key: '/login/page',
-      path: '.next/dev/server/app/login/page_client-reference-manifest.js',
+      path: 'server/app/login/page_client-reference-manifest.js',
     },
   )
 })
@@ -110,7 +110,7 @@ test('the App route matcher takes /a/[y] over /[x]/b for /a/b, the page Next ser
   // Assert
   assert.deepEqual(page, {
     key: '/a/[y]/page',
-    path: '.next/dev/server/app/a/[y]/page_client-reference-manifest.js',
+    path: 'server/app/a/[y]/page_client-reference-manifest.js',
   })
 })
 

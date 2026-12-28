@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { holdsNextPagesRendererPatterns } from '../utils/holdsNextPagesRendererPatterns'
-import { nextPagesDataFunctionCallAt } from '../utils/nextPagesDataFunctionCallAt'
+import {
+  holdsNextPagesDataFunctionCall,
+  nextPagesDataFunctionCallAt,
+} from '../utils/nextPagesDataFunctionCallAt'
 
 import { pagesRuntimeTextOf } from './utils/pagesRuntimeText'
 
@@ -16,50 +18,104 @@ test('finds the data-function call by its call text and its traced-await text in
   assert.deepEqual(nextPagesDataFunctionCallAt(runtime1614, 20, 438), {
     dataFunction: 'getServerSideProps',
     form: 'call',
+    pageExpression: 'pathname',
   })
   assert.deepEqual(nextPagesDataFunctionCallAt(runtime1614, 20, 298), {
     dataFunction: 'getServerSideProps',
     form: 'traced-await',
+    pageExpression: 'pathname',
   })
   assert.deepEqual(nextPagesDataFunctionCallAt(runtime1614, 12, 7088), {
     dataFunction: 'getStaticProps',
     form: 'call',
+    pageExpression: 'pathname',
   })
   assert.deepEqual(nextPagesDataFunctionCallAt(runtime1614, 12, 6961), {
     dataFunction: 'getStaticProps',
     form: 'traced-await',
+    pageExpression: 'pathname',
   })
   assert.equal(nextPagesDataFunctionCallAt(runtime1614, 23, 1110), undefined)
   assert.deepEqual(nextPagesDataFunctionCallAt(runtime1644, 20, 350), {
     dataFunction: 'getServerSideProps',
     form: 'call',
+    pageExpression: 'pathname',
   })
   assert.deepEqual(nextPagesDataFunctionCallAt(runtime1644, 20, 210), {
     dataFunction: 'getServerSideProps',
     form: 'traced-await',
+    pageExpression: 'pathname',
   })
   assert.deepEqual(nextPagesDataFunctionCallAt(runtime1644, 12, 6112), {
     dataFunction: 'getStaticProps',
     form: 'call',
+    pageExpression: 'pathname',
   })
   assert.deepEqual(nextPagesDataFunctionCallAt(runtime1644, 12, 5985), {
     dataFunction: 'getStaticProps',
     form: 'traced-await',
+    pageExpression: 'pathname',
   })
-  assert.equal(holdsNextPagesRendererPatterns(runtime1614), true)
-  assert.equal(holdsNextPagesRendererPatterns(runtime1644), true)
+  assert.equal(holdsNextPagesDataFunctionCall(runtime1614), true)
+  assert.equal(holdsNextPagesDataFunctionCall(runtime1644), true)
 })
 
 // Value: protects=AC 20 unrecognised runtime: a runtime text that holds neither pattern is reported as unrecognised and finds no call at any location, which makes every hit `no-renderer-frame`; fails_when=a text without the patterns reads as recognised, or a location of it is taken for a call; no_claim=the verdict built on it (the verdict tests pin `no-renderer-frame`), the once-per-run journal line and the Next version in it (the run's)
-test('a renderer text that holds neither pattern is unrecognised and finds no call', () => {
+test('a renderer text without the traced call is unrecognised and finds no call', () => {
   // Arrange
   const changedRuntime =
     'async function renderToHTMLImpl(){const data=await loadData({req});return data}\nfunction render(){return renderToHTMLImpl()}'
 
   // Act, Assert
-  assert.equal(holdsNextPagesRendererPatterns(changedRuntime), false)
+  assert.equal(holdsNextPagesDataFunctionCall(changedRuntime), false)
   assert.equal(nextPagesDataFunctionCallAt(changedRuntime, 0, 0), undefined)
   assert.equal(nextPagesDataFunctionCallAt(changedRuntime, 0, 26), undefined)
+})
+
+/** The traced call of a page's data function as Next's Pages renderer writes it, minified or not: `route` is the variable that holds the page's route. */
+function tracedCall(dataFunction: string, route: string): string {
+  return `trace(t.x.${dataFunction},{spanName:\`${dataFunction} \${${route}}\`,attributes:{"next.route":${route}}},async()=>`
+}
+
+// The renderer of Next 13 and 14 is minified: each version names the tracer's constants, the route and the called function anew, and 13.5 wraps the call in one more pair of parentheses.
+test('a minified renderer tells the data function, the place of its call and the variable that holds the route', () => {
+  // Arrange
+  const next14 =
+    'let b;b=await (0,T.Yz)().trace(eo.xj.getStaticProps,{spanName:`getStaticProps ${a}`,attributes:{"next.route":a}},()=>I({...x,locale:l.locale}))'
+  const next13 =
+    'let b;b=await(0,T.Yz)().trace(K.xj.getServerSideProps,{spanName:`getServerSideProps ${n}`,attributes:{"next.route":n}},(async()=>j({req:e,res:i})))'
+  // Act
+  const answers = [
+    nextPagesDataFunctionCallAt(next14, 0, next14.indexOf('I({')),
+    nextPagesDataFunctionCallAt(next14, 0, next14.indexOf('await')),
+    nextPagesDataFunctionCallAt(next14, 0, 0),
+    nextPagesDataFunctionCallAt(next13, 0, next13.indexOf('j({req')),
+    nextPagesDataFunctionCallAt(next13, 0, next13.indexOf('trace(')),
+    nextPagesDataFunctionCallAt(next13, 0, next13.indexOf('res:i')),
+  ]
+  // Assert
+  assert.deepEqual(answers, [
+    { dataFunction: 'getStaticProps', form: 'call', pageExpression: 'a' },
+    {
+      dataFunction: 'getStaticProps',
+      form: 'traced-await',
+      pageExpression: 'a',
+    },
+    {
+      dataFunction: 'getStaticProps',
+      form: 'traced-await',
+      pageExpression: 'a',
+    },
+    { dataFunction: 'getServerSideProps', form: 'call', pageExpression: 'n' },
+    {
+      dataFunction: 'getServerSideProps',
+      form: 'traced-await',
+      pageExpression: 'n',
+    },
+    undefined,
+  ])
+  assert.equal(holdsNextPagesDataFunctionCall(next14), true)
+  assert.equal(holdsNextPagesDataFunctionCall(next13), true)
 })
 
 /** The tracer-constants enum as every compiled runtime of Next 16.1.4 bundles it (`pages-api.runtime.dev.js` 0:41631, `app-page.runtime.dev.js` 24:17439, `pages.runtime.dev.js` 0:47083), MIT, (c) Vercel, Inc. */
@@ -73,8 +129,8 @@ test('the tracer-constants enum every Next runtime bundles does not make a text 
   const rendererWithoutCallSites = `${TRACER_CONSTANTS_ENUM_1614}\nasync function renderToHTMLImpl(req,res,pathname){data=await loadPageData({req:req,res:res})}`
 
   // Act, Assert
-  assert.equal(holdsNextPagesRendererPatterns(pagesApiRuntime), false)
-  assert.equal(holdsNextPagesRendererPatterns(rendererWithoutCallSites), false)
+  assert.equal(holdsNextPagesDataFunctionCall(pagesApiRuntime), false)
+  assert.equal(holdsNextPagesDataFunctionCall(rendererWithoutCallSites), false)
   assert.equal(
     nextPagesDataFunctionCallAt(rendererWithoutCallSites, 0, 89),
     undefined,
@@ -90,14 +146,15 @@ test('a page module that declares getServerSideProps or getStaticProps is never 
     'export async function getStaticProps() {\n  return { props: {} }\n}\n//# sourceURL=webpack-internal:///(pages-dir-node)/./pages/about.tsx'
 
   // Act, Assert
-  assert.equal(holdsNextPagesRendererPatterns(serverSidePropsPage), false)
-  assert.equal(holdsNextPagesRendererPatterns(staticPropsPage), false)
+  assert.equal(holdsNextPagesDataFunctionCall(serverSidePropsPage), false)
+  assert.equal(holdsNextPagesDataFunctionCall(staticPropsPage), false)
 })
 
 // Value: protects=location lookup bounds: a location past the last line or past the end of its line finds no call and does not throw, and a text with CRLF or Unicode line terminators numbers its lines as V8 does; fails_when=a stale location throws, or a Windows or separator-bearing runtime shifts the lines so a call is missed; no_claim=none beyond protects
 test('a location outside the text finds no call and CRLF, CR, LS and PS count as line ends', () => {
   // Arrange
-  const call = 'getServerSideProps({req})'
+  const call = `${tracedCall('getServerSideProps', 'pathname')}getServerSideProps({req})`
+  const callColumn = tracedCall('getServerSideProps', 'pathname').length
   const separators = [
     '\r\n',
     '\r',
@@ -107,12 +164,16 @@ test('a location outside the text finds no call and CRLF, CR, LS and PS count as
 
   // Act, Assert
   assert.equal(nextPagesDataFunctionCallAt('', 0, 0), undefined)
-  assert.equal(nextPagesDataFunctionCallAt(call, 5, 0), undefined)
+  assert.equal(nextPagesDataFunctionCallAt(call, 5, callColumn), undefined)
   assert.equal(nextPagesDataFunctionCallAt(call, 0, 500), undefined)
   for (const separator of separators)
     assert.deepEqual(
-      nextPagesDataFunctionCallAt(`first${separator}${call}`, 1, 0),
-      { dataFunction: 'getServerSideProps', form: 'call' },
+      nextPagesDataFunctionCallAt(`first${separator}${call}`, 1, callColumn),
+      {
+        dataFunction: 'getServerSideProps',
+        form: 'call',
+        pageExpression: 'pathname',
+      },
       JSON.stringify(separator),
     )
 })
@@ -121,7 +182,7 @@ test('a location outside the text finds no call and CRLF, CR, LS and PS count as
 test('looks up many frames of one large renderer text without numbering its lines again for each', () => {
   // Arrange
   const lineCount = 500_000
-  const largeText = `${'x\n'.repeat(lineCount)}getServerSideProps({req})`
+  const largeText = `${'x\n'.repeat(lineCount)}${tracedCall('getServerSideProps', 'pathname')}getServerSideProps({req})`
   const furtherLookupCount = 400
 
   // Act
@@ -137,11 +198,13 @@ test('looks up many frames of one large renderer text without numbering its line
   // Assert
   assert.deepEqual(firstCall, {
     dataFunction: 'getServerSideProps',
-    form: 'call',
+    form: 'traced-await',
+    pageExpression: 'pathname',
   })
   assert.deepEqual(lastCall, {
     dataFunction: 'getServerSideProps',
-    form: 'call',
+    form: 'traced-await',
+    pageExpression: 'pathname',
   })
   assert.ok(
     furtherLookupsMs < firstLookupMs * 10,
@@ -152,12 +215,12 @@ test('looks up many frames of one large renderer text without numbering its line
 // Value: protects=the lookup cache is keyed by the text: two different renderer texts asked in turn at the same line and column each answer for their own text, and a copy of a text answers as the text does; fails_when=the numbering of one text is reused for another (a call is found in a text that has none, or missed in one that has it); no_claim=how many texts are kept
 test('answers each renderer text for itself when lookups of different texts alternate', () => {
   // Arrange
-  const textWithCall = 'first\nlet a=1;getServerSideProps({req})\nlast'
-  const textWithStaticCall = 'first\nlet a=1;getStaticProps({params})\nlast'
+  const textWithCall = `first\nlet a=1;${tracedCall('getServerSideProps', 'pathname')}getServerSideProps({req})\nlast`
+  const textWithStaticCall = `first\nlet a=1;${tracedCall('getStaticProps', 's')}getStaticProps({params})\nlast`
   const textWithoutCall = 'first\nlet a=1;render(req,res)\nlast'
   const copyOfTextWithCall = [
     'first',
-    'let a=1;getServerSideProps({req})',
+    `let a=1;${tracedCall('getServerSideProps', 'pathname')}getServerSideProps({req})`,
     'last',
   ].join('\n')
 
@@ -173,11 +236,27 @@ test('answers each renderer text for itself when lookups of different texts alte
 
   // Assert
   assert.deepEqual(answers, [
-    { dataFunction: 'getServerSideProps', form: 'call' },
+    {
+      dataFunction: 'getServerSideProps',
+      form: 'traced-await',
+      pageExpression: 'pathname',
+    },
     undefined,
-    { dataFunction: 'getStaticProps', form: 'call' },
-    { dataFunction: 'getServerSideProps', form: 'call' },
-    { dataFunction: 'getServerSideProps', form: 'call' },
+    {
+      dataFunction: 'getStaticProps',
+      form: 'traced-await',
+      pageExpression: 's',
+    },
+    {
+      dataFunction: 'getServerSideProps',
+      form: 'traced-await',
+      pageExpression: 'pathname',
+    },
+    {
+      dataFunction: 'getServerSideProps',
+      form: 'traced-await',
+      pageExpression: 'pathname',
+    },
     undefined,
   ])
 })

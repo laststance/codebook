@@ -42,12 +42,12 @@ async function createVitestRepository(vitestVersion: string) {
   const root = await realpath(
     await mkdtemp(join(tmpdir(), 'codebook-node-test-')),
   )
-  const source = 'export function subscribe() { return true }\n'
-  const testText = 'import { subscribe } from "./subscribable"\n'
+  const source = 'export function listen() { return true }\n'
+  const testText = 'import { listen } from "./listenable"\n'
   await mkdir(join(root, 'src'), { recursive: true })
   await mkdir(join(root, 'node_modules', 'vitest'), { recursive: true })
-  await writeFile(join(root, 'src', 'subscribable.ts'), source)
-  await writeFile(join(root, 'src', 'subscribable.test.ts'), testText)
+  await writeFile(join(root, 'src', 'listenable.ts'), source)
+  await writeFile(join(root, 'src', 'listenable.test.ts'), testText)
   await writeFile(
     join(root, 'node_modules', 'vitest', 'vitest.mjs'),
     'export {}\n',
@@ -94,7 +94,7 @@ function scriptedVitestList(answers: VitestListedFile[][]) {
  * @returns The root-mode plan {@link prepareNodeTestLaunch} compares again before the listing.
  * @example
  * ```ts
- * await rootModePlan('/repo', 'src/subscribable.test.ts') // => { vitestRoot: '/repo', filter: 'src/subscribable.test.ts', ... }
+ * await rootModePlan('/repo', 'src/listenable.test.ts') // => { vitestRoot: '/repo', filter: 'src/listenable.test.ts', ... }
  * ```
  */
 async function rootModePlan(
@@ -114,22 +114,22 @@ test('a cited Vitest 5 test runs only its file with a literal anchored title pat
   // Arrange
   const { root, sourceHash, testHash } = await createVitestRepository('5.0.2')
   const vitest = scriptedVitestList([
-    [{ file: join(root, 'src', 'subscribable.test.ts') }],
+    [{ file: join(root, 'src', 'listenable.test.ts') }],
   ])
   const configuration = nodeTestConfigSchema.parse({
     version: 1,
     adapter: 'vitest-node',
     book: {
-      bookId: 'subscription',
+      bookId: 'listening',
       revision: 1,
-      nodeId: 'subscribe',
+      nodeId: 'listen',
       anchorIndex: 0,
     },
-    testFile: 'src/subscribable.test.ts',
-    testTitles: ['subscription', 'subscribes once (x) [id].'],
+    testFile: 'src/listenable.test.ts',
+    testTitles: ['listening', 'listens once (x) [id].'],
     testHash,
     source: {
-      path: 'src/subscribable.ts',
+      path: 'src/listenable.ts',
       hash: sourceHash,
       line: 1,
       column: 1,
@@ -153,11 +153,11 @@ test('a cited Vitest 5 test runs only its file with a literal anchored title pat
     )
     assert.deepEqual(launch.args, [
       'run',
-      'src/subscribable.test.ts',
+      'src/listenable.test.ts',
       '--inspect-brk',
       '--no-file-parallelism',
       '--testTimeout=600000',
-      '--testNamePattern=^subscription > subscribes once \\(x\\) \\[id\\]\\.$',
+      '--testNamePattern=^listening > listens once \\(x\\) \\[id\\]\\.$',
       '--reporter=default',
       '--reporter=json',
       `--outputFile.json=${launch.report.file}`,
@@ -166,14 +166,11 @@ test('a cited Vitest 5 test runs only its file with a literal anchored title pat
       {
         program: launch.program,
         vitestRoot: root,
-        filter: 'src/subscribable.test.ts',
+        filter: 'src/listenable.test.ts',
         excludes: [],
       },
     ])
-    assert.deepEqual(launch.testTitles, [
-      'subscription',
-      'subscribes once (x) [id].',
-    ])
+    assert.deepEqual(launch.testTitles, ['listening', 'listens once (x) [id].'])
     assert.equal(
       launch.report.file,
       join(launch.report.directory, 'vitest-report.json'),
@@ -193,22 +190,22 @@ test('a cited Vitest 4 test joins its title path with the single space Vitest 4 
   // Arrange
   const { root, sourceHash, testHash } = await createVitestRepository('4.1.11')
   const vitest = scriptedVitestList([
-    [{ file: join(root, 'src', 'subscribable.test.ts') }],
+    [{ file: join(root, 'src', 'listenable.test.ts') }],
   ])
   const configuration = nodeTestConfigSchema.parse({
     version: 1,
     adapter: 'vitest-node',
     book: {
-      bookId: 'subscription',
+      bookId: 'listening',
       revision: 1,
-      nodeId: 'subscribe',
+      nodeId: 'listen',
       anchorIndex: 0,
     },
-    testFile: 'src/subscribable.test.ts',
-    testTitles: ['subscription', 'nested', 'subscribes once'],
+    testFile: 'src/listenable.test.ts',
+    testTitles: ['listening', 'nested', 'listens once'],
     testHash,
     source: {
-      path: 'src/subscribable.ts',
+      path: 'src/listenable.ts',
       hash: sourceHash,
       line: 1,
       column: 1,
@@ -228,7 +225,7 @@ test('a cited Vitest 4 test joins its title path with the single space Vitest 4 
     // Assert
     assert.equal(
       launch.args.find((argument) => argument.startsWith('--testNamePattern=')),
-      '--testNamePattern=^subscription nested subscribes once$',
+      '--testNamePattern=^listening nested listens once$',
     )
   } finally {
     await removeTestFolder(root)
@@ -240,22 +237,22 @@ test('a test title that looks like a Vitest option stays inside the anchored nam
   // Arrange
   const { root, sourceHash, testHash } = await createVitestRepository('5.0.2')
   const vitest = scriptedVitestList([
-    [{ file: join(root, 'src', 'subscribable.test.ts') }],
+    [{ file: join(root, 'src', 'listenable.test.ts') }],
   ])
   const configuration = nodeTestConfigSchema.parse({
     version: 1,
     adapter: 'vitest-node',
     book: {
-      bookId: 'subscription',
+      bookId: 'listening',
       revision: 1,
-      nodeId: 'subscribe',
+      nodeId: 'listen',
       anchorIndex: 0,
     },
-    testFile: 'src/subscribable.test.ts',
+    testFile: 'src/listenable.test.ts',
     testTitles: ['--config=evil.config.ts'],
     testHash,
     source: {
-      path: 'src/subscribable.ts',
+      path: 'src/listenable.ts',
       hash: sourceHash,
       line: 1,
       column: 1,
@@ -288,13 +285,13 @@ test('a test title that looks like a Vitest option stays inside the anchored nam
 test('other test files that contain the cited path are excluded and Vitest must then select only the cited file', async () => {
   // Arrange
   const { root, sourceHash, testHash } = await createVitestRepository('5.0.2')
-  const cited = join(root, 'src', 'subscribable.test.ts')
+  const cited = join(root, 'src', 'listenable.test.ts')
   const vitest = scriptedVitestList([
     [
       { file: cited },
-      { file: join(root, 'src', 'subscribable.test.tsx') },
+      { file: join(root, 'src', 'listenable.test.tsx') },
       {
-        file: join(root, 'copy', 'app', '[id]', 'src', 'subscribable.test.ts'),
+        file: join(root, 'copy', 'app', '[id]', 'src', 'listenable.test.ts'),
       },
     ],
     [{ file: cited }],
@@ -303,16 +300,16 @@ test('other test files that contain the cited path are excluded and Vitest must 
     version: 1,
     adapter: 'vitest-node',
     book: {
-      bookId: 'subscription',
+      bookId: 'listening',
       revision: 1,
-      nodeId: 'subscribe',
+      nodeId: 'listen',
       anchorIndex: 0,
     },
-    testFile: 'src/subscribable.test.ts',
-    testTitles: ['subscribes once'],
+    testFile: 'src/listenable.test.ts',
+    testTitles: ['listens once'],
     testHash,
     source: {
-      path: 'src/subscribable.ts',
+      path: 'src/listenable.ts',
       hash: sourceHash,
       line: 1,
       column: 1,
@@ -331,8 +328,8 @@ test('other test files that contain the cited path are excluded and Vitest must 
     reportDirectory = launch.report.directory
     // Assert
     const excludes = [
-      `${root}/src/subscribable.test.tsx`,
-      `${root}/copy/app/\\[id\\]/src/subscribable.test.ts`,
+      `${root}/src/listenable.test.tsx`,
+      `${root}/copy/app/\\[id\\]/src/listenable.test.ts`,
     ]
     assert.deepEqual(
       vitest.requests.map((request) => request.excludes),
@@ -351,22 +348,22 @@ test('other test files that contain the cited path are excluded and Vitest must 
 test('a Vitest selection that cannot run the cited file exactly once is refused before launch', async () => {
   // Arrange
   const { root, sourceHash, testHash } = await createVitestRepository('5.0.2')
-  const cited = join(root, 'src', 'subscribable.test.ts'),
-    other = join(root, 'copy', 'src', 'subscribable.test.ts')
+  const cited = join(root, 'src', 'listenable.test.ts'),
+    other = join(root, 'copy', 'src', 'listenable.test.ts')
   const configuration = nodeTestConfigSchema.parse({
     version: 1,
     adapter: 'vitest-node',
     book: {
-      bookId: 'subscription',
+      bookId: 'listening',
       revision: 1,
-      nodeId: 'subscribe',
+      nodeId: 'listen',
       anchorIndex: 0,
     },
-    testFile: 'src/subscribable.test.ts',
-    testTitles: ['subscribes once'],
+    testFile: 'src/listenable.test.ts',
+    testTitles: ['listens once'],
     testHash,
     source: {
-      path: 'src/subscribable.ts',
+      path: 'src/listenable.ts',
       hash: sourceHash,
       line: 1,
       column: 1,
@@ -374,7 +371,7 @@ test('a Vitest selection that cannot run the cited file exactly once is refused 
     inspections: [{ path: 'listener', mode: 'value', required: true }],
   })
   const tooMany = Array.from({ length: 65 }, (_, index) => ({
-    file: join(root, `copy${index}`, 'src', 'subscribable.test.ts'),
+    file: join(root, `copy${index}`, 'src', 'listenable.test.ts'),
   }))
   const plan = await rootModePlan(root, configuration.testFile)
   try {
@@ -436,15 +433,15 @@ test('a retired testName or a missing test identity is refused before any Vitest
     version: 1,
     adapter: 'vitest-node',
     book: {
-      bookId: 'subscription',
+      bookId: 'listening',
       revision: 1,
-      nodeId: 'subscribe',
+      nodeId: 'listen',
       anchorIndex: 0,
     },
-    testFile: 'src/subscribable.test.ts',
+    testFile: 'src/listenable.test.ts',
     testHash,
     source: {
-      path: 'src/subscribable.ts',
+      path: 'src/listenable.ts',
       hash: sourceHash,
       line: 1,
       column: 1,
@@ -456,7 +453,7 @@ test('a retired testName or a missing test identity is refused before any Vitest
     await assert.rejects(
       prepareNodeTestLaunch(
         root,
-        nodeTestConfigSchema.parse({ ...base, testName: 'subscribes once' }),
+        nodeTestConfigSchema.parse({ ...base, testName: 'listens once' }),
         vitest.list,
         ROOT_MODE_EXECUTION_PLAN,
       ),
@@ -486,16 +483,16 @@ test('a repository whose Vitest is older than 3 at the launch is refused before 
     version: 1,
     adapter: 'vitest-node',
     book: {
-      bookId: 'subscription',
+      bookId: 'listening',
       revision: 1,
-      nodeId: 'subscribe',
+      nodeId: 'listen',
       anchorIndex: 0,
     },
-    testFile: 'src/subscribable.test.ts',
-    testTitles: ['subscribes once'],
+    testFile: 'src/listenable.test.ts',
+    testTitles: ['listens once'],
     testHash,
     source: {
-      path: 'src/subscribable.ts',
+      path: 'src/listenable.ts',
       hash: sourceHash,
       line: 1,
       column: 1,
@@ -526,11 +523,11 @@ test('a changed source or a symlink escaping the repository cannot start a Node 
   const outside = await mkdtemp(join(tmpdir(), 'codebook-node-test-outside-'))
   await mkdir(join(root, 'src'), { recursive: true })
   await mkdir(join(root, 'node_modules', 'vitest'), { recursive: true })
-  await writeFile(join(root, 'src', 'subscribable.ts'), 'changed source\n')
-  await writeFile(join(outside, 'subscribable.test.ts'), 'outside test\n')
+  await writeFile(join(root, 'src', 'listenable.ts'), 'changed source\n')
+  await writeFile(join(outside, 'listenable.test.ts'), 'outside test\n')
   await symlink(
-    join(outside, 'subscribable.test.ts'),
-    join(root, 'src', 'subscribable.test.ts'),
+    join(outside, 'listenable.test.ts'),
+    join(root, 'src', 'listenable.test.ts'),
   )
   await writeFile(
     join(root, 'node_modules', 'vitest', 'vitest.mjs'),
@@ -545,16 +542,16 @@ test('a changed source or a symlink escaping the repository cannot start a Node 
     version: 1,
     adapter: 'vitest-node',
     book: {
-      bookId: 'subscription',
+      bookId: 'listening',
       revision: 1,
-      nodeId: 'subscribe',
+      nodeId: 'listen',
       anchorIndex: 0,
     },
-    testFile: 'src/subscribable.test.ts',
-    testTitles: ['subscribes once'],
+    testFile: 'src/listenable.test.ts',
+    testTitles: ['listens once'],
     testHash: '0'.repeat(64),
     source: {
-      path: 'src/subscribable.ts',
+      path: 'src/listenable.ts',
       hash: '0'.repeat(64),
       line: 1,
       column: 1,
@@ -572,8 +569,8 @@ test('a changed source or a symlink escaping the repository cannot start a Node 
       ),
       /not a file in the opened repository/,
     )
-    await rm(join(root, 'src', 'subscribable.test.ts'))
-    await writeFile(join(root, 'src', 'subscribable.test.ts'), 'local test\n')
+    await rm(join(root, 'src', 'listenable.test.ts'))
+    await writeFile(join(root, 'src', 'listenable.test.ts'), 'local test\n')
     await assert.rejects(
       prepareNodeTestLaunch(
         root,
@@ -581,7 +578,7 @@ test('a changed source or a symlink escaping the repository cannot start a Node 
         vitest.list,
         ROOT_MODE_EXECUTION_PLAN,
       ),
-      /^Error: node-test preparation refused: declared stop 1 cites src\/subscribable\.ts with SHA-256 0{64}, but the file now has [0-9a-f]{64}\./,
+      /^Error: node-test preparation refused: declared stop 1 cites src\/listenable\.ts with SHA-256 0{64}, but the file now has [0-9a-f]{64}\./,
     )
     await assert.rejects(
       prepareNodeTestLaunch(
@@ -596,7 +593,7 @@ test('a changed source or a symlink escaping the repository cannot start a Node 
         vitest.list,
         ROOT_MODE_EXECUTION_PLAN,
       ),
-      /^Error: node-test preparation refused: testHash 0{64} does not match src\/subscribable\.test\.ts, which now has SHA-256 [0-9a-f]{64}\./,
+      /^Error: node-test preparation refused: testHash 0{64} does not match src\/listenable\.test\.ts, which now has SHA-256 [0-9a-f]{64}\./,
     )
     assert.equal(
       vitest.requests.length,
@@ -614,20 +611,20 @@ for (const scenario of [
     name: 'is missing',
     link: false,
     refusal:
-      'node-test needs the Vitest program ./node_modules/vitest/vitest.mjs for src/subscribable.test.ts; reinstall Vitest there, then start the test again.',
+      'node-test needs the Vitest program ./node_modules/vitest/vitest.mjs for src/listenable.test.ts; reinstall Vitest there, then start the test again.',
   },
   {
     name: 'is a link that leaves the repository',
     link: true,
     refusal:
-      'node-test needs Vitest 3 or later inside the repository for src/subscribable.test.ts; ./node_modules/vitest links outside it (for example to a package store outside the repository), which Codebook does not run. Ask the learner to install the dependencies so that Vitest lies inside the repository, then start the test again.',
+      'node-test needs Vitest 3 or later inside the repository for src/listenable.test.ts; ./node_modules/vitest links outside it (for example to a package store outside the repository), which Codebook does not run. Ask the learner to install the dependencies so that Vitest lies inside the repository, then start the test again.',
   },
 ] as const)
   // Value: protects=the typed refusal when the Vitest program is not a file of the repository at the launch; fails_when=a repository whose node_modules/vitest/vitest.mjs is missing or links outside it reaches the Vitest listing, or the refusal loses its code, the test it names or its fix; why_new=the PREREQUISITE_MISSING branch of prepareNodeTestLaunch was untested (F29); Cycle 0053 words both per test and tells the outside link apart (task 5), and the program now goes missing after the pre-history plan, which refuses it first (rule 7); seam=none; no_claim=Vitest's own behavior
   test(`a repository whose node_modules/vitest/vitest.mjs ${scenario.name} is refused as a missing prerequisite before Vitest is asked anything`, async () => {
     // Arrange
     const { root, sourceHash, testHash } = await createVitestRepository('5.0.2')
-    const plan = await rootModePlan(root, 'src/subscribable.test.ts')
+    const plan = await rootModePlan(root, 'src/listenable.test.ts')
     const outside = await mkdtemp(join(tmpdir(), 'codebook-node-program-'))
     await rm(join(root, 'node_modules', 'vitest', 'vitest.mjs'))
     if (scenario.link) {
@@ -642,16 +639,16 @@ for (const scenario of [
       version: 1,
       adapter: 'vitest-node',
       book: {
-        bookId: 'subscription',
+        bookId: 'listening',
         revision: 1,
-        nodeId: 'subscribe',
+        nodeId: 'listen',
         anchorIndex: 0,
       },
-      testFile: 'src/subscribable.test.ts',
-      testTitles: ['subscribes once'],
+      testFile: 'src/listenable.test.ts',
+      testTitles: ['listens once'],
       testHash,
       source: {
-        path: 'src/subscribable.ts',
+        path: 'src/listenable.ts',
         hash: sourceHash,
         line: 1,
         column: 1,
@@ -706,9 +703,9 @@ test('a Node test seals every declared source stop before acquiring a process', 
     version: 1,
     adapter: 'vitest-node',
     book: {
-      bookId: 'subscription',
+      bookId: 'listening',
       revision: 1,
-      nodeId: 'subscribe',
+      nodeId: 'listen',
       anchorIndex: 0,
     },
     testFile: 'src/target.test.ts',

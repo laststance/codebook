@@ -22,7 +22,7 @@ function ready(overrides: Partial<ReadyFacts> = {}): ReadyFacts {
     kind: 'ready',
     host: 'vscode',
     projectRoot: '/repo',
-    repositoryName: 'nextjs-dashboard',
+    repositoryName: 'nextjs-reception',
     outputLabel: '.codebook/wiki',
     outputDirectory: '/repo/.codebook/wiki',
     nowMs: START_MS + 12 * MINUTE_MS,
@@ -40,7 +40,6 @@ const publishedWiki: ReadyFacts['wiki'] = {
 const generationRun: ReadyFacts['run'] = {
   kind: 'generate',
   startedAtMs: START_MS,
-  timeoutMs: 3_300_000,
   isAwaitingChat: false,
 }
 
@@ -92,7 +91,7 @@ test('a published Wiki shows its folder name, the reader freshness label, its ge
   // Assert
   assert.deepEqual(model.rows[0], {
     id: 'wiki',
-    label: 'nextjs-dashboard Wiki',
+    label: 'nextjs-reception Wiki',
     description: 'Wiki source current',
     tooltip:
       'Generated from 1936e41 on Oct 26, 2026\nClick to open the Wiki in the browser.',
@@ -167,7 +166,7 @@ test('the Wiki row stays beside a running update and hides its Update action', (
   // Arrange
   const facts = ready({
     wiki: publishedWiki,
-    run: { ...generationRun, kind: 'update', timeoutMs: 900_000 },
+    run: { ...generationRun, kind: 'update' },
   })
 
   // Act
@@ -196,7 +195,7 @@ test('a VS Code generation row shows the chat progress and carries Stop watching
   assert.deepEqual(row, {
     id: 'run',
     label: 'Generating…',
-    description: 'In chat · 12 min of 55',
+    description: 'In chat · 12 min',
     tooltip:
       'Codebook is watching the chat for the new Wiki. Stop watching ends Codebook’s watch, not the chat.',
     icon: 'sync~spin',
@@ -222,7 +221,7 @@ test('a Cursor update row names cursor-agent and carries Cancel and Show Output 
   // Arrange
   const facts = ready({
     host: 'cursor',
-    run: { ...generationRun, kind: 'update', timeoutMs: 900_000 },
+    run: { ...generationRun, kind: 'update' },
   })
 
   // Act
@@ -231,7 +230,7 @@ test('a Cursor update row names cursor-agent and carries Cancel and Show Output 
   // Assert
   assert.deepEqual(
     [model.rows[0]?.label, model.rows[0]?.description, model.rows[0]?.actions],
-    ['Updating…', 'cursor-agent · 12 min of 15', ['cancel-run', 'show-output']],
+    ['Updating…', 'cursor-agent · 12 min', ['cancel-run', 'show-output']],
   )
   assert.equal(model.message, undefined)
 })
@@ -336,7 +335,8 @@ test('the last attempt row words each ending of a generation in a few words and 
     descriptionFor({
       state: 'timed-out',
       host: 'cursor',
-      timeoutMs: 3_300_000,
+      timeoutMs: 1_200_000,
+      wasSilent: true,
       sentence,
     }),
     descriptionFor({ state: 'failed', host: 'cursor', sentence }),
@@ -353,7 +353,7 @@ test('the last attempt row words each ending of a generation in a few words and 
   assert.deepEqual(endings, [
     ['stopped watching', ['try-again']],
     ['cancelled', ['try-again']],
-    ['stopped after 55 minutes', ['try-again']],
+    ['nothing written for 20 minutes', ['try-again']],
     ['no Wiki published', ['try-again']],
     ['agent exit 1', ['try-again']],
     ['files in the way', ['try-again']],

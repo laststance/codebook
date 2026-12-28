@@ -20,7 +20,7 @@ type NestedWorkspace = {
  * @param gitRoot - The real path of the Git top level.
  * @param workspace - The real path of the opened folder.
  * @returns The names; both are sanitized for a message.
- * @example describeNestedWorkspace('/home/ada/p02', '/home/ada/p02/examples/react/nextjs') // => { gitRootName: 'p02', packageRoot: 'examples/react/nextjs' }
+ * @example describeNestedWorkspace('/home/ada/library', '/home/ada/library/examples/widgets-next') // => { gitRootName: 'library', packageRoot: 'examples/widgets-next' }
  */
 export function describeNestedWorkspace(
   gitRoot: string,
@@ -47,7 +47,7 @@ export function describeNestedWorkspace(
  *
  * @param nested - The names from {@link describeNestedWorkspace}.
  * @returns One sentence-group the chat can follow without guessing: the Git root's folder name, the exact `packageRoot`, the instruction to ask the learner to open that folder and not to retry in this window, and what the adapters without a `packageRoot` need.
- * @example describeNestedWorkspaceRecovery({ gitRootName: 'p02', packageRoot: 'examples/react/nextjs' }) // => 'This folder lies inside the Git repository "p02" …'
+ * @example describeNestedWorkspaceRecovery({ gitRootName: 'library', packageRoot: 'examples/widgets-next' }) // => 'This folder lies inside the Git repository "library" …'
  */
 export function describeNestedWorkspaceRecovery(
   nested: NestedWorkspace,
@@ -69,7 +69,7 @@ export function describeNestedWorkspaceRecovery(
  * @param gitRoot - The real path of the Git top level.
  * @param workspace - The real path of the opened folder.
  * @returns The refusal; `details` carry `reason: "nested-workspace"`, `gitRoot` (the folder name), `packageRoot` and `sideEffects: "none"`.
- * @example throw describeNestedWorkspaceRefusal('/home/ada/p02', '/home/ada/p02/examples/react/nextjs')
+ * @example throw describeNestedWorkspaceRefusal('/home/ada/library', '/home/ada/library/examples/widgets-next')
  */
 export function describeNestedWorkspaceRefusal(
   gitRoot: string,

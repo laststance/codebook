@@ -1559,7 +1559,7 @@ test('a stop file already open in another group is not shown again beside the Ap
 })
 
 /**
- * Builds Cursor 3.27.22's window after a reload and an Open Study Workspace beside the Agent chat part: the Application stands in the learner's group with data.ts and cards.tsx, auth.ts has a group of its own, the editor reports the Application's move out of the learner's group as Cursor did in task 5 of Cycle 0072, and the diagnostics are collected.
+ * Builds Cursor 3.27.22's window after a reload and an Open Study Workspace beside the Agent chat part: the Application stands in the learner's group with data.ts and tiles.tsx, auth.ts has a group of its own, the editor reports the Application's move out of the learner's group as Cursor did in task 5 of Cycle 0072, and the diagnostics are collected.
  * @returns The harness and the placement refusals the diagnostics received.
  * @example const { harness, refusals } = await applicationSharingLearnerGroupBesideChat()
  */
@@ -1591,7 +1591,7 @@ async function applicationSharingLearnerGroupBesideChat() {
     harness.reactivatePreviousGroupAfterInsertion()
     harness.leaveEmptyLockedGroup(1)
     const dataDraft = harness.focusMutableDraft('data.ts', 2)
-    const cardsDraft = harness.focusMutableDraft('cards.tsx', 2)
+    const tilesDraft = harness.focusMutableDraft('tiles.tsx', 2)
     const authDraft = harness.focusMutableDraft('auth.ts', 3)
     chat.focusTab()
     await harness.reader.open()
@@ -1602,14 +1602,14 @@ async function applicationSharingLearnerGroupBesideChat() {
       .flatMap((group) => group.tabs)
       .find((tab) => tab.label === 'Captured-theme.ts')
     if (capturedTab) harness.closeTabByHand(capturedTab)
-    return { harness, refusals, dataDraft, cardsDraft, authDraft }
+    return { harness, refusals, dataDraft, tilesDraft, authDraft }
   } catch (error) {
     await harness.close()
     throw error
   }
 }
 
-// Value: protects=the Study pane's Recording button after a reload beside Cursor's Agent chat, where the Application pane shares the learner's group with data.ts and cards.tsx: the recording opens at the first press, with the Application in its own group at column 1 and the learner's two files kept in front of their group; fails_when=the move watch reads a group it has no identity for yet as a group the learner changed (Cursor reports each tab change with every group an object anew before the group report that names them, so the learner's group, which keeps cards.tsx in front once the Application leaves it, looks like a new group holding two learner tabs) and refuses with "Native pane, group or focus changed while presentation waited; the learner arrangement was preserved." (Cursor 3.27.22 native, Cycle 0072 task 5: the Recording button failed twice, a retry from the Learning summary succeeded); why_new=Cycle 0072 task 5; seam=recordedReaderHarness, addSeparateEditorPart, reportsPaneMoveAsOpenThenClose with reportsPaneMoveTabsBeforeGroups, keepTextEditorReportAfterNewGroup, reactivatePreviousGroupAfterInsertion, movePanel (the entry's Application in the learner's group), the reader's openRecording and the revealPane wrapper that reports the learner's front file as the active text editor (the editor's report 18 ms after the move); no_claim=the real Cursor's event timing (native Cursor trial) and the entry's own placement of the Application in the learner's group
+// Value: protects=the Study pane's Recording button after a reload beside Cursor's Agent chat, where the Application pane shares the learner's group with data.ts and tiles.tsx: the recording opens at the first press, with the Application in its own group at column 1 and the learner's two files kept in front of their group; fails_when=the move watch reads a group it has no identity for yet as a group the learner changed (Cursor reports each tab change with every group an object anew before the group report that names them, so the learner's group, which keeps tiles.tsx in front once the Application leaves it, looks like a new group holding two learner tabs) and refuses with "Native pane, group or focus changed while presentation waited; the learner arrangement was preserved." (Cursor 3.27.22 native, Cycle 0072 task 5: the Recording button failed twice, a retry from the Learning summary succeeded); why_new=Cycle 0072 task 5; seam=recordedReaderHarness, addSeparateEditorPart, reportsPaneMoveAsOpenThenClose with reportsPaneMoveTabsBeforeGroups, keepTextEditorReportAfterNewGroup, reactivatePreviousGroupAfterInsertion, movePanel (the entry's Application in the learner's group), the reader's openRecording and the revealPane wrapper that reports the learner's front file as the active text editor (the editor's report 18 ms after the move); no_claim=the real Cursor's event timing (native Cursor trial) and the entry's own placement of the Application in the learner's group
 test("in Cursor, the Study pane's Recording opens at the first press when the Application shares the learner's group and the editor names the learner's group before the group report", async () => {
   // Arrange
   const { harness, refusals } = await applicationSharingLearnerGroupBesideChat()
@@ -1620,7 +1620,7 @@ test("in Cursor, the Study pane's Recording opens at the first press when the Ap
     if (column === 1)
       harness.focusExistingSource(
         harness.editor.window.visibleTextEditors.find((editor) =>
-          editor.document.uri.path.endsWith('/cards.tsx'),
+          editor.document.uri.path.endsWith('/tiles.tsx'),
         )!,
       )
   }
@@ -1637,7 +1637,7 @@ test("in Cursor, the Study pane's Recording opens at the first press when the Ap
         reason: harness.reader.presentationState().reason,
         applicationColumn: harness.panelColumn('codebook.scopedBrowser'),
         learnerTabs: harness.groups
-          .find((group) => group.tabs.some((tab) => tab.label === 'cards.tsx'))
+          .find((group) => group.tabs.some((tab) => tab.label === 'tiles.tsx'))
           ?.tabs.map((tab) => tab.label)
           .filter((label) => label.endsWith('.ts') || label.endsWith('.tsx')),
       },
@@ -1646,7 +1646,7 @@ test("in Cursor, the Study pane's Recording opens at the first press when the Ap
         playback: 'ready',
         reason: undefined,
         applicationColumn: 1,
-        learnerTabs: ['data.ts', 'cards.tsx'],
+        learnerTabs: ['data.ts', 'tiles.tsx'],
       },
     )
   } finally {
@@ -1769,21 +1769,21 @@ test('in Cursor, a learner group named when the move watch began and re-wrapped 
   }
 })
 
-// Value: protects=the move watch's final assertion when Cursor ends the Application's move with the close of its tab and no group report afterwards (native C72-2 candidate 787050d4: groups +2 ms, cards.tsx in front +6 ms, the pane's tab closed +6 ms, the active text editor 17 ms after the move): the groups stay unnamed through the move's end, and the uncovered cards.tsx is no learner change; fails_when=the before-state holds the learner's group by its identity alone, so the group the close left unnamed is not found at the final assertion and is read as a group the learner opened (the mutation that keeps one key per group fails this test and the two pass 4 tests), so the watch refuses with "Native pane, group or focus changed while presentation waited; the learner arrangement was preserved."; why_new=Cycle 0072 task 5 native C72-2; seam=applicationSharingLearnerGroupBesideChat, reportsPaneCloseWithoutGroupReport, movePanel (the Application leaves), focusExistingSource (the uncovered file becomes active), the reader's watchLearnerViewDuringApplicationMove; no_claim=that the uncovered-file rule is needed here (it passes without it, because the editor reported none at arming), the later checks of a full Recording after groups that no report named (the full flow needs the editor's later group reports) and the real Cursor's event timing (native Cursor trial)
+// Value: protects=the move watch's final assertion when Cursor ends the Application's move with the close of its tab and no group report afterwards (native C72-2 candidate 787050d4: groups +2 ms, tiles.tsx in front +6 ms, the pane's tab closed +6 ms, the active text editor 17 ms after the move): the groups stay unnamed through the move's end, and the uncovered tiles.tsx is no learner change; fails_when=the before-state holds the learner's group by its identity alone, so the group the close left unnamed is not found at the final assertion and is read as a group the learner opened (the mutation that keeps one key per group fails this test and the two pass 4 tests), so the watch refuses with "Native pane, group or focus changed while presentation waited; the learner arrangement was preserved."; why_new=Cycle 0072 task 5 native C72-2; seam=applicationSharingLearnerGroupBesideChat, reportsPaneCloseWithoutGroupReport, movePanel (the Application leaves), focusExistingSource (the uncovered file becomes active), the reader's watchLearnerViewDuringApplicationMove; no_claim=that the uncovered-file rule is needed here (it passes without it, because the editor reported none at arming), the later checks of a full Recording after groups that no report named (the full flow needs the editor's later group reports) and the real Cursor's event timing (native Cursor trial)
 test("in Cursor, the move watch accepts the uncovered file when the move ends with the close of the Application's tab and no group report", async () => {
   // Arrange
   const { harness } = await applicationSharingLearnerGroupBesideChat()
   harness.reportsPaneCloseWithoutGroupReport()
   try {
     const learnerColumn = harness.groups.find((group) =>
-      group.tabs.some((tab) => tab.label === 'cards.tsx'),
+      group.tabs.some((tab) => tab.label === 'tiles.tsx'),
     )!.viewColumn
     const watch = harness.reader['watchLearnerViewDuringApplicationMove']()
     harness.movePanel('codebook.scopedBrowser', learnerColumn + 1)
     await harness.controller.settle()
     harness.focusExistingSource(
       harness.editor.window.visibleTextEditors.find((editor) =>
-        editor.document.uri.path.endsWith('/cards.tsx'),
+        editor.document.uri.path.endsWith('/tiles.tsx'),
       )!,
     )
 
@@ -1821,7 +1821,7 @@ async function armWatchWithStaleEditor(
   const tabs = harness.groups.flatMap((group) => group.tabs)
   const staleTab = tabs.find((tab) => tab.label === reportedFile)!
   const learnerColumn = harness.groups.find((group) =>
-    group.tabs.some((tab) => tab.label === 'cards.tsx'),
+    group.tabs.some((tab) => tab.label === 'tiles.tsx'),
   )!.viewColumn
   const reportedColumn = harness.groups.find((group) =>
     group.tabs.includes(staleTab),
@@ -1841,7 +1841,7 @@ async function armWatchWithStaleEditor(
     }),
   })
   const watch = harness.reader['watchLearnerViewDuringApplicationMove']()
-  // The Application leaves the learner's group; cards.tsx is the file it uncovers. The learner's group stays the active one, so the editor names no other active text editor until the uncovered file is reported.
+  // The Application leaves the learner's group; tiles.tsx is the file it uncovers. The learner's group stays the active one, so the editor names no other active text editor until the uncovered file is reported.
   harness.movePanel('codebook.scopedBrowser', learnerColumn + 1)
   await harness.controller.settle()
   /** Ends the stale report: the editor names what it really shows from then on. */
@@ -1851,7 +1851,7 @@ async function armWatchWithStaleEditor(
   return { watch, learnerColumn, endStaleReport }
 }
 
-// Value: protects=the move of the Application out of the learner's group beside Cursor's Agent chat when the editor reported another file of the group (data.ts) as the active text editor while the Application covered it (native C72-2 candidate 787050d4: cards.tsx, the file the move uncovers, is the active editor of its group afterwards): the move is no learner change; fails_when=the report at arming that is not "no text editor" makes the uncovered file read as a change of the active text editor and the watch refuses with "Native pane, group or focus changed while presentation waited; the learner arrangement was preserved."; why_new=Cycle 0072 task 5 native C72-2; seam=applicationSharingLearnerGroupBesideChat, an activeTextEditor reported at arming, movePanel (the Application leaves), focusExistingSource (the uncovered file becomes active), the reader's watchLearnerViewDuringApplicationMove; no_claim=that Cursor reports another file at arming (the native log does not show the editor at arming) and the real Cursor's event timing
+// Value: protects=the move of the Application out of the learner's group beside Cursor's Agent chat when the editor reported another file of the group (data.ts) as the active text editor while the Application covered it (native C72-2 candidate 787050d4: tiles.tsx, the file the move uncovers, is the active editor of its group afterwards): the move is no learner change; fails_when=the report at arming that is not "no text editor" makes the uncovered file read as a change of the active text editor and the watch refuses with "Native pane, group or focus changed while presentation waited; the learner arrangement was preserved."; why_new=Cycle 0072 task 5 native C72-2; seam=applicationSharingLearnerGroupBesideChat, an activeTextEditor reported at arming, movePanel (the Application leaves), focusExistingSource (the uncovered file becomes active), the reader's watchLearnerViewDuringApplicationMove; no_claim=that Cursor reports another file at arming (the native log does not show the editor at arming) and the real Cursor's event timing
 test('in Cursor, the move watch accepts the file the Application uncovers as the active editor of its group although the editor reported another file of the group before the move', async () => {
   // Arrange
   const { harness } = await applicationSharingLearnerGroupBesideChat()
@@ -1860,7 +1860,7 @@ test('in Cursor, the move watch accepts the file the Application uncovers as the
     endStaleReport()
     harness.focusExistingSource(
       harness.editor.window.visibleTextEditors.find((editor) =>
-        editor.document.uri.path.endsWith('/cards.tsx'),
+        editor.document.uri.path.endsWith('/tiles.tsx'),
       )!,
     )
 
@@ -1928,7 +1928,7 @@ for (const learnerAction of [
     }
   })
 
-// Value: protects=the learner's choice after the Application's move uncovered a file: once cards.tsx is the active editor of the group the Application left, the learner's pick of data.ts (also behind the Application at arming) in that group is the learner's own choice and refuses the move; fails_when=the uncovered-file rule is applied at every editor change of the group, so the learner's second pick is read as the move's effect again and the recording arranges over it; why_new=Cycle 0072 task 5 Codex review of 2657e1b1 (P2); seam=armWatchWithStaleEditor, focusExistingSource (the uncovered file), focusMutableDraft (the learner's pick of another file of the group), the reader's watchLearnerViewDuringApplicationMove; no_claim=the real Cursor's event timing
+// Value: protects=the learner's choice after the Application's move uncovered a file: once tiles.tsx is the active editor of the group the Application left, the learner's pick of data.ts (also behind the Application at arming) in that group is the learner's own choice and refuses the move; fails_when=the uncovered-file rule is applied at every editor change of the group, so the learner's second pick is read as the move's effect again and the recording arranges over it; why_new=Cycle 0072 task 5 Codex review of 2657e1b1 (P2); seam=armWatchWithStaleEditor, focusExistingSource (the uncovered file), focusMutableDraft (the learner's pick of another file of the group), the reader's watchLearnerViewDuringApplicationMove; no_claim=the real Cursor's event timing
 test("in Cursor, the move watch refuses a learner's pick of another file of the group after it accepted the file the Application uncovered", async () => {
   // Arrange
   const { harness, dataDraft } =
@@ -1938,7 +1938,7 @@ test("in Cursor, the move watch refuses a learner's pick of another file of the 
     endStaleReport()
     harness.focusExistingSource(
       harness.editor.window.visibleTextEditors.find((editor) =>
-        editor.document.uri.path.endsWith('/cards.tsx'),
+        editor.document.uri.path.endsWith('/tiles.tsx'),
       )!,
     )
 
@@ -2200,7 +2200,7 @@ test('the source-group retirement writes the standard Output entry when it refus
   }
 })
 
-// Value: protects=the move watch when the editor reports the uncovered file more than once while the move settles, each time with other selection state (native C72-2 candidate 2dea5111: the active text editor reported at column 2 after the group's front tab changed, "Failed checks: active text editor", "Active text editor at arming: none", "at refusal: cards.tsx (column 2)"): every report of the same uncovered file in its group is the move's effect; fails_when=the first report marks the group and the second report of the same file is read as the learner's, refusing with "Native pane, group or focus changed while presentation waited; the learner arrangement was preserved."; why_new=Cycle 0072 task 5 native C72-2 2dea5111; seam=armWatchWithStaleEditor, focusExistingSource (the uncovered file), an editor selection set after it, the reader's watchLearnerViewDuringApplicationMove; no_claim=the real Cursor's event timing (native Cursor trial)
+// Value: protects=the move watch when the editor reports the uncovered file more than once while the move settles, each time with other selection state (native C72-2 candidate 2dea5111: the active text editor reported at column 2 after the group's front tab changed, "Failed checks: active text editor", "Active text editor at arming: none", "at refusal: tiles.tsx (column 2)"): every report of the same uncovered file in its group is the move's effect; fails_when=the first report marks the group and the second report of the same file is read as the learner's, refusing with "Native pane, group or focus changed while presentation waited; the learner arrangement was preserved."; why_new=Cycle 0072 task 5 native C72-2 2dea5111; seam=armWatchWithStaleEditor, focusExistingSource (the uncovered file), an editor selection set after it, the reader's watchLearnerViewDuringApplicationMove; no_claim=the real Cursor's event timing (native Cursor trial)
 test('in Cursor, the move watch accepts a second report of the same uncovered file with other selection state', async () => {
   // Arrange
   const { harness } = await applicationSharingLearnerGroupBesideChat()
@@ -2208,7 +2208,7 @@ test('in Cursor, the move watch accepts a second report of the same uncovered fi
     const { watch, endStaleReport } = await armWatchWithStaleEditor(harness)
     endStaleReport()
     const uncovered = harness.editor.window.visibleTextEditors.find((editor) =>
-      editor.document.uri.path.endsWith('/cards.tsx'),
+      editor.document.uri.path.endsWith('/tiles.tsx'),
     )!
     harness.focusExistingSource(uncovered)
     // The editor reports the same file again, now with a selection the reveal set.
@@ -2238,21 +2238,21 @@ test('in Cursor, the move watch accepts a second report of the same uncovered fi
   }
 })
 
-// Value: protects=the learner's own edit of the file the Application's move uncovered: typing in cards.tsx after it was reported as the active editor changes its document version and is the learner's input, while the re-report of the unedited file stays the move's; fails_when=a same-file report is accepted whatever its document version, so an edit during the move is taken as the move's effect and the recording arranges over it; why_new=Cycle 0072 task 5 Codex review of f46f65c4 (P2); seam=armWatchWithStaleEditor, focusExistingSource (the uncovered file), the draft's replaceContent (the learner's edit), the reader's watchLearnerViewDuringApplicationMove; no_claim=the real Cursor's event timing
+// Value: protects=the learner's own edit of the file the Application's move uncovered: typing in tiles.tsx after it was reported as the active editor changes its document version and is the learner's input, while the re-report of the unedited file stays the move's; fails_when=a same-file report is accepted whatever its document version, so an edit during the move is taken as the move's effect and the recording arranges over it; why_new=Cycle 0072 task 5 Codex review of f46f65c4 (P2); seam=armWatchWithStaleEditor, focusExistingSource (the uncovered file), the draft's replaceContent (the learner's edit), the reader's watchLearnerViewDuringApplicationMove; no_claim=the real Cursor's event timing
 test('in Cursor, the move watch refuses an edit of the uncovered file made during the move', async () => {
   // Arrange
-  const { harness, cardsDraft } =
+  const { harness, tilesDraft } =
     await applicationSharingLearnerGroupBesideChat()
   try {
     const { watch, endStaleReport } = await armWatchWithStaleEditor(harness)
     endStaleReport()
     const uncovered = harness.editor.window.visibleTextEditors.find((editor) =>
-      editor.document.uri.path.endsWith('/cards.tsx'),
+      editor.document.uri.path.endsWith('/tiles.tsx'),
     )!
     harness.focusExistingSource(uncovered)
 
     // Act
-    cardsDraft.replaceContent('The learner typed.\n')
+    tilesDraft.replaceContent('The learner typed.\n')
     harness.focusExistingSource(uncovered)
     const outcome = (() => {
       try {
@@ -2274,7 +2274,7 @@ test('in Cursor, the move watch refuses an edit of the uncovered file made durin
   }
 })
 
-// Value: protects=the learner's pick of another file that the Application's group held behind the pane when the editor was armed on a file elsewhere and the move uncovered cards.tsx with no active-editor event (review round: CodeRabbit r13a, OCR lens B medium 1, lens C L2): the pick of data.ts, also held behind the pane, is the learner's choice and refuses the move; fails_when=every file held behind the pane counts as uncovered, so the click on the group's other tab is taken as the move's effect and the recording arranges over it; why_new=Cycle 0072 task 5 review round; seam=armWatchWithStaleEditor (armed on auth.ts of another group), movePanel (the Application leaves, cards.tsx comes to front), dataDraft.focus (the learner's pick), the reader's watchLearnerViewDuringApplicationMove; no_claim=the real Cursor's event timing
+// Value: protects=the learner's pick of another file that the Application's group held behind the pane when the editor was armed on a file elsewhere and the move uncovered tiles.tsx with no active-editor event (review round: CodeRabbit r13a, OCR lens B medium 1, lens C L2): the pick of data.ts, also held behind the pane, is the learner's choice and refuses the move; fails_when=every file held behind the pane counts as uncovered, so the click on the group's other tab is taken as the move's effect and the recording arranges over it; why_new=Cycle 0072 task 5 review round; seam=armWatchWithStaleEditor (armed on auth.ts of another group), movePanel (the Application leaves, tiles.tsx comes to front), dataDraft.focus (the learner's pick), the reader's watchLearnerViewDuringApplicationMove; no_claim=the real Cursor's event timing
 test("in Cursor, the move watch refuses the learner's pick of another file held behind the Application when the move itself raised no editor event", async () => {
   // Arrange
   const { harness, dataDraft } =
@@ -2456,10 +2456,10 @@ test('the source-group retirement accepts the retiring captured source taking th
   }
 })
 
-// Value: protects=the no-editor reading of Codebook's own focus in the source-group retirement: with no text editor active, the Application in front of the active group is Codebook's own step, while a learner's file in front of it, or a captured source, is not; fails_when=the reading takes any front tab of the active group, or none, as Codebook's, so the learner's move onto a file or another source goes unseen and the retirement goes on; why_new=Cycle 0072 task 5 review round (OCR lens D); seam=applicationSharingLearnerGroupBesideChat (the Application in front of the learner's group), cardsDraft.focus (the learner's file in front), the reader's isCodebookOwnFocus; no_claim=a public-path run of this branch (the article harness has no second Codebook pane)
+// Value: protects=the no-editor reading of Codebook's own focus in the source-group retirement: with no text editor active, the Application in front of the active group is Codebook's own step, while a learner's file in front of it, or a captured source, is not; fails_when=the reading takes any front tab of the active group, or none, as Codebook's, so the learner's move onto a file or another source goes unseen and the retirement goes on; why_new=Cycle 0072 task 5 review round (OCR lens D); seam=applicationSharingLearnerGroupBesideChat (the Application in front of the learner's group), tilesDraft.focus (the learner's file in front), the reader's isCodebookOwnFocus; no_claim=a public-path run of this branch (the article harness has no second Codebook pane)
 test("the source-group retirement reads the Application in front of the active group as Codebook's focus and a learner's file in front of it as the learner's", async () => {
   // Arrange
-  const { harness, cardsDraft } =
+  const { harness, tilesDraft } =
     await applicationSharingLearnerGroupBesideChat()
   try {
     const ownFocusWithNoEditor = (): unknown =>
@@ -2469,7 +2469,7 @@ test("the source-group retirement reads the Application in front of the active g
 
     // Act
     const applicationInFront = ownFocusWithNoEditor()
-    cardsDraft.focus()
+    tilesDraft.focus()
     const learnersFileInFront = ownFocusWithNoEditor()
 
     // Assert
@@ -2488,7 +2488,7 @@ test("the fake editor's stale name of the active group follows a rebuild that co
   const { harness } = await applicationSharingLearnerGroupBesideChat()
   try {
     const learnerColumn = harness.groups.find((group) =>
-      group.tabs.some((tab) => tab.label === 'cards.tsx'),
+      group.tabs.some((tab) => tab.label === 'tiles.tsx'),
     )!.viewColumn
     harness.nameChatGroupWhilePaneHoldsKeyboard('codebook.scopedBrowser')
     const { tabGroups } = harness.editor.window
@@ -2514,13 +2514,13 @@ test("the fake editor's stale name of the active group follows a rebuild that co
   }
 })
 
-// Value: protects=the Recording after a reload beside Cursor's Agent chat, where the learner's group is active with cards.tsx in front: Codebook's own showTextDocument of the observation's captured source into that group comes to its front, and Cursor reports no active text editor and then that source; none of it is the learner's input, so the source-group retirement goes on and the entry opens (native C72-2 candidate f97da11b: "Guard: retireSourceDerivedGroup, Failed checks: learner input", "+61 ms active text editor none, +74 ms active text editor column 2", Codebook's own effect "+0 ms showTextDocument column 2 preserveFocus true"; it passed natively on d3204739 and f46f65c4); fails_when=a document Codebook itself showed is read as the learner's pick unless it is the retiring source, or a captured source in front of the active group counts as the learner's when no text editor is active, so the entry stops with "Native input changed during source-group retirement; the newer choice was preserved."; why_new=Cycle 0072 task 5 native C72-2 f97da11b (7de22238 narrowed the own-focus reading to the retiring source and dropped the captured-source tab in front); seam=articleRecordingLayoutHarness, addSeparateEditorPart (the chat group outside the grid), a held showTextDocument (the native copy), focusExistingSource and reportNoActiveTextEditor (Cursor's reports), the Output entry; no_claim=the real Cursor's event timing (native Cursor trial) and a run through the Study pane's Recording button (this is the Wiki recording re-entry, which runs the same retirement)
+// Value: protects=the Recording after a reload beside Cursor's Agent chat, where the learner's group is active with tiles.tsx in front: Codebook's own showTextDocument of the observation's captured source into that group comes to its front, and Cursor reports no active text editor and then that source; none of it is the learner's input, so the source-group retirement goes on and the entry opens (native C72-2 candidate f97da11b: "Guard: retireSourceDerivedGroup, Failed checks: learner input", "+61 ms active text editor none, +74 ms active text editor column 2", Codebook's own effect "+0 ms showTextDocument column 2 preserveFocus true"; it passed natively on d3204739 and f46f65c4); fails_when=a document Codebook itself showed is read as the learner's pick unless it is the retiring source, or a captured source in front of the active group counts as the learner's when no text editor is active, so the entry stops with "Native input changed during source-group retirement; the newer choice was preserved."; why_new=Cycle 0072 task 5 native C72-2 f97da11b (7de22238 narrowed the own-focus reading to the retiring source and dropped the captured-source tab in front); seam=articleRecordingLayoutHarness, addSeparateEditorPart (the chat group outside the grid), a held showTextDocument (the native copy), focusExistingSource and reportNoActiveTextEditor (Cursor's reports), the Output entry; no_claim=the real Cursor's event timing (native Cursor trial) and a run through the Study pane's Recording button (this is the Wiki recording re-entry, which runs the same retirement)
 test("in Cursor, the source-group retirement accepts no active text editor and then the source Codebook itself showed in front of the learner's group", async () => {
   // Arrange
   const harness = await articleRecordingLayoutHarness(true, true)
   harness.useNativeLayout({ orientation: 0, groups: [{}] })
   harness.replaceGroupObjectsOnTabChanges()
-  const learnerFile = harness.focusMutableDraft('cards.tsx', 1)
+  const learnerFile = harness.focusMutableDraft('tiles.tsx', 1)
   const chat = harness.addSeparateEditorPart()
   const entries: CodebookDiagnostic[] = []
   harness.reader.diagnostics = {
@@ -2565,7 +2565,7 @@ test("in Cursor, the source-group retirement accepts no active text editor and t
       }
       return shown
     }
-    // The learner's group has the keyboard with cards.tsx in front when the retirement begins, as in the native run.
+    // The learner's group has the keyboard with tiles.tsx in front when the retirement begins, as in the native run.
     const retireSourceDerivedGroup = harness.reader[
       'retireSourceDerivedGroup'
     ].bind(harness.reader)

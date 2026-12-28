@@ -83,12 +83,12 @@ export class FakeRustDebugger implements RustTestDebugger {
     const capture: RustTestCapture = {
       stopIndex,
       source: {
-        path: 'crates/types/src/levenshtein.rs',
+        path: 'crates/types/src/near_misses.rs',
         hash: 'a'.repeat(64),
         line: 18,
         column: 9,
       },
-      frame: { name: 'closest_match_finds_typo', line: 18, column: 9 },
+      frame: { name: 'nearest_label_finds_typo', line: 18, column: 9 },
       facts: [
         { path: 'typo', mode: 'value', display: '"lenght"', type: '&str' },
       ],
@@ -240,8 +240,8 @@ export function rustTestRunHarness(
     configuration: rustConfiguration(workspace, {
       additionalStops: [
         {
-          path: 'crates/types/src/levenshtein.rs',
-          hash: workspace.hash('crates/types/src/levenshtein.rs'),
+          path: 'crates/types/src/near_misses.rs',
+          hash: workspace.hash('crates/types/src/near_misses.rs'),
           line: 5,
           column: 13,
           anchorIndex: 1,

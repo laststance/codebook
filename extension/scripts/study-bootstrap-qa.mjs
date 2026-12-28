@@ -1465,12 +1465,12 @@ async function check(page, options, collected) {
               index: 0,
               elapsedMs: 1200,
               source: {
-                path: 'app/lib/data.ts',
+                path: 'src/lib/book.ts',
                 hash: 'a'.repeat(64),
                 line: 217,
                 column: 21,
               },
-              frame: { name: 'fetchInvoiceById', line: 217, column: 21 },
+              frame: { name: 'findBookByNumber', line: 217, column: 21 },
               facts: [],
               debuggerSnapshot: {
                 frames: [
@@ -1478,7 +1478,7 @@ async function check(page, options, collected) {
                     line: 217,
                     column: 21,
                     source: {
-                      name: 'app/lib/data.ts',
+                      name: 'src/lib/book.ts',
                       hash: 'a'.repeat(64),
                       line: 217,
                     },
@@ -3042,6 +3042,8 @@ async function check(page, options, collected) {
       // Act: the stop's section at three widths (DS19).
       await publish(atStop)
       const studyWidths = []
+      // A title that has the keyboard is shown whole.
+      await page.evaluate(() => document.activeElement?.blur())
       for (const width of [320, 480, 760]) {
         await page.setViewportSize({ width, height: 720 })
         studyWidths.push({
@@ -3059,7 +3061,9 @@ async function check(page, options, collected) {
                 getComputedStyle(diagram).overflowX === 'auto',
             }
           })),
-          titleLines: await renderedLines(page, '#node-learning-title'),
+          isTitleCut: await page
+            .locator('#title')
+            .evaluate((title) => title.scrollHeight > title.clientHeight),
         })
       }
       await page.setViewportSize({ width: 600, height: 800 })
@@ -3068,20 +3072,19 @@ async function check(page, options, collected) {
       })
       // Assert
       // Moves with D8 (the later region-2 composition): this Study-pane pin follows the test replay section to wherever D8 places it.
-      // Value: protects=the section never widens the page at 320, 480 or 760 px, keeps the learning title to two lines and lets the diagram scroll inside itself; fails_when=a long title, a wide diagram or a long event line widens the page; why_new=PR-B1 (Design 8, DS19) added the section's widths to the pane; seam=none; no_claim=native pixels (a screenshot is kept beside the result)
+      // Value: protects=the section never widens the page at 320, 480 or 760 px, shows its title whole where it fits and lets the diagram scroll inside itself; fails_when=a long title, a wide diagram or a long event line widens the page; why_new=PR-B1 (Design 8, DS19) added the section's widths to the pane; seam=none; no_claim=native pixels (a screenshot is kept beside the result)
       cases.push({
-        name: 'a test replay section at 320, 480 and 760 px has no page-level horizontal scroll, a title of at most two lines and a sequence diagram that scrolls inside itself (Design 8)',
+        name: 'a test replay section at 320, 480 and 760 px has no page-level horizontal scroll, a title that is whole beside a wide pane and a sequence diagram that scrolls inside itself (Design 8)',
         actual: studyWidths,
         passed: studyWidths.every(
           (reading) =>
             !reading.pageScrolls &&
             reading.diagramFitsOrScrollsInside &&
-            reading.titleLines >= 1 &&
-            reading.titleLines <= 2,
+            (reading.width <= 420 || !reading.isTitleCut),
         ),
       })
       // Moves with D8 (the later region-2 composition): this Study-pane pin follows the test replay section to wherever D8 places it.
-      // Value: protects=the test replay's learning title, clamped to two lines, follows the browser summary's title rule: a cut title is a tab stop that is shown whole while it has the keyboard focus, a title that fits is no tab stop, and the tooltip keeps the whole sentence; fails_when=a cut title can be read only from its hover tooltip, it is not shown whole on focus, or a fitting title takes a tab stop; why_new=F144 (pass 3 maintainability): unlike #learning-title, #node-learning-title had no tab stop; seam=none; no_claim=the Application header's test line (its case follows the Application widths)
+      // Value: protects=the test replay's learning title, clamped to two lines, follows the browser summary's title rule: a cut title is a tab stop that is shown whole while it has the keyboard focus, a title that fits is no tab stop, and the tooltip keeps the whole sentence; fails_when=a cut title can be read only from its hover tooltip, it is not shown whole on focus, or a fitting title takes a tab stop; why_new=F144 (pass 3 maintainability): a test replay's title had no tab stop; seam=none; no_claim=the Application header's test line (its case follows the Application widths)
       // Arrange: the stop's section at 320 px with a long learning title, then with its short one.
       const longTitle =
         'How the job scheduler delays a job until its timer fires and then reports the result of the test to the caller'
@@ -3093,19 +3096,16 @@ async function check(page, options, collected) {
         },
       })
       const readLearningTitle = async () => ({
-        tabindex: await page
-          .locator('#node-learning-title')
-          .getAttribute('tabindex'),
-        lines: await renderedLines(page, '#node-learning-title'),
-        tooltip: await page
-          .locator('#node-learning-title')
-          .getAttribute('title'),
+        tabindex: await page.locator('#title').getAttribute('tabindex'),
+        lines: await renderedLines(page, '#title'),
+        tooltip: await page.locator('#title').getAttribute('title'),
       })
       // Act
       await page.setViewportSize({ width: 320, height: 720 })
+      await page.evaluate(() => document.activeElement?.blur())
       await publish(titleStop(longTitle))
       const clampedLearningTitle = await readLearningTitle()
-      await page.locator('#node-learning-title').focus()
+      await page.locator('#title').focus()
       const focusedLearningTitle = await readLearningTitle()
       await page.evaluate(() => document.activeElement.blur())
       await publish(titleStop('Delayed job'))
@@ -3124,7 +3124,8 @@ async function check(page, options, collected) {
           clampedLearningTitle.lines === 2 &&
           clampedLearningTitle.tooltip === longTitle &&
           focusedLearningTitle.lines > 2 &&
-          fittingLearningTitle.tabindex === null &&
+          // The page's title takes a lost focus, out of the tab order.
+          fittingLearningTitle.tabindex === '-1' &&
           fittingLearningTitle.lines === 1,
       })
       // Moves with D8 (the later region-2 composition): this Study-pane pin follows the test replay section to wherever D8 places it.
@@ -3165,7 +3166,7 @@ async function check(page, options, collected) {
         return {
           elements: block.querySelectorAll('img, script, b').length,
           invented: window.invented === true,
-          title: document.getElementById('node-learning-title').textContent,
+          title: document.getElementById('title').textContent,
           summary: document.getElementById('node-learning-summary').textContent,
           title1: block.querySelector('#node-learning-steps button')
             ?.textContent,
@@ -4147,8 +4148,8 @@ async function check(page, options, collected) {
         nodeExtensionHistoryCatalog: [
           {
             studyId: 'server-study',
-            question: 'How does the popup add a bookmark?',
-            extensionName: 'Bookmark XP Explorer',
+            question: 'How does the popup add an article?',
+            extensionName: 'Reading List Shelves',
             extensionVersion: '0.1.0',
             surfaceKind: 'popup',
             status: 'complete',
@@ -5531,7 +5532,9 @@ async function check(page, options, collected) {
       const firstTwoNamesRight = await page
         .locator('.sequence-diagram svg')
         .evaluate((drawing) => {
-          const { x, width } = drawing.querySelectorAll('text')[1].getBBox()
+          const { x, width } = drawing
+            .querySelectorAll('.sequence-names text')[1]
+            .getBBox()
           return x + width
         })
       cases.push({
@@ -5578,7 +5581,7 @@ async function check(page, options, collected) {
               .match(/^M ([\d.]+) ([\d.]+)/)
             return { x: Number(x), y: Number(y) }
           }),
-          labels = boxes.slice(participants),
+          labels = boxes.slice(0, -participants),
           overlapping = []
         for (let first = 0; first < boxes.length; first++)
           for (let second = first + 1; second < boxes.length; second++) {
@@ -5610,13 +5613,13 @@ async function check(page, options, collected) {
             .map((box) => box.words),
         }
       }
-      // Value: protects=the shared sequence renderer at the Study pane's width names every interaction: participant names and step labels break between words and never inside one, no label ends in an ellipsis, the diagram grows taller for the extra lines, every name and label stays inside the diagram's bounds, and a diagram wider than the pane scrolls inside its own region so the last participant is reachable by keyboard; fails_when=a word is cut (`fetchFilteredInvoice` / `s`), a label is shortened with `…`, a fourth participant lies beyond the right edge with no way to scroll to it, or the page itself scrolls sideways; why_new=F206 (N49 VS Code, Minor, AC-LEARNING) and D24: the renderer cut names every 20 characters and labels at 20 characters with an ellipsis; seam=none; no_claim=native pixels (a screenshot is kept beside the result) (stand-ins: the Study message of a browser summary at 420 px, the width of a Study pane)
+      // Value: protects=the shared sequence renderer at the Study pane's width names every interaction: participant names and step labels break between words and never inside one, no label ends in an ellipsis, the diagram grows taller for the extra lines, every name and label stays inside the diagram's bounds, and a diagram wider than the pane scrolls inside its own region so the last participant is reachable by keyboard; fails_when=a word is cut (`findJournalsOnShelve` / `s`), a label is shortened with `…`, a fourth participant lies beyond the right edge with no way to scroll to it, or the page itself scrolls sideways; why_new=the renderer cut names every 20 characters and labels at 20 characters with an ellipsis; seam=none; no_claim=native pixels (a screenshot is kept beside the result) (stand-ins: the Study message of a browser summary at 420 px, the width of a Study pane)
       // Arrange: four participants, one with a long identifier, and labels longer than one line, in a Study pane of 420 px.
       await page.setViewportSize({ width: 420, height: 720 })
       const namedLearning = JSON.parse(JSON.stringify(learning))
       namedLearning.recording.learningSummary.content.participants = [
-        { id: 'page', label: 'Invoice page' },
-        { id: 'action', label: 'fetchFilteredInvoices' },
+        { id: 'page', label: 'Catalog page' },
+        { id: 'action', label: 'findJournalsOnShelves' },
         { id: 'database', label: 'Database client' },
         { id: 'cache', label: 'Revalidation cache' },
       ]
@@ -5625,7 +5628,7 @@ async function check(page, options, collected) {
           id: 'ask',
           from: 'page',
           to: 'action',
-          label: 'Ask for the invoices that match the search',
+          label: 'Ask for the journals that match the search',
           explanation: 'The page passes the search text.',
           evidence: 'observed',
           reference,
@@ -5700,11 +5703,11 @@ async function check(page, options, collected) {
         actual: { namedDiagram, namedGeometry },
         passed:
           namedDiagram.lines.some(
-            (line) => line.words === 'fetchFilteredInvoices',
+            (line) => line.words === 'findJournalsOnShelves',
           ) &&
           namedDiagram.lines.some(
             (line) =>
-              line.words === '1. Ask for the invoices that match the search',
+              line.words === '1. Ask for the journals that match the search',
           ) &&
           namedDiagram.lines.some((line) => line.tspans > 1) &&
           !namedDiagram.hasEllipsis &&
@@ -5723,8 +5726,8 @@ async function check(page, options, collected) {
       // Arrange: Japanese and upper-case participant names and labels, in a Study pane of 420 px.
       const japaneseLearning = JSON.parse(JSON.stringify(learning))
       japaneseLearning.recording.learningSummary.content.participants = [
-        { id: 'page', label: '請求書の一覧ページ' },
-        { id: 'action', label: '請求書を取得するサーバーアクション' },
+        { id: 'page', label: '貸出票の一覧ページ' },
+        { id: 'action', label: '貸出票を取得するサーバーアクション' },
         { id: 'gateway', label: 'API GATEWAY' },
       ]
       japaneseLearning.recording.learningSummary.content.steps = [
@@ -5732,7 +5735,7 @@ async function check(page, options, collected) {
           id: 'ask',
           from: 'page',
           to: 'action',
-          label: '検索条件に一致する請求書をまとめて取得するよう依頼する',
+          label: '検索条件に一致する貸出票をまとめて取得するよう依頼する',
           explanation: 'ページが検索語を渡す。',
           evidence: 'observed',
           reference,
@@ -5784,12 +5787,12 @@ async function check(page, options, collected) {
       await page.setViewportSize({ width: 300, height: 720 })
       const denseLearning = JSON.parse(JSON.stringify(learning))
       denseLearning.recording.learningSummary.content.title =
-        'How submitting the invoice form reaches the server action and updates the saved invoice'
+        'How submitting the booking form reaches the server action and updates the saved booking'
       // Act
       await publish(denseLearning)
       await page.evaluate(() => window.scrollTo(0, 0))
       const summaryDensity = await page.evaluate(() => {
-        const title = document.getElementById('learning-title'),
+        const title = document.getElementById('title'),
           diagram = document.querySelector(
             '#learning-sequence .sequence-diagram',
           )
@@ -5828,7 +5831,7 @@ async function check(page, options, collected) {
           summaryDensity.titleHeight <=
             summaryDensity.titleLineHeight * 2 + 1 &&
           summaryDensity.fullTitle ===
-            'How submitting the invoice form reaches the server action and updates the saved invoice' &&
+            'How submitting the booking form reaches the server action and updates the saved booking' &&
           summaryDensity.sequenceTop < summaryDensity.viewportHeight &&
           summaryDensity.sequenceTop < summaryDensity.transportTop &&
           !summaryDensity.pageOverflow,
@@ -5854,18 +5857,18 @@ async function check(page, options, collected) {
             focused: document.activeElement === title,
           }
         }, id)
-      // Act: the long title in the narrow side bar, reached from the control before it with Tab (SD-4, DR-11).
-      const clampedSummaryTitle = await titleReading('learning-title')
+      // Act: the long title in the narrow side bar, reached from the control behind it with Shift+Tab (SD-4, DR-11).
+      const clampedSummaryTitle = await titleReading('title')
       await page.locator('.learning-header [data-shortcut-help]').focus()
-      await page.keyboard.press('Tab')
-      const focusedSummaryTitle = await titleReading('learning-title')
+      await page.keyboard.press('Shift+Tab')
+      const focusedSummaryTitle = await titleReading('title')
       await page.locator('#replay-more > summary').focus()
       // A title that fits in two lines, in the same side bar.
       await publish(learning)
-      const fittingSummaryTitle = await titleReading('learning-title')
+      const fittingSummaryTitle = await titleReading('title')
       // Assert
       cases.push({
-        name: 'in a 300 px side bar a Learning summary title longer than two lines is reached with Tab and shown whole while focused, and a title that fits is not a tab stop',
+        name: 'in a 300 px side bar a Learning summary title longer than two lines is reached with the keyboard and shown whole while focused, and a title that fits is not a tab stop',
         actual: {
           clampedSummaryTitle,
           focusedSummaryTitle,
@@ -5879,15 +5882,17 @@ async function check(page, options, collected) {
           focusedSummaryTitle.focused &&
           focusedSummaryTitle.shownLines === focusedSummaryTitle.lines &&
           !focusedSummaryTitle.cut &&
-          fittingSummaryTitle.tabIndex === null &&
+          // The page's title takes a lost focus, out of the tab order.
+          fittingSummaryTitle.tabIndex === '-1' &&
           !fittingSummaryTitle.cut,
       })
 
-      // Arrange: a replay whose article title is longer than two lines of its heading (SD-4, the replay heading).
+      // Arrange: a replay without an explanation, which its article heads, with a title longer than two lines (SD-4, the replay heading).
       const longArticleTitle =
-          'How submitting the invoice form reaches the server action and updates the saved invoice',
+          'How submitting the booking form reaches the server action and updates the saved booking',
         longHeading = {
           ...learning,
+          recording: { ...learning.recording, learningSummary: undefined },
           model: {
             ...learning.model,
             progressByItem: learning.model.progressByItem.map((item) => ({
@@ -5921,9 +5926,9 @@ async function check(page, options, collected) {
       await page.setViewportSize({ width: 480, height: 720 })
       const longerLearning = JSON.parse(JSON.stringify(learning))
       longerLearning.recording.learningSummary.content.title =
-        'How submitting the invoice form reaches the server action, validates the amount, writes the invoice to the database and updates the saved invoice list'
+        'How submitting the booking form reaches the server action, validates the period, writes the booking to the database and updates the saved booking list'
       await publish(longerLearning)
-      const wideSummaryTitle = await titleReading('learning-title')
+      const wideSummaryTitle = await titleReading('title')
       // Assert
       cases.push({
         name: 'in a side bar 480 px wide a long Learning summary title is shown whole',
@@ -5932,9 +5937,9 @@ async function check(page, options, collected) {
           wideSummaryTitle.lines > 2 &&
           wideSummaryTitle.shownLines === wideSummaryTitle.lines &&
           !wideSummaryTitle.cut &&
-          wideSummaryTitle.tabIndex === null &&
+          wideSummaryTitle.tabIndex === '-1' &&
           wideSummaryTitle.tooltip ===
-            'How submitting the invoice form reaches the server action, validates the amount, writes the invoice to the database and updates the saved invoice list',
+            'How submitting the booking form reaches the server action, validates the period, writes the booking to the database and updates the saved booking list',
       })
 
       // Arrange: another tab is in front of the recorded application; the moment is recorded and only hidden (NF-31, DR-19).
@@ -7400,7 +7405,7 @@ async function check(page, options, collected) {
       })
       // protects=a learner in a narrow panel cannot read the name of the moment to its end, or reads it twice; fails_when=a name that is cut has no tooltip, or one that is seen whole has one; no_claim=the look of the tooltip (shortcutTooltip.test.ts).
       const longMoment =
-        `Recorded state · ${'The server action checks the amount '.repeat(6)}`.trim()
+        `Recorded state · ${'The server action checks the period '.repeat(6)}`.trim()
       const momentTooltips = []
       for (const message of [
         { ...stripTest, replayMoment: longMoment },
@@ -11607,21 +11612,21 @@ async function check(page, options, collected) {
     // The region-2 cases' messages stand 200 steps after the first message and count on from there, as revisionAt(step) reads a distance.
     let regionTwoStep = 200
     const c51Hash = 'c'.repeat(64)
-    /** One recorded stop of the revenue query's test replay. */
+    /** One recorded stop of the readers query's test replay. */
     const c51Stop = (sequence, index, elapsedMs, line) => ({
       type: 'stop',
       sequence,
       index,
       elapsedMs,
-      source: { path: 'app/lib/data.ts', hash: c51Hash, line, column: 3 },
-      frame: { name: 'fetchRevenue', line, column: 3 },
+      source: { path: 'src/lib/book.ts', hash: c51Hash, line, column: 3 },
+      frame: { name: 'countReaders', line, column: 3 },
       facts: [],
       debuggerSnapshot: {
         frames: [
           {
             line,
             column: 3,
-            source: { name: 'app/lib/data.ts', hash: c51Hash, line },
+            source: { name: 'src/lib/book.ts', hash: c51Hash, line },
           },
         ],
         variables: [],
@@ -11633,7 +11638,7 @@ async function check(page, options, collected) {
         sequence: 1,
         elapsedMs: 100,
         channel: 'stdout',
-        text: 'RUN app/lib/data.test.ts\n',
+        text: 'RUN src/lib/book.test.ts\n',
       },
       c51Stop(2, 0, 300, 12),
       {
@@ -11641,7 +11646,7 @@ async function check(page, options, collected) {
         sequence: 3,
         elapsedMs: 450,
         channel: 'stdout',
-        text: 'revenue rows: 12\n',
+        text: 'readers rows: 12\n',
       },
       c51Stop(4, 1, 600, 18),
       {
@@ -11654,13 +11659,13 @@ async function check(page, options, collected) {
       },
     ]
     const c51Content = {
-      question: 'Which months does the revenue query return?',
-      title: 'How the revenue query reads its rows',
+      question: 'Which months does the readers query return?',
+      title: 'How the readers query reads its rows',
       summary:
-        'The test calls fetchRevenue, which reads the rows and returns them in month order.',
+        'The test calls countReaders, which reads the rows and returns them in month order.',
       participants: [
-        { id: 'test', label: 'Revenue test' },
-        { id: 'query', label: 'fetchRevenue' },
+        { id: 'test', label: 'Readers test' },
+        { id: 'query', label: 'countReaders' },
         { id: 'db', label: 'Database' },
       ],
       steps: [
@@ -11668,7 +11673,7 @@ async function check(page, options, collected) {
           id: 'call',
           from: 'test',
           to: 'query',
-          label: 'Call fetchRevenue',
+          label: 'Call countReaders',
           explanation: 'The test calls the query.',
           evidence: 'observed',
           reference: { type: 'stop', sequence: 2, sourceHash: c51Hash },
@@ -11737,7 +11742,7 @@ async function check(page, options, collected) {
       },
     }
     /**
-     * Builds the Study message of the revenue query's test replay at one moment, as the host sends it in the summary composition: the family named, the whole-history first and last events, the transport in this pane unless `extra` says the bottom panel holds it.
+     * Builds the Study message of the readers query's test replay at one moment, as the host sends it in the summary composition: the family named, the whole-history first and last events, the transport in this pane unless `extra` says the bottom panel holds it.
      */
     const regionTwoAt = (sequence, extra = {}) => {
       const entry = c51Entries.find(
@@ -11750,15 +11755,15 @@ async function check(page, options, collected) {
         playbackPanelVisible: false,
         nodeHistoryEventCount: c51Entries.length,
         nodeHistory: {
-          header: { studyId: 'revenue-study' },
+          header: { studyId: 'readers-study' },
           status: 'complete',
           entries: c51Entries,
         },
         nodeHistoryCatalog: [
           {
-            studyId: 'revenue-study',
-            testFile: 'app/lib/data.test.ts',
-            testTitles: ['revenue', 'returns twelve months'],
+            studyId: 'readers-study',
+            testFile: 'src/lib/book.test.ts',
+            testTitles: ['readers', 'returns twelve months'],
           },
         ],
         nodeHistoryLearningSummary: {
@@ -11771,7 +11776,7 @@ async function check(page, options, collected) {
                 sequence,
                 eventIndex: sequence - 1,
                 sourceAvailable: true,
-                sourcePath: 'app/lib/data.ts',
+                sourcePath: 'src/lib/book.ts',
                 debuggerAvailable: true,
               }
             : { sequence, eventIndex: sequence - 1 },
@@ -11850,7 +11855,7 @@ async function check(page, options, collected) {
       page.evaluate(() => {
         const ids = [
           'title',
-          'node-learning-title',
+          'node-learning-run',
           'node-history-status',
           'node-history-capture-reason',
           'node-learning-question',
@@ -11911,11 +11916,11 @@ async function check(page, options, collected) {
           content: {
             ...c51Content,
             question:
-              'Which months does the revenue query return, in which order, and what does the test compare them with before it passes?',
-            summary: longText('The test calls fetchRevenue.'),
+              'Which months does the readers query return, in which order, and what does the test compare them with before it passes?',
+            summary: longText('The test calls countReaders.'),
             participants: [
               ...c51Content.participants,
-              { id: 'cache', label: 'Revenue cache' },
+              { id: 'cache', label: 'Readers cache' },
               { id: 'clock', label: 'Clock' },
               { id: 'log', label: 'Logger' },
             ],
@@ -12009,7 +12014,7 @@ async function check(page, options, collected) {
             'a stop',
             [
               'title',
-              'node-learning-title',
+              'node-learning-run',
               'node-learning-question',
               'node-learning-summary',
               'node-learning-sequence',
@@ -12022,14 +12027,14 @@ async function check(page, options, collected) {
               'node-history-understood',
               'node-history-events-details',
             ],
-            'Step 1 · Call fetchRevenue',
+            'Step 1 · Call countReaders',
           ],
           [
             3,
             'an output',
             [
               'title',
-              'node-learning-title',
+              'node-learning-run',
               'node-learning-question',
               'node-learning-summary',
               'node-learning-sequence',
@@ -12048,7 +12053,7 @@ async function check(page, options, collected) {
             'the result',
             [
               'title',
-              'node-learning-title',
+              'node-learning-run',
               'node-learning-question',
               'node-learning-summary',
               'node-learning-sequence',
@@ -12080,7 +12085,7 @@ async function check(page, options, collected) {
         }
       },
     )
-    /** The checks of the steps of the revenue query, none of them marked. */
+    /** The checks of the steps of the readers query, none of them marked. */
     const c51Checks = (studyId) => ({
       studyId,
       status: 'ready',
@@ -12094,11 +12099,11 @@ async function check(page, options, collected) {
       understoodCount: 0,
       selectableCount: 3,
     })
-    /** A browser recording of the revenue query, presented at the stop of a step; its last step cites nothing, as a step read from the source does. */
-    const revenueRecordingAt = (stepId, extra = {}, content = c51Content) => {
+    /** A browser recording of the readers query, presented at the stop of a step; its last step cites nothing, as a step read from the source does. */
+    const readersRecordingAt = (stepId, extra = {}, content = c51Content) => {
       const { recording, ...others } = extra
       const message = browserReplayAt({
-        stepUnderstanding: c51Checks('revenue-recording'),
+        stepUnderstanding: c51Checks('readers-recording'),
         ...others,
       })
       const cited = content.steps.filter(({ id }) => id !== 'verdict')
@@ -12113,16 +12118,16 @@ async function check(page, options, collected) {
       message.moments = [
         {
           id: message.model.observation.id,
-          itemId: 'repository/revenue',
-          title: 'Revenue query',
+          itemId: 'repository/readers',
+          title: 'Readers query',
           at: '2026-12-27T00:00:00.000Z',
           elapsedMs: 5000,
-          sourcePath: 'app/lib/data.ts',
+          sourcePath: 'src/lib/book.ts',
         },
       ]
       message.recording = {
         ...message.recording,
-        studyId: 'revenue-recording',
+        studyId: 'readers-recording',
         presentedMs: stepId === 'rows' ? 5000 : 3000,
         // The host names the step of the shown moment; a moment without a recorded step has none.
         ...(cited.some(({ id }) => id === stepId)
@@ -12185,7 +12190,7 @@ async function check(page, options, collected) {
           [
             'browser',
             'learning',
-            revenueRecordingAt('rows', { replayFigures: options.asking[4] }),
+            readersRecordingAt('rows', { replayFigures: options.asking[4] }),
             [
               'learning-step-heading',
               'learning-step-evidence',
@@ -12199,7 +12204,7 @@ async function check(page, options, collected) {
             'node-learning',
             regionTwoAt(4, {
               replayFigures: options.asking[4],
-              stepUnderstanding: c51Checks('revenue-study'),
+              stepUnderstanding: c51Checks('readers-study'),
             }),
             [
               'node-history-step-heading',
@@ -12212,7 +12217,8 @@ async function check(page, options, collected) {
         ]) {
           const expected = [
             'title',
-            `${prefix}-title`,
+            // Both are headed by what they explain; a test's summary names the test below.
+            ...(family === 'test' ? ['node-learning-run'] : []),
             `${prefix}-question`,
             `${prefix}-bets`,
             `${prefix}-summary`,
@@ -12247,7 +12253,7 @@ async function check(page, options, collected) {
           [
             'browser',
             'learning-steps',
-            revenueRecordingAt('rows'),
+            readersRecordingAt('rows'),
             {
               type: 'playback',
               action: 'seek',
@@ -12297,13 +12303,13 @@ async function check(page, options, collected) {
             actual: { reading, requests },
             passed:
               reading.shown.join(' | ') ===
-                `1. Call fetchRevenue observed | 2. Read the rows observed | 3. Return the rows ${family === 'browser' ? 'source-derived' : 'observed'}` &&
+                `1. Call countReaders observed | 2. Read the rows observed | 3. Return the rows ${family === 'browser' ? 'source-derived' : 'observed'}` &&
               reading.current === ends &&
               JSON.stringify(requests) === JSON.stringify([sent]),
           })
         }
         // Act: the browser recording's last step cites nothing.
-        await publish(revenueRecordingAt('rows'))
+        await publish(readersRecordingAt('rows'))
         await clearSent()
         const uncited = page.locator('#learning-steps summary.step-title')
         await uncited.press('Enter')
@@ -12376,7 +12382,7 @@ async function check(page, options, collected) {
         for (const [family, message, notices] of [
           [
             'browser',
-            revenueRecordingAt('rows', {
+            readersRecordingAt('rows', {
               ...told,
               model: { ...options.message.model, sourceChanged: true },
               study: {
@@ -12465,8 +12471,8 @@ async function check(page, options, collected) {
       'the diagram of two to four participants fits a pane from 230 px on',
       async () => {
         const named = [
-          { id: 'test', label: 'app/lib/data.test.ts' },
-          { id: 'query', label: 'fetchFilteredInvoices' },
+          { id: 'test', label: 'src/lib/book.test.ts' },
+          { id: 'query', label: 'findJournalsOnShelves' },
           { id: 'db', label: 'PostgreSQL' },
           { id: 'cache', label: '再検証キャッシュ' },
         ]
@@ -12475,7 +12481,7 @@ async function check(page, options, collected) {
           [
             'browser',
             '#learning-sequence',
-            (content) => revenueRecordingAt('rows', {}, content),
+            (content) => readersRecordingAt('rows', {}, content),
           ],
           [
             'test',
@@ -12575,6 +12581,76 @@ async function check(page, options, collected) {
         })
       },
     )
+    // protects=the learner of a path through many services, who scrolls down and still sees whose lifeline an arrow leaves; fails_when=the names scroll away with the first steps, a step is drawn over them, or the last of nine participants cannot be reached.
+    await regionTwoCase(
+      'the names of nine participants stay above a long diagram',
+      async () => {
+        await freshPane('context', { width: 320, height: 885 })
+        const participants = Array.from({ length: 9 }, (_nothing, index) => ({
+          id: `service${index}`,
+          label: `Service ${index + 1}`,
+        }))
+        const [first] = c51Content.steps
+        await publish(
+          readersRecordingAt(
+            'rows',
+            {},
+            {
+              ...c51Content,
+              participants,
+              steps: Array.from({ length: 40 }, (_nothing, index) => ({
+                ...first,
+                id: `step${index}`,
+                from: `service${index % 9}`,
+                to: `service${(index + 1) % 9}`,
+              })),
+            },
+          ),
+        )
+        const region = page.locator('#learning-sequence .sequence-diagram')
+        await region.scrollIntoViewIfNeeded()
+        const reading = await region.evaluate(async (element) => {
+          element.scrollTo(element.scrollWidth, element.scrollHeight)
+          await new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          )
+          const view = element.getBoundingClientRect()
+          const names = Array.from(
+            element.querySelectorAll('.sequence-names text'),
+          )
+          const boxes = names.map((name) => name.getBoundingClientRect())
+          const last = boxes.at(-1)
+          return {
+            names: names.length,
+            scrolls:
+              element.scrollTop > 0 &&
+              element.scrollWidth > element.clientWidth,
+            areInView: boxes.every(
+              ({ top, bottom }) => top >= view.top && bottom <= view.top + 40,
+            ),
+            isLastReached: last.right <= view.left + element.clientWidth + 1,
+            // What a learner sees at the name: the name or its ground, no step.
+            onTop:
+              document
+                .elementFromPoint(last.left + 2, last.top + 4)
+                ?.closest('.sequence-names') !== null,
+          }
+        })
+        await region.screenshot({
+          path: `${options.output}/sequence-nine-participants.png`,
+        })
+        cases.push({
+          name: 'a diagram of nine participants and forty steps keeps their names above the steps while it is scrolled, and its last participant can be reached',
+          actual: reading,
+          passed:
+            reading.names === 9 &&
+            reading.scrolls &&
+            reading.areInView &&
+            reading.isLastReached &&
+            reading.onTop,
+        })
+      },
+    )
     // protects=the learner who reads why something works before they know that it did not: a failed run and a recording that is not whole are told above the explanation and seen without a scroll, in both families, and a run that ended well stays below the steps; fails_when=the line stands under all steps in each state (found by review: at 1041 of 1429 px), or a passed run takes the first place again.
     await regionTwoCase(
       'a failed run and an incomplete recording are told first',
@@ -12611,12 +12687,12 @@ async function check(page, options, collected) {
         for (const [state, message, line] of [
           [
             'browser: evidence missing',
-            revenueRecordingAt('rows', studyThat('not-demonstrated', whole)),
+            readersRecordingAt('rows', studyThat('not-demonstrated', whole)),
             'evidence-summary',
           ],
           [
             'browser: recording incomplete',
-            revenueRecordingAt(
+            readersRecordingAt(
               'rows',
               studyThat('demonstrated', { status: 'partial', reason: 'EIO.' }),
             ),
@@ -12624,7 +12700,7 @@ async function check(page, options, collected) {
           ],
           [
             'browser: demonstrated and saved',
-            revenueRecordingAt('rows', studyThat('demonstrated', whole)),
+            readersRecordingAt('rows', studyThat('demonstrated', whole)),
             'evidence-summary',
           ],
         ]) {
@@ -12707,7 +12783,7 @@ async function check(page, options, collected) {
         }
         const seen = {}
         for (const [family, messageOf] of [
-          ['browser', (extra) => revenueRecordingAt('rows', extra)],
+          ['browser', (extra) => readersRecordingAt('rows', extra)],
           ['test', (extra) => regionTwoAt(4, extra)],
         ]) {
           await publish(messageOf({ studies: [savedOne] }))
@@ -12748,7 +12824,7 @@ async function check(page, options, collected) {
         for (const [family, message, question] of [
           [
             'browser',
-            revenueRecordingAt('rows', { repositoryReturnAvailable: true }),
+            readersRecordingAt('rows', { repositoryReturnAvailable: true }),
             'learning-question',
           ],
           [
@@ -12796,7 +12872,7 @@ async function check(page, options, collected) {
             }
           }, list)
         const recordingAt = (presentedMs) => {
-          const message = revenueRecordingAt(
+          const message = readersRecordingAt(
             presentedMs === 5000 ? 'rows' : 'call',
           )
           const { learningSummary } = message.recording
@@ -12850,8 +12926,8 @@ async function check(page, options, collected) {
           [
             'browser',
             'learning-step-link',
-            revenueRecordingAt('rows'),
-            { ...revenueRecordingAt('rows'), moments: [] },
+            readersRecordingAt('rows'),
+            { ...readersRecordingAt('rows'), moments: [] },
           ],
           ['test', 'node-step-link', regionTwoAt(4), regionTwoAt(5)],
         ]) {
@@ -12870,7 +12946,7 @@ async function check(page, options, collected) {
           }
         }
         const expected = {
-          words: 'app/lib/data.ts',
+          words: 'src/lib/book.ts',
           sent: ['action source'],
           isLeftWithoutSource: true,
         }
@@ -12889,7 +12965,7 @@ async function check(page, options, collected) {
       async () => {
         await freshPane('context', { width: 320, height: 800 })
         const recording = (studyId) =>
-          revenueRecordingAt('rows', {
+          readersRecordingAt('rows', {
             studies: [savedOne],
             recording: { studyId },
           })
@@ -13049,7 +13125,7 @@ async function check(page, options, collected) {
         // Arrange
         const replay = regionTwoAt(2)
         const title = await page.evaluate(
-          () => document.getElementById('title').textContent,
+          () => document.getElementById('node-learning-run').textContent,
         )
         // Act
         await publish({
@@ -13068,7 +13144,7 @@ async function check(page, options, collected) {
           actual: { order, usualOrder },
           passed:
             order.slice(0, 2).join() === 'title,node-learning-question' &&
-            usualOrder.slice(0, 2).join() === 'title,node-learning-title',
+            usualOrder.slice(0, 2).join() === 'title,node-learning-run',
         })
       },
     )
@@ -13189,7 +13265,7 @@ async function check(page, options, collected) {
         await publish(
           regionTwoAt(4, {
             nodeHistory: {
-              header: { studyId: 'revenue-study' },
+              header: { studyId: 'readers-study' },
               status: 'complete',
               entries: c51Entries.map((entry) =>
                 entry.sequence === 3
@@ -13752,7 +13828,7 @@ async function check(page, options, collected) {
         await publish(
           regionTwoAt(3, {
             nodeHistory: {
-              header: { studyId: 'revenue-study' },
+              header: { studyId: 'readers-study' },
               status: 'complete',
               entries: sameTimeEntries,
             },
@@ -13776,7 +13852,7 @@ async function check(page, options, collected) {
             nodeHistoryPage: 1,
             nodeHistoryPageCount: 3,
             nodeHistory: {
-              header: { studyId: 'revenue-study' },
+              header: { studyId: 'readers-study' },
               status: 'complete',
               entries: secondPageEntries,
             },
@@ -13826,7 +13902,7 @@ async function check(page, options, collected) {
         await publish(
           regionTwoAt(3, {
             nodeHistory: {
-              header: { studyId: 'revenue-study' },
+              header: { studyId: 'readers-study' },
               status: 'complete',
               entries: zeroRangeEntries,
             },
@@ -14469,8 +14545,8 @@ async function check(page, options, collected) {
                 point: 'Twelve rows come back, <img src=x> in none.',
                 notice: 'Flame Graph: this figure needs a newer Codebook.',
                 rowNames: [
-                  'before the query 0.30 s · data.ts:12',
-                  '0.60 s · data.ts:18',
+                  'before the query 0.30 s · book.ts:12',
+                  '0.60 s · book.ts:18',
                 ],
                 moving: 0,
               },
@@ -15907,8 +15983,8 @@ const extensionReplayView = {
   profile: 'chrome-extension',
   generation: 1,
   time: 'Recorded extension frame · 122.87 s',
-  test: 'Bookmark XP Explorer 0.1.0 · popup',
-  name: 'Recorded extension frame · 122.87 s · Bookmark XP Explorer 0.1.0 · popup',
+  test: 'Reading List Shelves 0.1.0 · popup',
+  name: 'Recorded extension frame · 122.87 s · Reading List Shelves 0.1.0 · popup',
   lines: [],
   frame: {
     src: 'data:image/png;base64,AAAA',
@@ -15959,7 +16035,7 @@ const serverReplayViews = {
   }),
 }
 
-/** The figures of the revenue query's saved replay, as {@link NodeHistoryStore.readFigures} gives them: a Trace Table and a carry figure over its two stops (events 2 and 4 of 5), and one that only a newer Codebook draws. */
+/** The figures of the readers query's saved replay, as {@link NodeHistoryStore.readFigures} gives them: a Trace Table and a carry figure over its two stops (events 2 and 4 of 5), and one that only a newer Codebook draws. */
 const replayFigures = [
   {
     kind: 'trace-table',
@@ -15977,12 +16053,12 @@ const replayFigures = [
         stop: 2,
         moment: 2,
         time: '0.30 s',
-        place: 'data.ts:12',
-        wholePlace: 'fetchRevenue · app/lib/data.ts:12',
+        place: 'book.ts:12',
+        wholePlace: 'countReaders · src/lib/book.ts:12',
         label: 'before the query',
         cells: [
           { text: '0', scope: 'inspected' },
-          { text: "'2026-01'", scope: 'Local: fetchRevenue' },
+          { text: "'2026-01'", scope: 'Local: countReaders' },
           { isGap: true },
           { text: '2025', scope: 'inspected' },
         ],
@@ -15991,14 +16067,14 @@ const replayFigures = [
         stop: 4,
         moment: 4,
         time: '0.60 s',
-        place: 'data.ts:18',
-        wholePlace: 'fetchRevenue · app/lib/data.ts:18',
+        place: 'book.ts:18',
+        wholePlace: 'countReaders · src/lib/book.ts:18',
         cells: [
           { text: '12', scope: 'inspected', isChanged: true },
-          { text: "'2026-01'", scope: 'Local: fetchRevenue' },
+          { text: "'2026-01'", scope: 'Local: countReaders' },
           {
-            text: "{month: '2026-12', revenue: 4800}",
-            scope: 'Local: fetchRevenue',
+            text: "{month: '2026-12', readers: 4800}",
+            scope: 'Local: countReaders',
           },
           { text: '2026', scope: 'inspected', isChanged: true },
         ],
@@ -16009,32 +16085,32 @@ const replayFigures = [
     kind: 'carry',
     id: 'month-carried',
     title: 'How the month becomes a row',
-    point: 'The month asked for comes back with its revenue.',
+    point: 'The month asked for comes back with its readers.',
     steps: [
       {
         stop: 2,
         moment: 2,
         time: '0.30 s',
-        place: 'data.ts:12',
-        wholePlace: 'fetchRevenue · app/lib/data.ts:12',
+        place: 'book.ts:12',
+        wholePlace: 'countReaders · src/lib/book.ts:12',
         label: 'Asked for',
         fact: 'month',
         cell: {
           text: "'2026-01'",
           type: 'string',
-          scope: 'Local: fetchRevenue',
+          scope: 'Local: countReaders',
         },
       },
       {
         stop: 4,
         moment: 4,
         time: '0.60 s',
-        place: 'data.ts:18',
-        wholePlace: 'fetchRevenue · app/lib/data.ts:18',
+        place: 'book.ts:18',
+        wholePlace: 'countReaders · src/lib/book.ts:18',
         label: 'Read from the database',
-        note: 'The row holds the revenue beside it.',
+        note: 'The row holds the readers beside it.',
         fact: 'data.rows[0]',
-        cell: { text: "{month: '2026-01', revenue: 2000}", scope: 'inspected' },
+        cell: { text: "{month: '2026-01', readers: 2000}", scope: 'inspected' },
       },
     ],
   },
@@ -16076,7 +16152,7 @@ const momentAt = (sequence) => ({
   moment: sequence,
   time: `0.${sequence}0 s`,
   place: `socket.ts:${sequence}0`,
-  wholePlace: `reconnect · app/lib/socket.ts:${sequence}0`,
+  wholePlace: `reconnect · src/lib/socket.ts:${sequence}0`,
 })
 /** A connection that opens, closes and dials again, as {@link NodeHistoryStore.readFigures} gives it; its third look does not hold the state. */
 const stateMachineViews = viewsAtEachEvent({

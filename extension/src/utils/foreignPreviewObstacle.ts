@@ -5,8 +5,8 @@
  * @param viewColumn - The editor group that holds the tab.
  * @returns The obstacle text, always containing "foreign preview", the tab's name, its group and the remedy.
  * @example
- * foreignPreviewObstacle('login-form.tsx', 1)
- * // => 'A destination group contains a foreign preview: "login-form.tsx" in editor group 1. Close that tab, or keep it open (double-click its tab), then try again.'
+ * foreignPreviewObstacle('sign-in-form.tsx', 1)
+ * // => 'A destination group contains a foreign preview: "sign-in-form.tsx" in editor group 1. Close that tab, or keep it open (double-click its tab), then try again.'
  */
 export function foreignPreviewObstacle(
   tabName: string,
@@ -20,8 +20,8 @@ export function foreignPreviewObstacle(
  * @param text - Any text that may contain a {@link foreignPreviewObstacle} sentence.
  * @returns The blocking tab's name and its editor group; `undefined` when the text holds no such sentence.
  * @example
- * parseForeignPreviewObstacle('Error: A destination group contains a foreign preview: "login-form.tsx" in editor group 1. Close that tab, …')
- * // => { tabName: 'login-form.tsx', viewColumn: 1 }
+ * parseForeignPreviewObstacle('Error: A destination group contains a foreign preview: "sign-in-form.tsx" in editor group 1. Close that tab, …')
+ * // => { tabName: 'sign-in-form.tsx', viewColumn: 1 }
  */
 export function parseForeignPreviewObstacle(
   text: string,

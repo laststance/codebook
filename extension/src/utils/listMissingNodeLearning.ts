@@ -18,13 +18,9 @@ export type NodeLearningCapturePart =
   | { kind: 'stop-state'; stop: number }
   | { kind: 'execution' }
 
-/** Any part a test replay's Save can name as missing, an explanation or a capture. */
-export type NodeLearningPart =
-  NodeLearningExplanationPart | NodeLearningCapturePart
-
 /**
  * Gives the sentence with which a test history attributes its stops to no test: its seal's once it is sealed, which decides alone, else what its journal withdrew them with ({@link journaledStopWithdrawal}), the rule its citations follow too (F3, Cycle 0156 /gstack-ship pass 3).
- * Called by {@link needsOfHistory} and {@link listMissingNodeLearning}, so a summary asks no step for a stop its save refuses, and by {@link readTestEntryDetail}, so the stop's own detail says the same.
+ * Called by {@link needsOfHistory} and {@link listMissingNodeLearning}, so a summary names no stop whose step its save refuses, and by {@link readTestEntryDetail}, so the stop's own detail says the same.
  * @param history - The verified history: its entries, and its seal when it is sealed.
  * @returns The sentence; `undefined` while every stop is the cited test's.
  * @example stopWithdrawalOf({ entries: [stopEntry, { type: 'stops-unattributed', reason: 'Bun had entered 2 tests of …', … }] }) // => 'Bun had entered 2 tests of …'
@@ -38,7 +34,7 @@ export function stopWithdrawalOf(
 }
 
 /**
- * Reads what a test history's journal asks its learning material to explain; the needs {@link listMissingNodeExplanations} checks.
+ * Reads what a step can explain of a test history's journal; {@link listMissingNodeExplanations} checks it.
  * @param history - The verified history: its entries, and its seal when it is sealed.
  * @returns The journal sequence of each stop in stop order (none when the history attributes the stops to no test, by its seal or before it by its journal: no step may cite such a stop), and of the result entry when there is one.
  * @example
@@ -60,16 +56,16 @@ function needsOfHistory(
 }
 
 /**
- * Lists what a read test replay lacks, as structured parts every surface words through {@link describeNodeLearningPart}: the explanations its material lacks and the recorded evidence its journal lacks; called by {@link NodeTestHistoryStore} when it reads a history's summary, which Saved studies, the history resource and {@link NodeLearningSave} (after the seal) then read. It imports neither the service nor the workspace, so both can call it.
- * Capture gaps never ask the chat for an explanation: stops the history attributes to no test (their run's report could not confirm that exactly the cited test ran, F3, or before the seal the Bun run withdrew them in its journal: {@link stopWithdrawalOf}), a stop whose debugger state is empty or whose captured source does not verify ({@link nodeStopSourceMatches}), and a history that ended (sealed partial or interrupted) before its result.
+ * Lists the recorded evidence a read test replay lacks, as structured parts every surface words through {@link describeNodeLearningPart}, and beside it the stops and the result its explanation leaves out; called by {@link NodeTestHistoryStore} when it reads a history's summary, which Saved studies, the history resource and {@link NodeLearningSave} (after the seal) then read. It imports neither the service nor the workspace, so both can call it.
+ * Capture gaps are: stops the history attributes to no test (their run's report could not confirm that exactly the cited test ran, F3, or before the seal the Bun run withdrew them in its journal: {@link stopWithdrawalOf}), a stop whose debugger state is empty or whose captured source does not verify ({@link nodeStopSourceMatches}), and a history that ended (sealed partial or interrupted) before its result.
  * @param history - The verified history: its status, entries and seal.
  * @param material - The saved material's content; `undefined` before the first save.
- * @returns `explanations` and `capture` in the String catalog's order, the explanation coverage (`none`, `partial` or `complete`) and the `needs` they were counted against.
+ * @returns `explanations` and `capture` in the String catalog's order, the explanation coverage (`none` or `saved`) and the `needs` they were counted against.
  * @example
  * listMissingNodeLearning(sealedPassingHistory, undefined)
  * // => { explanations: [{ kind: 'summary' }, { kind: 'stop', stop: 1 }, { kind: 'result' }], capture: [], coverage: 'none', needs: { stopSequences: [2], resultSequence: 3 } }
  * listMissingNodeLearning(historyCutBeforeItsResult, explainingMaterial)
- * // => { explanations: [], capture: [{ kind: 'execution' }], coverage: 'complete', needs: { stopSequences: [2] } }
+ * // => { explanations: [], capture: [{ kind: 'execution' }], coverage: 'saved', needs: { stopSequences: [2] } }
  */
 export function listMissingNodeLearning(
   history: Pick<NodeTestHistoryIndex, 'entries' | 'status' | 'seal'>,

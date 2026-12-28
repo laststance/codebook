@@ -6,8 +6,8 @@ import type { ConfiguredRuntimeSnapshot } from '../runtime'
  * @param pause - The pause's `apiRoute` object and the operation it was observed after.
  * @returns `Paused in the API route <METHOD> <route> (request <path>), observed after operation <k>`.
  * @example
- * describeApiRoutePauseMessage({ apiRoute: { method: 'GET', route: '/api/data', path: '/api/data' }, operationIndex: 1 })
- * // => 'Paused in the API route GET /api/data (request /api/data), observed after operation 1'
+ * describeApiRoutePauseMessage({ apiRoute: { method: 'GET', route: '/api/items', path: '/api/items' }, operationIndex: 1 })
+ * // => 'Paused in the API route GET /api/items (request /api/items), observed after operation 1'
  */
 export function describeApiRoutePauseMessage(
   pause: Required<

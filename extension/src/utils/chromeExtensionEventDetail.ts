@@ -1,4 +1,7 @@
-import type { ExtensionActionKind } from '../chromeExtensionContracts'
+import {
+  EXTENSION_ACTION_KINDS,
+  type ExtensionActionKind,
+} from '../chromeExtensionContracts'
 import {
   NODE_SERVER_EVENT_PATH_LIMIT_CHARS,
   NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS,
@@ -30,12 +33,10 @@ function surfaceField(value: unknown): 'popup' | 'page' | 'content-script' {
 
 /** The action kind a click event names. */
 function actionKindField(value: unknown): ExtensionActionKind {
-  if (value === 'dblclick') return 'dblclick'
-  if (value === 'reload') return 'reload'
-  return 'click'
+  return EXTENSION_ACTION_KINDS.find((kind) => kind === value) ?? 'click'
 }
 
-/** What each `chrome-extension.*` event publishes, field by field (SR32); a field an event carries beyond these never leaves the run. One row per type: a new event type is a new row, and every type without one reads `{ omitted: true }`. */
+/** What each `chrome-extension.*` event publishes, field by field; a field an event carries beyond these never leaves the run. One row per type: a new event type is a new row, and every type without one reads `{ omitted: true }`. */
 const CHROME_EXTENSION_EVENT_FIELDS: Record<
   string,
   (input: EventFields) => EventFields
@@ -96,13 +97,13 @@ const CHROME_EXTENSION_EVENT_FIELDS: Record<
   }),
 }
 
-/** Every `chrome-extension.*` event type the journal publishes, in table order; the help's event list is generated from it (ER24). */
+/** Every `chrome-extension.*` event type the journal publishes, in table order; the help's event list is generated from it. */
 export const CHROME_EXTENSION_EVENT_TYPES: readonly string[] = Object.keys(
   CHROME_EXTENSION_EVENT_FIELDS,
 )
 
 /**
- * Names the fields one event type publishes, read from its whitelist row, so the help lists them as the journal writes them (ER24).
+ * Names the fields one event type publishes, read from its whitelist row, so the help lists them as the journal writes them.
  * Called by the chrome-extension help for each of {@link CHROME_EXTENSION_EVENT_TYPES}; a field a row adds only when its input has it (the dialog's `clickIndex`) is not named.
  * @param type - A `chrome-extension.*` event type.
  * @returns The row's field names in order; empty for a type without a row.
@@ -116,7 +117,7 @@ export function chromeExtensionEventFieldNames(type: string): string[] {
 }
 
 /**
- * Publishes only what the learning evidence of a chrome-extension run needs from one of its events, so no host path, private root or secret reaches the run's events resource (SR32).
+ * Publishes only what the learning evidence of a chrome-extension run needs from one of its events, so no host path, private root or secret reaches the run's events resource.
  * Called by {@link createChromeExtensionJournal} for each event a run records.
  * @param type - The event type, `chrome-extension.<name>`.
  * @param detail - What the run recorded with it.

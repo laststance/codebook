@@ -1,9 +1,9 @@
 /**
- * Reads the five Cursor 3.33.23 takes of a live run's entry beside the Agent chat part (nextjs-dashboard, Codebook 0.2.156, recorded in the macOS Space on 2026-12-05; Cycle 0162, Issue 409 Tasks 1 and 4, defects N6 and N10).
+ * Reads the five Cursor 3.33.23 takes of a live run's entry beside the Agent chat part (recorded on macOS with Codebook 0.2.156).
  *
  * Every take starts at the mark `live-entry` (the learner sends a `/codebook` request; the agent starts a live run) and reaches `application-stands` (the run paused at its first stop with its Application pane standing), except the study take, whose run was refused before a stop.
  * - `remembered-replay` (three takes): the reader had last shown a saved replay's Recording. Cursor names the Application's group active; the replay's captured source and then the run's captured file open in that group before a group beside it exists.
- * - `reader-showed-study`, `reader-showed-wiki`: the reader had last shown a selected study or a Repository Wiki article; the Application stands alone in its group throughout the entry. The study take goes on (mark `open-replay-after-failed-run`) to a Repository Wiki item click beside the finished run, whose citation opens in the Application's group (N10).
+ * - `reader-showed-study`, `reader-showed-wiki`: the reader had last shown a selected study or a Repository Wiki article; the Application stands alone in its group throughout the entry. The study take goes on (mark `open-replay-after-failed-run`) to a Repository Wiki item click beside the finished run, whose citation opens in the Application's group.
  *
  * These tests read the takes; they do not drive the Study. The window tests of `studyWorkspaceReplayCursorLiveEntry.test.ts` drive the order on the fake editor.
  */

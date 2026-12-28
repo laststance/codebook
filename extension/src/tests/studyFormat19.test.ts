@@ -45,7 +45,7 @@ const API_SERVER = {
 
 /** The files of the shared operations study, moved into the app's and the API's folders. */
 const MOVED_PATHS: Record<string, string> = {
-  'src/theme.ts': 'apps/app/src/theme.ts',
+  'src/theme.ts': 'apps/mobile/src/theme.ts',
   'src/mode.ts': 'apps/api/src/mode.ts',
 }
 
@@ -82,7 +82,7 @@ function apiServerStudy(
   const configuration = operationsRepositoryConfigSchema.parse({
     ...base.configuration,
     adapter: 'expo-web-dev',
-    packageRoot: 'apps/app',
+    packageRoot: 'apps/mobile',
     apiServer: API_SERVER,
     source: {
       ...base.configuration.source,

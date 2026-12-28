@@ -457,11 +457,11 @@ test('three hits of one handler store its text in one source entry and each rehy
   )
 })
 
-// protects=a source above 512 KiB is stored as its hash with the reason; fails_when=a huge file is written into the journal or the replay loses the reason; no_claim=the replay's wording of the reason
-test('a 600 KiB source is stored as its hash only and rehydrates without text and with the reason', async (context) => {
+// protects=a source above 1 MiB is stored as its hash with the reason; fails_when=a huge file is written into the journal or the replay loses the reason; no_claim=the replay's wording of the reason
+test('a source of more than 1 MiB is stored as its hash only and rehydrates without text and with the reason', async (context) => {
   // Arrange
   const { writer, store, header } = await startServerHistory(context, 1)
-  const hugeText = `${'x'.repeat(600 * 1024)}\n`
+  const hugeText = `${'x'.repeat(1_100 * 1024)}\n`
   await writer.appendRequest({
     elapsedMs: 1,
     attempt: 1,

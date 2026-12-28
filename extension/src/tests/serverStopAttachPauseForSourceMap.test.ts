@@ -10,7 +10,7 @@ test('a server stop declared after an operation attaches the server debugger wit
   // Arrange
   const harness = await routeHandlerRunHarness(context, {
     stopOperations: [1],
-    extra: { sourcePath: 'app/lib/auth.ts' },
+    extra: { sourcePath: 'app/desk/auth.ts' },
   })
   // Act
   await harness.run.prepare()
@@ -27,7 +27,7 @@ test('a run whose only stop is in the browser attaches the server debugger witho
   const harness = await routeHandlerRunHarness(context, {
     stopOperations: [1],
     stopParticipants: ['browser'],
-    extra: { participant: 'browser', sourcePath: 'app/lib/auth.ts' },
+    extra: { participant: 'browser', sourcePath: 'app/desk/auth.ts' },
   })
   // Act
   await harness.run.prepare()
@@ -59,7 +59,7 @@ test('a server stop declared after the second operation attaches the server debu
   const harness = await routeHandlerRunHarness(context, {
     stopOperations: [2],
     operations: [ADD, { ...ADD, title: 'Add again' }],
-    extra: { sourcePath: 'app/lib/auth.ts' },
+    extra: { sourcePath: 'app/desk/auth.ts' },
   })
   // Act
   await harness.run.prepare()

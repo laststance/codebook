@@ -69,7 +69,7 @@ async function entryConfigures(
  * @param packageFolder - The folder of the manifest.
  * @param target - The selected target.
  * @returns The entry, or `undefined` for a target Cargo discovered by itself.
- * @example await findTargetEntry({ lib: { harness: false } }, '/repo/crates/types', { kind: 'lib', name: 'fallow_types', srcRealPath }) // => { harness: false }
+ * @example await findTargetEntry({ lib: { harness: false } }, '/repo/crates/types', { kind: 'lib', name: 'pantry_types', srcRealPath }) // => { harness: false }
  */
 async function findTargetEntry(
   targets: ManifestTargets,

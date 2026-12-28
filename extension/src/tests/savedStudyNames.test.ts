@@ -39,14 +39,14 @@ test('a study whose files cannot be read has no name and leaves the others their
 
   // Act
   names.want([
-    studyNamed('browser:a', 'Adding an invoice'),
+    studyNamed('browser:a', 'Adding a booking'),
     broken,
     studyNamed('browser:b', 'Signing in'),
   ])
   await names.settle()
 
   // Assert
-  assert.equal(names.nameOf('browser:a')?.label, 'Adding an invoice')
+  assert.equal(names.nameOf('browser:a')?.label, 'Adding a booking')
   assert.equal(names.nameOf('browser:broken')?.label, undefined)
   assert.equal(names.nameOf('browser:b')?.label, 'Signing in')
 })
@@ -56,7 +56,7 @@ test('a study is read once for each saved version', async () => {
   // Arrange
   const names = new SavedStudyNames(() => {})
   const first = studyNamed('browser:a', 'A draft title', '1')
-  const saved = studyNamed('browser:a', 'Adding an invoice', '2')
+  const saved = studyNamed('browser:a', 'Adding a booking', '2')
 
   // Act
   names.want([first])
@@ -69,7 +69,7 @@ test('a study is read once for each saved version', async () => {
   // Assert
   assert.equal(first.reads(), 1)
   assert.equal(saved.reads(), 1)
-  assert.equal(names.nameOf('browser:a')?.label, 'Adding an invoice')
+  assert.equal(names.nameOf('browser:a')?.label, 'Adding a booking')
 })
 
 // Protects: 256 archives read into memory at once when the view opens.
@@ -169,7 +169,7 @@ test('a name that could not be read is read again after the next listing from di
     read: async () => {
       reads += 1
       if (reads === 1) throw new Error('EIO: i/o error, read')
-      return { label: 'Adding an invoice' }
+      return { label: 'Adding a booking' }
     },
   }
   names.want([study])
@@ -185,5 +185,5 @@ test('a name that could not be read is read again after the next listing from di
 
   // Assert
   assert.equal(readsBeforeListing, 1)
-  assert.equal(names.nameOf('browser:a')?.label, 'Adding an invoice')
+  assert.equal(names.nameOf('browser:a')?.label, 'Adding a booking')
 })

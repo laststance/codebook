@@ -18,12 +18,12 @@ import type { LibraryRunView } from './nodeScriptRuntimeTypes'
 import {
   assertLibraryRouteSupported,
   libraryBuildPath,
-  type LibraryDependencyRelation,
 } from './utils/assertLibraryRouteSupported'
 import { canonicalJson } from './utils/canonicalJson'
 import type { ViteLibraryRunQuestion } from './utils/createViteLibraryRunAsker'
 import { isAtOrInsideFolder } from './utils/isAtOrInsideFolder'
 import { isInsideFolder } from './utils/isInsideFolder'
+import { libraryBuildCommand } from './utils/libraryBuildCommand'
 import { libraryFactsView } from './utils/libraryFactsView'
 import { removeFolderUnlessCleanupPending } from './utils/removeFolderUnlessCleanupPending'
 import { removeWithoutFollowing } from './utils/removeWithoutFollowing'
@@ -66,8 +66,8 @@ export type LibraryRouteInput = {
   appRootRelative: string
   /** Appends to the run's evidence journal. */
   record: (type: string, detail?: unknown) => unknown
-  /** How the Example must depend on the library (API 1.35); `direct` when absent. The react-scripts route passes `direct-or-installed`. */
-  dependencyRelation?: LibraryDependencyRelation
+  /** Set for a plain page, which loads the library from a CDN and declares no dependency on it. */
+  isLoadedFromCdn?: boolean
   dependencies: LibraryRouteDependencies
 }
 
@@ -251,7 +251,7 @@ export function isInPackageCopy(
  */
 export class LibraryRoute {
   private packageName?: string
-  private packageManagerName?: string
+  private buildCommand?: string
   private node?: { executable: string; version: string }
   private privateFolder?: string
   private packedRoot?: string
@@ -314,10 +314,14 @@ export class LibraryRoute {
       declaredPackageRoot: input.declared,
       node,
       pathText: libraryBuildPath(node.executable, process.env.PATH ?? ''),
-      dependencyRelation: input.dependencyRelation,
+      isLoadedFromCdn: input.isLoadedFromCdn,
     })
     this.packageName = supported.name
-    this.packageManagerName = supported.packageManager.name
+    this.buildCommand = libraryBuildCommand(
+      supported.packageManager.name,
+      supported.build,
+      supported.relativeRoot,
+    )
     const manifest = await (
       dependencies.readManifest ?? readLibraryManifestParts
     )(supported.libraryRoot)
@@ -372,7 +376,7 @@ export class LibraryRoute {
             runId: this.input.runId,
             package: this.displayName(),
             packageRoot: this.input.declared,
-            packageManager: this.packageManagerName ?? 'the package manager',
+            buildCommand: this.buildCommand,
             examplePackageRoot: this.input.appRootRelative,
           },
           waiting.signal,
@@ -437,7 +441,7 @@ export class LibraryRoute {
           examplePackageRoot: this.input.appRoot,
           privateFolder,
         },
-        { node, signal, dependencyRelation: this.input.dependencyRelation },
+        { node, signal, isLoadedFromCdn: this.input.isLoadedFromCdn },
       )
       await this.refuseWhenPackedManifestDiffers(core)
       await (this.input.dependencies.writeAnchor ?? writeLibraryAnchor)(core)

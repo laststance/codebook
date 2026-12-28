@@ -3,10 +3,6 @@ import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 
 import {
-  PAGE_NUMBERS_MODEL,
-  PAGE_NUMBERS_SOURCES,
-} from './utils/chatModelRecord'
-import {
   outcomeOf,
   placesOf,
   slotsOf,
@@ -677,7 +673,7 @@ test('a model whose worked-out results do not come out, or compare nothing, is r
       '“bell-wait” expect: needs results for at least two different inputs; take one at an end of a range.',
     ],
     ['“bell-wait” expect[1].with.wait: must be 0 to 500 ms in steps of 50.'],
-    ['“bell-wait” expect: has 1 items; write 2 to 12.'],
+    ['“bell-wait” expect: has 1 items; write at least 2.'],
     ['“rules” expect[0].with.rule: must be one of quiet, once.'],
   ])
 })
@@ -749,34 +745,6 @@ const changed = (
     (copy, [path, value]) => withValueAt(copy, path, value),
     record,
   )
-
-// Value: protects=the reader who sees beside each bar what it stands for, not `it == -1 ? '…' : text(it)`; fails_when=a formula in a text that only braces calculate is published as words; why_new=Cycle 0211 (an ordinary chat wrote it so, and the page showed it); seam=the chat's own record over its cited lines
-test('the text a chat wrote as a formula without braces is refused with the text that works, and that text shows the page numbers', async () => {
-  // Arrange
-  const publish = (record: ExplainerRecord): Promise<string> =>
-    outcomeOf([record], { version: 2, sources: PAGE_NUMBERS_SOURCES })
-
-  // Act
-  const refusal = await publish(PAGE_NUMBERS_MODEL)
-  const corrected = await publish(
-    changed(PAGE_NUMBERS_MODEL, {
-      'show.1.text': "{it == -1 ? '…' : text(it)}",
-      'inputs.1.start': 6,
-    }),
-  )
-
-  // Assert
-  assert.equal(
-    refusal,
-    '1 place in the figures (explainers) must be corrected:\n- “invoice-pages” show[1].text: is a formula, but here it stays the text it is; write it in braces: "{it == -1 ? \'…\' : text(it)}".',
-  )
-  assert.deepEqual(
-    [...corrected.matchAll(/class="xp-amount">([^<]*)</g)].map(
-      ([, words]) => words,
-    ),
-    ['1', '…', '5', '6', '7', '…', '12'],
-  )
-})
 
 // Value: protects=the reader of a sentence, a name or a mark of a small model; fails_when=a formula by its form is published as words in one of the fields a chat can take for a formula, or the refusal does not say how to write it there; why_new=Cycle 0211; seam=an invented model, one field changed at a time
 test('a formula that would be shown as words is refused in every text of a small model, with how to write it there', async () => {
@@ -902,7 +870,9 @@ test('a model that breaks a rule of its kind is refused, naming the place', asyn
     changed(BELL_MODEL, { 'show.0.lanes.1.marks.tone': "'red'" }),
     changed(BELL_MODEL, { say: 'It rings {count' }),
     changed(BELL_MODEL, { cases: WAITS_MODEL.cases }),
-    changed(PRICE_MODEL, { 'show.0.text': '{visitors} visitors come.' }),
+    changed(PRICE_MODEL, {
+      'show.0': PRICE_MODEL.show[1],
+    }),
     changed(PRICE_MODEL, { 'say.1.when': 'saved == 0' }),
     changed(PRICE_MODEL, { 'show.1.to': 100 }),
     changed(HALL_MODEL, { 'inputs.0.type': 'number' }),
@@ -912,7 +882,7 @@ test('a model that breaks a rule of its kind is refused, naming the place', asyn
     }),
     withoutCases,
     changed(WAITS_MODEL, { 'cases.values.1.is': 100 }),
-    changed(WAITS_MODEL, { 'cases.values': WAITS_MODEL.cases.values.slice(1) }),
+    changed(WAITS_MODEL, { 'cases.values': WAITS_MODEL.cases.values.slice(2) }),
     changed(RULES_MODEL, { 'values.count': 'pause' }),
   ]
 
@@ -939,7 +909,7 @@ test('a model that breaks a rule of its kind is refused, naming the place', asyn
     '“bell-wait” show[0]: with the start values and 2 more: A tone is one of good, bad, hot, dim or an empty text, not “red”.',
     '“bell-wait” say: has a brace without its other one; a formula stands in {…}, and {{ shows a brace.',
     '“bell-wait” cases: is no field here; the fields are id, kind, title, point, sources, simplifies, inputs, lists, tables, values, show, say, expect.',
-    '“group-price” inputs[1]: stands nowhere in the sentence; write {fee} where its number belongs.',
+    '“group-price” show: needs a part of the type “prose”: the sentences whose numbers the reader changes.',
     '“group-price” say[1].when: must be left out: the last line stands when no other fits.',
     '“group-price” show[1]: with visitors 20, fee 10: A bar of 200 is longer than “to”, 100.',
     '“hall-fills” inputs: needs exactly one of the type “clock”: the time the reader lets run.',
@@ -947,9 +917,20 @@ test('a model that breaks a rule of its kind is refused, naming the place', asyn
     '“hall-fills” show: needs the clock outside of the sentences: its control holds the Run button. Say its time in “say” instead of {minute}.',
     '“waits” cases: is missing.',
     '“waits” cases.values: gives two cases the same “is”; each needs its own.',
-    '“waits” cases.values: has 2 items; write 3 to 12.',
+    '“waits” cases.values: has 1 items; write at least 2.',
     '“rules” cases.id: no formula reads “rule”, so every case is the same.',
   ])
+})
+
+// Value: protects=the reader of a Reactive Document who wants to change a number no sentence names; fails_when=such an input is refused, or has no control and no value on the page; why_new=every input had to be forced into the sentence; seam=an invented model
+test('an input of a Reactive Document that stands in no sentence is given below it, where the other models have their sliders', async () => {
+  // Act
+  const html = await drawn(
+    changed(PRICE_MODEL, { 'show.0.text': '{visitors} visitors come.' }),
+  )
+
+  // Assert
+  assert.match(html, /<p class="xp-given">[^<]*: \d+[^<]*<\/p>/)
 })
 
 // Value: protects=the reader of a page whose record was written to become markup or script; fails_when=an object that looks like a drawn element is taken in any field of any small model, nested ones included; why_new=Cycle 0208; seam=none
@@ -1055,8 +1036,7 @@ test('a formula that puts a hidden value together is refused with the place alon
   assert.deepEqual(refusals, [
     hides('“bell-wait” what the figure shows', 1),
     hides('“bell-wait” what the figure shows', 5),
-    // A part from a sign to a sign counts as a value itself.
-    hides('records[0].say', 5),
+    hides('“bell-wait” what the figure shows', 5),
     hides('“bell-wait” what the figure shows', 1),
     hides('“group-price” what the figure shows', 1),
     hides('“waits” what the figure shows', 1),
@@ -1070,7 +1050,7 @@ test('the words Codebook itself writes into a model are not compared with what a
   const sources = {
     'src/bell.ts': [
       ...MODEL_SOURCES['src/bell.ts']!,
-      '<Input data-token={id} type="execution" name="nothing" value="Simplified" />',
+      "const passwords = ['execution', 'nothing', 'Simplified']",
     ],
   }
   const model = withValueAt(BELL_MODEL, 'show.0.lanes.1.marks.when', 'wait < 0')

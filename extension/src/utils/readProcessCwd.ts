@@ -20,7 +20,7 @@ type ProcessCwdInputs = ListenerToolQueryInputs & {
  * @param inputs - The system, the link reader and the listener-tool inputs ({@link ProcessCwdInputs}).
  * @returns The folder's realpath, or `undefined` when it cannot be read (no such process, no tool, another user's process, Windows).
  * @example
- * await readProcessCwd(48633) // => '/work/switch-time'
+ * await readProcessCwd(48633) // => '/work/api'
  */
 export async function readProcessCwd(
   pid: number,

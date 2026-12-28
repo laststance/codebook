@@ -5,7 +5,7 @@ import type { NodeOptionsDeclaration } from '../nodeOptionsSchema'
  * Why it exists: the confirmation dialog, the start's event, the test run's manifest and the replay row must all name the same options in the same words. Called by each of them and by {@link resolveNodeOptions}.
  * @param nodeOptions - The declaration, if any.
  * @returns One word per option; empty without a declaration.
- * @example nodeOptionWords({ imports: ['remix/node-tsx'], conditions: ['development'] }) // => ['--conditions=development', '--import=remix/node-tsx']
+ * @example nodeOptionWords({ imports: ['tsx'], conditions: ['development'] }) // => ['--conditions=development', '--import=tsx']
  */
 export function nodeOptionWords(
   nodeOptions: NodeOptionsDeclaration | undefined,

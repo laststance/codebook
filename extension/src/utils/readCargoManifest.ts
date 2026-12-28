@@ -26,7 +26,7 @@ export type CargoManifestFailure =
  * @param manifestPath - The `Cargo.toml`; a link is followed.
  * @param schema - The tables to read.
  * @returns The tables, or why the manifest gave none; a manifest over the bound is never parsed.
- * @example await readCargoManifest('/repo/crates/core/Cargo.toml', z.object({ package: z.object({ name: z.string() }) })) // => { manifest: { package: { name: 'fallow-core' } } }
+ * @example await readCargoManifest('/repo/crates/core/Cargo.toml', z.object({ package: z.object({ name: z.string() }) })) // => { manifest: { package: { name: 'pantry-core' } } }
  */
 export async function readCargoManifest<Schema extends z.ZodType>(
   manifestPath: string,

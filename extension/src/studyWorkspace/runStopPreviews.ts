@@ -18,7 +18,7 @@ interface NotedStop {
  * @example
  * const previews = new RunStopPreviews(textUriOf, identityOf)
  * previews.noteStop('bash-run', vscode.window.tabGroups.all)
- * previews.noteFrame('bash-run', vscode.window.tabGroups.all, (uri) => uri.path.endsWith('/dw'))
+ * previews.noteFrame('bash-run', vscode.window.tabGroups.all, (uri) => uri.path.endsWith('/deploy'))
  * previews.settleStop('bash-run', true)
  * previews.isRunColumn(dwColumn) // => true
  */
@@ -151,7 +151,7 @@ export class RunStopPreviews {
    * Names the document of a preview tab nobody worked in.
    * @param tab - A tab of the window.
    * @returns The `file:` document; `undefined` for a kept, pinned or edited tab and for a tab that shows no file.
-   * @example this.cleanPreviewUri(tab)?.fsPath // => '/repo/scripts/dw'
+   * @example this.cleanPreviewUri(tab)?.fsPath // => '/repo/scripts/deploy'
    */
   private cleanPreviewUri(tab: vscode.Tab): vscode.Uri | undefined {
     if (!tab.isPreview || tab.isPinned || tab.isDirty) return undefined

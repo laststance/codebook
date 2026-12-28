@@ -17,21 +17,21 @@ function hitOf(change: Partial<ServerRenderHit>): ServerRenderHit {
   return {
     isReactCopyAtOwnedStop: false,
     stopAlreadyPaused: false,
-    renderedRoute: { state: 'read', route: '/dashboard' },
-    entryPattern: '/dashboard',
+    renderedRoute: { state: 'read', route: '/reception' },
+    entryPattern: '/reception',
     browserOnEntryRoute: true,
     group: 0,
     ...change,
   }
 }
 
-// Value: protects=AC 17 route comparison: the manifest key of a page in a route group is compared in the work store's URL form; fails_when=the group segment stays in the pattern; no_claim=a real manifest (spike s07-cdg logged the store values /dashboard, /dashboard/invoices, /dashboard/invoices/[id]/edit and /)
+// Value: protects=AC 17 route comparison: the manifest key of a page in a route group is compared in the work store's URL form; fails_when=the group segment stays in the pattern; no_claim=a real manifest (spike s07-cdg logged the store values /reception, /reception/bookings, /reception/bookings/[id]/edit and /)
 test('the entry pattern of a page in a route group is the URL form without the group', () => {
   // Arrange, Act, Assert
-  assert.equal(entryRoutePatternOf('/dashboard/(overview)/page'), '/dashboard')
+  assert.equal(entryRoutePatternOf('/reception/(calendar)/page'), '/reception')
   assert.equal(
-    entryRoutePatternOf('/dashboard/invoices/[id]/edit/page'),
-    '/dashboard/invoices/[id]/edit',
+    entryRoutePatternOf('/reception/bookings/[id]/edit/page'),
+    '/reception/bookings/[id]/edit',
   )
   assert.equal(entryRoutePatternOf('/page'), '/')
   assert.equal(entryRoutePatternOf('/api/hello/route'), undefined)
@@ -40,30 +40,30 @@ test('the entry pattern of a page in a route group is the URL form without the g
 // Value: protects=AC 17: a dynamic segment matches as a segment and a query never decides which route the browser is on; fails_when=a concrete id is compared as text or the query joins the path; no_claim=none beyond protects
 test('the browser is on the entry route by Next precedence, never by query', () => {
   // Arrange
-  const pattern = '/dashboard/invoices/[id]/edit'
+  const pattern = '/reception/bookings/[id]/edit'
   // Act, Assert
   assert.equal(
     isBrowserOnEntryRoute(
-      'http://localhost:3000/dashboard/invoices/abc/edit?query=x',
+      'http://localhost:3000/reception/bookings/abc/edit?query=x',
       pattern,
     ),
     true,
   )
   assert.equal(
-    isBrowserOnEntryRoute('http://localhost:3000/dashboard/invoices', pattern),
+    isBrowserOnEntryRoute('http://localhost:3000/reception/bookings', pattern),
     false,
   )
   assert.equal(
     isBrowserOnEntryRoute(
-      'http://localhost:3000/login?next=/dashboard',
-      '/dashboard',
+      'http://localhost:3000/login?next=/reception',
+      '/reception',
     ),
     false,
   )
   assert.equal(
     isBrowserOnEntryRoute(
-      'http://localhost:3000/dashboard?query=de',
-      '/dashboard',
+      'http://localhost:3000/reception?query=de',
+      '/reception',
     ),
     true,
   )
@@ -86,13 +86,13 @@ test('an entry-route hit pauses with entry-load in group 0 and after-operation i
 test("another route's hit is resumed and names the route", () => {
   // Arrange, Act
   const verdict = serverRenderHitVerdictOf(
-    hitOf({ renderedRoute: { state: 'read', route: '/dashboard/invoices' } }),
+    hitOf({ renderedRoute: { state: 'read', route: '/reception/bookings' } }),
   )
   // Assert
   assert.deepEqual(verdict, {
     action: 'resume',
     event: 'breakpoint.other-route',
-    route: '/dashboard/invoices',
+    route: '/reception/bookings',
   })
 })
 
@@ -131,13 +131,13 @@ test('only about://React/Server scripts are React copies', () => {
   // Arrange, Act, Assert
   assert.equal(
     isReactServerCopyUrl(
-      'about://React/Server/webpack-internal:///(rsc)/./app/ui/invoices/table.tsx?107',
+      'about://React/Server/webpack-internal:///(rsc)/./app/view/bookings/table.tsx?107',
     ),
     true,
   )
   assert.equal(
     isReactServerCopyUrl(
-      'webpack-internal:///(rsc)/./app/ui/invoices/table.tsx',
+      'webpack-internal:///(rsc)/./app/view/bookings/table.tsx',
     ),
     false,
   )
@@ -148,12 +148,12 @@ test('only about://React/Server scripts are React copies', () => {
 test('the execution label follows the layer of the paused script', () => {
   // Arrange, Act, Assert
   assert.equal(
-    serverExecutionOfScriptUrl('webpack-internal:///(rsc)/./app/lib/data.ts'),
+    serverExecutionOfScriptUrl('webpack-internal:///(rsc)/./app/desk/data.ts'),
     'server-render',
   )
   assert.equal(
     serverExecutionOfScriptUrl(
-      'webpack-internal:///(action-browser)/./app/lib/actions.ts',
+      'webpack-internal:///(action-browser)/./app/desk/actions.ts',
     ),
     'server-action',
   )
@@ -178,9 +178,9 @@ test('consecutive server stops of one group form one set', () => {
 // Value: protects=AC 19/C3: the adapter's quoted string result is the route, and an absent store, an error or no answer is an unreadable route; fails_when=undefined or an error text is taken for a route; no_claim=a real adapter (spike s07-cdg printed the store values as quoted strings)
 test('the route expression answer is a route only when it is a quoted or bare URL pattern', () => {
   // Arrange, Act, Assert
-  assert.deepEqual(renderedRouteOf("'/dashboard/invoices'"), {
+  assert.deepEqual(renderedRouteOf("'/reception/bookings'"), {
     state: 'read',
-    route: '/dashboard/invoices',
+    route: '/reception/bookings',
   })
   assert.deepEqual(renderedRouteOf('/'), { state: 'read', route: '/' })
   assert.deepEqual(renderedRouteOf('undefined'), { state: 'unreadable' })

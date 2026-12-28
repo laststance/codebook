@@ -28,7 +28,7 @@ function savedSessionOptions(
   return {
     savedSession: { admission: 'saved' },
     entryAnswer: { status: 307, location: '/login' },
-    navigationLandings: ['/dashboard', '/dashboard'],
+    navigationLandings: ['/reception', '/reception'],
     documentReadyState: 'complete',
     loadingFromNavigation: 2,
     operations: { ...operations, signInPaths: ['/login'] },
@@ -61,7 +61,7 @@ async function armedEntryNavigation(
   )
 }
 
-// Value: protects=AC 2 and AC 11a (entry /dashboard, operations omitted, saved session): following the quick start's call order a run reads preparing, then paused before the page loaded and before the run-level before conditions were read, codebook_continue with the run resource's current continueArguments completes the run, and no confirmation is asked; fails_when=the pause is published after the load or the before conditions, the paused state is hidden by preparing, the continue arguments are missing, or the resource asks for a confirmation; no_claim=a real Next dev server; spike s01-base shows the pause before load, here a stand-in server hits the armed stop
+// Value: protects=AC 2 and AC 11a (entry /reception, operations omitted, saved session): following the quick start's call order a run reads preparing, then paused before the page loaded and before the run-level before conditions were read, codebook_continue with the run resource's current continueArguments completes the run, and no confirmation is asked; fails_when=the pause is published after the load or the before conditions, the paused state is hidden by preparing, the continue arguments are missing, or the resource asks for a confirmation; no_claim=a real Next dev server; spike s01-base shows the pause before load, here a stand-in server hits the armed stop
 test('following the quick start call order, an entry-render pause is read as paused before the page loads and one codebook_continue completes the run', async (context) => {
   // Arrange: the help's quick start declares the same shape as the run under test
   const quickStart = serverRenderHelp().serverRenderQuickStart
@@ -88,19 +88,17 @@ test('following the quick start call order, an entry-render pause is read as pau
       participant: configuration.participant,
       afterOperation: configuration.afterOperation,
       hasOperations: 'operations' in configuration,
-      entryPath: configuration.entryPath,
     },
     {
       participant: SERVER_RENDER_ENTRY_CONFIGURATION.participant,
       afterOperation: SERVER_RENDER_ENTRY_CONFIGURATION.afterOperation,
       hasOperations: 'operations' in SERVER_RENDER_ENTRY_CONFIGURATION,
-      entryPath: SERVER_RENDER_ENTRY_CONFIGURATION.entryPath,
     },
   )
   // Act: the first poll reads preparing
   assert.equal(state().state, 'preparing')
   await armedEntryNavigation(run, 2)
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   await waitUntil(() => state().state === 'paused-server', 'the paused state')
   const paused = state()
   // Assert: paused before the page load and before the before conditions
@@ -141,7 +139,7 @@ test('a mixed run asks the saved-session confirmation after the entry pause was 
       operations: [
         {
           kind: 'click',
-          title: 'Create Invoice',
+          title: 'Create Booking',
           selector: 'button[type=submit]',
         },
       ],
@@ -165,7 +163,7 @@ test('a mixed run asks the saved-session confirmation after the entry pause was 
   service.environment.noticeOperationsConfirmation = async () => undefined
   await armedEntryNavigation(run, 2)
   // Act: the entry-render pause, held, then continued
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   await waitUntil(() => state().state === 'paused-server', 'the entry pause')
   assert.deepEqual(asked, [])
   const entryPause = state().participants.server!
@@ -186,7 +184,7 @@ test('a mixed run asks the saved-session confirmation after the entry pause was 
   harness.server!.hit({
     generated: { line: 0, column: 6 },
     source: { line: 1, column: 7 },
-    route: '/dashboard',
+    route: '/reception',
   })
   await waitUntil(
     () => harness.run.view().snapshots.length === 2,
@@ -224,7 +222,7 @@ test('during an entry-render pause the run resource, a Save copy and the operati
   const { harness, state, service } = run
   await armedEntryNavigation(run, 1)
   // Act
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   await waitUntil(() => state().state === 'paused-server', 'the entry pause')
   const paused = state()
   const record = service.record(run.receipt)
@@ -262,7 +260,7 @@ test('a declined confirmation after an entry pause leaves a partial study, forma
       operations: [
         {
           kind: 'click',
-          title: 'Create Invoice',
+          title: 'Create Booking',
           selector: 'button[type=submit]',
         },
       ],
@@ -274,7 +272,7 @@ test('a declined confirmation after an entry pause leaves a partial study, forma
   service.environment.confirmSavedSessionOperations = async () => false
   service.environment.noticeOperationsConfirmation = async () => undefined
   await armedEntryNavigation(run, 2)
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   await waitUntil(() => state().state === 'paused-server', 'the entry pause')
   harness.setDocumentReadyState('complete')
   await service.continue(state().participants.server!.continueArguments!)
@@ -307,11 +305,11 @@ test('a declined confirmation after an entry pause leaves a partial study, forma
 test('an entry page that does not load after the last continue fails with ENTRY_LOAD_TIMEOUT and masks the entry path query', async (context) => {
   // Arrange
   const run = await serviceHostedEntryRun(context, {
-    entryPath: '/dashboard?ref=sekret-q-91',
+    entryPath: '/reception?ref=sekret-q-91',
   })
   const { harness, state } = run
   await armedEntryNavigation(run, 1)
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   const pause = await waitUntil(
     () => harness.run.view().participants.server?.snapshot,
     'the entry pause',
@@ -337,7 +335,7 @@ test('an entry page that does not load after the last continue fails with ENTRY_
       sideEffects: error.details?.sideEffects,
     },
     {
-      entryRoute: '/dashboard?ref=<redacted>',
+      entryRoute: '/reception?ref=<redacted>',
       lastPausedStop: 'src/theme.ts:1',
       sent: 'not-sent',
       sideEffects: 'none',
@@ -394,7 +392,7 @@ test('Stop during an entry-render pause resumes the server, ends the run and kee
   })
   const { harness, state, service, receipt } = run
   await armedEntryNavigation(run, 1)
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   await waitUntil(() => state().state === 'paused-server', 'the entry pause')
   // Act
   await service.stop(receipt)
@@ -419,7 +417,7 @@ test('a saved edit of the module paused in an entry render ends the run with SOU
   const run = await serviceHostedEntryRun(context)
   const { harness, state, service } = run
   await armedEntryNavigation(run, 1)
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   await waitUntil(() => state().state === 'paused-server', 'the entry pause')
   await writeFile(
     join(harness.directory, 'src/theme.ts'),
@@ -456,7 +454,7 @@ test('inside a set of two entry-render stops the run resource says it waits for 
   )
   const { harness, state, service } = run
   await armedEntryNavigation(run, 1)
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   await waitUntil(() => state().state === 'paused-server', 'the first pause')
   assert.equal(
     state().operationStatus,
@@ -477,7 +475,7 @@ test('inside a set of two entry-render stops the run resource says it waits for 
   harness.server!.hit({
     generated: { line: 0, column: 6 },
     source: { line: 1, column: 7 },
-    route: '/dashboard',
+    route: '/reception',
   })
   await waitUntil(() => state().state === 'paused-server', 'the second pause')
   // Assert
@@ -495,7 +493,7 @@ async function readyMixedRun(context: TestContext) {
       operations: [
         {
           kind: 'click',
-          title: 'Create Invoice',
+          title: 'Create Booking',
           selector: 'button[type=submit]',
         },
       ],
@@ -514,7 +512,7 @@ async function readyMixedRun(context: TestContext) {
   service.environment.confirmSavedSessionOperations = async () => true
   service.environment.noticeOperationsConfirmation = async () => undefined
   await armedEntryNavigation(run, 2)
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   await waitUntil(() => state().state === 'paused-server', 'the entry pause')
   harness.setDocumentReadyState('complete')
   await service.continue(state().participants.server!.continueArguments!)
@@ -558,7 +556,7 @@ test('a React copy hit at the entry stop while the run waits for operation 1 is 
   harness.server!.hit({
     generated: { line: 0, column: 6 },
     source: { line: 1, column: 7 },
-    route: '/dashboard',
+    route: '/reception',
   })
   await waitUntil(
     () => harness.run.view().snapshots.length === 2,
@@ -575,7 +573,7 @@ test('a plain server pause while the run waits for operation 1 is not resumed as
   const { harness } = run
   const resumesBefore = harness.server!.continues.length
   // Act
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   // The run settles the pause by resuming it once; the assertions read what that resume left.
   await waitUntil(
     () => harness.server!.continues.length > resumesBefore,

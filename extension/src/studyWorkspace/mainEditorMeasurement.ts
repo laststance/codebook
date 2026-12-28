@@ -301,7 +301,7 @@ class MainEditorFocusBorrow {
   /**
    * Cursor reports the first group's text editor as the active text editor after the focus command and keeps naming the group it named before (the chat's) as the active tab group until a tab or group changes: that report is the main editor's focus too. Asked by the wait for the primary focus.
    * @returns `true` when the active text editor is the first group's and the editor still names the other group it named before the command.
-   * @example this.isPrimaryEditorReported() // => true right after the measurement focused login-form.tsx beside Cursor's chat part
+   * @example this.isPrimaryEditorReported() // => true right after the measurement focused sign-in-form.tsx beside Cursor's chat part
    */
   private isPrimaryEditorReported(): boolean {
     return Boolean(

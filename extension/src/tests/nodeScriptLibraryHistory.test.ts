@@ -37,14 +37,14 @@ before(async () => {
 })
 
 const LIBRARY_IDENTITY = {
-  package: '@reduxjs/toolkit',
+  package: '@statebox/toolkit',
   packageRoot: 'packages/toolkit',
 }
 const PREPARED_FACTS = {
-  package: '@reduxjs/toolkit',
-  version: '2.14.0',
+  package: '@statebox/toolkit',
+  version: '2.6.0',
   packageRoot: 'packages/toolkit',
-  revision: '71147871234567890abcdef',
+  revision: '5e1f00d1234567890abcdef',
   dirty: false,
   packageManager: 'pnpm' as const,
   buildMs: 5_500,
@@ -149,7 +149,7 @@ test('a run with library writes a format 2 header with its identity and the prep
   // Assert
   assert.equal(header.formatVersion, 2)
   assert.deepEqual(header.library, {
-    package: '@reduxjs/toolkit',
+    package: '@statebox/toolkit',
     packageRoot: 'packages/toolkit',
   })
   assert.equal(seal.version, 1)
@@ -449,7 +449,7 @@ test('the replay line states the checked-out library only for a loaded, complete
   // Assert
   assert.equal(
     line,
-    'Ran on the checked-out @reduxjs/toolkit 2.14.0 built from 7114787 (packed by pnpm)',
+    'Ran on the checked-out @statebox/toolkit 2.6.0 built from 5e1f00d (packed by pnpm)',
   )
 })
 
@@ -464,7 +464,7 @@ test('the replay line adds uncommitted changes for a dirty library', async (cont
   // Assert
   assert.equal(
     line,
-    'Ran on the checked-out @reduxjs/toolkit 2.14.0 built from 7114787 (uncommitted changes) (packed by pnpm)',
+    'Ran on the checked-out @statebox/toolkit 2.6.0 built from 5e1f00d (uncommitted changes) (packed by pnpm)',
   )
 })
 
@@ -480,7 +480,7 @@ test('the replay line says the library was built but not loaded when a complete 
   // Assert
   assert.equal(
     line,
-    'Built @reduxjs/toolkit 2.14.0, but not loaded by this script.',
+    'Built @statebox/toolkit 2.6.0, but not loaded by this script.',
   )
 })
 
@@ -490,13 +490,13 @@ test('the replay line names the other copy the script also loaded', async (conte
   const line = await replayLineOf(context, {
     ...OBSERVED_FACTS,
     otherCopyLoaded: true,
-    otherCopyPath: 'node_modules/@reduxjs/toolkit/dist/index.js',
+    otherCopyPath: 'node_modules/@statebox/toolkit/dist/index.js',
   })
 
   // Assert
   assert.equal(
     line,
-    'Built @reduxjs/toolkit 2.14.0 from 7114787, but the script also loaded another copy at node_modules/@reduxjs/toolkit/dist/index.js.',
+    'Built @statebox/toolkit 2.6.0 from 5e1f00d, but the script also loaded another copy at node_modules/@statebox/toolkit/dist/index.js.',
   )
 })
 
@@ -563,7 +563,7 @@ test('the Script replay section carries the library line and keeps library entri
   )
   assert.equal(
     libraryModel.libraryLine,
-    'Ran on the checked-out @reduxjs/toolkit 2.14.0 built from 7114787 (packed by pnpm)',
+    'Ran on the checked-out @statebox/toolkit 2.6.0 built from 5e1f00d (packed by pnpm)',
   )
   assert.equal(section.libraryLine, libraryModel.libraryLine)
   assert.equal(plainModel.libraryLine, undefined)
@@ -577,13 +577,13 @@ test('the replay line names the other copy when the script loaded only that copy
     loaded: false,
     loadCount: 0,
     otherCopyLoaded: true,
-    otherCopyPath: 'node_modules/@reduxjs/toolkit/dist/index.js',
+    otherCopyPath: 'node_modules/@statebox/toolkit/dist/index.js',
   })
 
   // Assert
   assert.equal(
     line,
-    'Built @reduxjs/toolkit 2.14.0 from 7114787, but the script did not load it; it loaded another copy at node_modules/@reduxjs/toolkit/dist/index.js.',
+    'Built @statebox/toolkit 2.6.0 from 5e1f00d, but the script did not load it; it loaded another copy at node_modules/@statebox/toolkit/dist/index.js.',
   )
 })
 

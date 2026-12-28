@@ -103,7 +103,6 @@ import type {
   RustTestRuntime,
   RustToolchainStatus,
 } from './rustTestRuntimeTypes'
-import type { SourceMapLimits } from './sourceMapLimits'
 import type {
   SwiftTestRuntime,
   SwiftToolchainStatus,
@@ -118,9 +117,9 @@ import type { WxtProjectReport } from './utils/discoverWxtProjects'
 import type { CarriedValue } from './utils/fillCarriedValues'
 import type { NextRouterName } from './utils/findNextRouteFolder'
 import type {
-  RetryVitestListingRelease,
-  VitestListingReleaseFailure,
-} from './utils/listVitestTestFiles'
+  RetryRunnerListingRelease,
+  RunnerListingReleaseFailure,
+} from './utils/listWithTestRunner'
 import type { NodeTestResultFacts } from './utils/nodeTestResultKind'
 import type { PagesDataFunctionName } from './utils/pagesDataFunctionHitVerdictOf'
 import type {
@@ -134,6 +133,7 @@ import type { RepositoryAdapterReadiness } from './utils/readRepositoryAdapterRe
 import type { PreparedTextState } from './utils/redactPreparedTexts'
 import type { RequestAttemptState } from './utils/requestAttemptState'
 import type { CauseRoots } from './utils/sanitizeCause'
+import type { RepositoryTestRunners } from './utils/searchRepositoryTestRunners'
 import type { NodeTestVitestSearch } from './utils/searchRepositoryVitest'
 
 export interface NodeTestRuntime {
@@ -466,9 +466,9 @@ export type ChromeExtensionOutputLine = {
 /** What a chrome-extension run shows the service: the run resource's `chromeExtension` block and `claimable` come from it (SR17, CR5, CR9, CR10, ER16, DXR7). */
 export type ChromeExtensionView = {
   phase: ChromeExtensionPhase
-  /** The WXT version a `wxt-build` run is building with, while its phase is `building` and the version is known. */
-  buildingVersion?: string
-  /** What a `wxt-build` run built (the tool, its version and the build's duration); absent before the build ended and for an unpacked run. */
+  /** What builds the extension while the phase is `building`: `WXT 0.21.4` or `script build`. */
+  buildingWith?: string
+  /** What built the extension (the project's WXT with its version, or its own script and the folder) and how long it took; absent before the build ended and for an unpacked run. */
   build?: ExtensionBuildFacts
   /** How far each click's prepared input texts were resolved (`secret` or `plain` once typed), by click then input; the texts are never in the view. */
   inputStates?: PreparedTextState[][]
@@ -560,6 +560,8 @@ export type ChromeExtensionRunInput = {
   ) => Promise<ChromeExtensionHistorySink | undefined>
   /** Why no history started, once `beginHistory` resolved to `undefined`; the Application view's header words it as `Not recorded · <reason>`. */
   historyUnavailable?: () => string | undefined
+  /** Told `true` when the Application view starts to wait for the editor window to come to the front, and `false` when that wait is over; the run resource says so meanwhile. */
+  onWindowAwaited?: (isAwaited: boolean) => void
 }
 
 /** A pause as the run's snapshot carries it: the saved observation's fields (`pageRequests` included, with its type from the study schema) plus the live-only `preparationRequest`. */
@@ -736,8 +738,6 @@ export type RuntimeSource = {
   redacted?: boolean
   /** With `redacted`: the SHA-256 of the unmasked JavaScript and map bytes the run still holds, so a resource read can check them against the seal although the served text is masked. */
   executedHashes?: { javascript: string; sourceMap: string }
-  /** The size limits the run's adapter sealed under; the source resource bounds the JavaScript and map it returns by them. Absent means today's shared limits. */
-  limits?: SourceMapLimits
 }
 export type { Participant } from './domainTypes'
 export type RuntimeParticipant = {
@@ -780,6 +780,8 @@ export type ConfiguredRuntimeView = {
   library?: LibraryRunView
   /** Set while a library run waits for the learner (`confirming`) or builds (`building`); absent once the server starts. */
   libraryPhase?: 'confirming' | 'building'
+  /** Set while the run waits for its editor window to come to the front, because the editor shows the application only there. */
+  awaitsWindow?: true
   /** The route a Next run in a workspace with a Pages folder resolved its entry path to, once known: the router that serves it, the manifest key, and for a Pages route its workspace-relative source. Absent for a Vite run and a Next run in a workspace without a Pages folder. */
   nextRoute?: { router: NextRouterName; route: string; source?: string }
   /** The `next` package version of a Pages run that declares server stops, once read. */
@@ -799,7 +801,7 @@ export type ConfiguredRuntimeView = {
     outputTail?: string
   }
   status: string
-  /** The milliseconds preparation was held at continued preparation pauses (Cycle 0086) and entry-load pauses (Cycle 0129): the setup deadline moved by that much, so the run resource's `preparationDeadlineAt` moves with it. Absent until such a pause was continued. */
+  /** The milliseconds preparation was held at continued preparation pauses and entry-load pauses, and by the learner's answer to a library build and that build: the setup deadline moved by that much, so the run resource's `preparationDeadlineAt` moves with it. Absent until there was such a time. */
   preparationHeldMs?: number
   /** Present as `false` when the configuration declares a server stop: Codebook loads the page once before it arms a render stop, so the render code of that load (a first cache fill included) is not observed; a module evaluation that paused in the preparation window is observed and has its own pause. */
   firstExecutionObserved?: false
@@ -950,8 +952,8 @@ export type NodeTestPreparationControl = {
   /** The clock `deadlineAt` is measured on: the service's own, which a test may replace. */
   now: () => number
   onListingNotReleased?: (
-    failure: VitestListingReleaseFailure,
-    retryRelease: RetryVitestListingRelease,
+    failure: RunnerListingReleaseFailure,
+    retryRelease: RetryRunnerListingRelease,
   ) => void
 }
 /**
@@ -992,10 +994,14 @@ export interface StudyEnvironment {
           missing: string[]
           /** node-test only: what the readiness search for a usable Vitest found ({@link searchRepositoryVitest}). */
           vitestSearch?: NodeTestVitestSearch
+          /** node-test only: the other test runners the repository uses ({@link searchRepositoryTestRunners}); `codebook_status` names each beside `vitestSearch`. */
+          testRunners?: RepositoryTestRunners
           /** repository-browser only: each adapter's readiness for this workspace ({@link readRepositoryAdapterReadiness}). */
           adapters?: RepositoryAdapterReadiness
           /** chrome-extension only: the WXT projects the `wxt-build` adapter can build ({@link discoverWxtProjects}). */
           wxtProjects?: WxtProjectReport[]
+          /** chrome-extension only, and only for a cut list of WXT projects: why it is incomplete and how to name a missing one. */
+          wxtProjectsNote?: string
           /** chrome-extension only, and only with a listed WXT project: the external Node the build needs (24 or later); `nodeVersion` is null when none is usable. */
           wxtNode?: { nodeVersion: string | null; nodeReady: boolean }
           /** node-script only: the package manager the library route builds the repository with ({@link describeRepositoryPackageManager}). */
@@ -1022,7 +1028,7 @@ export interface StudyEnvironment {
     >
   }>
   /**
-   * The prerequisites a node-test start waits on, by the configuration's adapter: the editor's own and the bundled debugger, and for `vitest-node` and `node-native` also the external Node, never the repository-wide Vitest search, since the start checks the cited test's own Vitest (or a `bun-test` start the learner's Bun, or a `node-native` start its working folder) before its history begins. A `bun-test` run runs on Bun alone and never needs the external Node. Environments without it make the start wait on {@link StudyEnvironment.prerequisites}.
+   * The prerequisites a node-test start waits on, by the configuration's adapter: the editor's own and the bundled debugger, and for every runner but Bun's also the external Node, never the repository-wide Vitest search, since the start checks the cited test's own Vitest (or a `bun-test` start the learner's Bun, a `node-native` start its working folder, or a Jest or Mocha start its runner) before its history begins. A `bun-test` run runs on Bun alone and never needs the external Node. Environments without it make the start wait on {@link StudyEnvironment.prerequisites}.
    * @param adapter - The adapter the start's configuration declares.
    */
   nodeTestStartPrerequisites?(
@@ -1079,7 +1085,7 @@ export interface StudyEnvironment {
     control?: RuntimeControl,
   ): Promise<StudyRuntime>
   /**
-   * Checks the files a node-test configuration names against the opened repository and the editor's open documents of the cited sources ({@link checkNodeTestFiles}), then plans the run before its history begins: for `vitest-node` its Vitest root, optional explicit `config`/`project`/`packageRoot`, root claim, Vitest and filter ({@link planNodeTestExecution}), for `bun-test` its working folder and the learner's Bun ({@link planBunTestExecution}), and for `node-native` its nearest package working folder ({@link planNodeNativeTestExecution}); a refusal ends the run with its typed error and records nothing.
+   * Checks the files a node-test configuration names against the opened repository and the editor's open documents of the cited sources ({@link checkNodeTestFiles}), then plans the run before its history begins: for `vitest-node` its Vitest root, optional explicit `config`/`project`/`packageRoot`, root claim, Vitest and filter ({@link planNodeTestExecution}), for `bun-test` its working folder and the learner's Bun ({@link planBunTestExecution}), for `node-native` its nearest package working folder ({@link planNodeNativeTestExecution}), and for `jest` and `mocha` how the project's own runner runs the file ({@link planPackageTestExecution}); a refusal ends the run with its typed error and records nothing.
    * @param citedSources - The article's text of every source the selected node cites; an open editor document with other text refuses the start.
    * @param control - The start's cancellation, its preparation deadline and who hears of an unreleased root listing ({@link NodeTestPreparationControl}).
    * @returns The execution plan the run launches with.
@@ -1212,7 +1218,7 @@ export interface StudyEnvironment {
   ): Promise<boolean>
   /**
    * Asks the learner, in the editor's password input box, for the secret of a `secret: "ask-learner"` operation; the chat never sees the answer.
-   * @param question - The run, the repository folder name and the operation's title, which the box shows as `<repository> · <title>`; `minChars` is the shortest answer the box accepts (default: the secret frame gate's minimum).
+   * @param question - The run, the repository folder name and the operation's title, which the box shows as `<repository> · <title>`; `takesAnyLength` says that any answer but an empty one will do (otherwise the secret frame gate's minimum applies).
    * @param signal - Closes the box when the run stops or the wait ends.
    * @returns The typed secret, or `undefined` when the learner dismissed the box or the signal aborted.
    */
@@ -1221,7 +1227,7 @@ export interface StudyEnvironment {
       runId: RunId
       repository: string
       title: string
-      minChars?: number
+      takesAnyLength?: true
     },
     signal: AbortSignal,
   ): Promise<string | undefined>

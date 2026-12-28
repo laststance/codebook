@@ -72,12 +72,12 @@ test('a file tree puts each file into its folder with its role, and says how man
   assert.deepEqual(linesOf(partOf(html, '<ul', '<p class="xp-hint"')), [
     'app/ 1 more file',
     'shelf/',
-    'page.tsx Reads the word from the address and puts the page together',
+    'page.tsx Reads the topic from the address and puts the page together',
     'ui/ 1 more file What a visitor seesReasoning every file here returns elements',
-    'filter.tsx The field a word is typed into; runs in the browser',
+    'filter.tsx The list a topic is chosen from; runs in the browser',
     'shelf.tsx Asks for the books and lists them',
     'lib/ 2 more files',
-    'books.ts Turns a word into a question to the database',
+    'books.ts Turns a topic into a question to the database',
   ])
   assert.deepEqual(placesIn(html), [
     'app/shelf/page.tsx:5',
@@ -87,7 +87,7 @@ test('a file tree puts each file into its folder with its role, and says how man
   ])
 })
 
-// Value: protects=the reader who counts the files of a folder and finds more than the figure says, because the Wiki reads no pictures; fails_when=a number stands there without a word about what it counts, or the words stand there without a number; why_new=native run on nextjs-dashboard, where app/ holds five files besides and the figure said three; seam=an invented project
+// Value: protects=the reader who counts the files of a folder and finds more than the figure says, because the Wiki reads no pictures; fails_when=a number stands there without a word about what it counts, or the words stand there without a number; seam=an invented project
 test('a file tree says what its numbers count, and only where it has numbers', async () => {
   // Arrange
   const whole: ExplainerRecord = {
@@ -108,15 +108,63 @@ test('a file tree says what its numbers count, and only where it has numbers', a
   assert.ok(!alone.includes(words))
 })
 
-// Value: protects=the same reader; fails_when=a file nobody indexed, a role nobody can check, or a file named twice is drawn; why_new=Cycle 0211; seam=an invented project
-test('a file tree refuses a file that is not there, a role without a line or a reason, and a file named twice', async () => {
+// Value: protects=the reader who wants to check a role: a line of a README is as good as one of the code, and a role nobody can check is named as one; fails_when=a folder cannot cite the file that describes it, or a role without any line looks like a cited one; why_new=every row without a line demanded a sentence; seam=an invented project
+test('a file tree links a folder to the line of another file that tells its role, and says once which roles have no line', async () => {
+  // Arrange
+  const sources = {
+    ...READING_ROOM,
+    'README.md': ['# Reading room', '`lib/` asks the database, `ui/` never.'],
+  }
+  const folder = {
+    path: 'lib/',
+    role: 'All that knows the database',
+    source: { path: 'README.md', line: 2, has: 'asks the database' },
+  }
+  const treeOf = (...files: unknown[]): ExplainerRecord => ({
+    ...FILE_TREE,
+    files,
+  })
+  const drawnAt = (record: ExplainerRecord, version: number) =>
+    outcomeOf([record], { version, sources })
+
+  // Act
+  const mixed = await drawnAt(
+    treeOf(folder, { path: 'ui/', role: 'What a visitor sees' }),
+    4,
+  )
+  const cited = await drawnAt(treeOf(folder), 4)
+  const bare = await drawnAt(treeOf({ path: 'ui/', role: 'The screen' }), 3)
+  const wrong = await drawnAt(
+    withValueAt(treeOf(folder), 'files.0.source.line', 1),
+    4,
+  )
+  const early = await drawnAt(treeOf(folder), 3)
+
+  // Assert
+  assert.match(mixed, /<a href="vscode:\/\/sample\/README\.md:2">/)
+  assert.match(
+    mixed,
+    /<b>Reasoning<\/b> No line is cited for the role of ui\/\./,
+  )
+  assert.doesNotMatch(cited, /No line is cited/)
+  assert.match(bare, /<b>Reasoning<\/b> No line is cited for these roles\./)
+  assert.deepEqual(refusalsOf(wrong), [
+    '“where-to-read” files[0].source.line: README.md:1 does not hold the piece in “has”. It stands on line 2.',
+  ])
+  assert.deepEqual(refusalsOf(early), [
+    '“where-to-read” files[0].source: needs "version": 4 in explainers.',
+  ])
+})
+
+// Value: protects=the same reader; fails_when=a file nobody indexed, a folder with a line of its own, or a file named twice is drawn; seam=an invented project
+test('a file tree refuses a file that is not there, a line of a folder, and a file named twice', async () => {
   // Arrange
   const record: ExplainerRecord = {
     ...FILE_TREE,
     files: [
       { path: 'ui/missing.tsx', role: 'Nothing', inferred: 'its name' },
       { path: 'ui/cover.tsx', role: 'One book' },
-      { path: 'ui/', role: 'The interface' },
+      { path: 'ui/', role: 'The interface', line: 1, has: 'use client' },
       { path: 'docs/', role: 'Words', inferred: 'its name' },
       {
         path: 'ui/cover.tsx',
@@ -130,8 +178,7 @@ test('a file tree refuses a file that is not there, a role without a line or a r
   // Act / Assert
   assert.deepEqual(refusalsOf(await drawn(record)), [
     '“where-to-read” files[0].path: “ui/missing.tsx” is no file of the source index (includedSources); a folder ends with “/”.',
-    '“where-to-read” files[1]: needs a cited line (path, line, has), or “inferred” with how you know it.',
-    '“where-to-read” files[2]: is a folder; say in “inferred” what in it shows its role.',
+    '“where-to-read” files[2]: is a folder, which has no lines; cite the line of a file that tells its role in “source”, and leave “line” and “has” out.',
     '“where-to-read” files[3].path: no file of the source index stands in “docs/”.',
     '“where-to-read” files[4].path: “ui/cover.tsx” stands twice.',
     '“where-to-read” files[4].line: ui/cover.tsx:3 does not hold the piece in “has”, and no other line does. Line 3 is “export function Cover({ book }: { book: Book }) {”.',
@@ -165,7 +212,7 @@ test('a component tree says for each prop who gives it to whom, with the line, a
   assert.deepEqual(
     linesOf(partOf(html, '<div class="xp-below"', '<p class="xp-still"')),
     [
-      'word: Page gives it to Filter on line 9, to Shelf on line 11.',
+      'topic: Page gives it to Filter on line 9, to Shelf on line 11.',
       'book: Shelf gives it to Cover on line 9.',
     ],
   )
@@ -201,7 +248,7 @@ test('a component tree refuses a row its parent does not draw, a line that decla
     '“shelf-parts” components[5].line: ui/shelf.tsx:9 does not declare “Cover”. Cite the line that does.',
   ])
   assert.deepEqual(refusalsOf(await drawn(wrongProp)), [
-    '“shelf-parts” props[1]: no row is given “colour” by its name; the rows are given word, fallback, page, key, book.',
+    '“shelf-parts” props[1]: no row is given “colour” by its name; the rows are given topic, fallback, floor, key, book.',
   ])
 })
 
@@ -277,7 +324,7 @@ test('a call tree finds the line of each call, orders the calls by their lines, 
   ])
 })
 
-// Value: protects=the same reader; fails_when=the line named for a call stands in a function that is only defined there and runs later; why_new=Cycle 0211 (seen in createStore of reduxjs/redux); seam=an invented file
+// Value: protects=the same reader; fails_when=the line named for a call stands in a function that is only defined there and runs later; seam=an invented file
 test('a call tree names the call a function makes itself before one of a function inside it', async () => {
   // Arrange
   const sources = {
@@ -854,7 +901,7 @@ test('a component tree finds a component by its whole name, and what stands insi
   ])
 })
 
-// Value: protects=the reader of a project with a folder of its own dialogs and menus made of a library's; fails_when=a component that is only another name for one of a library is refused, or another one of that name passes; why_new=Cycle 0211 (143 tags of gitbox); seam=invented files
+// Value: protects=the reader of a project with a folder of its own dialogs and menus made of a library's; fails_when=a component that is only another name for one of a library is refused, or another one of that name passes; seam=invented files
 test('a component tree finds a component that only gives one of a library another name', async () => {
   // Arrange
   const sources = {
@@ -994,7 +1041,7 @@ test('a component tree finds a Vue component by any name its template gives it, 
   ])
 })
 
-// Value: protects=the reader who asks what a function calls; fails_when=a query written as a template, an optional call or a call inside a text is said to be handed on or is not found; why_new=Cycle 0211 (seen in fetchCardData of nextjs-dashboard); seam=an invented file
+// Value: protects=the reader who asks what a function calls; fails_when=a query written as a template, an optional call or a call inside a text is said to be handed on or is not found; seam=an invented file
 test('a call tree tells a tagged template, an optional call and a call inside a text as calls', async () => {
   // Act
   const html = await drawn(
@@ -1009,7 +1056,7 @@ test('a call tree tells a tagged template, an optional call and a call inside a 
     },
     {
       'a.ts': [
-        "import { sql } from 'drizzle-orm'",
+        "import { sql } from 'query-kit'",
         'export async function open(done) {',
         '  await sql`select 1`',
         '  done?.()',
@@ -1022,7 +1069,7 @@ test('a call tree tells a tagged template, an optional call and a call inside a 
   // Assert
   assert.deepEqual(rowsShown(html), [
     'open a.ts:2',
-    'sql from drizzle-orm called on line 3',
+    'sql from query-kit called on line 3',
     'done called on line 4',
     'encode called on line 5',
   ])
@@ -1277,8 +1324,8 @@ test('a call tree asks for each file a name is followed through, one after the o
 
 // ---- Stack Diagram ----
 
-// Value: protects=the newcomer who asks what a project is made with; fails_when=a version is not the one the file names, a tool of development stands as one of the running app, or a part lights arrows that are not its own; why_new=Cycle 0211; seam=an invented project
-test('a stack diagram reads each version from its line, marks what is for development only, and lights a part’s own arrows', async () => {
+// Value: protects=the newcomer who asks what a project is made with; fails_when=a version is not the one the file names, a tool of development stands as one of the running app, or a framework that a bundler takes from the development list is called unused in what runs, or a part lights arrows that are not its own; why_new=Cycle 0211; seam=an invented project
+test('a stack diagram reads each version from its line, marks what is listed for development, and lights a part’s own arrows', async () => {
   // Arrange
   const record = {
     ...STACK,
@@ -1306,7 +1353,7 @@ test('a stack diagram reads each version from its line, marks what is for develo
       'React 19.2.0',
       'Server',
       'Next.js 16.1.0Pages and their data',
-      'Vitest 4.1.0development only',
+      'Vitest 4.1.0listed for development',
       'Container',
       'PostgreSQL 17',
       'React → Next.js: HTTP ui/filter.tsx:6',
@@ -1382,10 +1429,10 @@ test('a stack diagram reads versions and what is for development in every kind o
       'All',
       'kit 2.1.0',
       'next 16.1.0',
-      'vitest ^4.1.0development only',
+      'vitest ^4.1.0listed for development',
       'pnpm 10.2.0',
       'tokio 1.48',
-      'insta 1.43development only',
+      'insta 1.43listed for development',
       'node 24-alpine',
       'go 1.25',
     ],
@@ -1569,6 +1616,41 @@ test('a matrix follows an import by the name of a package of the same workspace'
   ])
 })
 
+/** A project of as many folders as wanted, each of which imports the next one; the last one imports the first where it closes a circle. */
+const ringOf = (count: number, isClosed: boolean): Record<string, string[]> =>
+  Object.fromEntries(
+    Array.from({ length: count }, (_nothing, index) => [
+      `m${index}/index.ts`,
+      index + 1 < count || isClosed
+        ? [`import '../m${(index + 1) % count}/index'`]
+        : ['export {}'],
+    ]),
+  )
+
+// Value: protects=the reader of a project with many parts; fails_when=a matrix of more than ten parts is refused, an order without a way back is not found among them, or one that nobody proved is shown as the best; why_new=ten parts were the most; seam=invented projects of 24 folders
+test('a matrix of many parts finds the order in which nothing leads back, and says when a circle is too large to try every order', async () => {
+  // Arrange: the record names the parts from the last to the first.
+  const modules = Array.from({ length: 24 }, (_nothing, index) => ({
+    label: `m${23 - index}`,
+    paths: [`m${23 - index}/`],
+  }))
+
+  // Act
+  const line = await drawn({ ...MATRIX, modules }, ringOf(24, false))
+  const circle = await drawn({ ...MATRIX, modules }, ringOf(24, true))
+
+  // Assert
+  assert.match(tableOf(line)[1] ?? '', /^1 m0 /)
+  assert.match(tableOf(line)[24] ?? '', /^24 m23 /)
+  assert.match(line, /Nothing leads back/)
+  assert.doesNotMatch(line, /too many to try every order/)
+  assert.match(circle, /1 import leads back and closes a circle/)
+  assert.match(
+    circle,
+    /These parts are too many to try every order: in another one, fewer imports may lead back\./,
+  )
+})
+
 // Value: protects=the chat that names a folder without code, and the reader of an empty table; fails_when=a matrix with nothing to count is drawn; why_new=Cycle 0211; seam=an invented project
 test('a matrix refuses a path without code it can count, a path named twice, and parts that import nothing from each other', async () => {
   // Act / Assert
@@ -1695,7 +1777,7 @@ test('a code map draws areas inside areas and shows for each its component, its 
   assert.deepEqual(
     linesOf(partOf(html, '<div class="xp-sketch"', '<div class="xp-below"')),
     [
-      'Search field',
+      'List of topics',
       'List of books',
       'Title',
       'Lent or not',
@@ -1716,8 +1798,8 @@ test('a code map draws areas inside areas and shows for each its component, its 
   )
 })
 
-// Value: protects=the same learner; fails_when=an area stands in one that is not there, or lights more than it can show; why_new=Cycle 0211; seam=an invented project
-test('a code map refuses an area in one that comes later, and more lines than it lights', async () => {
+// Value: protects=the same learner; fails_when=an area stands in one that is not there, or ends where its file has no line; seam=an invented project
+test('a code map refuses an area in one that comes later, and an end behind the last line of its file', async () => {
   // Arrange
   const wrong = withValueAt(
     withValueAt(CODE_MAP, 'areas.0.in', 'list'),
@@ -1728,7 +1810,7 @@ test('a code map refuses an area in one that comes later, and more lines than it
   // Act / Assert
   assert.deepEqual(refusalsOf(await drawn(wrong)), [
     '“shelf-screen” areas[0].in: “list” is no id of an area before it.',
-    '“shelf-screen” areas[1].endLine: must be a line from 7 to 14.',
+    '“shelf-screen” areas[1].endLine: must be a line from 7 to 15.',
   ])
 })
 
@@ -1764,7 +1846,7 @@ test('a code map names the component that draws an area, and refuses a line that
           },
           {
             id: 'field',
-            label: 'Search field',
+            label: 'List of topics',
             path: 'db.ts',
             line: 1,
             has: 'pool.query',
@@ -1780,9 +1862,9 @@ test('a code map names the component that draws an area, and refuses a line that
 
   // Assert
   assert.match(html, /<b>List<\/b> is drawn by <code>Board<\/code>/)
-  assert.doesNotMatch(html, /Search field<\/b> is drawn by/)
+  assert.doesNotMatch(html, /List of topics<\/b> is drawn by/)
   assert.deepEqual(refusalsOf(await mapOf()), [
-    '“shelf-screen” areas[1].line: no element of the page stands on db.ts:1. Cite the line that draws “Search field”, or say in “inferred” how this one does.',
+    '“shelf-screen” areas[1].line: no element of the page stands on db.ts:1. Cite the line that draws “List of topics”, or say in “inferred” how this one does.',
   ])
 })
 
@@ -1800,7 +1882,7 @@ test('a semantic zoom draws each level with its arrows and leads from the box th
       '1 Use2 Running parts3 Code',
       'Use',
       'VisitorReasoning the page asks for no account',
-      'looks for a book',
+      'chooses a topic',
       'Reading room look insidepackage.json:2',
     ],
   )
@@ -1809,7 +1891,7 @@ test('a semantic zoom draws each level with its arrows and leads from the box th
     [
       'Code: inside Next.js server',
       'lib/books.ts:6–12',
-      'const PAGE_SIZE = 20',
+      'const MOST_BOOKS = 20',
     ],
   )
   assert.match(html, /data-go="2"><b>Next\.js server<\/b>/)
@@ -1912,7 +1994,7 @@ test('a figure of the structure shows no hidden value of the files it reads', as
   )
 
   // Assert
-  assert.match(html, /POSTGRES_PASSWORD\[masked\]/)
+  assert.match(html, /POSTGRES_PASSWORD: \[masked\]/)
   assert.doesNotMatch(html, /shelf-9-under-4/)
   assert.match(
     repeated,

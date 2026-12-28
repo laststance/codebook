@@ -113,7 +113,7 @@ test('a node-server JavaScript entry runs with plain node unless the declaration
 })
 
 test('a monorepo node-server declaration names its package root and an entry relative to it', () => {
-  // protects: monorepo servers (switch-time apps/api); fails_when: packageRoot is refused or rewritten; no_claim: the folder exists.
+  // protects: a server in a package of a monorepo; fails_when: packageRoot is refused or rewritten; no_claim: the folder exists.
   // Arrange
   const declaration = { ...minimalGetDeclaration(), packageRoot: 'apps/api' }
   // Act

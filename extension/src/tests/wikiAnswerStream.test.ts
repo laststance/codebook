@@ -233,7 +233,7 @@ test('the result of Cursor’s stream decides, also when a part of it stood in t
 })
 
 // Bug: a run that failed half way was shown as a complete answer.
-test('a stream without a result, with a failed one or with too much text is no answer', () => {
+test('a stream without a result, with a failed or empty one, or with a line without end is no answer', () => {
   // Arrange
   const readerOf = (lines: string[]): (() => string) => {
     const reader = createCursorStreamReader(() => {})
@@ -249,13 +249,26 @@ test('a stream without a result, with a failed one or with too much text is no a
     readerOf([result('No.', { subtype: 'error', is_error: true })]),
     /could not answer/,
   )
-  assert.throws(readerOf([result('  ')]), /empty or oversized/)
-  assert.throws(readerOf([result('x'.repeat(12_001))]), /empty or oversized/)
-  assert.throws(readerOf([chunk('x'.repeat(12_001))]), /response limit/)
+  assert.throws(readerOf([result('  ')]), /empty Wiki answer/)
   assert.throws(readerOf(['x'.repeat(1_048_577)]), /response limit/)
   // Counted in bytes, and of a line that is complete as well.
   assert.throws(readerOf(['五'.repeat(350_000)]), /response limit/)
   assert.throws(readerOf([`${'x'.repeat(1_048_577)}\n`]), /response limit/)
+})
+
+test('a stream that wrote more than an answer may hold is full, and what came is kept without a result', () => {
+  // Arrange
+  const reader = createCursorStreamReader(() => {})
+
+  // Act
+  reader.push(Buffer.from(chunk('x'.repeat(12_000))))
+  const isFullAtLimit = reader.isFull()
+  reader.push(Buffer.from(chunk('y')))
+
+  // Assert
+  assert.equal(isFullAtLimit, false)
+  assert.equal(reader.isFull(), true)
+  assert.equal(reader.end(), `${'x'.repeat(12_000)}y`)
 })
 
 /** A model of the editor whose chunks a test releases one by one. */

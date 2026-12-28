@@ -22,7 +22,7 @@ import { fakeLldbEditor, type FakeDapScript } from './utils/fakeLldbDap'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 /** The file both declared stops lie in (paths are canonical as given: the debugger's canonicalizer is the identity here unless a test names its own). */
-const STOP_FILE = '/repo/crates/types/src/levenshtein.rs'
+const STOP_FILE = '/repo/crates/types/src/near_misses.rs'
 
 /** Another file of the workspace where the learner keeps a breakpoint on line 18, the line of stop 0: Codebook canonicalizes its path while it attributes a hit of stop 0. */
 const LEARNER_FILE = '/repo/crates/types/src/lib.rs'
@@ -31,8 +31,8 @@ const LEARNER_FILE = '/repo/crates/types/src/lib.rs'
 const STOPS: CheckedRustStop[] = [
   {
     index: 0,
-    declaredPath: 'crates/types/src/levenshtein.rs',
-    citedPath: 'crates/types/src/levenshtein.rs',
+    declaredPath: 'crates/types/src/near_misses.rs',
+    citedPath: 'crates/types/src/near_misses.rs',
     realPath: STOP_FILE,
     hash: 'a'.repeat(64),
     line: 18,
@@ -41,8 +41,8 @@ const STOPS: CheckedRustStop[] = [
   },
   {
     index: 1,
-    declaredPath: 'crates/types/src/levenshtein.rs',
-    citedPath: 'crates/types/src/levenshtein.rs',
+    declaredPath: 'crates/types/src/near_misses.rs',
+    citedPath: 'crates/types/src/near_misses.rs',
     realPath: STOP_FILE,
     hash: 'a'.repeat(64),
     line: 5,
@@ -125,8 +125,8 @@ async function launchHarness(
     environment: { PATH: '/usr/bin:/bin' },
     adapterEnvironment: { PATH: '/usr/bin:/bin' },
     lldbDapExecutable: '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
-    executable: '/repo/target/debug/deps/fallow_types-1a2b3c',
-    testName: 'levenshtein::tests::closest_match_finds_typo',
+    executable: '/repo/target/debug/deps/pantry_types-1a2b3c',
+    testName: 'near_misses::tests::nearest_label_finds_typo',
     stops: STOPS,
     initCommands: [],
     citedSources: [],
@@ -215,7 +215,7 @@ function pauseAtStop(dap: FakeDap, stop: CheckedRustStop): void {
       path: STOP_FILE,
       line: stop.line,
       column: 9,
-      name: 'fallow_types::levenshtein::tests::closest_match_finds_typo',
+      name: 'pantry_types::near_misses::tests::nearest_label_finds_typo',
     },
     'breakpoint',
     [dap.breakpointId(STOP_FILE, stop.line)],
@@ -228,7 +228,7 @@ function pauseAtStop(dap: FakeDap, stop: CheckedRustStop): void {
 async function pauseAtLearnerBreakpoint(harness: Harness): Promise<void> {
   const before = harness.heard.learner.length
   dapOf(harness).stop(
-    { path: STOP_FILE, line: 3, column: 5, name: 'closest_match' },
+    { path: STOP_FILE, line: 3, column: 5, name: 'nearest_label' },
     'breakpoint',
     [999],
   )

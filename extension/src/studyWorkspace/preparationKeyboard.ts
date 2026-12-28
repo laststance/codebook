@@ -473,7 +473,7 @@ export class PreparationKeyboard {
    * Refuses the give-back of {@link returnBorrowedKeyboardAfterRefusal} once the keyboard is no longer where the refused change's own effects left it: the window lost the focus, the learner clicked or typed in a text editor since the change began, the first group shows another tab in front than the one the borrow left there ({@link StudyWorkspace.firstGroupFrontAtBorrow}), or the editor reports a text editor other than that tab's, in the first group, which the borrow focused. A learner's tab click or an Explorer preview gives no sign of the learner's hand, so the first group's front tab and the active text editor tell that choice (Cycle 0046 row 728).
    * @param learnerSignBefore - The moment of the learner's last click or key in a text editor when the change began.
    * @throws An `Error` in any of those cases, and when no borrow noted its front tab; the learner's newer place keeps the keyboard.
-   * @example this.assertKeyboardWhereBorrowLeftIt(learnerSignBefore) // passes while login-form.tsx, the first group's file the borrow focused, is that group's front tab and the active text editor
+   * @example this.assertKeyboardWhereBorrowLeftIt(learnerSignBefore) // passes while sign-in-form.tsx, the first group's file the borrow focused, is that group's front tab and the active text editor
    */
   private assertKeyboardWhereBorrowLeftIt(
     learnerSignBefore: number | undefined,
@@ -496,7 +496,7 @@ export class PreparationKeyboard {
   /**
    * Says whether the main editor's first group still shows in front the tab the last borrow of that group left there ({@link StudyWorkspace.firstGroupFrontAtBorrow}); asked by {@link assertKeyboardWhereBorrowLeftIt} before a refused change gives the keyboard back (row 728). A learner's click on another tab of that group gives no sign of the learner's hand, so the tab tells that choice.
    * @returns `true` while a borrow noted its front tab and the first group shows that tab in front; `false` otherwise.
-   * @example this.isFirstGroupFrontAsBorrowLeftIt() // => false once the learner clicked README.md behind login-form.tsx, the file the borrow focused
+   * @example this.isFirstGroupFrontAsBorrowLeftIt() // => false once the learner clicked README.md behind sign-in-form.tsx, the file the borrow focused
    */
   private isFirstGroupFrontAsBorrowLeftIt(): boolean {
     return (
@@ -508,7 +508,7 @@ export class PreparationKeyboard {
   /**
    * Names the tab in front of the main editor's first group by its input, for the borrow's note ({@link StudyWorkspace.firstGroupFrontAtBorrow}) and {@link assertKeyboardWhereBorrowLeftIt}: Cursor gives every tab and group a new object when a group closes, so the tab is known by what it shows.
    * @returns `text:` with a text tab's resource ({@link textTabIdentity}), `webview:` with a webview's view type, `tab:` with the label of any other tab, and `none` for a first group without a tab or no first group.
-   * @example this.frontTabOfFirstGroup() // => 'text:file:///workspace/login-form.tsx' while login-form.tsx is in front of the first group
+   * @example this.frontTabOfFirstGroup() // => 'text:file:///workspace/sign-in-form.tsx' while sign-in-form.tsx is in front of the first group
    */
   frontTabOfFirstGroup(): string {
     const tab = vscode.window.tabGroups.all.find(
@@ -579,7 +579,7 @@ export class PreparationKeyboard {
    * Names a text tab by its resource as {@link frontTabOfFirstGroup} does, so the active text editor's document can be compared with the first group's front tab, and with the front tab of the first leftover proof's group ({@link LeftoverGroups.movedKeyboardSinceLeftoverProof}).
    * @param uri - The text tab's or text editor's resource.
    * @returns `text:` followed by the resource.
-   * @example this.textTabIdentity(editor.document.uri) // => 'text:file:///workspace/login-form.tsx'
+   * @example this.textTabIdentity(editor.document.uri) // => 'text:file:///workspace/sign-in-form.tsx'
    */
   textTabIdentity(uri: vscode.Uri): `text:${string}` {
     return `text:${uri.toString()}`

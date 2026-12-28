@@ -96,7 +96,7 @@ test('the README says how Cargo is called and what a long first build shows', as
     'which executes nothing of the project',
     'a stop in one that was not compiled ends the run before the test starts (`breakpoint-unbound`)',
     "with Cargo's sentence and the list to declare",
-    'Codebook compiles such a dependency without optimization',
+    'Codebook compiles such a dependency, like every package with a stop, without optimization',
     '`example` runs an example of a package (`cargo run --example <name>`) instead of a binary; Codebook never chooses one by itself',
   ].filter((sentence) => !readme.includes(sentence))
 

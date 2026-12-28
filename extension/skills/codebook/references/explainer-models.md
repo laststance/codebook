@@ -14,7 +14,7 @@ The page's field needs `"version": 2`: `"explainers": { "version": 2, "records":
 | One number decides: what changes when it is larger or smaller? | `live-figure` |
 | Several numbers decide together: what does the rule say for mine? | `reactive-document` |
 | One step is simple, but what builds up after many of them? | `simulation` |
-| A setting has 3 to 12 values worth comparing: what does each do? | `small-multiples` |
+| A setting has several values worth comparing: what does each do? | `small-multiples` |
 | Two ways to do the same: what makes them differ? | `side-by-side-mechanism` |
 
 ## Steps
@@ -27,15 +27,15 @@ The page's field needs `"version": 2`: `"explainers": { "version": 2, "records":
 
 | Field | What it holds |
 | --- | --- |
-| `sources` | 1 to 8 cited lines (`path`, `line`, `has`) that hold the rule |
-| `simplifies` | What the model leaves out or fixes, one or two sentences, at most 300 characters |
+| `sources` | The cited lines (`path`, `line`, `has`) that hold the rule |
+| `simplifies` | What the model leaves out or fixes: every case in which the program does something else |
 | `inputs` | What the reader changes (below): 1 to 3; up to 5 in a `reactive-document`, up to 4 in a `simulation`, up to 2 in `small-multiples` |
 | `lists` | Optional. Constants by name: numbers, texts, `true`, `false` or lists of them |
 | `tables` | Optional. Rows by name (below) |
 | `values` | Optional. Single results: a name with its formula |
-| `show` | 1 to 4 parts of the figure (below) |
-| `say` | The sentence with the result, at most 300 characters beside its formulas; or a list of `{ "when": formula, "text": … }`, of which the first that holds is shown and the last has no `when` |
-| `expect` | 2 to 12 results you worked out from the source: `{ "with": { "wait": 0 }, "is": "calls == 4" }`. `is` reads a table or a value of the model; inputs you leave out keep their `start` |
+| `show` | One or more parts of the figure (below) |
+| `say` | The result in words, and what it means for the reader; or a list of `{ "when": formula, "text": … }`, of which the first that holds is shown and the last has no `when` |
+| `expect` | Two or more results you worked out from the source: `{ "with": { "wait": 0 }, "is": "calls == 4" }`. `is` reads a table or a value of the model; inputs you leave out keep their `start` |
 
 **An input** is `{ "type": "number", "id", "label", "min", "max", "step", "start", "unit" }`; `unit` is optional, and `max` and `start` are reached from `min` in whole steps. `start` is the value the source has. One input may be a number the source fixes, so that the reader can try another one: say so in `simplifies`.
 
@@ -60,7 +60,7 @@ In every shown text, `{formula}` puts a result in: `"{calls} calls"`. `{{` shows
 
 ## Parts of `show`
 
-- `{ "type": "timeline", "from": 0, "to": 16, "unit": "s", "lanes": [ … ] }`: 1 to 6 lanes over one axis of times, rows or bytes. `from` and `to` are numbers or formulas, and everything drawn lies between them for every input. A lane has `label` and one of
+- `{ "type": "timeline", "from": 0, "to": 16, "unit": "s", "lanes": [ … ] }`: one or more lanes over one axis of times, rows or bytes. `from` and `to` are numbers or formulas, and everything drawn lies between them for every input. A lane has `label` and one of
   - `"marks": { "rows", "at", "text" }`: a point for each row; one or two characters stand in it, a longer text beside it, and without `text` it is a dot;
   - `"spans": { "rows", "from", "to", "text" }`: a length for each row, with `text` in it where it fits.
 - `{ "type": "bars", "rows", "label", "size", "text" }`: a bar for each row; `size` is a formula. The longest bar fills the width; `to`, a number or a formula, is the full width instead, so that a bar can be seen to fill up to a limit.
@@ -71,14 +71,14 @@ In every shown text, `{formula}` puts a result in: `"{calls} calls"`. `{{` shows
 
 Keep it small: the result in `say`, one part that shows why. A second part or a second colour needs a reason.
 
-The examples below are from an invented project. Never copy their paths, lines or words.
+The examples below are from invented programs. Never copy their paths, lines or words.
 
 ## live-figure
 
 One control, the figure and the sentence, all from the same calculation.
 
 ```json
-{ "id": "parts", "kind": "live-figure", "title": "How many parts an upload has",
+{ "id": "parts", "kind": "live-figure", "title": "What a larger part size saves",
   "point": "The last part holds only what is left, so a larger part does not always save a request.",
   "sources": [
     { "path": "src/upload.ts", "line": 4, "has": "PART_SIZE = 8" },
@@ -97,7 +97,7 @@ One control, the figure and the sentence, all from the same calculation.
 
 ## reactive-document
 
-The rule as sentences whose numbers the reader changes. `show` holds one `prose` part in which every input stands once as `{id}`; bars or a timeline may follow.
+The rule as sentences whose numbers the reader changes. `show` holds at least one `prose` part, in which an input stands as `{id}`; an input that stands in no sentence gets a slider below. Bars or a timeline may follow.
 
 ```json
 { "id": "group-price", "kind": "reactive-document", "title": "What a group pays",
@@ -144,7 +144,7 @@ A rule that runs over time. One input has the type `clock` and the same fields a
 
 ## small-multiples
 
-The same small figure for each value of one setting, all over one scale. `cases` has `id`, the name the formulas read, and 3 to 12 `values`, each with `is` (a number or a text) and `label`, a text that may hold results. The inputs change all of them at once. `say` stands for all cases, so it cannot read the name of the cases.
+The same small figure for each value of one setting, all over one scale. `cases` has `id`, the name the formulas read, and two or more `values`, each with `is` (a number or a text) and `label`, a text that may hold results. The inputs change all of them at once. `say` stands for all cases, so it cannot read the name of the cases.
 
 ```json
 { "id": "page-sizes", "kind": "small-multiples", "title": "How many requests a list needs",

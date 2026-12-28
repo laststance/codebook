@@ -4,9 +4,9 @@ import type { LibraryObservation } from '../../utils/readLibraryObservation'
 /** The facts every fake library reports unless a test names its own. */
 export const FAKE_LIBRARY_FACTS: LibraryPackageFacts = {
   package: '@acme/widgets',
-  version: '2.14.0',
+  version: '2.6.0',
   packageRoot: 'packages/widgets',
-  revision: '7114787a'.padEnd(40, '0'),
+  revision: '5e1f00da'.padEnd(40, '0'),
   dirty: false,
   packageManager: { name: 'pnpm', version: '11.23.0' },
   buildMs: 5_500,

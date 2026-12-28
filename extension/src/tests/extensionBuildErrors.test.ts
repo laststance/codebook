@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { chromeExtensionHelp } from '../chromeExtensionHelp'
 import { ERROR_RECOVERY } from '../errors'
 
-/** Each refusal reason with the words its recovery must carry, from the Cycle 0092 plan's "Recovery text per reason". */
+/** Each refusal reason with the words its recovery must carry. */
 const RECOVERY_BY_REASON: readonly {
   code: 'EXTENSION_BUILD_UNSUPPORTED' | 'EXTENSION_BUILD_FAILED'
   reason: string
@@ -22,8 +22,13 @@ const RECOVERY_BY_REASON: readonly {
   },
   {
     code: 'EXTENSION_BUILD_UNSUPPORTED',
-    reason: 'wxt-version',
-    words: ['wxt-version:', 'WXT 0.21 only', 'details.version'],
+    reason: 'script-missing',
+    words: ['script-missing:', 'details.scripts', 'build.folder'],
+  },
+  {
+    code: 'EXTENSION_BUILD_UNSUPPORTED',
+    reason: 'folder-outside-repository',
+    words: ['folder-outside-repository:', 'build.folder'],
   },
   {
     code: 'EXTENSION_BUILD_UNSUPPORTED',
@@ -48,7 +53,7 @@ const RECOVERY_BY_REASON: readonly {
   {
     code: 'EXTENSION_BUILD_FAILED',
     reason: 'timeout',
-    words: ['timeout:', '120 seconds', 'retry once'],
+    words: ['timeout:', 'silent', 'retry once'],
   },
   {
     code: 'EXTENSION_BUILD_FAILED',
@@ -58,7 +63,7 @@ const RECOVERY_BY_REASON: readonly {
   {
     code: 'EXTENSION_BUILD_FAILED',
     reason: 'no-output',
-    words: ['no-output:', 'Chrome build in the output folder'],
+    words: ['no-output:', 'manifest.json', 'build.folder'],
   },
   {
     code: 'EXTENSION_BUILD_FAILED',

@@ -18,7 +18,7 @@ function viteConfiguration() {
       anchorIndex: 0,
     },
     source: {
-      path: 'src/redux/themeSlice.ts',
+      path: 'src/theme/themeBox.ts',
       hash: 'a'.repeat(64),
       line: 19,
       column: 5,

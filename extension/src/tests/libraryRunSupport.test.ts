@@ -43,11 +43,11 @@ test('the dialog of a library run names the build and the pack', async () => {
     {
       runId: '1234567890abcdef',
       entry: 'test-esm.mjs',
-      packageRoot: 'examples/publish-ci/node',
+      packageRoot: 'examples/release-check/node',
       library: {
-        package: '@reduxjs/toolkit',
+        package: '@statebox/toolkit',
         packageRoot: 'packages/toolkit',
-        packageManager: 'pnpm',
+        buildCommand: 'pnpm run build in packages/toolkit',
       },
     },
     new AbortController().signal,
@@ -56,12 +56,12 @@ test('the dialog of a library run names the build and the pack', async () => {
   // Assert
   assert.match(
     shown[0] ?? '',
-    /Before it, Codebook builds @reduxjs\/toolkit with pnpm run build in packages\/toolkit and packs it; the build runs the project's own build scripts and rewrites its ignored build output\./,
+    /Before it, Codebook builds @statebox\/toolkit with pnpm run build in packages\/toolkit and packs it; the build runs the project's own build scripts and rewrites its ignored build output\./,
   )
 })
 
-// protects=the package manager prerequisite reports name, found and the declared version for pnpm on the PATH, and the reason for Yarn and for no lockfile; fails_when=a found manager reads missing, or an unsupported or unknown one reads found; no_claim=npm lookups on Windows
-test('the package manager prerequisite reports found, unsupported and unknown', async (context) => {
+// protects=the package manager prerequisite reports name, found and the declared version for pnpm on the PATH, and the reason for a manager that is not there and for one Codebook does not know; fails_when=a found manager reads missing, or an unsupported or unknown one reads found; no_claim=npm lookups on Windows
+test('the package manager prerequisite reports found, missing and unsupported', async (context) => {
   // Arrange
   const binFolder = await temporaryFolder(context, 'codebook-pm-bin-')
   await writeFile(join(binFolder, 'pnpm'), '#!/bin/sh\n')
@@ -76,26 +76,29 @@ test('the package manager prerequisite reports found, unsupported and unknown', 
     join(yarnRepository, 'package.json'),
     JSON.stringify({ packageManager: 'yarn@4.1.0' }),
   )
-  const bareRepository = await temporaryFolder(context, 'codebook-pm-bare-')
-  await writeFile(join(bareRepository, 'package.json'), '{}')
+  const otherRepository = await temporaryFolder(context, 'codebook-pm-other-')
+  await writeFile(
+    join(otherRepository, 'package.json'),
+    JSON.stringify({ packageManager: 'cnpm@9.4.0' }),
+  )
   const fakeNode = join(binFolder, 'node')
 
   // Act
   const found = await describeRepositoryPackageManager(pnpmRepository, fakeNode)
-  const unsupported = await describeRepositoryPackageManager(
+  const missing = await describeRepositoryPackageManager(
     yarnRepository,
     fakeNode,
   )
-  const unknown = await describeRepositoryPackageManager(
-    bareRepository,
+  const unsupported = await describeRepositoryPackageManager(
+    otherRepository,
     fakeNode,
   )
 
   // Assert
   assert.deepEqual(found, { name: 'pnpm', found: true, version: '11.23.0' })
-  assert.equal(unsupported.found, false)
+  // Yarn may be installed on the machine that runs the test.
+  if (!missing.found) assert.equal(missing.reason, 'missing')
   assert.equal(unsupported.found === false && unsupported.reason, 'unsupported')
-  assert.equal(unknown.found === false && unknown.reason, 'unknown')
 })
 
 // protects=the origin remote is read for the installed-copy disclosure and a repository without one reads null; fails_when=a missing origin throws or reads an empty string; no_claim=remote URL normalization (listRepositoryPackageCopies tests)

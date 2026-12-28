@@ -16,6 +16,7 @@ import {
   SIGN_IN_PATH_LIMIT,
   BOOK_MAX_ANCHORS,
   BOOK_TITLE_LIMIT_CHARS,
+  LEARNER_LANGUAGE_NOTE,
   REPOSITORY_ATTRIBUTE_LIMIT_CHARS,
   REPOSITORY_CONDITION_LIMIT,
   REPOSITORY_CONFIG_LIMIT_BYTES,
@@ -71,7 +72,7 @@ export const selectorSchema = z
   .max(REPOSITORY_SELECTOR_LIMIT_CHARS)
   .regex(/^[^\x00-\x1f\x7f]+$/)
 /** A literal text value (an input's text, an expected value) up to the literal limit. */
-const literalSchema = z.string().max(REPOSITORY_LITERAL_LIMIT_CHARS)
+export const literalSchema = z.string().max(REPOSITORY_LITERAL_LIMIT_CHARS)
 export const repositoryEntryPathSchema = z
   .string()
   .min(1)
@@ -271,13 +272,20 @@ export const repositoryInputsSchema = z
     'Input selectors must be distinct.',
   )
 
+/** The title every operation carries: 1 to the book title limit, distinct within a run. */
+const operationTitleSchema = z
+  .string()
+  .min(1)
+  .max(BOOK_TITLE_LIMIT_CHARS)
+  .describe(LEARNER_LANGUAGE_NOTE)
+
 const repositoryConfigurationShape = z.strictObject({
   version: z.literal(REPOSITORY_CONFIG_VERSION),
   adapter: z.enum(REPOSITORY_BROWSER_ADAPTERS),
   book: repositoryBookSelectionSchema,
   source: repositorySourceStopSchema,
   action: z.strictObject({
-    title: z.string().min(1).max(BOOK_TITLE_LIMIT_CHARS),
+    title: operationTitleSchema,
     selector: selectorSchema,
     before: conditionsSchema,
     after: conditionsSchema,
@@ -316,8 +324,6 @@ const crossRuntimeConfigurationShape = repositoryConfigurationShape.extend({
 
 /** The optional conditions that prove one operation took effect; the run-level `after` takes this place for the last operation that declares none. */
 const operationAfterSchema = { after: conditionsSchema.optional() }
-/** The title every operation carries: 1 to the book title limit, distinct within a run. */
-const operationTitleSchema = z.string().min(1).max(BOOK_TITLE_LIMIT_CHARS)
 /**
  * One declared operation of a version 3 run: `text` into a text-like or number input (its `text`, or `secret: "ask-learner"` for a secret control, never both), `choose` an option of a native single `<select>`, `click` a unique visible enabled target, or `press` one key (its `key` spelling is checked by {@link validatePressOperations}; `selector` optionally names the element to focus first).
  * Read by {@link operationsConfigurationShape}; {@link ConfiguredBrowserRun} sends each one through its own `repository-operation` action.
@@ -427,7 +433,7 @@ const operationsConfigurationShape = z.strictObject({
     .union([z.literal('.'), repositoryPathSchema])
     .optional()
     .describe(
-      'next-dev-webpack, vite-dev, react-scripts-dev and expo-web-dev: the app\'s folder, relative to the opened repository root (for example "examples/react/nextjs" or "examples/react/basic"). Omit it, or declare ".", for an app at the repository root. Stop files and book citations stay repository-relative and must lie inside this folder.',
+      'next-dev-webpack, vite-dev, react-scripts-dev and expo-web-dev: the app\'s folder, relative to the opened repository root (for example "apps/web"). Omit it, or declare ".", for an app at the repository root. Stop files and book citations stay repository-relative and must lie inside this folder.',
     ),
   // vite-dev (MCP API 1.34), react-scripts-dev (1.35) and next-dev-webpack (1.36), together with a nested packageRoot: other adapters refuse the key as unknown in validateOperations, and the service refuses a root run with the reason library-needs-package-root.
   library: libraryDeclarationSchema.optional(),
@@ -510,7 +516,7 @@ function declaredStopLocations(
  * Called by {@link validateOperations} for an `expo-web-dev` or `vite-dev` configuration; does nothing without `apiServer`. The check is lexical: symbolic links are resolved when the run starts.
  * @param configuration - A parsed version 3 configuration.
  * @param context - The refinement context that receives one issue per violation, each naming its field.
- * @example validateApiServer({ adapter: 'expo-web-dev', packageRoot: 'apps/app', apiServer: { packageRoot: 'apps/app/api', … }, … }, context) // adds an issue at ['apiServer', 'packageRoot']
+ * @example validateApiServer({ adapter: 'expo-web-dev', packageRoot: 'apps/mobile', apiServer: { packageRoot: 'apps/mobile/api', … }, … }, context) // adds an issue at ['apiServer', 'packageRoot']
  */
 function validateApiServer(
   configuration: z.infer<typeof operationsConfigurationShape>,
@@ -1107,7 +1113,7 @@ function refuseBrowserOnlyServerParticipants(
  * Called by {@link refuseBrowserOnlyServerParticipants}; an API route is a server participant even when the stop says `browser`.
  * @param configuration - A parsed configuration of any version.
  * @param context - The refinement context that receives one issue per API-route stop.
- * @example refuseExpoApiRouteStops({ adapter: 'expo-web-dev', source: { path: 'apps/app/src/app/hello+api.ts', … }, … }, context) // adds an issue at ['source', 'path']
+ * @example refuseExpoApiRouteStops({ adapter: 'expo-web-dev', source: { path: 'apps/mobile/src/app/hello+api.ts', … }, … }, context) // adds an issue at ['source', 'path']
  */
 function refuseExpoApiRouteStops(
   configuration: Parameters<typeof refuseBrowserOnlyServerParticipants>[0],

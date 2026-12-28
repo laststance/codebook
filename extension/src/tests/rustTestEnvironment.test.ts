@@ -129,7 +129,7 @@ test('status reads and a rust-test start share one toolchain probe within its re
   assert.equal(rust.counts.probes, 1)
 })
 
-// protects=a crate in a repository without a root Cargo.toml (solidjs/solid) can start, because its declared folder is the one that counts; fails_when=the start is refused for the root's missing manifest, or the shared answer about the root is changed by it
+// protects=a crate in a repository without a root Cargo.toml can start, because its declared folder is the one that counts; fails_when=the start is refused for the root's missing manifest, or the shared answer about the root is changed by it
 test('a Rust start with a declared cargoFolder asks for the Cargo.toml of that folder', async (context) => {
   // Arrange
   const rust = countingRustTestModules(READY_TOOLCHAIN)

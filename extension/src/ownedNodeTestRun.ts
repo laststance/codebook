@@ -20,6 +20,7 @@ import {
   BUN_TEST_LOAD_TIME_STOP_TEXT,
   BUN_TEST_OUTSIDE_TEST_STOP_TEXT,
   BUN_TEST_WINDOW_READ_TIMEOUT_MS,
+  MILLISECONDS_PER_SECOND,
   NODE_REPLAY_DEBUG_CAPTURE_TIMEOUT_MS,
   NODE_REPLAY_DEBUG_MAX_DEPTH,
   NODE_REPLAY_DEBUG_MAX_FRAMES,
@@ -28,7 +29,7 @@ import {
   NODE_TEST_ATTACH_TIMEOUT_MS,
   NODE_TEST_EXIT_GRACE_MS,
   NODE_TEST_EXIT_PROBE_MS,
-  NODE_TEST_LISTING_PHASE_TIMEOUT_MS,
+  PROGRAM_RUNNING_TIMEOUT_MS,
   NODE_TEST_STACK_LEVELS,
   REDACTION_MASK,
 } from './constants'
@@ -50,13 +51,14 @@ import {
 import type { NodeTestConfiguration } from './nodeTestConfigSchemas'
 import {
   NODE_NATIVE_TEST_BOOTSTRAP,
-  NODE_NATIVE_TEST_OUTSIDE_TEST_STOP_TEXT,
   NODE_NATIVE_TEST_REPORTER,
-  NODE_NATIVE_TEST_UNREACHED_STOP_TEXT,
   NODE_NATIVE_TEST_WINDOW_READ_TIMEOUT_MS,
   NODE_NATIVE_TIMING_DOUBT_ADVICE,
   NODE_NATIVE_TIMING_DOUBT_TEXT,
   NODE_TEST_NODE_NATIVE_FAILED_RECOVERY,
+  followedTestOutsideStopText,
+  followedTestRunnerText,
+  followedTestUnreachedStopText,
   nodeNativeTestWindowExpression,
   severalNodeNativeTestsEnteredText,
   unconfirmedNodeNativeTestWindowText,
@@ -72,6 +74,11 @@ import {
   OwnedBreakpointMovedError,
   OwnedRepositoryBreakpoint,
 } from './ownedRepositoryBreakpoint'
+import {
+  PACKAGE_TEST_RUNNER_BOOTSTRAPS,
+  packageTestFailedRecovery,
+  type FollowedTestRunner,
+} from './packageTestRunnerConstants'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { NodeTestRuntime } from './runtime'
 import { BASELINE_TIER_OFF_PRELOAD } from './runtimeSupport/baselineTierOffPath'
@@ -114,10 +121,8 @@ import { isDebugSessionOfRun } from './utils/isDebugSessionOfRun'
 import { isDebugTargetSession } from './utils/isDebugTargetSession'
 import { judgeNodeNativePause } from './utils/judgeNodeNativePause'
 import { launchNodeTest } from './utils/launchNodeTest'
-import {
-  listVitestTestFiles,
-  type RetryVitestListingRelease,
-} from './utils/listVitestTestFiles'
+import { listVitestTestFiles } from './utils/listVitestTestFiles'
+import type { RetryRunnerListingRelease } from './utils/listWithTestRunner'
 import { maskTestInspections } from './utils/maskTestInspections'
 import { nodeTestVitestFailure } from './utils/nodeTestVitestFailure'
 import {
@@ -145,21 +150,24 @@ import {
   prepareNodeNativeTestLaunch,
   verifyNodeNativeTestFile,
   verifyNodeNativeTestWorkingFolder,
-  type PreparedNodeNativeTestLaunch,
 } from './utils/prepareNodeNativeTestLaunch'
 import {
   prepareNodeTestLaunch,
   verifyFrozenExplicitVitestInputs,
   type PreparedNodeTestLaunch,
 } from './utils/prepareNodeTestLaunch'
+import {
+  preparePackageTestLaunch,
+  verifyPackageTestFiles,
+  type PreparedFollowedTestLaunch,
+} from './utils/preparePackageTestLaunch'
 import { readBunTestEntries } from './utils/readBunTestEntries'
 import { realOrSame } from './utils/realOrSame'
-import { releaseVitestListings } from './utils/releaseVitestListings'
+import { releaseRunnerListings } from './utils/releaseRunnerListings'
 import { repositoryPosixPath } from './utils/repositoryPosixPath'
 import { sanitizeCause, type CauseRoots } from './utils/sanitizeCause'
 import { selectCheckedNodeFrame } from './utils/selectCheckedNodeFrame'
 import { severalBunTestsEnteredText } from './utils/severalBunTestsEnteredText'
-import { REAL_DEADLINE_TIMERS, startSlotDeadline } from './utils/slotDeadline'
 import {
   sourceImportBindings,
   type SourceImports,
@@ -254,9 +262,9 @@ export type NodeTestSourceStop = {
   stopsNotReached?: readonly NodeTestStopNotReached[]
 }
 
-/** The sealed command of one run: a Vitest command, a `bun test` command, or a `node --test` (`node-native`) command. */
+/** The sealed command of one run: Vitest's, `bun test`, or one whose Node process Codebook follows (`node --test`, Jest, Mocha). */
 type PreparedOwnedTestLaunch =
-  PreparedNodeTestLaunch | PreparedBunTestLaunch | PreparedNodeNativeTestLaunch
+  PreparedNodeTestLaunch | PreparedBunTestLaunch | PreparedFollowedTestLaunch
 
 /** Extra stack frames requested on `node-native` runs so stripping Codebook's preload and `AsyncLocalStorage.run` wrappers leaves a full {@link NODE_TEST_STACK_LEVELS} window of user frames. */
 const NODE_NATIVE_STACK_EXTRA_LEVELS = 8
@@ -361,6 +369,8 @@ function nodeNativePreloadPaths(): ReadonlySet<string> {
   if (cachedNodeNativePreloadPaths) return cachedNodeNativePreloadPaths
   const paths = new Set<string>()
   addPreloadSpellings(paths, NODE_NATIVE_TEST_BOOTSTRAP)
+  for (const bootstrap of Object.values(PACKAGE_TEST_RUNNER_BOOTSTRAPS))
+    addPreloadSpellings(paths, bootstrap)
   addPreloadSpellings(paths, BASELINE_TIER_OFF_PRELOAD)
   cachedNodeNativePreloadPaths = paths
   return paths
@@ -509,7 +519,7 @@ function finalizeStrippedNodeNativeStack(
 
 /**
  * Strips `nodeNativeTestBootstrap.js`, `baselineTierOff.js`, directly enclosing `AsyncLocalStorage.run`/native wrapper frames, and emptied async section labels from a `node-native` DAP call stack so saved replays expose only user/runtime frames up to `maxLevels`.
- * Called by {@link OwnedNodeTestRun.stopStackOf} when `this.runsOnNodeNative`.
+ * Called by {@link OwnedNodeTestRun.stopStackOf} when `this.isFollowedNodeRun`.
  *
  * @param stack - Raw DAP `stackTrace` response body.
  * @param requestLevels - `levels` requested from DAP (`NODE_TEST_STACK_LEVELS + NODE_NATIVE_STACK_EXTRA_LEVELS`).
@@ -635,8 +645,10 @@ class StopWait {
 
   /** Ends the wait once the test ran for the whole budget and no pause holds it. @throws When the budget is spent. @example wait.assertWithinBudget() */
   assertWithinBudget(): void {
-    if (!this.isHeld && this.runningMs > NODE_TEST_ATTACH_TIMEOUT_MS)
-      throw new Error('Timed out waiting for checked Node source stop')
+    if (!this.isHeld && this.runningMs > PROGRAM_RUNNING_TIMEOUT_MS)
+      throw new Error(
+        `The test ran for ${PROGRAM_RUNNING_TIMEOUT_MS / MILLISECONDS_PER_SECOND} seconds, its pauses left out, without reaching ${this.selected.source.path}:${this.selected.source.line}.`,
+      )
   }
 }
 
@@ -772,7 +784,7 @@ export class OwnedNodeTestRun {
   /** The declared stops the debugger could not place while the test stood at an earlier stop, in declared order: the test ran on without them ({@link giveUpUnplacedStop}), and the run resource lists them. */
   readonly stopsNotReached: NodeTestStopNotReached[] = []
   /** Listings whose process group could not be confirmed as ended, each with the retry that releases it; {@link releaseOwned} runs them, and a release fails while one still cannot be confirmed. */
-  private readonly unreleasedListings: RetryVitestListingRelease[] = []
+  private readonly unreleasedListings: RetryRunnerListingRelease[] = []
   /** The `node-test.stop-outside-test` records the run journaled already, each by its stop, its tests entered and its resume ({@link recordStopOutsideTest}). */
   private readonly journaledOutsidePauses = new Set<string>()
   /** Why the latest pause at a stop's place (by stop index) that ran while the cited `node-native` test ran did not count, for the error of a run that ends before the stop. */
@@ -1174,9 +1186,9 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Checks, launches and attaches the cited test up to its first declared stop; the work behind {@link prepare}, which releases everything when this rejects. A Bun test's working folder and its `bunfig.toml` ({@link verifyBunTestWorkingFolder}), then its cited test path and `testHash` ({@link verifyBunTestFile}), are compared with the plan once more right before Bun starts, after the second Bun lookup and the output terminal's wait; the run's cancellation and attach budget are read last, so a run stopped, its output closed or its budget spent during those checks starts no test process.
+   * Checks, launches and attaches the cited test up to its first declared stop; the work behind {@link prepare}, which releases everything when this rejects. A Bun test's working folder and its `bunfig.toml` ({@link verifyBunTestWorkingFolder}), then its cited test path and `testHash` ({@link verifyBunTestFile}), are compared with the plan once more right before Bun starts, after the second Bun lookup and the output terminal's wait; the run's cancellation is read last, so a run stopped or its output closed during those checks starts no test process.
    * @returns The first declared stop, captured at its native pause.
-   * @throws A `SOURCE_CHANGED` {@link StudyError} before the test runner is asked anything while the editor holds other text for a cited source than the article cites; a changed plan's `INVALID_CONFIGURATION` {@link StudyError} before Bun starts when a Bun test's working folder, its `bunfig.toml` or its test file (the cited path's real file, or that file's bytes) changed since the plan; the cancellation's or the budget's reason before the test process starts once either fired; otherwise the failure of the check, the launch, the attach or the wait that failed.
+   * @throws A `SOURCE_CHANGED` {@link StudyError} before the test runner is asked anything while the editor holds other text for a cited source than the article cites; a changed plan's `INVALID_CONFIGURATION` {@link StudyError} before Bun starts when a Bun test's working folder, its `bunfig.toml` or its test file (the cited path's real file, or that file's bytes) changed since the plan; the cancellation's reason before the test process starts once it fired; otherwise the failure of the check, the launch, the attach or the wait that failed.
    * @example
    * ```ts
    * this.preparation = this.prepareOwned() // => the stop at theme.ts:1:14 with its variables and facts
@@ -1190,10 +1202,8 @@ export class OwnedNodeTestRun {
       vscode.workspace.textDocuments,
     )
     const launch = (this.launch = await this.prepareLaunch())
-    const signal = AbortSignal.any([
-      this.abort.signal,
-      AbortSignal.timeout(NODE_TEST_ATTACH_TIMEOUT_MS),
-    ])
+    // Each wait below has a bound of its own and names what it waited for, so only the run's cancellation ends them together.
+    const { signal } = this.abort
     signal.throwIfAborted()
     const onClosedByLearner = (): void => {
       this.record('node-test.output-surface-closed')
@@ -1234,14 +1244,14 @@ export class OwnedNodeTestRun {
         terminal: openedTerminal.terminalName,
       })
     await this.verifyLaunchBeforeSpawn(launch, signal)
-    // Read last, with nothing awaited from here to the spawn: a Stop, a closed output or the attach budget's end during the checks above starts no test process, its bunfig.toml preloads and test file included.
+    // Read last, with nothing awaited from here to the spawn: a Stop or a closed output during the checks above starts no test process, its bunfig.toml preloads and test file included.
     signal.throwIfAborted()
     this.owned = await launchNodeTest(
       // The private roots are hidden in every chunk of the test's output before the terminal, the journal and the history see it.
       {
         ...launch,
         privateRoots: this.privateRoots,
-        ...(this.runsOnNodeNative
+        ...(this.isFollowedNodeRun
           ? {
               onDebuggerDisconnectNotice: (): void => {
                 this.onDebuggerDisconnectNotice()
@@ -1268,13 +1278,13 @@ export class OwnedNodeTestRun {
       await this.attachOwned(launch, endpoint, signal)
       return this.prepareFirstBunStop(launch)
     }
-    // Vitest and node-native both wait at their --inspect-brk entry pause, so the first stop is armed before any module loads.
+    // Vitest, Node's own runner, Jest and Mocha all wait at their --inspect-brk entry pause, so the first stop is armed before any module loads.
     this.breakpoint = new OwnedRepositoryBreakpoint(
       launch.stops[0]!.file,
       launch.stops[0]!.source.line,
       launch.stops[0]!.source.column,
     )
-    await (launch.runner === 'node-native'
+    await ('windowToken' in launch
       ? this.attachOwned(launch, endpoint, signal)
       : this.attachWithTimeoutsOff(launch, endpoint, signal))
     return this.prepareFirstVitestStop(launch, signal)
@@ -1411,7 +1421,7 @@ export class OwnedNodeTestRun {
    * Called by {@link prepareOwned}.
    *
    * @param launch - Sealed test launch.
-   * @param signal - Cancellation and attach budget signal.
+   * @param signal - The run's cancellation.
    * @example await this.verifyLaunchBeforeSpawn(launch, signal)
    */
   private async verifyLaunchBeforeSpawn(
@@ -1428,6 +1438,8 @@ export class OwnedNodeTestRun {
       await verifyNodeNativeTestFile(launch, this.configuration)
       return
     }
+    if ('readFiles' in launch)
+      return verifyPackageTestFiles(launch, this.configuration)
     if (
       launch.explicitConfig !== undefined ||
       launch.explicitPackageRoot !== undefined ||
@@ -1456,36 +1468,29 @@ export class OwnedNodeTestRun {
         this.configuration,
         plan,
       )
+    if ('readFiles' in plan)
+      return preparePackageTestLaunch(this.workspace, this.configuration, plan)
     return this.prepareVitestLaunch(plan)
   }
 
   /**
-   * Seals the Vitest command of the run after Vitest's listings, within their shared budget ({@link NODE_TEST_LISTING_PHASE_TIMEOUT_MS}), each listing within its own deadline as well, so slow listings end with a sentence naming them; the attach budget starts once they are done.
+   * Seals the Vitest command of the run after Vitest's listings, each of which ends within its own time ({@link listVitestTestFiles}).
    * @param plan - The run's Vitest plan.
    * @returns The sealed Vitest command.
-   * @throws The listings' failures and every refusal of {@link prepareNodeTestLaunch}; the listing budget's end, also when it passed while the last listing's result was read or released, once the sealed launch is the run's, so the release still removes its private report folder.
+   * @throws The listings' failures and every refusal of {@link prepareNodeTestLaunch}.
    * @example const launch = await this.prepareVitestLaunch(plan) // => { vitestRoot: '/repo', program: '/repo/node_modules/vitest/vitest.mjs', … }
    */
-  private async prepareVitestLaunch(
+  private prepareVitestLaunch(
     plan: NodeTestExecutionPlan,
   ): Promise<PreparedNodeTestLaunch> {
-    const listingDeadline = startSlotDeadline(
-      NODE_TEST_LISTING_PHASE_TIMEOUT_MS,
-      "the test's Vitest listings",
-      REAL_DEADLINE_TIMERS,
-    )
-    const listingSignal = AbortSignal.any([
-      this.abort.signal,
-      listingDeadline.signal,
-    ])
-    const launch = await prepareNodeTestLaunch(
+    return prepareNodeTestLaunch(
       this.workspace,
       this.configuration,
       (request) =>
         listVitestTestFiles({
           ...request,
           node: this.node,
-          signal: listingSignal,
+          signal: this.abort.signal,
           // A failed release is journaled with its group and folder. A listing that failed keeps its own reason; a listing that finished but whose process group could not be confirmed as ended refuses the run, so the test is not started.
           onReleaseFailed: (failure, retryRelease) => {
             this.record('node-test.vitest-listing-not-released', failure)
@@ -1495,12 +1500,7 @@ export class OwnedNodeTestRun {
           },
         }),
       plan,
-    ).finally(() => listingDeadline.cancel())
-    // The sealed launch is the run's before its budget is read: its private report folder exists already, and the release removes it however the start ends.
-    this.launch = launch
-    // A listing budget that passed while the last listing's result was read or released ends the start, too.
-    listingSignal.throwIfAborted()
-    return launch
+    )
   }
 
   /**
@@ -1509,7 +1509,7 @@ export class OwnedNodeTestRun {
    * Called by {@link prepareOwned}. A run that cannot switch them off goes on; {@link readVitestOwnTimeout} reads at the first stop what became of the test's.
    * @param launch - The sealed Vitest command.
    * @param endpoint - The inspector the process announced.
-   * @param signal - The attach budget and the run's cancellation.
+   * @param signal - The run's cancellation.
    * @throws What {@link attachOwned} throws, and the signal's reason once it aborted.
    * @example await this.attachWithTimeoutsOff(launch, 'ws://127.0.0.1:9229/…', signal)
    */
@@ -1693,7 +1693,7 @@ export class OwnedNodeTestRun {
    * A failed binding is tried again until the budget ends, except a Bun test's process that runs in another folder than its working folder ({@link NodeTestInspectorFolderError}): Bun loads the test file while the debugger attaches, so a `process.chdir()` at load time moved it there, and the run ends at once ({@link bunFolderChangedRefusal}). A Vitest worker is still held at its entry pause and is tried again.
    * @param launch - The sealed command: its folders name the attach's and the binding's working directory.
    * @param endpoint - The inspector the process announced.
-   * @param signal - The attach budget and the run's cancellation.
+   * @param signal - The run's cancellation.
    * @throws When the editor refuses the attach, a Bun test's process runs in another folder than its working folder, the test process exited, or no session binds within the budget.
    * @example await this.attachOwned(launch, 'ws://127.0.0.1:9229/…', signal)
    */
@@ -1716,6 +1716,16 @@ export class OwnedNodeTestRun {
           BASELINE_TIER_OFF_PRELOAD,
           NODE_NATIVE_TEST_BOOTSTRAP,
           NODE_NATIVE_TEST_REPORTER,
+        ],
+      }
+    if ('readFiles' in launch)
+      return {
+        // Jest gives the code it transforms the name of the source file: without this pause the debugger stops in the transformed code, at the source's line number, before it knows the map.
+        pauseForSourceMap: true,
+        skipFiles: [
+          '<node_internals>/**',
+          BASELINE_TIER_OFF_PRELOAD,
+          PACKAGE_TEST_RUNNER_BOOTSTRAPS[launch.runner],
         ],
       }
     return {}
@@ -1750,9 +1760,7 @@ export class OwnedNodeTestRun {
       throw new Error('Native Node debugger refused the owned attach.')
     // The test runs in the folder it was started in (Vitest's root, or Bun/node-native's working folder); the debugger's attach stays bound to the opened checkout.
     const workingDirectory =
-      launch.runner === 'bun-test' || launch.runner === 'node-native'
-        ? launch.workingFolder
-        : launch.vitestRoot
+      'workingFolder' in launch ? launch.workingFolder : launch.vitestRoot
     this.bound = await waitUntil(
       () => this.bindTestSession(launch, workingDirectory, signal),
       'owned native Node test debugger',
@@ -1771,7 +1779,7 @@ export class OwnedNodeTestRun {
    * Looks once through the editor's sessions for the one whose target is the launched test process, and binds it; called by {@link attachOwned} until one is bound.
    * @param launch - The sealed command.
    * @param workingDirectory - The folder the test was started in, which the process must still run in.
-   * @param signal - The attach budget and the run's cancellation.
+   * @param signal - The run's cancellation.
    * @returns The bound session, or `undefined` while none is the launched test's.
    * @throws When a Bun test's process runs in another folder than its working folder, the test process exited, or the run was cancelled.
    * @example await this.bindTestSession(launch, '/repo/packages/app', signal)
@@ -1852,13 +1860,13 @@ export class OwnedNodeTestRun {
   /**
    * Lets a Vitest test run from its entry pause to its first declared stop: waits for the adapter's acknowledgement of the stop armed before the attach, continues the entry pause and captures the stop.
    * @param launch - The sealed Vitest command.
-   * @param signal - The attach budget and the run's cancellation.
+   * @param signal - The run's cancellation.
    * @returns The first declared stop, captured at its native pause.
    * @throws The registration's refusal, a missing entry pause within the budget, or the capture's failure.
    * @example await this.prepareFirstVitestStop(launch, signal) // => { index: 0, frame: { line: 1, column: 14, … }, … }
    */
   private async prepareFirstVitestStop(
-    launch: PreparedNodeTestLaunch | PreparedNodeNativeTestLaunch,
+    launch: PreparedNodeTestLaunch | PreparedFollowedTestLaunch,
     signal: AbortSignal,
   ): Promise<NodeTestSourceStop> {
     const owned = this.owned!,
@@ -1874,8 +1882,8 @@ export class OwnedNodeTestRun {
     })
     const entry = await waitUntil(
       () => this.stops.find((stop) => stop.sessionId === bound.session.id),
-      'Node entry stop',
-      NODE_TEST_ATTACH_TIMEOUT_MS,
+      "the test's pause at its entry, before which a loader or preload of the project may run",
+      PROGRAM_RUNNING_TIMEOUT_MS,
       signal,
     )
     // js-debug reports no entry pause when the owned breakpoint lies in the test file that Vitest pauses at the start of: the first pause is then the breakpoint's own hit, the declared stop (F155). Continuing it as an entry pause would run the test past its declared stop.
@@ -1885,8 +1893,8 @@ export class OwnedNodeTestRun {
       })
       return this.captureStop(0, this.stops.indexOf(entry))
     }
-    // Re-verify the node-native test file identity and testHash right before releasing the entry pause so a save during debugger attach cannot execute unverified bytes.
-    if (launch.runner === 'node-native') {
+    // Re-verify the test file's identity and testHash right before releasing the entry pause so a save during debugger attach cannot execute unverified bytes.
+    if ('windowToken' in launch) {
       await verifyNodeNativeTestFile(launch, this.configuration)
       signal.throwIfAborted()
       this.abort.signal.throwIfAborted()
@@ -2007,7 +2015,7 @@ export class OwnedNodeTestRun {
    * Called by {@link prepareFirstBunStop}.
    * @param launch - The sealed `bun test` command: the run's hold token and its working folder.
    * @returns The pauses it reported as the learner's, which the caller's wait before the release does not report again, and the folder the test process's `process.cwd()` named once the hold was reached, as the check confirmed it, which the release compares again (crf#07).
-   * @throws When the test's session ends (the process exited before the hold, for instance when its file failed to load), the run is cancelled, a read of the hold or of the folder gets no answer within the active bound while the test runs, the test runs {@link NODE_TEST_ATTACH_TIMEOUT_MS} without reaching the hold, or its process runs in another folder than its working folder once it reached the hold ({@link bunTestFolderChangedText}).
+   * @throws When the test's session ends (the process exited before the hold, for instance when its file failed to load), the run is cancelled, a read of the hold or of the folder gets no answer within the active bound while the test runs, the test runs {@link PROGRAM_RUNNING_TIMEOUT_MS} without reaching the hold, or its process runs in another folder than its working folder once it reached the hold ({@link bunTestFolderChangedText}).
    * @example await this.waitForBunHold(launch) // => { loadPauses: Set(0) {}, workingFolder: '/repo/packages/app' } once the hold reports reached and the test process still runs in packages/app
    */
   private async waitForBunHold(
@@ -2022,9 +2030,11 @@ export class OwnedNodeTestRun {
         // Only time the test could run counts.
         if (
           this.pausedSessions.runningClockMs(sessionId) - startedMs >
-          NODE_TEST_ATTACH_TIMEOUT_MS
+          PROGRAM_RUNNING_TIMEOUT_MS
         )
-          throw new Error('Timed out waiting for the Bun test hold')
+          throw new Error(
+            `The test file did not finish loading within ${PROGRAM_RUNNING_TIMEOUT_MS / MILLISECONDS_PER_SECOND} seconds, its pauses left out.`,
+          )
         // A paused test is asked nothing: the learner continues it.
         if (this.pausedSessions.has(sessionId)) {
           await this.reportLoadPause(sessionId, reportedPauses)
@@ -2402,14 +2412,24 @@ export class OwnedNodeTestRun {
     return this.plan.runner === 'bun-test'
   }
 
-  /** Whether the run's test runs on Node's built-in test runner (an `adapter: "node-native"` plan). @example this.runsOnNodeNative // => true */
-  private get runsOnNodeNative(): boolean {
-    return this.plan.runner === 'node-native'
+  /** The runner whose Node process Codebook follows with a preload that keeps the test window and writes a report: Node's own, Jest or Mocha; `undefined` for Vitest and Bun. @example this.followedRunner // => 'jest' */
+  private get followedRunner(): FollowedTestRunner | undefined {
+    const { runner } = this.plan
+    return runner === undefined ||
+      runner === 'vitest-node' ||
+      runner === 'bun-test'
+      ? undefined
+      : runner
   }
 
-  /** Whether the run tracks a synchronous preload test window and journals header v3/v4 stop-attribution withdrawals (`bun-test` or `node-native`). @example this.tracksTestWindow // => true */
+  /** Whether the run has a {@link followedRunner}. @example this.isFollowedNodeRun // => true */
+  private get isFollowedNodeRun(): boolean {
+    return this.followedRunner !== undefined
+  }
+
+  /** Whether the run tracks a synchronous preload test window and may withdraw its stops' attribution: every runner but Vitest. @example this.tracksTestWindow // => true */
   private get tracksTestWindow(): boolean {
-    return this.runsOnBun || this.runsOnNodeNative
+    return this.runsOnBun || this.isFollowedNodeRun
   }
 
   /**
@@ -2992,7 +3012,7 @@ export class OwnedNodeTestRun {
     assertCurrent: () => void,
   ): Promise<DebugProtocol.StackTraceResponse['body']> {
     let trace: DebugProtocol.StackTraceResponse['body']
-    const requestLevels = this.runsOnNodeNative
+    const requestLevels = this.isFollowedNodeRun
       ? NODE_TEST_STACK_LEVELS + NODE_NATIVE_STACK_EXTRA_LEVELS
       : NODE_TEST_STACK_LEVELS
     try {
@@ -3016,7 +3036,7 @@ export class OwnedNodeTestRun {
       }
     }
     assertCurrent()
-    if (this.runsOnNodeNative)
+    if (this.isFollowedNodeRun)
       return stripNodeNativeBootstrapFrames(
         trace,
         requestLevels,
@@ -3176,7 +3196,7 @@ export class OwnedNodeTestRun {
     candidate: StopCandidate,
   ): Promise<StopCandidate | typeof LOOK_AT_PAUSE_AGAIN | undefined> {
     const launch = this.launch
-    if (launch?.runner === 'node-native')
+    if (launch && 'windowToken' in launch)
       return this.stopInsideCitedNodeNativeTest(index, candidate, launch)
     if (launch?.runner === 'bun-test')
       return this.stopInsideCitedBunTest(index, candidate, launch)
@@ -3407,7 +3427,7 @@ export class OwnedNodeTestRun {
   private async stopInsideCitedNodeNativeTest(
     index: number,
     candidate: StopCandidate,
-    launch: PreparedNodeNativeTestLaunch,
+    launch: PreparedFollowedTestLaunch,
   ): Promise<StopCandidate | typeof LOOK_AT_PAUSE_AGAIN | undefined> {
     const testWindow = await this.readNodeNativeTestWindow(
       index,
@@ -3455,7 +3475,7 @@ export class OwnedNodeTestRun {
   private passOverNodeNativePause(
     index: number,
     candidate: StopCandidate,
-    stop: PreparedNodeNativeTestLaunch['stops'][number],
+    stop: PreparedFollowedTestLaunch['stops'][number],
     testWindow: NodeNativeTestWindow,
     doubt: NodeNativeTimingDoubt | undefined,
   ): Promise<typeof LOOK_AT_PAUSE_AGAIN | undefined> {
@@ -3561,7 +3581,7 @@ export class OwnedNodeTestRun {
     try {
       answer = await this.evaluateInTest(
         nodeNativeTestWindowExpression(windowToken),
-        "the cited node-native test's window",
+        "the cited test's window",
         this.abort.signal,
         NODE_NATIVE_TEST_WINDOW_READ_TIMEOUT_MS,
       )
@@ -3574,7 +3594,7 @@ export class OwnedNodeTestRun {
     }
     const parsed = parseNodeNativeTestWindow(answer)
     if (parsed === undefined) {
-      const reason = 'The node-native test bootstrap answered no test window.'
+      const reason = "Codebook's test bootstrap answered no test window."
       this.windowAbsenceReason = reason
       this.record('node-test.test-window-unconfirmed', { index, reason })
       return undefined
@@ -3616,8 +3636,9 @@ export class OwnedNodeTestRun {
             testWindow.testsEntered,
             this.configuration.testFile,
             index + 1,
+            this.followedRunner,
           )
-        : `Node's test runner had entered another test of ${this.configuration.testFile} (not the cited test) when declared stop ${index + 1} paused, so no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test.`
+        : `${followedTestRunnerText(this.followedRunner)} had entered another test of ${this.configuration.testFile} (not the cited test) when declared stop ${index + 1} paused, so no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test.`
     this.journalStopsUnattributed(
       this.refusedAfterSecondTest,
       this.owned?.elapsedMs() ?? 0,
@@ -4045,11 +4066,11 @@ export class OwnedNodeTestRun {
       throw new Error(report.failure)
     const reportStatus =
       exitPassed && report.status === 'failed' ? 'failed' : undefined
-    // Vitest histories (header 2) cannot store reportStatus beside exit 0; Bun (header 3) and node-native (header 4) keep both facts.
+    // Vitest histories (header 2) cannot store reportStatus beside exit 0; those of the other runners keep both facts.
     if (
       reportStatus === 'failed' &&
       launch.runner !== 'bun-test' &&
-      launch.runner !== 'node-native'
+      !('windowToken' in launch)
     )
       throw new Error(
         'Vitest reported that the cited test failed despite process exit code 0; the run cannot be marked successful.',
@@ -4124,7 +4145,7 @@ export class OwnedNodeTestRun {
   private async waitForExitAfterRefusedContinue(
     owned: Awaited<ReturnType<typeof launchNodeTest>>,
   ): Promise<Awaited<ReturnType<typeof owned.waitForExit>>> {
-    if (!this.runsOnNodeNative)
+    if (!this.isFollowedNodeRun)
       return owned.waitForExit(NODE_TEST_EXIT_GRACE_MS)
     this.awaitingRefusedFinalContinueExit = true
     try {
@@ -4210,8 +4231,9 @@ export class OwnedNodeTestRun {
       else if (!this.abort.signal.aborted) this.refusedByReport ??= ranAgain
       return status
     }
-    if (launch.runner === 'node-native')
+    if ('windowToken' in launch)
       return verifyNodeNativeTestResult({
+        runner: launch.runner,
         reportFile: launch.report.file,
         testFile: launch.testFile,
         citedFile: this.configuration.testFile,
@@ -4352,12 +4374,12 @@ export class OwnedNodeTestRun {
         BUN_TEST_OUTSIDE_TEST_STOP_TEXT,
         BUN_TEST_LOAD_TIME_STOP_TEXT,
       )
-    if (this.runsOnNodeNative)
+    if (this.followedRunner)
       return this.reportedEarlyExitText(
         exit,
         stopNumber,
-        NODE_NATIVE_TEST_OUTSIDE_TEST_STOP_TEXT,
-        NODE_NATIVE_TEST_UNREACHED_STOP_TEXT,
+        followedTestOutsideStopText(this.followedRunner),
+        followedTestUnreachedStopText(this.followedRunner),
       )
     const outsideDetail = this.stopsPausedOutsideTest.has(stopNumber - 1)
       ? ' The declared stop paused only outside the cited test body (for example in a hook or while the test module loaded), never inside the cited test.'
@@ -4376,7 +4398,9 @@ export class OwnedNodeTestRun {
    */
   private earlyExitRecovery(): string {
     if (this.runsOnBun) return NODE_TEST_BUN_FAILED_RECOVERY
-    if (this.runsOnNodeNative) return NODE_TEST_NODE_NATIVE_FAILED_RECOVERY
+    if ('readFiles' in this.plan)
+      return packageTestFailedRecovery(this.plan.runner)
+    if (this.isFollowedNodeRun) return NODE_TEST_NODE_NATIVE_FAILED_RECOVERY
     return NODE_TEST_VITEST_FAILED_RECOVERY
   }
 
@@ -4413,7 +4437,7 @@ export class OwnedNodeTestRun {
    * @param outsideStopText - Runner-specific sentence when the stop paused only outside the cited test.
    * @param unreachedStopText - Runner-specific sentence when the stop never paused.
    * @returns Actionable early-exit explanation.
-   * @example await this.reportedEarlyExitText({ exitCode: 0, signal: null }, 1, NODE_NATIVE_TEST_OUTSIDE_TEST_STOP_TEXT, NODE_NATIVE_TEST_UNREACHED_STOP_TEXT)
+   * @example await this.reportedEarlyExitText({ exitCode: 0, signal: null }, 1, followedTestOutsideStopText('jest'), followedTestUnreachedStopText('jest'))
    */
   private async reportedEarlyExitText(
     exit: { exitCode: number | null; signal: NodeJS.Signals | null },
@@ -4609,7 +4633,7 @@ export class OwnedNodeTestRun {
     )
     // A listing that may still run is the run's to release: while one cannot be confirmed as ended the release fails, so the next stop tries it again and no next run starts beside it.
     if (!processFailure)
-      await releaseVitestListings(this.unreleasedListings).catch(
+      await releaseRunnerListings(this.unreleasedListings).catch(
         (error: unknown) => {
           processFailure = error
         },

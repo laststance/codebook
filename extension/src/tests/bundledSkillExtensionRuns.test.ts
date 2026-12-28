@@ -50,49 +50,58 @@ test('the bundled skill asks once which extension when several Manifest V3 exten
   )
 })
 
-// protects=CR16 and ER2: the subset check before codebook_start names the surfaces, bundling, clicks, content scripts and both startup limits, and the unsupported part is explained only as source reasoning; fails_when=the chat starts a run the profile cannot serve or presents the unsupported part as observed; no_claim=the help's own wording of the subset
+// protects=a chat knows before the start what an extension run can do and what it cannot, and says the rest as source reasoning; fails_when=the reference stops naming a surface, a kind of action, a limit or the way to load a built extension; no_claim=the help's own wording of the subset
 test('the bundled skill checks the question against the supported subset, both startup limits included, before starting', async () => {
   // Arrange / Act
   const paragraph = await readExtensionRuns()
 
   // Assert
-  assert.match(
-    paragraph,
-    /Read `codebook:\/\/help\/chrome-extension` first and check the question against its supported subset: the toolbar popup, one extension page, or \(since API 1\.57, compare the number after the dot as a whole number\) a local loopback host page \(`surface: \{ kind: "content-script", pagePath\? \}`\) for isolated-world `manifest\.content_scripts`, unbundled stop files \(or `wxt-build` project sources\), one to three clicks \(or host-page `\{ kind: "reload" \}` actions on a `content-script` surface to pause entry-time content-script code\) with optional text inputs \(traversing open shadow roots on a `content-script` surface\), no `world: "MAIN"` or `all_frames: true` content script, and no startup code of the extension page or the service worker/,
-  )
-  assert.match(paragraph, /a stop there is reported in `stopsNotReached`/)
-  assert.match(
-    paragraph,
-    /Tell the learner plainly which part of the question cannot run, and explain that part only as source reasoning/,
-  )
+  for (const rule of [
+    '`codebook://help/chrome-extension`',
+    'the toolbar popup, one extension page',
+    '`surface: { kind: "content-script", pagePath? }`',
+    'one to eight actions',
+    'one to eight stops',
+    'no content script that matches only a website',
+    'no `world: "MAIN"` or `all_frames: true` content script',
+    'no startup code of the extension page or the service worker',
+    'a stop there is reported in `stopsNotReached`',
+    'explain that part only as source reasoning',
+    '`adapter: "project-build"`',
+  ])
+    assert.ok(paragraph.includes(rule), rule)
 })
 
-// protects=DR9 and ER5: before codebook_start the chat discloses the extension, surface, clicks, seeded test data, host reach, the restarted worker, the startup limit and live-only, and names permissions before passing acknowledgedPermissions; fails_when=a start happens without the disclosure or permissions are passed unannounced; no_claim=a confirmation dialog (D5 has none)
+// protects=before a start the learner hears what will run, with which data and which reach, and the permissions the refusal asks for; fails_when=one of these leaves the reference; no_claim=a confirmation dialog (an extension run asks none)
 test('the bundled skill has the chat disclose the run and name the permissions before codebook_start', async () => {
   // Arrange / Act
   const paragraph = await readExtensionRuns()
 
   // Assert
-  assert.match(
-    paragraph,
-    /Before `codebook_start`, tell the learner which extension and surface will run and the clicks you will perform, that the run uses a fresh browser profile with seeded test data and never their own Chrome data, that the extension may reach the hosts its manifest declares, that Codebook restarts the service worker, when the manifest declares one, before the clicks so its startup and idle lifecycle is not observed, that startup code of the page and the worker cannot be paused, and that the run is recorded so it can be saved as a learning replay/,
-  )
-  assert.match(
-    paragraph,
-    /name every permission \(including `content_scripts\[\]\.matches` reaching all or private hosts\) the start's refusal asks for before you pass it in `acknowledgedPermissions`/,
-  )
+  for (const rule of [
+    'which extension and surface will run and the actions you will perform',
+    'a fresh browser profile with seeded test data and never their own Chrome data',
+    'may reach the hosts its manifest declares',
+    'restarts the service worker',
+    'startup code of the page and the worker cannot be paused',
+    "the project's own build code runs in the external Node before Chrome starts",
+    '`acknowledgedPermissions`',
+  ])
+    assert.ok(paragraph.includes(rule), rule)
 })
 
-// protects=DR11: each stop is explained with its location and context, captured values, causal link and what happens after continue, observed facts apart from source reasoning, and continued with the listed continueArguments; fails_when=a stop explanation drops an element or continues with guessed arguments; no_claim=the quality of an explanation
-test('the bundled skill explains each extension stop with its four elements and continues with the listed arguments', async () => {
+// protects=a chat that says which part of the extension a stop stands in, keeps what it saw apart from what it concludes, and continues that pause only; fails_when=one of the three leaves the reference; no_claim=the quality of an explanation
+test('the bundled skill names the context of an extension stop, keeps facts apart from reasoning and continues with the listed arguments', async () => {
   // Arrange / Act
   const paragraph = await readExtensionRuns()
 
   // Assert
-  assert.match(
-    paragraph,
-    /At each stop, explain its location and context \(page, content script or service worker\), the captured values you rely on, the causal link to the previous step and what happens after continue, keeping observed facts apart from source reasoning; continue with the `continueArguments` the run resource lists for that pause/,
-  )
+  for (const rule of [
+    'page, content script or service worker',
+    'keep observed facts apart from source reasoning',
+    'continue with the `continueArguments` the run resource lists for that pause',
+  ])
+    assert.ok(paragraph.includes(rule), rule)
 })
 
 // protects=DXR5 and CR4: after a running click, or a start that answered a preparation phase at its 40 s bound, the chat follows the run resource, never codebook_continue; fails_when=the chat calls codebook_continue to wait, or clicks before the run is ready; no_claim=how often it reads
@@ -141,8 +150,8 @@ test('the bundled skill sends an extension run to its save paragraph and no long
   )
 })
 
-// protects=DX-6: the skill saves an extension explanation only on API 1.13 or later (compared as a whole number), after codebook_stop, reading history and historyIssue, citing every stop with sourceHash and context, claiming a replay only on complete coverage and an empty captureMissing; fails_when=any of those rules leaves the paragraph; no_claim=how a chat follows it
-test('the bundled skill saves an extension run only on API 1.13, reads history first and claims a replay only on complete coverage', async () => {
+// protects=the skill saves an extension explanation only on API 1.13 or later (compared as a whole number) and after codebook_stop; fails_when=either rule leaves the paragraph; no_claim=how a chat follows it, and the rules every saved run shares
+test('the bundled skill saves an extension run only on API 1.13 and after the run is stopped', async () => {
   // Arrange
   const skill = await readBundledSkillFile(
     'references/test-extension-script-runs.md',
@@ -160,25 +169,8 @@ test('the bundled skill saves an extension run only on API 1.13, reads history f
     paragraph,
     /check that `codebook_status` reports API 1\.13 or later \(compare the number after the dot as a whole number: 1\.13 is later than 1\.9\); on an older API tell the learner to update Codebook and do not try to save/,
   )
-  assert.match(
-    paragraph,
-    /Read `chromeExtension\.history` and `chromeExtension\.historyIssue`/,
-  )
-  assert.match(paragraph, /`chromeExtension\.historyUri`/)
   assert.match(paragraph, /codebook_explain_node_history/)
-  assert.match(
-    paragraph,
-    /every stop you explained \(with its `sourceHash` and `context`\)/,
-  )
-  assert.match(paragraph, /`chromeExtension\.learningMissing`/)
-  assert.match(
-    paragraph,
-    /only when `learningCoverage` is `complete` and `chromeExtension\.captureMissing` is empty/,
-  )
-  assert.match(
-    paragraph,
-    /the \*\*Learning Library\*\* \(Codebook's icon in the Activity Bar\) or \*\*Codebook: Open Saved Replay…\*\* opens it/,
-  )
+  assert.match(paragraph, /with the `chromeExtension` fields/)
 })
 
 // protects=DX-8: saved steps of an extension run stand alone like those of a test or server run; fails_when=the rule names only test and server runs; no_claim=the rule's other sentences
@@ -187,9 +179,8 @@ test('the bundled skill extends the saved-steps-stand-alone rule to extension ru
   const skill = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.match(
-    skill,
-    /A saved explanation of any run must be readable after the chat closes/,
+  assert.ok(
+    skill.includes('Somebody reads a saved explanation without this chat.'),
   )
 })
 

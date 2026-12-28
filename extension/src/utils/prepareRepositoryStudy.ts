@@ -13,7 +13,9 @@ import type { RepositorySourceService } from '../repositorySource'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
 import { assertConfiguredDescriptor } from './assertConfiguredDescriptor'
+import { assertPausableStops } from './assertPausableStops'
 import { citationContext } from './citationContext'
+import { configuredStops } from './configuredStops'
 import { describeCitationMismatch } from './describeCitationMismatch'
 import { describeColumnPastLineEnd } from './describeColumnPastLineEnd'
 import { describeMissingBookNode } from './describeMissingBookNode'
@@ -60,11 +62,12 @@ export async function prepareRepositoryStudy(
       )
   }
   assertActive()
-  const configuration = liveRepositoryConfigSchema.parse(input),
-    selected = await books.readDefinition(
-      configuration.book.bookId,
-      configuration.book.revision,
-    )
+  const configuration = liveRepositoryConfigSchema.parse(input)
+  assertPausableStops(configuredStops(configuration).map((stop) => stop.source))
+  const selected = await books.readDefinition(
+    configuration.book.bookId,
+    configuration.book.revision,
+  )
   assertActive()
   const node = selected.revision.document.nodes.find(
     (node) => node.id === configuration.book.nodeId,

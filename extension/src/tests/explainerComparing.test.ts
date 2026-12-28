@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
-  COUNTS_DIFF,
-  ORDERS_TOGGLE,
+  MORNING_DIFF,
+  RECIPES_TOGGLE,
   SHOP_COMMIT,
   SHOP_EARLIER,
   SHOP_SOURCES,
@@ -61,29 +61,29 @@ const partsOf = (html: string): string[] =>
 // Value: protects=the reader who asks what one change made different; fails_when=a line of one version is missing, is given to the other, or carries another number than in its file; why_new=Cycle 0211; seam=the invented shop's two versions; surviving=how the switch looks (Reader DOM check)
 test('a Before / After Toggle holds the lines of both versions with the numbers they have there, and the sentence of each', async () => {
   // Act
-  const html = await drawn(ORDERS_TOGGLE)
+  const html = await drawn(RECIPES_TOGGLE)
 
   // Assert
   assert.deepEqual(codeLinesOf(html), [
-    ' 8|export async function listOrders(page) {',
-    "-9|const orders = await db.select('orders').limit(10).offset(page * 10)",
-    '-10|for (const order of orders) {',
-    "-11|order.customer = await db.find('customers', order.customerId)",
+    ' 8|export async function listRecipes(season) {',
+    "-9|const recipes = await db.select('recipes').where({ season }).sort('title')",
+    '-10|for (const recipe of recipes) {',
+    "-11|recipe.ingredients = await db.find('ingredients', recipe.id)",
     '-12|}',
-    '-13|return orders',
+    '-13|return recipes',
     '+9|return db',
-    "+10|.select('orders')",
-    "+11|.join('customers')",
-    '+12|.limit(10)',
-    '+13|.offset(page * 10)',
+    "+10|.select('recipes')",
+    "+11|.join('ingredients')",
+    '+12|.where({ season })',
+    "+13|.sort('title')",
     ' 14|}',
   ])
   const words = textOf(html)
-  assert.ok(words.includes('Before Every order asks for its customer.'))
+  assert.ok(words.includes('Before Every recipe asks for its ingredients.'))
   assert.ok(words.includes('After The database joins both tables.'))
   assert.ok(words.includes('Reasoning each await goes to the database'))
-  assert.ok(words.includes('src/orders.ts:8–14 at 3f2a91c04e, 2026-11-02'))
-  assert.ok(html.includes('<a href="vscode://sample/src/orders.ts:8">'))
+  assert.ok(words.includes('src/recipes.ts:8–14 at 3f2a91c04e, 2026-11-02'))
+  assert.ok(html.includes('<a href="vscode://sample/src/recipes.ts:8">'))
 })
 
 // Value: protects=the reader who trusts that a switched figure shows what really stood in the file; fails_when=the comparison loses, repeats or reorders a line of either version for any mixture of added, removed and equal lines; why_new=Cycle 0211 (Codebook compares the versions itself); seam=files of a few repeated lines, made from a fixed seed
@@ -104,7 +104,7 @@ test('for any two versions the figure holds exactly the lines of the earlier fil
     const was = [...fileOf(next(4)), 'kept', ...fileOf(next(9)), 'old last']
     const html = await drawn(
       {
-        ...ORDERS_TOGGLE,
+        ...RECIPES_TOGGLE,
         code: { path: 'a.ts', line: 1, endLine: now.length },
       },
       {
@@ -132,12 +132,12 @@ test('for any two versions the figure holds exactly the lines of the earlier fil
 test('a Before / After Toggle is refused for a piece that did not change and for one that is new, and the refusal names the lines that changed', async () => {
   // Act
   const unchanged = await drawn(
-    withValueAt(withValueAt(ORDERS_TOGGLE, 'code.line', 1), 'code.endLine', 5),
+    withValueAt(withValueAt(RECIPES_TOGGLE, 'code.line', 1), 'code.endLine', 5),
   )
   const added = await drawn(
     withValueAt(
       withValueAt(
-        withValueAt(ORDERS_TOGGLE, 'code.path', 'src/counts.ts'),
+        withValueAt(RECIPES_TOGGLE, 'code.path', 'src/morning.ts'),
         'code.line',
         12,
       ),
@@ -149,20 +149,20 @@ test('a Before / After Toggle is refused for a piece that did not change and for
   // Assert
   assert.match(
     unchanged,
-    /“one-query” code: lines 1–5 of src\/orders\.ts are the same in 3f2a91c04e, so there is nothing to switch\. Changed there: 9–13\. “commit” has to be the one before the change: “git rev-parse HASH~1” gives the one before HASH, which made it\.$/,
+    /“one-query” code: lines 1–5 of src\/recipes\.ts are the same in 3f2a91c04e, so there is nothing to switch\. Changed there: 9–13\. “commit” has to be the one before the change: “git rev-parse HASH~1” gives the one before HASH, which made it\.$/,
   )
   assert.match(
     added,
-    /“one-query” code: lines 12–13 of src\/counts\.ts did not stand in 3f2a91c04e, so there is no before\./,
+    /“one-query” code: lines 12–13 of src\/morning\.ts did not stand in 3f2a91c04e, so there is no before\./,
   )
 })
 
 // Value: protects=the chat that names a tag or a commit that is not there, which corrects it in one more try, and the reader from an invented earlier version; fails_when=a name that can move is taken, or a missing version is drawn; why_new=Cycle 0211; seam=a reader without that commit; surviving=Git itself (wikiEarlierVersions.test.ts)
 test('a figure that compares versions is refused for the name of a tag and for a version that is not there', async () => {
   // Act
-  const tag = await drawn({ ...ORDERS_TOGGLE, commit: 'v1.2.0' })
-  const missing = await drawn({ ...ORDERS_TOGGLE, commit: 'aaaaaaa' })
-  const diff = await drawn({ ...COUNTS_DIFF, commit: 'HEAD~1' })
+  const tag = await drawn({ ...RECIPES_TOGGLE, commit: 'v1.2.0' })
+  const missing = await drawn({ ...RECIPES_TOGGLE, commit: 'aaaaaaa' })
+  const diff = await drawn({ ...MORNING_DIFF, commit: 'HEAD~1' })
 
   // Assert
   assert.match(
@@ -179,45 +179,45 @@ test('a figure that compares versions is refused for the name of a tag and for a
 // Value: protects=the reader who follows a change in the order that explains it; fails_when=a part shows lines it does not speak of, hides what its lines replaced although no other part shows it, or loses what stays around them; why_new=Cycle 0211; seam=the invented shop's two versions; surviving=the folding itself (Reader DOM check)
 test('each part of a Literate Diff shows its own lines, with those they replaced only when no other part shows them', async () => {
   // Act
-  const apart = partsOf(await drawn(COUNTS_DIFF))
+  const apart = partsOf(await drawn(MORNING_DIFF))
   const together = partsOf(
-    await drawn({ ...COUNTS_DIFF, parts: COUNTS_DIFF.parts.slice(1) }),
+    await drawn({ ...MORNING_DIFF, parts: MORNING_DIFF.parts.slice(1) }),
   )
 
   // Assert
   assert.deepEqual(codeLinesOf(apart[0] ?? ''), [
-    " 1|import { countCustomers, countOpen, countOrders } from './counting'",
+    " 1|import { lightOven, mixDough, openTill } from './kitchen'",
     ' 2|',
-    ' 3|/** The three numbers of the overview. */',
-    ' 4|export async function readCounts() {',
-    '-5|const orders = await countOrders()',
-    '-6|const customers = await countCustomers()',
-    '-7|const open = await countOpen()',
-    ' 8|return { orders, customers, open }',
+    ' 3|/** What has to be done before the shop opens. */',
+    ' 4|export async function prepareMorning() {',
+    '-5|const oven = await lightOven()',
+    '-6|const dough = await mixDough()',
+    '-7|const till = await openTill()',
+    ' 8|return { oven, dough, till }',
     ' 9|}',
   ])
   assert.deepEqual(codeLinesOf(apart[1] ?? '').slice(2), [
-    ' 3|/** The three numbers of the overview. */',
-    ' 4|export async function readCounts() {',
-    '+5|const [orders, customers, open] = await Promise.all([',
-    '+6|countOrders(),',
-    '+7|countCustomers(),',
-    '+8|countOpen(),',
+    ' 3|/** What has to be done before the shop opens. */',
+    ' 4|export async function prepareMorning() {',
+    '+5|const [oven, dough, till] = await Promise.all([',
+    '+6|lightOven(),',
+    '+7|mixDough(),',
+    '+8|openTill(),',
     '+9|])',
-    ' 10|return { orders, customers, open }',
+    ' 10|return { oven, dough, till }',
     ' 11|}',
   ])
   assert.deepEqual(
     codeLinesOf(together[0] ?? '').filter((line) => line.startsWith('-')),
     [
-      '-|const orders = await countOrders()',
-      '-|const customers = await countCustomers()',
-      '-|const open = await countOpen()',
+      '-|const oven = await lightOven()',
+      '-|const dough = await mixDough()',
+      '-|const till = await openTill()',
     ],
   )
 })
 
-// Value: protects=the reader who reads the lines around a part as they stand in the file; fails_when=a changed line that no part shows is passed over, so two lines look like neighbours that are none; why_new=Cycle 0211 (seen on Redux: line 306 stood under line 304); seam=two small versions of a file
+// Value: protects=the reader who reads the lines around a part as they stand in the file; fails_when=a changed line that no part shows is passed over, so two lines look like neighbours that are none; seam=two small versions of a file
 test('the lines around a part of a Literate Diff stop at a change it does not show, so they run without a gap', async () => {
   // Arrange
   const files = {
@@ -241,7 +241,7 @@ test('the lines around a part of a Literate Diff stop at a change it does not sh
   const [first, kept] = partsOf(
     await drawn(
       {
-        ...COUNTS_DIFF,
+        ...MORNING_DIFF,
         parts: [
           partOf('added', 1, 'start()'),
           partOf('same', 2, 'const kept = 1'),
@@ -263,18 +263,18 @@ test('the lines around a part of a Literate Diff stop at a change it does not sh
 // Value: protects=the reader who takes the figure for the whole change; fails_when=a changed place no part shows is not named, or one that is shown is named again; why_new=Cycle 0211; seam=none
 test('a Literate Diff names what else changed in its files and is shown by no part', async () => {
   // Act
-  const html = await drawn(COUNTS_DIFF)
+  const html = await drawn(MORNING_DIFF)
   const complete = await drawn({
-    ...COUNTS_DIFF,
+    ...MORNING_DIFF,
     parts: [
-      ...COUNTS_DIFF.parts,
+      ...MORNING_DIFF.parts,
       {
         title: 'A constant',
         text: 'It counts them.',
         change: 'added',
-        path: 'src/counts.ts',
+        path: 'src/morning.ts',
         line: 13,
-        has: 'SHOWN = 3',
+        has: 'JOBS = 3',
       },
     ],
   })
@@ -282,13 +282,13 @@ test('a Literate Diff names what else changed in its files and is shown by no pa
   // Assert
   assert.ok(
     textOf(html).includes(
-      'Also changed in these files since then, and not explained here: src/counts.ts:12–13',
+      'Also changed in these files since then, and not explained here: src/morning.ts:12–13',
     ),
   )
   assert.doesNotMatch(textOf(complete), /not explained here/)
 })
 
-// Value: protects=the reader who looks at what the figure leaves out; fails_when=with many changes the first ones are named, often imports, and not the largest; why_new=Cycle 0211 (seen on Redux: 29 places, of which six import lines were named); seam=a file whose changes grow downwards
+// Value: protects=the reader who looks at what the figure leaves out; fails_when=with many changes the first ones are named, often imports, and not the largest; seam=a file whose changes grow downwards
 test('with many changes that no part shows, a Literate Diff names the six largest in the order of the file and counts the others', async () => {
   // Arrange: eight changed places of one to eight lines, a kept line between them.
   const versionOf = (word: string): string[] =>
@@ -308,7 +308,7 @@ test('with many changes that no part shows, a Literate Diff names the six larges
   // Act
   const html = await drawn(
     {
-      ...COUNTS_DIFF,
+      ...MORNING_DIFF,
       parts: [
         { ...part(1), change: 'added', has: 'now 1' },
         { ...part(5), has: 'kept 2' },
@@ -331,35 +331,35 @@ test('with many changes that no part shows, a Literate Diff names the six larges
 test('a part of a Literate Diff is refused when its line did not change the way it says, with the lines that did', async () => {
   // Arrange
   const partWith = (change: string, line: number, has: string) => ({
-    ...COUNTS_DIFF,
+    ...MORNING_DIFF,
     parts: [
-      COUNTS_DIFF.parts[0],
-      { ...COUNTS_DIFF.parts[2], change, line, has },
+      MORNING_DIFF.parts[0],
+      { ...MORNING_DIFF.parts[2], change, line, has },
     ],
   })
 
   // Act
-  const notAdded = await drawn(partWith('added', 10, 'return { orders'))
-  const notRemoved = await drawn(partWith('removed', 8, 'return { orders'))
+  const notAdded = await drawn(partWith('added', 10, 'return { oven'))
+  const notRemoved = await drawn(partWith('removed', 8, 'return { oven'))
   const notTheSame = await drawn(partWith('same', 5, 'Promise.all(['))
-  const wrongLine = await drawn(partWith('removed', 7, 'await countOrders()'))
+  const wrongLine = await drawn(partWith('removed', 7, 'await lightOven()'))
 
   // Assert
   assert.match(
     notAdded,
-    /parts\[1\]\.change: line 10 of src\/counts\.ts stands in 3f2a91c04e too, so it was not added\. Changed there: 5–9, 12–13\./,
+    /parts\[1\]\.change: line 10 of src\/morning\.ts stands in 3f2a91c04e too, so it was not added\. Changed there: 5–9, 12–13\./,
   )
   assert.match(
     notRemoved,
-    /parts\[1\]\.change: line 8 of the earlier version still stands in src\/counts\.ts, so it was not removed\./,
+    /parts\[1\]\.change: line 8 of the earlier version still stands in src\/morning\.ts, so it was not removed\./,
   )
   assert.match(
     notTheSame,
-    /parts\[1\]\.change: line 5 of src\/counts\.ts is new since 3f2a91c04e: write "change": "added"\./,
+    /parts\[1\]\.change: line 5 of src\/morning\.ts is new since 3f2a91c04e: write "change": "added"\./,
   )
   assert.match(
     wrongLine,
-    /parts\[1\]\.line: src\/counts\.ts at 3f2a91c04e:7 does not hold the piece in “has”\. It stands on line 5\./,
+    /parts\[1\]\.line: src\/morning\.ts at 3f2a91c04e:7 does not hold the piece in “has”\. It stands on line 5\./,
   )
 })
 
@@ -396,14 +396,14 @@ test('a range of a Literate Diff is called the same only when all of it is, and 
   // Act
   const notAll = await drawn(
     {
-      ...COUNTS_DIFF,
+      ...MORNING_DIFF,
       parts: [partOf('added', 4, 4, 'new five'), partOf('same', 2, 5, 'three')],
     },
     files,
   )
   const apart = await drawn(
     {
-      ...COUNTS_DIFF,
+      ...MORNING_DIFF,
       parts: [
         partOf('removed', 2, 5, 'two'),
         partOf('added', 4, 6, 'new five'),
@@ -441,7 +441,7 @@ test('a function added above another that begins alike is shown whole, on the li
   // Act
   const html = await drawn(
     {
-      ...COUNTS_DIFF,
+      ...MORNING_DIFF,
       parts: [
         {
           title: 'A new function',
@@ -524,10 +524,10 @@ test('a Literate Diff tells code that moved into a new file and a file that is g
   ]
 
   // Act
-  const html = await drawn({ ...COUNTS_DIFF, parts }, files)
+  const html = await drawn({ ...MORNING_DIFF, parts }, files)
   const wrongSign = await drawn(
     {
-      ...COUNTS_DIFF,
+      ...MORNING_DIFF,
       parts: [
         partOf('removed', 'tax.ts', 1, 'function tax()'),
         partOf('added', 'old.ts', 1, 'OLD = 1'),
@@ -557,7 +557,7 @@ test('an earlier path is refused when the file stood under its own, when the oth
   const LOGIN = ['export function login() {', '  return check()', '}']
   const LOGOUT = ['export function logout() {', '  return clear()', '}']
   const toggle = {
-    ...ORDERS_TOGGLE,
+    ...RECIPES_TOGGLE,
     code: { path: 'login.ts', line: 1, endLine: 3 },
     oldPath: 'logout.ts',
   }
@@ -577,17 +577,17 @@ test('an earlier path is refused when the file stood under its own, when the oth
   })
   const twoNames = await drawn(
     {
-      ...COUNTS_DIFF,
+      ...MORNING_DIFF,
       parts: [
         {
-          ...COUNTS_DIFF.parts[1],
+          ...MORNING_DIFF.parts[1],
           path: 'login.ts',
           line: 1,
           has: 'function login()',
           oldPath: 'sign-in.ts',
         },
         {
-          ...COUNTS_DIFF.parts[1],
+          ...MORNING_DIFF.parts[1],
           path: 'login.ts',
           line: 1,
           has: 'function login()',
@@ -621,11 +621,11 @@ test('an earlier path is refused when the file stood under its own, when the oth
   )
 })
 
-// Value: protects=a file that had another path before, and the reader of a long change: at most forty lines at once; fails_when=the earlier path is not read, or a part grows as long as the change; why_new=Cycle 0211; seam=none
-test('a renamed file is compared with its earlier path, and a part longer than forty lines has to choose some of them', async () => {
+// Value: protects=a file that had another path before, and the reader of a long change: at most 200 lines at once; fails_when=the earlier path is not read, or a part grows as long as the change; seam=none
+test('a renamed file is compared with its earlier path, and a part longer than 200 lines has to choose some of them', async () => {
   // Arrange
   const now = Array.from(
-    { length: 60 },
+    { length: 240 },
     (_nothing, index) => `now ${index + 1}`,
   )
   const files = {
@@ -642,7 +642,7 @@ test('a renamed file is compared with its earlier path, and a part longer than f
     has: 'now 1',
   }
   const recordWith = (second: object): ExplainerRecord => ({
-    ...COUNTS_DIFF,
+    ...MORNING_DIFF,
     parts: [{ ...part, endLine: 5 }, second],
   })
 
@@ -662,7 +662,7 @@ test('a renamed file is compared with its earlier path, and a part longer than f
   )
   assert.match(
     whole,
-    /parts\[1\]\.line: the lines that changed together there are 61; at most 40 fit\. Choose some of them with line and endLine\./,
+    /parts\[1\]\.line: the lines that changed together there are 241; at most 200 fit\. Choose some of them with line and endLine\./,
   )
 })
 
@@ -678,7 +678,7 @@ test('a secret of the earlier version is hidden in the figure, and no word of th
     },
   }
   const record = {
-    ...ORDERS_TOGGLE,
+    ...RECIPES_TOGGLE,
     code: { path: 'a.ts', line: 1, endLine: 2 },
   }
 
@@ -724,7 +724,7 @@ test('a value that one version hides is hidden in the other version too, whichev
       earlier: { [SHOP_COMMIT]: { 'db.ts': was } },
     })
   const toggleOf = (endLine: number): ExplainerRecord => ({
-    ...ORDERS_TOGGLE,
+    ...RECIPES_TOGGLE,
     code: { path: 'db.ts', line: 1, endLine },
   })
   const secrets = ['winter-lake-77', 'winter lake at dawn', 'abc12']
@@ -737,16 +737,16 @@ test('a value that one version hides is hidden in the other version too, whichev
     ]),
   )
   const cited = await between(passed(secrets[0]!), named(secrets[0]!), {
-    ...COUNTS_DIFF,
+    ...MORNING_DIFF,
     parts: [
       {
-        ...COUNTS_DIFF.parts[0],
+        ...MORNING_DIFF.parts[0],
         path: 'db.ts',
         line: 1,
         has: "connect('admin'",
       },
       {
-        ...COUNTS_DIFF.parts[1],
+        ...MORNING_DIFF.parts[1],
         path: 'db.ts',
         line: 1,
         has: 'export const settings',
@@ -759,7 +759,7 @@ test('a value that one version hides is hidden in the other version too, whichev
     '-1|[masked]',
     '-2|start()',
     '+1|export const settings = {',
-    '+2|dbPassword: [masked]',
+    '+2|dbPassword: [masked],',
     '+3|}',
   ])
   assert.deepEqual(codeLinesOf(pages[1]!).slice(3), [
@@ -776,7 +776,7 @@ test('a value that one earlier version hides is hidden in every other version a 
   // Arrange: first the call held the password, then a setting, then neither.
   const olderCommit = '5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7081'
   const toggleOf = (id: string, commit: string): ExplainerRecord => ({
-    ...ORDERS_TOGGLE,
+    ...RECIPES_TOGGLE,
     id,
     commit,
     code: { path: 'db.ts', line: 1, endLine: 2 },
@@ -814,7 +814,7 @@ test('a value that one earlier version hides is hidden in every other version a 
 test('a Before / After Toggle is refused where no reader could see what changed', async () => {
   // Arrange
   const toggle = {
-    ...ORDERS_TOGGLE,
+    ...RECIPES_TOGGLE,
     code: { path: 'a.ts', line: 1, endLine: 2 },
   }
   const between = (was: string[], now: string[]): Promise<string> =>
@@ -855,7 +855,7 @@ test('a changed line that is too long to be shown whole is cut around what chang
   // Act
   const lines = codeLinesOf(
     await drawn(
-      { ...ORDERS_TOGGLE, code: { path: 'a.ts', line: 1, endLine: 2 } },
+      { ...RECIPES_TOGGLE, code: { path: 'a.ts', line: 1, endLine: 2 } },
       {
         sources: { 'a.ts': [longLine('p-4'), 'end()'] },
         earlier: { [SHOP_COMMIT]: { 'a.ts': [longLine('p-2'), 'end()'] } },
@@ -929,10 +929,10 @@ test('a cell that calls a piece missing is refused when the lines of its thing h
 test('a piece that a formatter wrapped, quoted otherwise or ended with a comma is not called missing, and words that only touch are not taken for it', async () => {
   // Arrange
   const sources = {
-    'src/orders.ts': [
-      'export function listOrders(page) {',
+    'src/recipes.ts': [
+      'export function listRecipes(season) {',
       '  return db',
-      "    .select('orders')",
+      "    .select('recipes')",
       '    .page({',
       '      size,',
       '    })',
@@ -941,7 +941,7 @@ test('a piece that a formatter wrapped, quoted otherwise or ended with a comma i
     'src/none.ts': ['export function none() {}'],
   }
   const cellsWith = (absent: string) => [
-    { thing: 'orders', absent },
+    { thing: 'recipes', absent },
     { thing: 'none', absent },
   ]
   const drawnWith = (absent: string): Promise<string> =>
@@ -950,14 +950,14 @@ test('a piece that a formatter wrapped, quoted otherwise or ended with a comma i
         id: 'readers',
         kind: 'comparison-matrix',
         title: 'Who reads the database',
-        point: 'Only listOrders does.',
+        point: 'Only listRecipes does.',
         things: [
           {
-            id: 'orders',
-            label: 'listOrders',
-            path: 'src/orders.ts',
+            id: 'recipes',
+            label: 'listRecipes',
+            path: 'src/recipes.ts',
             line: 1,
-            has: 'function listOrders',
+            has: 'function listRecipes',
           },
           {
             id: 'none',
@@ -977,7 +977,7 @@ test('a piece that a formatter wrapped, quoted otherwise or ended with a comma i
 
   // Act
   const wrapped = await drawnWith('db.select(')
-  const quoted = await drawnWith('select("orders")')
+  const quoted = await drawnWith('select("recipes")')
   const comma = await drawnWith('{ size }')
   const unseen = await drawnWith('sel\u200Bect')
   const missing = await drawnWith('no ne')
@@ -985,11 +985,14 @@ test('a piece that a formatter wrapped, quoted otherwise or ended with a comma i
   // Assert
   assert.match(
     wrapped,
-    /rows\[0\]\.cells\[0\]\.absent: src\/orders\.ts holds this piece on lines 2–3\. Cite one of them, or name a piece that is really missing\./,
+    /rows\[0\]\.cells\[0\]\.absent: src\/recipes\.ts holds this piece on lines 2–3\. Cite one of them, or name a piece that is really missing\./,
   )
-  assert.match(quoted, /src\/orders\.ts holds this piece on line 3\. Cite that/)
-  assert.match(comma, /src\/orders\.ts holds this piece on lines 4–6\./)
-  assert.match(unseen, /src\/orders\.ts holds this piece on line 3\./)
+  assert.match(
+    quoted,
+    /src\/recipes\.ts holds this piece on line 3\. Cite that/,
+  )
+  assert.match(comma, /src\/recipes\.ts holds this piece on lines 4–6\./)
+  assert.match(unseen, /src\/recipes\.ts holds this piece on line 3\./)
   assert.match(textOf(missing), /Not found no “no ne” in none\.ts/)
 })
 
@@ -1100,8 +1103,8 @@ test('a Treemap counts the lines of every indexed file below its root and lists 
     '1 checkout/ 100 lines, 59%',
     '2 pages/ 20 lines, 12%',
     '3 file-store.ts 14 lines, 8%',
-    '4 orders.ts 14 lines, 8%',
-    '5 counts.ts 13 lines, 8%',
+    '4 recipes.ts 14 lines, 8%',
+    '5 morning.ts 13 lines, 8%',
     '6 memory-store.ts 8 lines, 5%',
   ])
   assert.deepEqual(checkout, [
@@ -1112,7 +1115,7 @@ test('a Treemap counts the lines of every indexed file below its root and lists 
   ])
   assert.deepEqual(pages, [
     'src/pages/ 20 lines in 2 files',
-    '1 orders.tsx 11 lines, 55%',
+    '1 recipes.tsx 11 lines, 55%',
     '2 profile.tsx 9 lines, 45%',
   ])
   const words = textOf(html)
@@ -1199,8 +1202,8 @@ test('a Treemap is refused for a part it does not show, a line of another part, 
   assert.match(leftOut, /leaveOut\[0\]: “src\/lock\.json” holds no file below/)
 })
 
-// Value: protects=the reader of a large folder: the smallest parts are counted together and what the chat describes always has a cell; fails_when=hundreds of cells are drawn, the rest is lost from the sum, or a described part is swallowed by it; why_new=Cycle 0211; seam=a folder of 40 files
-test('a Treemap of a folder with many files draws the largest and the described ones and counts the rest together', async () => {
+// Value: protects=the reader of a large folder: the smallest parts are counted together and what the chat describes always has a cell; fails_when=hundreds of cells are drawn, the rest is lost from the sum or named nowhere, or a described part is swallowed by it; why_new=the list only counted what had no cell; seam=a folder of 40 files
+test('a Treemap of a folder with many files draws the largest and the described ones, and names the rest with its sizes behind one line', async () => {
   // Arrange: 40 files of 41 down to 2 lines.
   const sources = Object.fromEntries(
     Array.from({ length: 40 }, (_nothing, index) => [
@@ -1233,5 +1236,21 @@ test('a Treemap of a folder with many files draws the largest and the described 
   assert.equal(folder?.[1], '1 f1.ts 41 lines, 5%')
   assert.equal(folder?.[14], '14 f14.ts 28 lines, 3%')
   assert.equal(folder?.[15], '15 f40.ts 2 lines, under 1%')
-  assert.equal(folder?.[16], '… 25 smaller 375 lines, 44%')
+  assert.match(
+    folder?.[16] ?? '',
+    /^… 25 smaller f15\.ts 27 · f16\.ts 26 · .* · f39\.ts 3 375 lines, 44%$/,
+  )
+})
+
+// Value: protects=the reader who only asks how large the parts are; fails_when=a Treemap without a described part is refused, or drawn with an empty list of them; why_new=a description of one to six parts was demanded; seam=the invented shop
+test('a Treemap needs no described part', async () => {
+  // Arrange
+  const { parts: _parts, ...record } = SHOP_TREEMAP
+
+  // Act
+  const html = await drawn(record)
+
+  // Assert
+  assert.equal(foldersOf(html)[0]?.[0], 'src/ 169 lines in 9 files')
+  assert.doesNotMatch(html, /<ul class="xc-named">/)
 })

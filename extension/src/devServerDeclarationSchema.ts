@@ -35,12 +35,12 @@ export const devServerDeclarationSchema = z
       .max(DEV_SERVER_COMMAND_LIMIT_CHARS)
       .optional()
       .describe(
-        'Only when the start script is one Codebook refuses because it wraps the server\'s own start (concurrently …, node ./scripts/dev.mjs): the one command in it that starts the server, read from the script, for example "react-scripts start" or "vite --port 4183". The same forms are accepted as for the script itself, without NAME=value before it (use env). It is never run by a shell, and nothing else of the script runs.',
+        'Only when the start script is one Codebook refuses because it wraps the server\'s own start (concurrently …, or a script of the project): the one command in it that starts the server, read from the script, for example "react-scripts start" or "vite --port 4183". The same forms are accepted as for the script itself, without NAME=value before it (use env). It is never run by a shell, and nothing else of the script runs.',
       ),
     env: environmentSchema
       .optional()
       .describe(
-        `Environment variables for the dev server, as the learner would write them before the command (HTTPS=0 pnpm dev): 1 to ${DEV_SERVER_ENV_LIMIT} plain names and values. They win over the start script's own assignments and over .env files. No secret (this configuration is saved), and none that Codebook sets itself (HOST, BROWSER, CI) or that loads code (NODE_OPTIONS).`,
+        `Environment variables for the dev server, as the learner would write them before the command (NAME=value pnpm dev): 1 to ${DEV_SERVER_ENV_LIMIT} plain names and values. They win over the start script's own assignments and over .env files. No secret (this configuration is saved), and none that Codebook sets itself (HOST, BROWSER, CI) or that loads code (NODE_OPTIONS).`,
       ),
   })
   .superRefine((devServer, context) => {

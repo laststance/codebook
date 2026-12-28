@@ -181,7 +181,7 @@ test('Open retained history opens the recorded part of a test history whose seal
       elapsedMs: 200,
       worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
       source: history.configuration.source,
-      frame: { id: 1, name: 'notifyManager', line: 1, column: 1 },
+      frame: { id: 1, name: 'batchQueue', line: 1, column: 1 },
       variables: [{ name: 'nextTheme', value: 'dark', variablesReference: 0 }],
       facts: [
         { path: 'nextTheme', mode: 'value', display: 'dark', type: 'string' },
@@ -190,7 +190,7 @@ test('Open retained history opens the recorded part of a test history whose seal
         version: 1,
         frames: [
           {
-            name: 'notifyManager',
+            name: 'batchQueue',
             line: 1,
             column: 1,
             source: {
@@ -589,11 +589,11 @@ test('Save learning replay of a live test run asks first, ends the run on Save n
     )
     assert.equal(
       harness.saveStatus.tooltip,
-      'Saved available learning · No result recorded · Missing: learning summary and sequence, an explanation step for stop 1, complete execution evidence. Open replay to inspect retained evidence.',
+      'Saved available learning · No result recorded · Missing: complete execution evidence. Open replay to inspect retained evidence.',
     )
     assert.equal(
       harness.warningDialogs[1]?.title,
-      'Learning partially saved. Ask the chat for learning summary and sequence, an explanation step for stop 1, then save again. Not recorded: complete execution evidence. An explanation cannot add them; only a new test run records them.',
+      "Learning partially saved. Not recorded: complete execution evidence. An explanation cannot add them; only a new test run records them. The chat's explanation is not saved yet.",
     )
     assert.equal(harness.reader.inspect().view?.nodeHistory?.status, 'partial')
     assert.deepEqual(harness.errorMessages, [])

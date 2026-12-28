@@ -15,9 +15,9 @@ function exportsOf(imports: SourceImports): Array<[string, string]> {
 test('an imported name of a stopped source reads the export its import declaration names', () => {
   // Arrange
   const source = [
-    "import db, { invoices as invoiceTable, type Invoice } from '@/db'",
+    "import db, { bookings as bookingTable, type Booking } from '@/db'",
     "import * as schema from '@/db/schema'",
-    "import type { Customer } from './definitions'",
+    "import type { Attendee } from './definitions'",
     "import { revalidatePath } from 'next/cache'",
     "import './setup'",
   ].join('\n')
@@ -28,19 +28,19 @@ test('an imported name of a stopped source reads the export its import declarati
   // Assert
   assert.deepEqual(exportsOf(bindings), [
     ['db', 'default'],
-    ['invoiceTable', 'invoices'],
+    ['bookingTable', 'bookings'],
     ['schema', '*'],
     ['revalidatePath', 'revalidatePath'],
   ])
 })
 
-// Value: protects=an import declaration written over several lines, with comments and a trailing comma, as formatters write long imports: each of its names is read as its export; fails_when=the clause is read on one line only, so the names of a multi-line import (nextjs-dashboard's actions.test.ts imports authenticate, createInvoice, … this way) bind nothing and their facts read unavailable; why_new=pt3 /ship Step 11 (task 70): the parser is new; seam=none; no_claim=imports inside template strings
+// Value: protects=an import declaration written over several lines, with comments and a trailing comma, as formatters write long imports: each of its names is read as its export; fails_when=the clause is read on one line only, so the names of a multi-line import bind nothing and their facts read unavailable; seam=none; no_claim=imports inside template strings
 test('a multi-line import declaration with comments binds each of its names', () => {
   // Arrange
   const source = [
     'import {',
-    '  authenticate, // signs in, then redirects',
-    '  /* the action under test */ createInvoice,',
+    '  checkInGuest, // signs in, then redirects',
+    '  /* the action under test */ createBooking,',
     "  'quoted-export' as quoted,",
     '} from "./actions"',
   ].join('\n')
@@ -50,8 +50,8 @@ test('a multi-line import declaration with comments binds each of its names', ()
 
   // Assert
   assert.deepEqual(exportsOf(bindings), [
-    ['authenticate', 'authenticate'],
-    ['createInvoice', 'createInvoice'],
+    ['checkInGuest', 'checkInGuest'],
+    ['createBooking', 'createBooking'],
     ['quoted', 'quoted-export'],
   ])
 })
@@ -148,8 +148,8 @@ test('each run-time declaration of a stopped source names the module binding Vit
   // Arrange
   const source = [
     "import { describe, vi } from 'vitest'",
-    "import type { Invoice } from './definitions'",
-    "import { type Customer } from './customers'",
+    "import type { Booking } from './definitions'",
+    "import { type Attendee } from './attendees'",
     "import './setup'",
     "import { db } from '@/db'",
     "export * from './shared'",

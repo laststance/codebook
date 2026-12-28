@@ -1,3 +1,7 @@
+import {
+  BYTES_PER_MIB,
+  STATIC_PAGE_LIBRARY_READ_LIMIT_BYTES,
+} from './constants'
 import type { OneBasedLine } from './domainTypes'
 import { StudyError, type ErrorCode } from './errors'
 import { boundStaticPageText } from './utils/boundStaticPageText'
@@ -84,15 +88,13 @@ export function staticPageNoEntryRefusal(entry: string): StudyError {
  */
 export function staticPageNeedsBundlerRefusal(
   reference: string,
-  kind: 'missing-file' | 'bare-import' | 'scripts-not-all-judged',
+  kind: 'missing-file' | 'bare-import',
 ): StudyError {
   const boundedReference = boundStaticPageText(reference)
   const problem =
     kind === 'missing-file'
       ? `names ${boundedReference}, a file that does not exist in the page folder`
-      : kind === 'scripts-not-all-judged'
-        ? `names more same-origin scripts than are read (first unread: ${boundedReference})`
-        : `imports ${boundedReference}, a bare specifier only a bundler resolves`
+      : `imports ${boundedReference}, a bare specifier only a bundler resolves`
   return staticPageRefusal(
     'STATIC_PAGE_UNSUPPORTED',
     `The page ${problem}, so it needs a bundler and Codebook serves only a page whose files exist as written; nothing was started.`,
@@ -119,6 +121,48 @@ export function staticPageEntryUnreadableRefusal(problem: string): StudyError {
     `The entry page cannot be read: ${problem}; nothing was started.`,
     `Tell the learner the entry page is not in a form this version reads (details.problem says what is wrong); never edit the project. ${recoveryEnd('STATIC_PAGE_UNSUPPORTED')}`,
     { reason: 'entry-unreadable', problem, sideEffects: 'none' },
+  )
+}
+
+/**
+ * Builds the `STATIC_PAGE_UNSUPPORTED` refusal of a page that loads no script, so nothing of it can be paused.
+ * @param entry - The entry file, relative to the page folder.
+ * @returns The refusal: `details.reason: "no-script"`, `entry` and `sideEffects: "none"`.
+ * @example
+ * staticPageNoScriptRefusal('index.html').details?.entry // => 'index.html'
+ */
+export function staticPageNoScriptRefusal(entry: string): StudyError {
+  const boundedEntry = boundStaticPageText(entry)
+  return staticPageRefusal(
+    'STATIC_PAGE_UNSUPPORTED',
+    `The page ${boundedEntry} loads no script, so there is no code of it to pause in; nothing was started.`,
+    `Set entryPath to a page of the folder that loads a script, or tell the learner that this page holds no code to run. ${recoveryEnd('STATIC_PAGE_UNSUPPORTED')}`,
+    { reason: 'no-script', entry: boundedEntry, sideEffects: 'none' },
+  )
+}
+
+/**
+ * Builds the `STATIC_PAGE_UNSUPPORTED` refusal of a page that is the file an application's build fills with its scripts.
+ * @param packageRoot - The page folder's canonical repository-relative path.
+ * @param tool - The package that fills it ({@link findPageTemplateTool}).
+ * @returns The refusal: `details.reason: "not-a-static-page"`, `packageRoot`, `templateOf` and `sideEffects: "none"`.
+ * @example
+ * staticPageTemplateRefusal('web/public', '@vue/cli-service').details?.templateOf // => '@vue/cli-service'
+ */
+export function staticPageTemplateRefusal(
+  packageRoot: string,
+  tool: string,
+): StudyError {
+  return staticPageRefusal(
+    'STATIC_PAGE_UNSUPPORTED',
+    `The page in ${packageRoot} is the template that ${tool} fills with the application's scripts, not a page of its own; nothing was started.`,
+    `Run the application itself with the adapter that codebook_status lists for its folder. When it lists none, tell the learner that this version cannot run an application built with details.templateOf. ${recoveryEnd('STATIC_PAGE_UNSUPPORTED')}`,
+    {
+      reason: 'not-a-static-page',
+      packageRoot,
+      templateOf: tool,
+      sideEffects: 'none',
+    },
   )
 }
 
@@ -264,7 +308,7 @@ export function staticPageAmbiguousSourceRefusal(file: string): StudyError {
  * @param citationEndLine - The last line of the stop's citation.
  * @returns The refusal: `details.reason: "unmapped-line"`, `file`, `line`, `citationEndLine` and `sideEffects: "partial"`.
  * @example
- * staticPageUnmappedLineRefusal('src/createStore.ts', 12, 14).details?.line // => 12
+ * staticPageUnmappedLineRefusal('src/list.ts', 12, 14).details?.line // => 12
  */
 export function staticPageUnmappedLineRefusal(
   file: string,
@@ -286,7 +330,7 @@ export function staticPageUnmappedLineRefusal(
  * @param limitValue - The value of that limit.
  * @returns The refusal: `details.reason: "map-limit"`, `limit`, `limitValue` and `sideEffects: "partial"`.
  * @example
- * staticPageMapLimitRefusal('map-bytes', 16777216).details?.limit // => 'map-bytes'
+ * staticPageMapLimitRefusal('map-bytes', 67_108_864).details?.limit // => 'map-bytes'
  */
 export function staticPageMapLimitRefusal(
   limit: string,
@@ -363,7 +407,7 @@ const STATIC_PAGE_LIBRARY_SEAL_TEXTS: Record<
  * Builds the `STATIC_PAGE_SEAL_FAILED` refusal of a stop in the checked-out library, raised at seal time, after the library was built and packed.
  *
  * Why it exists: a library stop of a static-page run is sealed against the packed build the redirect serves, and a chat reads the library vocabulary of the other adapters (`library-build-stale`, `library-not-in-build`, `library-build-unmapped`) under this code. Called by the library seal in {@link sealStaticPageLibraryStop}.
- * @param request - The reason, the page's package root, the library's name, the stop file and, for `library-build-unmapped`, the cause.
+ * @param request - The reason, the page's package root, the library's name, the stop file, for `library-build-unmapped` the cause, and for `library-not-in-build` what the search left out.
  * @returns The refusal: `details.reason`, `details.library`, `details.file`, `details.packageRoot`, `details.sideEffects: "partial"` and `details.cause` where the reason has one.
  * @example
  * staticPageLibrarySealRefusal({ reason: 'library-not-in-build', packageRoot: 'examples/page', library: 'lib', file: 'src/a.ts' }).details?.reason // => 'library-not-in-build'
@@ -374,18 +418,42 @@ export function staticPageLibrarySealRefusal(request: {
   library: string
   file: string
   cause?: 'no-sources-content' | 'content-differs'
+  isLibraryCut?: boolean
+  unreadScripts?: readonly string[]
 }): StudyError {
-  const { reason, packageRoot, cause } = request
+  const { reason, packageRoot, cause, unreadScripts = [] } = request
   const library = boundStaticPageText(request.library)
   const file = boundStaticPageText(request.file)
   const texts = STATIC_PAGE_LIBRARY_SEAL_TEXTS[reason]
-  return staticPageSealRefusal(
-    texts.message(
-      `${file} in library ${library} (packageRoot ${packageRoot})`,
-      cause,
+  const message = texts.message(
+    `${file} in library ${library} (packageRoot ${packageRoot})`,
+    cause,
+  )
+  // A search that left something out has not shown that the page does not load the file.
+  const notLookedAt = [
+    ...unreadScripts.map(
+      (script) => `the page's script ${boundStaticPageText(script)}`,
     ),
+    ...(request.isLibraryCut
+      ? [
+          `the library's files past ${STATIC_PAGE_LIBRARY_READ_LIMIT_BYTES / BYTES_PER_MIB} MiB`,
+        ]
+      : []),
+  ]
+  const isCut = notLookedAt.length > 0
+  return staticPageSealRefusal(
+    isCut
+      ? `${message} Not looked at: ${notLookedAt.join(', ')}, so the page may load the file from there.`
+      : message,
     texts.recovery,
-    { reason, packageRoot, library, file, ...(cause ? { cause } : {}) },
+    {
+      reason,
+      packageRoot,
+      library,
+      file,
+      ...(cause ? { cause } : {}),
+      ...(isCut ? { notLookedAt } : {}),
+    },
     'partial',
   )
 }
@@ -418,16 +486,19 @@ function staticPageSealRefusal(
   )
 }
 
-/** Why the packed build cannot serve a path the page asked for: it holds no such file (or the path leaves the folder), the file is over the size limit, or it is a directory or cannot be read. Carried as `details.cause`. */
-export type StaticPageLibraryPathCause = 'absent' | 'too-large' | 'unreadable'
+/** Why the packed build cannot serve a path the page asked for: it holds no such file (or the path leaves the folder), the file is over the size limit, it is a directory or cannot be read, it imports another package by name, or the page pins the published file by `integrity`. Carried as `details.cause`. */
+export type StaticPageLibraryPathCause =
+  'absent' | 'too-large' | 'unreadable' | 'imports-by-name' | 'integrity'
 
-/** The variant each cause carries in a run's failure text (`REPOSITORY_BROWSER_LIBRARY_REFUSED(<variant>:<identity>): …`); the reason code stays `library-path-absent` for all three. */
+/** The variant each cause carries in a run's failure text (`REPOSITORY_BROWSER_LIBRARY_REFUSED(<variant>:<identity>): …`); the reason code stays `library-path-absent` for all of them. */
 export const STATIC_PAGE_LIBRARY_PATH_VARIANTS: Readonly<
   Record<StaticPageLibraryPathCause, string>
 > = {
   absent: 'library-path-absent',
   'too-large': 'library-path-too-large',
   unreadable: 'library-path-unreadable',
+  'imports-by-name': 'library-path-imports-by-name',
+  integrity: 'library-path-integrity',
 }
 
 /** What each cause says the packed build did, completing the sentence `The page asked for <path> of <library>, which …`. */
@@ -439,6 +510,10 @@ const LIBRARY_PATH_CAUSE_WORDS: Readonly<
     'the packed build of the declared library holds as a file too large to serve',
   unreadable:
     'the packed build of the declared library holds as a directory or a file that could not be read',
+  'imports-by-name':
+    'the packed build of the declared library holds as a file that imports another package by its name: a CDN rewrites such an import and a browser alone cannot follow it',
+  integrity:
+    'the page pins by an integrity attribute to the published file, so the browser refuses the packed build in its place',
 }
 
 /**
@@ -446,7 +521,7 @@ const LIBRARY_PATH_CAUSE_WORDS: Readonly<
  *
  * Why it exists: the redirect serves the packed build in place of the page's CDN import, and a path the build cannot serve (missing, outside the folder, too large, a directory or unreadable) would otherwise fall through to the published copy and run the wrong code. Called by the redirect when a matching request names such a path, before any stop is sealed.
  * @param request - The requested path inside the package, the library's package name, the page's package root and why the path cannot be served (`absent` when omitted).
- * @returns The refusal: `details.reason: "library-path-absent"`, `cause` (`absent`, `too-large` or `unreadable`), `path`, `library`, `packageRoot` and `sideEffects: "partial"` (the library was built and packed, the browser opened, no input was sent).
+ * @returns The refusal: `details.reason: "library-path-absent"`, `cause` ({@link StaticPageLibraryPathCause}), `path`, `library`, `packageRoot` and `sideEffects: "partial"` (the library was built and packed, the browser opened, no input was sent).
  * @example
  * staticPageLibraryPathAbsentRefusal({ path: 'dist/x.mjs', library: 'lib', packageRoot: 'examples/page' }).details?.path // => 'dist/x.mjs'
  * staticPageLibraryPathAbsentRefusal({ path: 'dist/x.mjs', library: 'lib', packageRoot: 'examples/page', cause: 'too-large' }).details?.cause // => 'too-large'

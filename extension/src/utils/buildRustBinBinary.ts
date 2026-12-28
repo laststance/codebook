@@ -49,7 +49,7 @@ type BuildRustBinDependencies = {
   onBuild?: CargoBuildListener
 }
 
-/** Names the planned program in a sentence. @example plannedProgram(plan) // => 'fallow-cli (bin:fallow)' */
+/** Names the planned program in a sentence. @example plannedProgram(plan) // => 'pantry-cli (bin:pantry)' */
 function plannedProgram(plan: RustBinExecutionPlan): string {
   return `${plan.packageName} (${plan.bin.kind}:${plan.bin.name})`
 }

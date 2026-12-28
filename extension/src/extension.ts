@@ -9,7 +9,6 @@ import {
 } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { URLSearchParams } from 'node:url'
 
 import * as vscode from 'vscode'
 
@@ -74,7 +73,6 @@ import {
   WIKI_CLAUDE_PANEL_STALLED_SENTENCE,
   WIKI_CLAUDE_WATCH_TOOLTIP,
   WIKI_CURSOR_TERMINATION_GRACE_MS,
-  WIKI_CURSOR_UPDATE_TIMEOUT_MS,
   WIKI_DEVIN_PANEL_BUSY_SENTENCE,
   WIKI_DEVIN_PANEL_STALLED_SENTENCE,
   WIKI_CLAUDE_SKILL_REMOVAL_STEP_RUNNING_SENTENCE,
@@ -82,9 +80,9 @@ import {
   WIKI_DEVIN_UPDATE_RECOVERY_REQUEST,
   WIKI_DEVIN_WATCH_TOOLTIP,
   WIKI_ENTRY_FILE,
-  WIKI_GENERATE_TIMEOUT_MS,
   WIKI_MANIFEST_FILE,
   WIKI_OUTSIDE_OUTPUT_APPROVALS_NOTE,
+  WIKI_RUN_SILENCE_LIMIT_MS,
   WIKI_RUN_STARTING_SENTENCE,
   WIKI_SKILL_REMOVAL_STEP_RUNNING_SENTENCE,
   WIKI_SKILL_STEP_BOUND_REASON,
@@ -97,7 +95,6 @@ import {
   WIKI_UPDATE_MARKER_CLAIM_RETRY_DELAY_MS,
   WIKI_UPDATE_UNREADABLE_MANIFEST_GRACE_MS,
   WIKI_UPDATE_WATCH_POLL_MS,
-  WIKI_UPDATE_WATCH_TIMEOUT_MS,
   WIKI_UPDATE_WINDOW_CLOSING_ABORT_REASON,
   OPEN_LEARNING_REPLAY_COMMAND,
   REVIEW_SAVED_SESSION_OPERATIONS_COMMAND,
@@ -262,6 +259,7 @@ import { devinRollbackLeftoverLine } from './utils/devinRollbackLeftoverLine'
 import { devinSetupRefusalSentence } from './utils/devinSetupRefusalSentence'
 import { devinWindowRefusal } from './utils/devinWindowRefusal'
 import { editorHost } from './utils/editorHost'
+import { editorLinkReadings, isLinkOfProject } from './utils/editorLinkReadings'
 import { effectiveDevinSetupOf } from './utils/effectiveDevinSetup'
 import { endOfWikiChatStart } from './utils/endOfWikiChatStart'
 import { failureOfWikiChatReplyEnd } from './utils/failureOfWikiChatReplyEnd'
@@ -304,6 +302,7 @@ import { isNoReplayShownRefusal } from './utils/isNoReplayShownRefusal'
 import { isWikiManifestOf } from './utils/isWikiManifestOf'
 import { joinInFlight } from './utils/joinInFlight'
 import { keepIdleMark } from './utils/keepIdleMark'
+import { lastWikiRunWriteMs } from './utils/lastWikiRunWriteMs'
 import { listWikiCandidates } from './utils/listWikiCandidates'
 import { createLlmWikiView } from './utils/llmWikiView'
 import {
@@ -396,7 +395,6 @@ import { wikiHostOf } from './utils/wikiHostOf'
 import { wikiManifestIdentity } from './utils/wikiManifestIdentity'
 import { wikiMarkerHostFields } from './utils/wikiMarkerHostFields'
 import { wikiOutputLabel } from './utils/wikiOutputLabel'
-import { wikiRunBoundMs } from './utils/wikiRunBoundMs'
 import { wikiRunRecord } from './utils/wikiRunRecord'
 import { wikiSkillStepEndOf } from './utils/wikiSkillStepEndOf'
 import { OPEN_WIKI_ACTION, wikiUpdateNotice } from './utils/wikiUpdateNotice'
@@ -1016,7 +1014,7 @@ export function activate(
   type WatchedWikiChat = Pick<WikiChatStart, 'reply'>
   /** What one Wiki run, a generation or an update, carries from its start to its end. */
   type WikiRun = {
-    /** Whether the run generates the first Wiki or updates one; its bounds, its request and its words follow it. */
+    /** Whether the run generates the first Wiki or updates one; its request and its words follow it. */
     kind: WikiRunKind
     projectRoot: string
     outputDirectory: string
@@ -1040,7 +1038,7 @@ export function activate(
     startedAtMs: number
     /** Folder names of the candidates the run's looks saw that were written since its start; a stopped VS Code watch keeps them for the next start, which tells the chat's own publish by them ({@link hasWikiPublishEndedWait}). */
     seenCandidateNames: Set<string>
-    /** The bound the run announces on the page and in its request, and the one it is stopped at. */
+    /** How long the run may write nothing, as it announces on the page and in its request, before it is stopped. */
     timeoutMs: number
     /** Stops the run: the learner's Cancel and the closing window both abort it. */
     controller: AbortController
@@ -4141,6 +4139,7 @@ export function activate(
       WikiUpdateEndFacts,
       | 'cancelled'
       | 'timedOut'
+      | 'wasSilent'
       | 'blockingPaths'
       | 'failure'
       | 'isFailureCodebookSentence'
@@ -4202,6 +4201,7 @@ export function activate(
         host: run.host,
         cancelled: observed.cancelled ?? false,
         timedOut: observed.timedOut ?? false,
+        wasSilent: observed.wasSilent,
         tokenAtStart: run.tokenAtStart,
         publicationAtStart: run.publicationAtStart,
         ...siteAtEnd,
@@ -4247,15 +4247,9 @@ export function activate(
     reservation: Omit<WikiReservationEntry, 'timer'>,
   ): void => {
     clearTimeout(wikiReservations.get(outputDirectory)?.timer)
-    // A reservation lasts the bound of its run's kind from the end of its watch, the one every reader of the marker uses ({@link wikiRunBoundMs}); only a VS Code watch leaves one. The bounds this module reads itself are passed, so a host test that shortens one reaches the timer.
+    // A reservation lasts as long from the end of its watch as a silent chat is waited for, which every reader of the marker uses.
     const remainingMs =
-      reservation.watchEndedAtMs +
-      wikiRunBoundMs(reservation.runKind, 'vscode', {
-        generateMs: WIKI_GENERATE_TIMEOUT_MS,
-        cursorUpdateMs: WIKI_CURSOR_UPDATE_TIMEOUT_MS,
-        watchedUpdateMs: WIKI_UPDATE_WATCH_TIMEOUT_MS,
-      }) -
-      Date.now()
+      reservation.watchEndedAtMs + WIKI_RUN_SILENCE_LIMIT_MS - Date.now()
     wikiReservations.set(outputDirectory, {
       ...reservation,
       timer: setTimeout(
@@ -4285,7 +4279,7 @@ export function activate(
       await changeWikiMarker(run.outputDirectory, run.releaseMarker)
       return
     }
-    // Another window sees neither a run nor, before the chat staged anything, a candidate: the marker stays as a reservation until the watch bound.
+    // Another window sees neither a run nor, before the chat staged anything, a candidate: the marker stays as a reservation for as long as a silent chat is waited for.
     await changeWikiMarker(run.outputDirectory, () =>
       run.reserveMarker(endedAtMs),
     )
@@ -4345,7 +4339,7 @@ export function activate(
           endedAtMs,
           mayAgentStillWork,
           candidateNames: [...run.seenCandidateNames],
-          // A reload keeps a generation's bound and host identity for its stopped watch.
+          // A reload keeps the kind and host of a run for its stopped watch.
           ...(run.kind === 'generate' ? { runKind: run.kind } : {}),
           ...(persistedHost ? { host: persistedHost } : {}),
         })
@@ -4459,15 +4453,18 @@ export function activate(
           inspectPublishedWiki(run.projectRoot, run.outputDirectory),
         unreadableGraceMs: WIKI_UPDATE_UNREADABLE_MANIFEST_GRACE_MS,
         findBlockingFiles: () => probeWikiCandidates(run),
-        // A chat whose reply ended has said its last word: the look after it decides, and the bound is not waited out. Antigravity has no reply handle.
+        // A chat whose reply ended has said its last word: the look after it decides, and no silence is waited for. Antigravity has no reply handle.
         replyEnded: reply?.ended,
         signal: run.controller.signal,
-        timeoutMs: run.timeoutMs,
+        silenceMs: run.timeoutMs,
+        readLastWriteMs: (nowMs) =>
+          lastWikiRunWriteMs(run.projectRoot, run.outputDirectory, nowMs),
         pollMs: WIKI_UPDATE_WATCH_POLL_MS,
       })
       return {
         cancelled: result.outcome === 'cancelled',
         timedOut: result.outcome === 'timed-out',
+        wasSilent: result.outcome === 'timed-out' && result.wasSilent,
         blockingPaths: result.outcome === 'blocked' ? result.paths : [],
         publish: result.outcome === 'published' ? result : undefined,
         ...(reply
@@ -4535,6 +4532,8 @@ export function activate(
             run.controller.signal,
             run.timeoutMs,
             run.kind,
+            (nowMs) =>
+              lastWikiRunWriteMs(run.projectRoot, run.outputDirectory, nowMs),
           )
           // A successful CLI exit alone does not prove that the correct project's site is readable.
           if ((await realpath(requireWorkspace())) !== run.projectRoot)
@@ -4552,6 +4551,8 @@ export function activate(
     await finishWikiUpdate(run, {
       cancelled: run.controller.signal.aborted,
       timedOut: agentError instanceof WikiUpdateTimeoutError,
+      wasSilent:
+        agentError instanceof WikiUpdateTimeoutError && agentError.wasSilent,
       // A refused candidate is the learner's file in the way, not a failed agent.
       blockingPaths: await probeWikiCandidates(run).catch(() => []),
       failure: didAgentFail ? thrownMessage(agentError) : undefined,
@@ -4756,7 +4757,7 @@ export function activate(
       outputDirectory,
       {
         nowMs: Date.now(),
-        watchTimeoutMs: WIKI_UPDATE_WATCH_TIMEOUT_MS,
+        watchTimeoutMs: WIKI_RUN_SILENCE_LIMIT_MS,
         otherWindow,
         // The record of another output says nothing about this one's candidates.
         lastRun: lastWikiRuns.get(outputDirectory),
@@ -4779,7 +4780,7 @@ export function activate(
    * Claims the Wiki's marker for a run of this window ({@link claimWikiMarkerForStart}), with the run's kind in it, and makes the marker this run's own: this window's reservation of that output stops counting down, and a change of an earlier run's marker that waits for its next attempt is dropped; called by {@link lookAtWikiStart} and by the generation's start.
    * @param outputDirectory - The Wiki output the run claims.
    * @param host - The editor host that runs it.
-   * @param runKind - The run's kind; a generation's marker records it, so every window reads its bounds ({@link wikiRunBoundMs}).
+   * @param runKind - The run's kind; a generation's marker records it, so every window names it as one.
    * @param startedAtMs - When the run starts.
    * @returns The claim's release and reservation, with `takenOver` when the claim took a stopped watch's reservation over (so a start that is then refused writes it back as it was, {@link leaveWikiMarkerOfRefusedStart}); or the marker of another window that holds it.
    * @throws What {@link claimWikiUpdateMarker} throws.
@@ -5251,8 +5252,8 @@ export function activate(
     }
   }
   /**
-   * Builds the run a start that passed its checks begins with: its kind, folder, host, the start's facts and claimed marker, the bound of its kind ({@link wikiRunBoundMs}) and a fresh abort; called by {@link updateDeepWiki} and {@link generateDeepWiki}.
-   * @example newWikiRun('generate', '/repo', { outputDirectory: '/repo/.codebook/wiki', outputLabel: '.codebook/wiki' }, 'cursor', start) // => { kind: 'generate', timeoutMs: 3_300_000, … }
+   * Builds the run a start that passed its checks begins with: its kind, folder, host, the start's facts and claimed marker, how long it may write nothing and a fresh abort; called by {@link updateDeepWiki} and {@link generateDeepWiki}.
+   * @example newWikiRun('generate', '/repo', { outputDirectory: '/repo/.codebook/wiki', outputLabel: '.codebook/wiki' }, 'cursor', start) // => { kind: 'generate', timeoutMs: 1_200_000, … }
    */
   const newWikiRun = (
     kind: WikiRunKind,
@@ -5281,12 +5282,7 @@ export function activate(
     takenOverReservation: start.claim.takenOver,
     startedAtMs: start.startedAtMs,
     seenCandidateNames: new Set(),
-    // The bounds this module reads itself, so a host test that shortens one reaches the run.
-    timeoutMs: wikiRunBoundMs(kind, host, {
-      generateMs: WIKI_GENERATE_TIMEOUT_MS,
-      cursorUpdateMs: WIKI_CURSOR_UPDATE_TIMEOUT_MS,
-      watchedUpdateMs: WIKI_UPDATE_WATCH_TIMEOUT_MS,
-    }),
+    timeoutMs: WIKI_RUN_SILENCE_LIMIT_MS,
     controller: new AbortController(),
     folderGeneration: startContext.folderGeneration,
     removalsBefore: startContext.removalsBefore,
@@ -5530,7 +5526,7 @@ export function activate(
     refusedAttempt: Promise<void> | undefined,
   ): Promise<void> | undefined =>
     wikiStart?.attempt === refusedAttempt ? refusedAttempt : undefined
-  /** Asks the learner to confirm a generation (Cycle 0055, D2) with the folder, the runner and the bound ({@link describeWikiGenerateConfirmation}). @returns `generate`, `change-location`, or `undefined` for a dismissal. @example await confirmWikiGenerate('/repo', wikiOutput) // => 'generate' */
+  /** Asks the learner to confirm a generation with the folder, the runner and when Codebook stops waiting ({@link describeWikiGenerateConfirmation}). @returns `generate`, `change-location`, or `undefined` for a dismissal. @example await confirmWikiGenerate('/repo', wikiOutput) // => 'generate' */
   const confirmWikiGenerate = async (
     projectRoot: string,
     wikiOutput: WikiUpdateOutput,
@@ -5551,7 +5547,7 @@ export function activate(
       projectName: basename(projectRoot),
       outputDirectory: wikiOutput.outputDirectory,
       chatHandOver,
-      timeoutMs: WIKI_GENERATE_TIMEOUT_MS,
+      timeoutMs: WIKI_RUN_SILENCE_LIMIT_MS,
     })
     const choice = await vscode.window.showWarningMessage(
       confirmation.title,
@@ -6028,10 +6024,10 @@ export function activate(
   }
   /** Handles `/update` browser links: verifies checkout ownership first, records the truthful refusal directly when this Antigravity build lacks its Agent-panel hand-over commands (never invoking the unconfirmed update starter), and otherwise asks for modal confirmation. */
   const handleWikiUpdateUri = async (
-    citedRoot: string,
+    isOwnLink: boolean,
     projectRoot: string,
   ): Promise<void> => {
-    if (citedRoot !== projectRoot)
+    if (!isOwnLink)
       throw new Error('The Wiki update link belongs to another checkout.')
     // Asked before the chat question, so nobody chooses a chat for a run that cannot start.
     if (wikiUpdateRun.isRunning()) {
@@ -6064,12 +6060,12 @@ export function activate(
           )
             return
           try {
-            const parameters = new URLSearchParams(incomingUri.query)
+            const { query } = incomingUri
             const projectRoot = await realpath(requireWorkspace())
-            const citedRoot = parameters.get('root') ?? ''
+            const isOwnLink = isLinkOfProject(query, projectRoot)
             if (incomingUri.path === '/settings') {
               // Settings must open in the editor window that owns this Wiki's project.
-              if (citedRoot !== projectRoot)
+              if (!isOwnLink)
                 throw new Error(
                   'The Wiki settings link belongs to another checkout.',
                 )
@@ -6080,19 +6076,20 @@ export function activate(
               return
             }
             if (incomingUri.path === '/update') {
-              await handleWikiUpdateUri(citedRoot, projectRoot)
+              await handleWikiUpdateUri(isOwnLink, projectRoot)
               return
             }
-            const citedPath = parameters.get('path') ?? ''
-            const citedHash = parameters.get('sha256') ?? undefined
-            const lineText = parameters.get('line') ?? '1'
+            if (!isOwnLink)
+              throw new Error(
+                'This citation belongs to another checkout. Open its matching project in the editor.',
+              )
+            const lineText = editorLinkReadings(query, 'line')[0] ?? '1'
             if (!/^[1-9]\d*$/.test(lineText))
               throw new Error('The Wiki citation has an invalid line number.')
             const { filePath, changed } = await resolveDeepWikiSource(
               projectRoot,
-              citedRoot,
-              citedPath,
-              citedHash,
+              editorLinkReadings(query, 'path'),
+              editorLinkReadings(query, 'sha256')[0],
             )
             const document = await vscode.workspace.openTextDocument(
               vscode.Uri.file(filePath),
@@ -6118,10 +6115,9 @@ export function activate(
                 : incomingUri.path === '/update'
                   ? 'start the Wiki update'
                   : 'open the Wiki citation'
-            // An update that failed before any state was recorded reads without the `Error:` prefix.
             void showNotice(
               'error',
-              `Codebook could not ${action}: ${incomingUri.path === '/update' ? thrownMessage(error) : String(error)}`,
+              `Codebook could not ${action}: ${thrownMessage(error)}`,
             )
           }
         },

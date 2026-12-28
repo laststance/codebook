@@ -5,13 +5,15 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import { listVitestForRootClaim } from '../utils/listVitestForRootClaim'
-import {
-  VitestListingFailedError,
-  type listVitestTestFiles,
-  type RetryVitestListingRelease,
-  type VitestListedFile,
-  type VitestListingReleaseFailure,
+import type {
+  listVitestTestFiles,
+  VitestListedFile,
 } from '../utils/listVitestTestFiles'
+import {
+  RunnerListingFailedError,
+  type RetryRunnerListingRelease,
+  type RunnerListingReleaseFailure,
+} from '../utils/listWithTestRunner'
 
 import { removeTestFolder } from './utils/removeTestFolder'
 
@@ -55,7 +57,7 @@ function claimFrom(
     {
       program: vitest.program,
       vitestRoot: vitest.folder,
-      filter: 'browser-extension/tests/unit/popup.test.tsx',
+      filter: 'web-extension/tests/unit/popup.test.tsx',
       excludes: [],
     },
     {
@@ -72,7 +74,7 @@ test('a finished root listing returns its files, and one Vitest ended with an er
   // Arrange
   const listing = await stubVitest(
     context,
-    "writeFileSync(output, JSON.stringify([{ file: '/repo/browser-extension/tests/unit/popup.test.tsx' }]));",
+    "writeFileSync(output, JSON.stringify([{ file: '/repo/web-extension/tests/unit/popup.test.tsx' }]));",
   )
   const failing = await stubVitest(
     context,
@@ -86,7 +88,7 @@ test('a finished root listing returns its files, and one Vitest ended with an er
   // Assert
   assert.deepEqual(listed, {
     outcome: 'listed',
-    files: [{ file: '/repo/browser-extension/tests/unit/popup.test.tsx' }],
+    files: [{ file: '/repo/web-extension/tests/unit/popup.test.tsx' }],
   })
   assert.equal(failed.outcome, 'failed')
 })
@@ -111,7 +113,7 @@ test('a root listing cancelled by the start or outlasting its deadline is told a
   assert.equal(alreadyLate.outcome, 'deadline')
   assert.match(
     String('error' in alreadyLate && alreadyLate.error),
-    /preparation deadline passed before Vitest could list browser-extension\/tests\/unit\/popup\.test\.tsx from the repository root/,
+    /preparation deadline passed before Vitest could list web-extension\/tests\/unit\/popup\.test\.tsx from the repository root/,
   )
 })
 
@@ -120,7 +122,7 @@ test("a root listing reads its deadline on the start's own clock", async (contex
   // Arrange
   const listing = await stubVitest(
     context,
-    "writeFileSync(output, JSON.stringify([{ file: '/repo/browser-extension/tests/unit/popup.test.tsx' }]));",
+    "writeFileSync(output, JSON.stringify([{ file: '/repo/web-extension/tests/unit/popup.test.tsx' }]));",
   )
   const serviceClock = () => 1_000
 
@@ -129,7 +131,7 @@ test("a root listing reads its deadline on the start's own clock", async (contex
     {
       program: listing.program,
       vitestRoot: listing.folder,
-      filter: 'browser-extension/tests/unit/popup.test.tsx',
+      filter: 'web-extension/tests/unit/popup.test.tsx',
       excludes: [],
     },
     {
@@ -143,7 +145,7 @@ test("a root listing reads its deadline on the start's own clock", async (contex
   // Assert
   assert.deepEqual(claim, {
     outcome: 'listed',
-    files: [{ file: '/repo/browser-extension/tests/unit/popup.test.tsx' }],
+    files: [{ file: '/repo/web-extension/tests/unit/popup.test.tsx' }],
   })
 })
 
@@ -162,7 +164,7 @@ test("only Vitest's own failure is a clean failure of a root listing, and one Co
     vitest,
     {},
     throwing(
-      new VitestListingFailedError(
+      new RunnerListingFailedError(
         'Vitest could not list the cited test file (exit code 1): no config',
       ),
     ),
@@ -182,7 +184,7 @@ test("only Vitest's own failure is a clean failure of a root listing, and one Co
   assert.equal(diskFull.outcome, 'error')
   assert.equal(
     String('error' in diskFull && diskFull.error),
-    'Error: Vitest could not list browser-extension/tests/unit/popup.test.tsx from the repository root (Error: ENOSPC: no space left on device, mkdtemp). The test was not started; start it again.',
+    'Error: Vitest could not list web-extension/tests/unit/popup.test.tsx from the repository root (Error: ENOSPC: no space left on device, mkdtemp). The test was not started; start it again.',
   )
 })
 
@@ -203,7 +205,7 @@ test("a root listing that ended after the start's deadline refuses as a deadline
       {
         program: vitest.program,
         vitestRoot: vitest.folder,
-        filter: 'browser-extension/tests/unit/popup.test.tsx',
+        filter: 'web-extension/tests/unit/popup.test.tsx',
         excludes: [],
       },
       {
@@ -218,12 +220,12 @@ test("a root listing that ended after the start's deadline refuses as a deadline
 
   // Act
   const failedLate = await claimEndingLate(() => {
-    throw new VitestListingFailedError(
+    throw new RunnerListingFailedError(
       'Vitest could not list the cited test file (exit code 1): ',
     )
   })
   const listedLate = await claimEndingLate(() => [
-    { file: '/repo/browser-extension/tests/unit/popup.test.tsx' },
+    { file: '/repo/web-extension/tests/unit/popup.test.tsx' },
   ])
 
   // Assert
@@ -233,7 +235,7 @@ test("a root listing that ended after the start's deadline refuses as a deadline
   )
   assert.equal(
     String('error' in listedLate && listedLate.error),
-    "Error: node-test's preparation deadline passed before Vitest could list browser-extension/tests/unit/popup.test.tsx from the repository root.",
+    "Error: node-test's preparation deadline passed before Vitest could list web-extension/tests/unit/popup.test.tsx from the repository root.",
   )
 })
 
@@ -270,7 +272,7 @@ test('a stop that races a root listing whose process group was not released stil
   const vitest = await stubVitest(context, '')
   const cancellation = new AbortController()
   cancellation.abort(new Error('stopped by the learner'))
-  const heard: [VitestListingReleaseFailure, RetryVitestListingRelease][] = []
+  const heard: [RunnerListingReleaseFailure, RetryRunnerListingRelease][] = []
   const failure = {
     processGroup: 4242,
     directory: '/tmp/codebook-vitest-list-x',
@@ -287,7 +289,7 @@ test('a stop that races a root listing whose process group was not released stil
     {
       program: vitest.program,
       vitestRoot: vitest.folder,
-      filter: 'browser-extension/tests/unit/popup.test.tsx',
+      filter: 'web-extension/tests/unit/popup.test.tsx',
       excludes: [],
     },
     {

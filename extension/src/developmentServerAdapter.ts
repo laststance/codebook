@@ -5,7 +5,6 @@ import type {
 import type { DevServerDeclaration } from './devServerDeclarationSchema'
 import type { BundleSource } from './repositoryBundle'
 import type { RepositoryConfiguration } from './repositoryConfigSchemas'
-import type { SourceMapLimits } from './sourceMapLimits'
 import type { PortCheckOptions } from './utils/assertDevelopmentPortFree'
 import type { DevelopmentLockIdentity } from './utils/assertDevelopmentWorkspace'
 import type { NextPagesDiscoveryCache } from './utils/createNextPagesDiscoveryCache'
@@ -27,7 +26,10 @@ import type { ViteLibraryModuleSource } from './utils/selectViteLibraryCandidate
 import type { PackedLibraryFiles } from './utils/servePackedLibraryFile'
 import type { ViteLibraryModules } from './utils/viteLibraryModules'
 import type { ViteImportRewriteVerifier } from './utils/viteModuleTransformEvidence'
-import type { ViteLauncherLibraryOptions } from './viteLauncherProtocol'
+import type {
+  ViteLauncherLibraryOptions,
+  ViteLibraryModulesCommand,
+} from './viteLauncherProtocol'
 import type { ViteLibraryPackedFacts } from './viteLibraryRefusals'
 
 /** The name a repository-browser configuration gives its development server (`adapter`), the one key of {@link DevelopmentServerAdapter}. */
@@ -203,8 +205,6 @@ export type DevelopmentBundle = {
   evidence?: 'client-mapping-unverified'
   /** Set for a library stop: the repository-relative built file whose module the bundle holds (the bundle is in built terms). */
   libraryBuiltPath?: string
-  /** The size limits the adapter sealed the bundle under, which the run's verifier, instance checks and source resources apply too. Absent means today's shared limits ({@link DEFAULT_SOURCE_MAP_LIMITS}); the `expo-web-dev` adapter sets {@link EXPO_WEB_SOURCE_MAP_LIMITS}. */
-  limits?: SourceMapLimits
 }
 
 /** The js-debug launch fields that depend on how the development server serves its modules. */
@@ -253,8 +253,11 @@ export interface DevelopmentServerAdapter {
     /** Masks only the env-file and script values, with no secret-shape redaction, in the sealed module text and map a run keeps: project code can hold credential-shaped literals that are not env values. Vite only. */
     maskModuleText?: (text: string) => string
   }>
-  /** Reads the identity of the dev lock the started server owns; only Next has one. */
-  readOwnedLock(workspace: string): Promise<DevelopmentLockIdentity | undefined>
+  /** Reads the identity of the dev lock the started server owns, in the build folder of `nextPackage`; only Next has one. */
+  readOwnedLock(
+    workspace: string,
+    nextPackage?: ResolvedNextPackage,
+  ): Promise<DevelopmentLockIdentity | undefined>
   /**
    * Waits until the server has finished work that would reload the page by itself (Vite's dependency optimizer); Next has none and returns at once.
    * Called by the run before each quiet window of the page, bounded by `timeoutMs` and `signal`.
@@ -272,7 +275,7 @@ export interface DevelopmentServerAdapter {
    */
   walkLibraryModules?(
     app: DevelopmentApp,
-    request: { entries: string[]; libraryFolder: string },
+    request: Omit<ViteLibraryModulesCommand, 'type' | 'requestId'>,
     signal: AbortSignal,
   ): Promise<ViteLibraryModules>
   /** The js-debug launch fields of the browser that opens the app; `libraryOverrides` are exact `sourceMapPathOverrides` entries for browser stops in workspace libraries of a nested App Router app (the Next adapter adds them, others ignore them). */

@@ -87,8 +87,8 @@ function format28HashWithheldStudy(): ConfiguredStudy {
       explanationId: explanation.id,
       createdAt: explanation.createdAt,
       content: {
-        question: 'Explain the invoice creation flow.',
-        title: 'Invoice flow',
+        question: 'Explain the booking creation flow.',
+        title: 'Booking flow',
         summary: 'Validated and finished cleanly.',
         participants: [
           { id: 'browser', label: 'Browser' },
@@ -614,7 +614,7 @@ test('Format 28 allows a revised learningSummary monotonically and rejects tampe
       explanationId: explanation.id,
       createdAt: explanation.createdAt,
       content: {
-        question: 'Explain the invoice creation flow.',
+        question: 'Explain the booking creation flow.',
         title: 'Revised summary',
         summary: 'Revised summary without captureHashRedacted.',
         participants: [{ id: 'browser', label: 'Browser' }],

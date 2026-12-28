@@ -48,7 +48,7 @@ const API_SERVER = {
 
 /** The files of the shared operations study, moved into the app's and the API's folders. */
 const MOVED_PATHS: Record<string, string> = {
-  'src/theme.ts': 'apps/app/src/theme.ts',
+  'src/theme.ts': 'apps/mobile/src/theme.ts',
   'src/mode.ts': 'apps/api/src/mode.ts',
 }
 
@@ -68,8 +68,8 @@ const LIBRARY_FACTS: LibraryRunFacts = {
   package: '@acme/widgets',
   packageRoot: 'packages/widgets',
   prepared: true,
-  version: '2.14.0',
-  revision: '7114787aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  version: '2.6.0',
+  revision: '5e1f00daaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
   dirty: false,
   packageManager: { name: 'pnpm', version: '11.23.0' },
   buildMs: 7000,
@@ -125,7 +125,7 @@ function viteApiPressStudy(
   const configuration = operationsRepositoryConfigSchema.parse({
     ...base.configuration,
     adapter: 'vite-dev',
-    packageRoot: 'apps/app',
+    packageRoot: 'apps/mobile',
     apiServer: API_SERVER,
     source: {
       ...base.configuration.source,
@@ -419,10 +419,10 @@ test('a replay reopened after a window reload names the press operation and keep
   assert.deepEqual(
     marks.map((mark) => [mark.index, mark.kind, mark.title, mark.state]),
     [
-      [1, 'choose', 'Customer', 'done'],
+      [1, 'choose', 'Attendee', 'done'],
       [2, 'text', 'Amount', 'done'],
       [3, 'press', 'Open palette', 'done'],
-      [4, 'click', 'Create Invoice', 'done'],
+      [4, 'click', 'Create Booking', 'done'],
     ],
   )
 })

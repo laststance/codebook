@@ -269,7 +269,7 @@ test('no source outside the evidence-format helper compares a study version with
   assert.deepEqual(offenders, [])
 })
 
-// protects=AC 6/T17: a format 7 save of the browser-only run has the same keys in the same order and the same values (run ids, times and generated-code hashes masked) as 09859e5d saved; fails_when=the writer changes a field, its order or the file name of a package-root-free format 7 study; no_claim=a real run (the controlled runtime stands in); the fixture was recorded once at 09859e5d
+// protects=AC 6/T17: a format 7 save of the browser-only run has the same keys in the same order and the same values (run ids, times and generated-code hashes masked) as 09859e5d saved; fails_when=the writer changes a field, its order or the file name of a package-root-free format 7 study; no_claim=a real run (the controlled runtime stands in); the fixture was recorded once at 09859e5d; its sample words and the hashes over them were replaced since, its fields and their order were not
 test('a browser-only run is saved as the same format 7 file 09859e5d saved', async (context) => {
   // Arrange
   const recorded = await readFile(

@@ -18,7 +18,7 @@ function configuration(
     adapter: 'next-dev-webpack',
     book: { bookId: 'interface', revision: 1, nodeId: 'theme', anchorIndex: 0 },
     source: {
-      path: 'examples/react/nextjs/src/pages/index.tsx',
+      path: 'examples/starter/nextjs/src/pages/index.tsx',
       hash: 'a'.repeat(64),
       line: 19,
       column: 5,
@@ -46,11 +46,11 @@ test('a version 3 configuration without packageRoot parses without gaining the f
 // protects=R17: a repository-relative folder at any depth is accepted for next-dev-webpack; fails_when=depth is limited or the field is stripped; no_claim=the folder exists
 test('a version 3 next-dev-webpack configuration accepts a nested packageRoot', () => {
   // Arrange
-  const input = configuration({ packageRoot: 'examples/react/nextjs' })
+  const input = configuration({ packageRoot: 'examples/starter/nextjs' })
   // Act
   const parsed = operationsRepositoryConfigSchema.parse(input)
   // Assert
-  assert.equal(parsed.packageRoot, 'examples/react/nextjs')
+  assert.equal(parsed.packageRoot, 'examples/starter/nextjs')
 })
 
 // protects=E10: absent and "." are one configuration for the idempotency key; fails_when=a "." key survives the canonical drop; no_claim=real-path canonicalization of nested values
@@ -76,7 +76,7 @@ test('a version 3 vite-dev configuration accepts a nested packageRoot and "."', 
   // Arrange
   const nested = configuration({
     adapter: 'vite-dev',
-    packageRoot: 'examples/react/basic',
+    packageRoot: 'examples/starter/basic',
   })
   const dot = configuration({ adapter: 'vite-dev', packageRoot: '.' })
   // Act
@@ -84,7 +84,7 @@ test('a version 3 vite-dev configuration accepts a nested packageRoot and "."', 
   const root = operationsRepositoryConfigSchema.safeParse(dot)
   // Assert
   assert.equal(accepted.success, true)
-  assert.equal(accepted.data?.packageRoot, 'examples/react/basic')
+  assert.equal(accepted.data?.packageRoot, 'examples/starter/basic')
   assert.equal(root.success, true)
 })
 

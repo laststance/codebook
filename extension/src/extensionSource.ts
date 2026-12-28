@@ -5,24 +5,25 @@ import type {
   ResolvedExtensionStop,
 } from './chromeExtensionContracts'
 import { StudyError } from './errors'
+import { assertBuiltStopsInsideRepository } from './utils/assertBuiltStopsInsideRepository'
 import { assertNoDuplicateExtensionStops } from './utils/assertNoDuplicateExtensionStops'
-import { assertWxtStopsInsideProject } from './utils/assertWxtStopsInsideProject'
+import { buildProjectExtension } from './utils/buildProjectExtension'
 import { buildWxtExtension } from './utils/buildWxtExtension'
 import {
   discoverStaticLoads,
   type StaticLoads,
 } from './utils/discoverStaticLoads'
+import type { ExtensionBuildNode } from './utils/extensionBuildTypes'
 import {
   listMappedSources,
   type MappedSources,
 } from './utils/listMappedSources'
 import type { ExtensionManifest } from './utils/readExtensionManifest'
 import { readInstalledWxtVersion } from './utils/readInstalledWxtVersion'
+import { resolveBuiltExtensionStop } from './utils/resolveBuiltExtensionStop'
 import { resolveExtensionRoot } from './utils/resolveExtensionRoot'
 import { resolveStopContextEntry } from './utils/resolveStopContextEntry'
 import { resolveUnpackedExtensionStop } from './utils/resolveUnpackedExtensionStop'
-import { resolveWxtExtensionStop } from './utils/resolveWxtExtensionStop'
-import type { WxtBuildNode } from './utils/wxtBuildTypes'
 
 type DeclaredStop = ChromeExtensionConfiguration['stops'][number]
 
@@ -37,7 +38,7 @@ export interface ExtensionStopEnvironment {
 }
 
 /**
- * Where a chrome-extension run's code comes from, behind one boundary for both adapters.
+ * Where a chrome-extension run's code comes from, behind one boundary for every adapter.
  * The resolver, the run, the debugger and the history ask it instead of branching on the adapter.
  */
 export interface ExtensionSource {
@@ -46,16 +47,16 @@ export interface ExtensionSource {
   repositoryRoot: string
   /** The folder stops are declared in: `extensionRoot`'s real path inside the repository. */
   projectRoot: string
-  /** The folder Chrome loads: the project root for an unpacked extension, the build's output folder for `wxt-build`. */
+  /** The folder Chrome loads: the project root for an unpacked extension, the folder the build wrote for the others. */
   loadRoot: string
-  /** What the build made; `wxt-build` only. */
+  /** What built the extension; absent for an unpacked one. */
   build?: ExtensionBuildFacts
   /**
    * Checks one declared stop and pins its source.
    * @param stop - The declared stop.
    * @param position - The stop's 0-based position in the configuration.
    * @param environment - The loaded extension's identity, manifest and surface page.
-   * @throws `INVALID_CONFIGURATION`, `STOP_FILE_NOT_LOADED` (for `wxt-build` with `details.contextSources`) or `BUNDLED_EXTENSION_UNSUPPORTED`.
+   * @throws `INVALID_CONFIGURATION`, `STOP_FILE_NOT_LOADED` (for a built extension with `details.contextSources`) or `BUNDLED_EXTENSION_UNSUPPORTED`.
    */
   resolveStop(
     stop: DeclaredStop,
@@ -71,11 +72,11 @@ type PrepareExtensionSourceInput = {
   /** The run's private folder; the `wxt-build` adapter builds into `wxt-build/` inside it. Required for `wxt-build`, unused otherwise. */
   privateFolder?: string
   /** The external Node the build runs with; `undefined` when none could be resolved. */
-  node?: WxtBuildNode
+  node?: ExtensionBuildNode
   /** Cancels the build; the build ends with the stop error. */
   signal?: AbortSignal
-  /** Tells, just before the build starts, the WXT version resolved from the project (`undefined` when it does not resolve). */
-  onBuilding?: (wxtVersion: string | undefined) => void
+  /** Tells, just before the build starts, what builds: `WXT 0.21.4` (`WXT` when no version resolves) or `script build`. */
+  onBuilding?: (buildingWith: string) => void
   /** Replaces {@link buildWxtExtension}; a test passes a fake build. */
   buildExtension?: typeof buildWxtExtension
 }
@@ -148,33 +149,12 @@ async function prepareUnpackedSource(
   }
 }
 
-/** Builds the `wxt-build` source: the project builds into the private folder, and a stop is checked through the build's source maps. */
-async function prepareWxtSource(
-  input: PrepareExtensionSourceInput,
-): Promise<ExtensionSource> {
-  const { repositoryRoot, configuration, privateFolder } = input
-  const projectRoot = await resolveExtensionRoot(
-    repositoryRoot,
-    configuration.extensionRoot,
-  )
-  // A stop that leaves the project is refused before the build, with nothing started.
-  assertWxtStopsInsideProject(projectRoot, configuration.stops)
-  if (privateFolder === undefined)
-    throw new StudyError(
-      'RUNTIME_FAILED',
-      'The wxt-build adapter needs a private folder for the build.',
-    )
-  input.onBuilding?.(await readInstalledWxtVersion(projectRoot))
-  const result = await (input.buildExtension ?? buildWxtExtension)({
-    repositoryRoot,
-    projectRoot,
-    privateFolder,
-    node: input.node,
-    signal: input.signal ?? new AbortController().signal,
-  })
-  // The run's own stop ended the build: the tracked files are verified unchanged, so today's stop error stands.
-  if (result.kind === 'cancelled') throw stoppedBeforeReady()
-  const { loadRoot } = result
+/** The source of an extension that a build wrote: Chrome loads the build's folder, and a stop is checked through the source maps of the files its context loads. */
+function builtSource(
+  adapter: ExtensionSource['adapter'],
+  roots: { repositoryRoot: string; projectRoot: string; loadRoot: string },
+  build: ExtensionBuildFacts,
+): ExtensionSource {
   // Maps are read once per context (and per content-script candidate set), however many stops are resolved.
   const mappedByKey = new Map<string, Promise<MappedSources>>()
   const mappedFor = (
@@ -185,15 +165,14 @@ async function prepareWxtSource(
     const cached = mappedByKey.get(key)
     if (cached !== undefined) return cached
     const pending = resolveStopContextEntry({
-      loadRoot,
+      loadRoot: roots.loadRoot,
       context,
       manifest: environment.manifest,
       surfaceHtml: environment.surfaceHtml,
       contentScriptPaths: environment.contentScriptPaths,
     }).then((entry) =>
       listMappedSources({
-        loadRoot,
-        projectRoot,
+        ...roots,
         extensionId: environment.extensionId,
         entry,
       }),
@@ -202,32 +181,87 @@ async function prepareWxtSource(
     return pending
   }
   return {
-    adapter: 'wxt-build',
-    repositoryRoot,
-    projectRoot,
-    loadRoot,
-    build: {
-      tool: 'wxt',
-      version: result.wxtVersion,
-      durationMs: result.durationMs,
-    },
+    adapter,
+    ...roots,
+    build,
     resolveStop: async (stop, position, environment) =>
-      resolveWxtExtensionStop({
+      resolveBuiltExtensionStop({
         stop,
         position,
-        repositoryRoot,
+        repositoryRoot: roots.repositoryRoot,
         mapped: await mappedFor(stop.context, environment),
       }),
   }
 }
 
+/** Builds the `wxt-build` source: the project's own WXT builds into the private folder. */
+async function prepareWxtSource(
+  input: PrepareExtensionSourceInput,
+  projectRoot: string,
+): Promise<ExtensionSource> {
+  const { repositoryRoot, privateFolder } = input
+  if (privateFolder === undefined)
+    throw new StudyError(
+      'RUNTIME_FAILED',
+      'The wxt-build adapter needs a private folder for the build.',
+    )
+  const installed = await readInstalledWxtVersion(projectRoot)
+  input.onBuilding?.(installed === undefined ? 'WXT' : `WXT ${installed}`)
+  const result = await (input.buildExtension ?? buildWxtExtension)({
+    repositoryRoot,
+    projectRoot,
+    privateFolder,
+    node: input.node,
+    signal: input.signal ?? new AbortController().signal,
+  })
+  // The run's own stop ended the build: the tracked files are verified unchanged, so the stop's own error stands.
+  if (result.kind === 'cancelled') throw stoppedBeforeReady()
+  return builtSource(
+    'wxt-build',
+    { repositoryRoot, projectRoot, loadRoot: result.loadRoot },
+    {
+      tool: 'wxt',
+      version: result.wxtVersion,
+      durationMs: result.durationMs,
+    },
+  )
+}
+
+/** Builds the `project-build` source: a script of the project's package.json builds in the project's own folder, or the folder is loaded as the last build left it. */
+async function prepareProjectSource(
+  input: PrepareExtensionSourceInput,
+  projectRoot: string,
+  build: NonNullable<ChromeExtensionConfiguration['build']>,
+): Promise<ExtensionSource> {
+  const { repositoryRoot } = input
+  if (build.script !== undefined) input.onBuilding?.(`script ${build.script}`)
+  const result = await buildProjectExtension({
+    repositoryRoot,
+    projectRoot,
+    build,
+    node: input.node,
+    signal: input.signal ?? new AbortController().signal,
+  })
+  if (result.kind === 'cancelled') throw stoppedBeforeReady()
+  return builtSource(
+    'project-build',
+    { repositoryRoot, projectRoot, loadRoot: result.loadRoot },
+    {
+      tool: 'project',
+      folder: build.folder,
+      ...(build.script === undefined ? {} : { script: build.script }),
+      durationMs: result.durationMs,
+    },
+  )
+}
+
 /**
- * Prepares where a chrome-extension run's code comes from: the roots, the build (`wxt-build` only) and the rule that decides whether a stop's source ran.
- * Why: every difference between the two adapters lives here, so a later bundler adds one implementation instead of a branch in the resolver, the run, the debugger and the history.
+ * Prepares where a chrome-extension run's code comes from: the roots, the build (for the adapters that build) and the rule that decides whether a stop's source ran.
+ * Why: every difference between the adapters lives here, not in the resolver, the run, the debugger and the history.
  * Called by {@link resolveChromeExtensionRun} when it is not handed a source, and by the run before it arms its preparation bound, so a slow build never ends as a preparation failure.
- * @param input - The repository, the configuration and, for `wxt-build`, the private folder, the external Node and the cancellation.
- * @returns The source: for `chrome-mv3-unpacked` the three roots are the resolved extension root and the stop rules are today's; for `wxt-build` the load root is the build output and a stop is checked through its source maps.
- * @throws `STOP_DUPLICATE`, `INVALID_CONFIGURATION` for a root that leaves the repository or does not exist, and for `wxt-build` also `EXTENSION_BUILD_UNSUPPORTED`, `EXTENSION_BUILD_FAILED`, and `RUNTIME_FAILED` when the signal ended the build.
+ * @param input - The repository, the configuration and, for an adapter that builds, the private folder, the external Node and the cancellation.
+ * @returns The source: for `chrome-mv3-unpacked` the project and load roots are the resolved extension root and a stop is checked by the files its context loads; for the others the load root is the folder the build wrote and a stop is checked through its source maps.
+ * @throws `STOP_DUPLICATE`, `INVALID_CONFIGURATION` for a root that leaves the repository or does not exist, and for an adapter that builds also `EXTENSION_BUILD_UNSUPPORTED`, `EXTENSION_BUILD_FAILED`, and `RUNTIME_FAILED` when the signal ended the build.
  * @example
  * const source = await prepareExtensionSource({ repositoryRoot: '/repo', configuration })
  * source.loadRoot // => '/repo/ext' for an unpacked extension
@@ -235,8 +269,22 @@ async function prepareWxtSource(
 export async function prepareExtensionSource(
   input: PrepareExtensionSourceInput,
 ): Promise<ExtensionSource> {
-  assertNoDuplicateExtensionStops(input.configuration.stops)
-  return input.configuration.adapter === 'wxt-build'
-    ? prepareWxtSource(input)
-    : prepareUnpackedSource(input)
+  const { repositoryRoot, configuration } = input
+  assertNoDuplicateExtensionStops(configuration.stops)
+  if (configuration.adapter === 'chrome-mv3-unpacked')
+    return prepareUnpackedSource(input)
+  const projectRoot = await resolveExtensionRoot(
+    repositoryRoot,
+    configuration.extensionRoot,
+  )
+  // A stop that leaves the repository is refused before the build, with nothing started.
+  assertBuiltStopsInsideRepository(
+    repositoryRoot,
+    projectRoot,
+    configuration.stops,
+  )
+  // The schema gives `build` to the project-build adapter alone.
+  return configuration.build === undefined
+    ? prepareWxtSource(input, projectRoot)
+    : prepareProjectSource(input, projectRoot, configuration.build)
 }

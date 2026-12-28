@@ -7,18 +7,20 @@ import {
   STOP_REPLAY_MAX_ELEMENTS,
   BASH_SCRIPT_API,
   BASH_SCRIPT_PROFILE,
-  BASH_SCRIPT_RUN_TIMEOUT_MS,
-  BASH_SCRIPT_SOURCE_LIMIT_BYTES,
+  PROGRAM_RUNNING_TIMEOUT_MS,
   BASH_VALUE_MAX_CHARS,
   CONFIGURED_OBSERVATION_LIMIT,
+  EXPLAIN_A_STOP,
   OPEN_SAVED_REPLAY_HELP,
   REPOSITORY_RUN_TIMEOUT_MS,
   REPOSITORY_SOURCE_LIMIT_BYTES,
   SOURCE_RANGE_MAX_LINES,
+  SOURCE_WHOLE_ANSWER_LIMIT_BYTES,
 } from './constants'
 import { ERROR_RECOVERY } from './errors'
 import { citableEventsHelp } from './utils/citableEventsHelp'
 import { BASH_STOP_NOT_REACHED_NOTE } from './utils/describeBashScriptEnd'
+import { keptReplayHelp } from './utils/keptReplayHelp'
 
 /** Builds the `save` section: what is recorded, when a replay is complete, and how the chat saves its explanation. */
 function bashScriptSaveHelp() {
@@ -38,8 +40,9 @@ function bashScriptSaveHelp() {
       'Explain each stop in the chat while the run is paused there.',
       'Once the run reads ended, stopped or failed, read bashScript.history: unavailable or failed saves nothing.',
       citableEventsHelp('bashScript.historyUri', 'every stop and the end'),
-      'Call codebook_explain_node_history with expectedRevision 0 (or the current revision), citing every explained stop (with its sourceHash), the end, and any output you rely on (with its channel).',
-      "Say that the replay is saved only when bashScript.learningCoverage is complete and bashScript.captureMissing is empty; else name each missing part. Never mark the learner's understanding.",
+      'Call codebook_explain_node_history with expectedRevision 0 (or the current revision) and steps that answer the question. Each observed step cites the recorded entry it rests on: a stop (with its sourceHash), a line of the output (with its channel) or the end.',
+      keptReplayHelp('bashScript'),
+      "Never mark the learner's understanding.",
       `Tell the learner that Save learning replay in the status bar keeps the replay. ${OPEN_SAVED_REPLAY_HELP}`,
     ],
   }
@@ -67,9 +70,9 @@ export function bashScriptHelp() {
       'A trusted workspace.',
     ],
     sources: [
-      `A Bash file can be cited by the extension .sh or .bash, or without an extension by its first line: "#!/bin/bash", "#!/usr/bin/env bash", or "# shellcheck shell=bash" in a file others source. It may have up to ${BASH_SCRIPT_SOURCE_LIMIT_BYTES} bytes.`,
-      `codebook_source answers a file of more than ${REPOSITORY_SOURCE_LIMIT_BYTES} bytes only in ranges: find the function with your own search, then pass startLine and endLine (at most ${SOURCE_RANGE_MAX_LINES} lines). hash and lineCount are the whole file's, so cite with them.`,
-      'The script itself need not be cited: to explain a function of a file, run any script of the repository that sources that file, or a copy of its beginning, and stop in the cited file.',
+      `A stop lies in a Bash file: one with the extension .sh or .bash, or one without an extension whose first line says so: "#!/bin/bash", "#!/usr/bin/env bash", or "# shellcheck shell=bash" in a file others source. Like every source it may have up to ${REPOSITORY_SOURCE_LIMIT_BYTES} bytes.`,
+      `codebook_source answers a file of more than ${SOURCE_WHOLE_ANSWER_LIMIT_BYTES} bytes only in ranges: find the function with your own search, then pass startLine and endLine (at most ${SOURCE_RANGE_MAX_LINES} lines). hash and lineCount are the whole file's, so cite with them.`,
+      'The script itself need not be cited: to explain a function of a file, run any script of the repository that sources that file, and stop in the cited file.',
     ],
     refusedScripts: [
       'Refused: sh, zsh and other shells, and `--posix`, `-p`, `-x`, `-v`, `-n` or `-k` in the first line.',
@@ -91,7 +94,7 @@ export function bashScriptHelp() {
     ],
     values: [
       "Locals of the paused function, `$1` to `$#`, `$?`, `PIPESTATUS` and `PWD` belong to that function. Bash does not keep a calling function's locals apart: the editor lists them under Globals and Callers, and lower frames show their line only.",
-      "`$0`, `BASH_SOURCE`, `FUNCNAME`, `BASH_LINENO` and `LINENO` read as the script itself reads them at the stop's line, index 0 being the paused frame and each name in the form Bash has it (`bin/tool`, `./lib.sh`). `$0` is what one types to start the script: `./check.sh` when it lies in the folder of the run. Inspect `$0` and `BASH_SOURCE[0]` when the question is how a script finds its own place.",
+      "`$0`, `BASH_SOURCE`, `FUNCNAME`, `BASH_LINENO` and `LINENO` read as the script itself reads them at the stop's line, index 0 being the paused frame and each name in the form Bash has it (`bin/tool`, `./lib.sh`). `$0` is what one types to start the script: `./check.sh` when it lies in the folder of the run.",
       `Outside a function the editor opens Script variables: the first ${BASH_LISTED_VARIABLES_LIMIT} by name, and it says how many more there are. Ask for one of those by its name.`,
       `Inspect a name (\`files\`), an element (\`files[0]\`, \`count[apples]\`), or \`$1\`, \`$#\`, \`$?\`. A name that is not set reads as unavailable. When a value is there but Codebook cannot read it, \`unavailableReason\` says why: it works out no index such as \`files[i + 1]\` or \`files[-1]\`, and follows no name reference (\`local -n item=files\`), which shows as \`refers to files\`: ask for the name it refers to. A value of more than ${BASH_VALUE_MAX_CHARS} characters shows its length only.`,
       'A variable whose name can hold a secret (`API_TOKEN`, `password`) reads as [masked]; Codebook never asks the shell for its value. So does a credential that its shape gives away, whatever the variable is called: a cookie, a `Basic` value, the `code` in a URL, a password inside the JSON of an answer. Do not repeat such a text in the chat.',
@@ -99,10 +102,10 @@ export function bashScriptHelp() {
       "Step Over, Step Into, Step Out and Continue are the learner's, at any pause: the run then reads `learner-paused` where a step ended, with nothing captured there, and a step that reaches a declared stop reads `paused` at that stop. Pause and the Debug Console answer with a sentence and change nothing: declare a stop, or ask the learner to set a breakpoint, on the line you want to see. A breakpoint added while the script runs counts from its next pause on.",
     ],
     walkthrough: [
-      "1. Read the script and the functions the question is about, and publish an article that cites every stop's lines.",
+      "1. Read the script and the functions the question is about, and publish an article that cites every stop's lines; one short sentence of text is enough.",
       '2. Call `codebook_start` with `profile: "bash-script"` and a configuration like the example. Tell the learner first what the script does with these arguments.',
       '3. Read the run resource with `waitSeconds: 45`: it answers as soon as the editor asks the learner, the script pauses, or the run ends. At `confirming` ask the learner to answer the dialog and read again the same way; do not end your turn there and do not wait with a sleep command.',
-      '4. At each `paused` stop read `bashScript.pause` and explain it in the chat, then call `codebook_continue` with `bashScript.continueArguments` (`answer: "next"`).',
+      `4. At each \`paused\` stop read \`bashScript.pause\` and ${EXPLAIN_A_STOP}. Then call \`codebook_continue\` with \`bashScript.continueArguments\` (\`answer: "next"\`).`,
       '5. At `learner-paused` ask the learner to continue in the debugger, then read the run again.',
       '6. At `ended` read `bashScript.result` (`exitCode` beside `expectedExitCode`) and `bashScript.stopsNotReached`. Say so when a stop was not reached, with its note in `bashScript.stopsDeclined` or else `bashScript.stopsNotReachedNote`, and never explain its values.',
       '7. Save the explanation (section save), then call `codebook_stop`. The output stays in its terminal until the next run or a replay takes the column.',
@@ -134,7 +137,7 @@ export function bashScriptHelp() {
       ],
     },
     limits: {
-      runningTimeoutMs: BASH_SCRIPT_RUN_TIMEOUT_MS,
+      runningTimeoutMs: PROGRAM_RUNNING_TIMEOUT_MS,
       runTimeoutMs: REPOSITORY_RUN_TIMEOUT_MS,
       stops: CONFIGURED_OBSERVATION_LIMIT,
     },

@@ -46,7 +46,7 @@ export function rustCommandKind(
 
 /**
  * One `compiler-artifact` line of `cargo test --no-run --message-format=json`; the package stands in `/ws` unless `manifestPath` says where.
- * @example artifactLine({ packageId, name: 'fallow_types', kind: 'lib', srcPath, executable }) // => '{"reason":"compiler-artifact",…}\n'
+ * @example artifactLine({ packageId, name: 'pantry_types', kind: 'lib', srcPath, executable }) // => '{"reason":"compiler-artifact",…}\n'
  */
 export function artifactLine(artifact: {
   packageId: string
@@ -168,11 +168,11 @@ export function cargoRunnerRecord(
     environment: {
       ...environment,
       CARGO: '/Users/learner/.rustup/toolchains/1.100.0/bin/cargo',
-      CARGO_MANIFEST_DIR: workspace.packageRoots['fallow-types'] ?? '',
-      CARGO_PKG_NAME: 'fallow-types',
+      CARGO_MANIFEST_DIR: workspace.packageRoots['pantry-types'] ?? '',
+      CARGO_PKG_NAME: 'pantry-types',
       RUST_MIN_STACK: '16777216',
     },
-    folder: workspace.packageRoots['fallow-types'] ?? '',
+    folder: workspace.packageRoots['pantry-types'] ?? '',
     arguments: [workspace.binary, ...argumentsAfterDashes(request)],
   }
 }
@@ -200,14 +200,14 @@ export function runCaptureRunner(
       ...argumentsAfterDashes(control.request),
     ],
     {
-      cwd: workspace.packageRoots['fallow-types'],
+      cwd: workspace.packageRoots['pantry-types'],
       env: { ...environment, ...cargoVariables },
     },
   )
   control.exit(result.status)
 }
 
-/** The default answer of each command for the fixture workspace: the metadata, one test artifact of `fallow-types`, a recorder program (a script that exits 0), the runner's record, the test list. */
+/** The default answer of each command for the fixture workspace: the metadata, one test artifact of `pantry-types`, a recorder program (a script that exits 0), the runner's record, the test list. */
 function defaultScript(
   kind: RustCommandKind,
   workspace: RustWorkspace,
@@ -222,8 +222,8 @@ function defaultScript(
       return (control): void => {
         control.stdout(
           artifactLine({
-            packageId: workspace.packageIds['fallow-types'] ?? '',
-            name: 'fallow_types',
+            packageId: workspace.packageIds['pantry-types'] ?? '',
+            name: 'pantry_types',
             kind: 'lib',
             srcPath: workspace.file('crates/types/src/lib.rs'),
             executable: workspace.binary,
@@ -252,7 +252,7 @@ function defaultScript(
     case 'list':
       return (control): void => {
         control.stdout(
-          `${RUST_TEST_NAME}: test\nlevenshtein::tests::closest_match_keeps_case: test\n`,
+          `${RUST_TEST_NAME}: test\nnear_misses::tests::nearest_label_keeps_case: test\n`,
         )
         control.exit(0)
       }

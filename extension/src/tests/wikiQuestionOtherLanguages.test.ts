@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import type * as AnswerDeepWikiQuestionModule from '../utils/answerDeepWikiQuestion'
-import { declarationViewOf } from '../utils/declarationView'
+import { declarationOnLine } from '../utils/declarationOnLine'
 import { declaredNamesLineOf } from '../utils/declaredNamesLineOf'
 import { excerptLineOf } from '../utils/excerptLineOf'
 import { questionIdentifiersOf } from '../utils/questionIdentifiersOf'
@@ -65,61 +65,61 @@ async function excerptsFor(
   }
 }
 
-/** A long shell tool: 400 lines that mention `cmd_end`, then the function itself. */
-const DW_SCRIPT = [
+/** A shell tool too long to be sent whole: 1,000 lines that mention `stop_all`, then the function itself. */
+const TOOL_SCRIPT = [
   '#!/bin/bash',
-  ...Array.from({ length: 400 }, (_, index) => `# step ${index}: cmd_end end`),
+  ...Array.from({ length: 1_000 }, (_, index) =>
+    `# step ${index}: stop_all end`.padEnd(100, '.'),
+  ),
   '',
-  '# Ends the walkthrough and puts the windows back.',
-  'cmd_end() { # [--keep]',
+  '# Ends the run and puts the rows back.',
+  'stop_all() { # [--keep]',
   '  local keep=$1',
-  '  restore_windows "$keep"',
+  '  restore_rows "$keep"',
   '}',
   '',
-  'cmd_start() {',
+  'start_all() {',
   '  echo start',
   '}',
   '',
 ].join('\n')
 
-// Value: protects=a question that names a long script gets the function it asks about, comment and body, without a routing request; fails_when=the 400 lines that only mention the name fill the excerpt, or the script is not offered; no_claim=the model's answer
+// Value: protects=a question that names a long script gets the function it asks about, comment and body, without a routing request; fails_when=the 1,000 lines that only mention the name fill the excerpt, or the script is not offered; no_claim=the model's answer
 test('a question about a shell function in a named script gets its declaration and body', async (context) => {
   // Act
   const { excerpts, requests } = await excerptsFor(
     context,
     {
-      'scripts/dw': DW_SCRIPT,
+      'scripts/tool': TOOL_SCRIPT,
       // More sources than one request may hold, so an unnamed source would cost a routing request first.
       ...Object.fromEntries(
         Array.from({ length: 8 }, (_, index) => [
           `docs/${index}.md`,
-          'cmd_end ends it.\n',
+          'stop_all ends it.\n',
         ]),
       ),
     },
-    'What is `cmd_end` in scripts/dw?',
+    'What is `stop_all` in scripts/tool?',
   )
 
   // Assert
   assert.equal(requests, 1)
-  assert.equal(excerpts[0]?.path, 'scripts/dw')
+  assert.equal(excerpts[0]?.path, 'scripts/tool')
   const lines = excerpts[0]?.lines.split('\n') ?? []
-  assert.ok(
-    lines.includes('403: # Ends the walkthrough and puts the windows back.'),
-  )
-  assert.ok(lines.includes('404: cmd_end() { # [--keep]'))
-  assert.ok(lines.includes('406:   restore_windows "$keep"'))
+  assert.ok(lines.includes('1003: # Ends the run and puts the rows back.'))
+  assert.ok(lines.includes('1004: stop_all() { # [--keep]'))
+  assert.ok(lines.includes('1006:   restore_rows "$keep"'))
 })
 
 // Value: protects=a question about a Swift type gets its member's own declaration and shows Swift as written; fails_when=Swift is not offered, calls outrank the declaration, or the rewritten line reaches the model; no_claim=two extensions that declare one name
 test('a question about a Swift function in a named file gets its declaration as written', async (context) => {
   // Arrange
   const swift = [
-    'enum BorderGlow {',
-    ...Array.from({ length: 200 }, (_, index) => `  // glowAlpha at ${index}`),
+    'enum RowView {',
+    ...Array.from({ length: 200 }, (_, index) => `  // rowAlpha at ${index}`),
     '',
     '  /// How strong the light is.',
-    '  @objc private static func glowAlpha(depth: Double) -> Double {',
+    '  @objc private static func rowAlpha(depth: Double) -> Double {',
     '    return max(0, 1 - depth)',
     '  }',
     '}',
@@ -129,8 +129,8 @@ test('a question about a Swift function in a named file gets its declaration as 
   // Act
   const { excerpts } = await excerptsFor(
     context,
-    { 'hud/BorderGlow.swift': swift },
-    'How does glowAlpha in hud/BorderGlow.swift work?',
+    { 'views/RowView.swift': swift },
+    'How does rowAlpha in views/RowView.swift work?',
   )
 
   // Assert
@@ -138,7 +138,7 @@ test('a question about a Swift function in a named file gets its declaration as 
   assert.ok(lines.includes('203:   /// How strong the light is.'))
   assert.ok(
     lines.includes(
-      '204:   @objc private static func glowAlpha(depth: Double) -> Double {',
+      '204:   @objc private static func rowAlpha(depth: Double) -> Double {',
     ),
   )
   assert.ok(lines.includes('205:     return max(0, 1 - depth)'))
@@ -187,122 +187,119 @@ test('a very long line is cut in the excerpt', async (context) => {
   assert.ok(excerpts[0]?.lines.split('\n')[0]?.endsWith('…'))
 })
 
-// Value: protects=the declaration rules find Swift and shell declarations while every line keeps its number and indentation; fails_when=a modifier, attribute, `function` form, subshell body or comment sign is not read; no_claim=strings and here-documents that hold declarations
-test('Swift and shell lines read like the declarations the shared rules know', () => {
+// Value: protects=a value a question asks for is found where it is set, in the way each language sets one; fails_when=a language's values are not read, a type is taken for the name, or an argument, a comparison or a case of a switch counts as a declaration; no_claim=several values on one line
+test('a value is read from the line that declares it, in every language', () => {
   // Arrange
-  const swift = [
-    '@MainActor final class Bar: NSView {',
-    '  override class var cellClass: AnyClass? {',
-    '  fileprivate mutating func tick(now: Double) {',
-    '  protocol Host {',
-    'extension HUD {',
-    '  let functional = make()',
-    '  case failed(Error)',
-    '  case idle, busy',
-    '    case .idle:',
-    '    case let value:',
-  ]
-  const shell = [
-    '#!/bin/bash',
-    'cmd_end() { # ends it',
-    'function gui_lock {',
-    'inner() (',
-    ')',
-    '  # why',
-    'local list=(a b)',
-    'term_dir() { echo "$DW_HOME/term"; }',
-    'later()',
-    'readonly LIMIT_MS=500',
-    'run | grep x',
+  const rows: [path: string, line: string, name: string | undefined][] = [
+    ['a.ts', 'export const MAX_ROWS = 5', 'MAX_ROWS'],
+    ['a.ts', 'maxRows = 5', undefined],
+    ['a.rs', 'pub static mut MAX_ROWS: usize = 5;', 'MAX_ROWS'],
+    ['a.go', 'const MaxRows int = 5', 'MaxRows'],
+    ['a.kt', 'private const val MAX_ROWS = 5', 'MAX_ROWS'],
+    ['a.swift', '  fileprivate static let maxRows = 5', 'maxRows'],
+    ['a.swift', '  case idle, busy', 'idle'],
+    ['a.swift', '    case .idle:', undefined],
+    ['a.php', '    public const MAX_ROWS = 5;', 'MAX_ROWS'],
+    ['a.php', '    final public const int MAX_ROWS = 5;', 'MAX_ROWS'],
+    ['a.php', '    const string|int|null DEFAULT_ROW = null;', 'DEFAULT_ROW'],
+    ['a.php', '    const \\Shop\\Rows ALL_ROWS = self::A;', 'ALL_ROWS'],
+    ['a.ts', 'const rowsOf: Map<string, Row> = new Map()', 'rowsOf'],
+    ['a.py', 'größe = 5', 'größe'],
+    ['a.ts', 'const 一回分 = 5', '一回分'],
+    ['A.java', 'private static final int ZEILEN_GRÖSSE = 5;', 'ZEILEN_GRÖSSE'],
+    ['a.py', 'MAX_ROWS: int = 5', 'MAX_ROWS'],
+    ['a.py', '    max_rows=5,', undefined],
+    ['a.rb', 'MAX_ROWS = 5', 'MAX_ROWS'],
+    ['a.rb', 'if rows == 5', undefined],
+    ['scripts/tool', 'readonly MAX_ROWS=5', 'MAX_ROWS'],
+    ['A.java', 'private static final int MAX_ROWS = 5;', 'MAX_ROWS'],
+    ['A.java', 'rows = 5;', undefined],
+    ['A.cs', 'public const int MaxRows = 5;', 'MaxRows'],
+    ['a.c', '#define MAX_ROWS 5', 'MAX_ROWS'],
+    ['a.cpp', 'static const char *names[] = {', 'names'],
+    ['a.scala', 'lazy val maxRows = 5', 'maxRows'],
+    ['a.ts', '// const MAX_ROWS = 5', undefined],
   ]
 
-  // Act / Assert
-  assert.deepEqual(declarationViewOf(swift, 'hud/Bar.swift'), [
-    'class Bar: NSView {',
-    '  var cellClass: AnyClass? {',
-    '  function tick(now: Double) {',
-    '  class Host {',
-    'class HUD {',
-    '  let functional = make()',
-    '  const failed(Error)',
-    '  const idle, busy',
-    '    case .idle:',
-    '    case let value:',
-  ])
-  assert.deepEqual(declarationViewOf(shell, 'scripts/dw'), [
-    '#!/bin/bash',
-    'function cmd_end() {',
-    'function gui_lock() {',
-    'function inner() {',
-    '}',
-    '  // why',
-    'local list=(a b)',
-    'function term_dir() { echo "$DW_HOME/term"; }',
-    'function later()',
-    'const LIMIT_MS=500',
-    'run | grep x',
-  ])
+  // Act
+  const found = rows.map(([path, line]) => declarationOnLine(line, path))
+
+  // Assert
+  assert.deepEqual(
+    found.map((declared) => declared?.name),
+    rows.map(([, , name]) => name),
+  )
+  assert.ok(found.every((declared) => declared?.isUnit !== true))
 })
 
-// Value: protects=the routing request offers the functions of a long shell script, so a question in other words can be routed to one; fails_when=the names line reads the script as JavaScript; no_claim=which name the model picks
-test('the names a long shell script declares are offered for routing', () => {
+// Value: protects=a function whose name is written in another script or behind type parameters is found where it is declared; fails_when=a name ends at its first letter outside a to z, or the first type of a line is taken for the name; no_claim=names outside the Basic Multilingual Plane
+test('a function is read from the line that declares it, whatever script its name is in', () => {
+  // Arrange
+  const rows: [path: string, line: string, name: string | undefined][] = [
+    ['a.py', 'def größe(tür):', 'größe'],
+    ['a.ts', 'export function 減らす(数: number) {', '減らす'],
+    ['a.ts', '  async 減らす(数: number): Promise<void> {', '減らす'],
+    ['A.java', '  public int größe(int tür) {', 'größe'],
+    ['A.cs', '  Map<Key> Load<T, U<V>>(T key) {', 'Load'],
+    ['a.go', 'func (s *Server) Öffne(w Writer) {', 'Öffne'],
+    ['a.ts', '  減らす(数)', undefined],
+  ]
+
+  // Act
+  const found = rows.map(([path, line]) => declarationOnLine(line, path))
+
+  // Assert
+  assert.deepEqual(
+    found.map((declared) => declared?.name),
+    rows.map(([, , name]) => name),
+  )
+})
+
+// Value: protects=the routing request offers the functions of a shell script, so a question in other words can be routed to one; fails_when=the names line reads the script as JavaScript; no_claim=which name the model picks
+test('the names a shell script declares are offered for routing', () => {
   // Arrange
   const lines = [
     '#!/bin/bash',
     ...Array.from({ length: 100 }, () => 'echo step'),
-    'cmd_end() {',
+    'stop_all() {',
     '}',
-    'term_dir() { echo "$DW_HOME"; }',
-    'function gui_lock',
+    'term_dir() { echo "$TOOL_HOME"; }',
+    'function hold_lock',
     '{',
     '}',
   ]
 
   // Act
-  const line = declaredNamesLineOf([{ path: 'scripts/dw', lines }])
+  const line = declaredNamesLineOf([{ path: 'scripts/tool', lines }])
 
   // Assert
   assert.equal(
     line,
-    'Declared in long sources: {"scripts/dw":["cmd_end","term_dir","gui_lock"]}',
+    'Declared names: {"scripts/tool":["stop_all","term_dir","hold_lock"]}',
   )
-})
-
-// Value: protects=TypeScript, JavaScript, Rust and Node scripts keep the rules they had; fails_when=a method or field named func, extension or actor, a private #field or a Rust attribute is rewritten; no_claim=none beyond protects
-test('sources of other languages are read unchanged', () => {
-  // Arrange
-  const lines = [
-    '#!/usr/bin/env node',
-    '  func(a) {',
-    '  extension = 1',
-    '  actor: string',
-    '  #count = 0',
-    '#[test]',
-  ]
-
-  // Act / Assert
-  for (const path of ['src/a.ts', 'src/a.rs', 'scripts/tool', undefined])
-    assert.equal(declarationViewOf(lines, path), lines)
 })
 
 // Value: protects=only names that look like code steer the excerpt of a named file; fails_when=plain words or the words of the file's own path count, a member name loses its last part, or an acronym name is missed; no_claim=whether the source declares them
 test('a question names its identifiers by backticks, members, underscores and capitals, never by its file', () => {
   // Arrange
   const cases: [string, string[], string[]][] = [
-    ['What is cmd_end in scripts/dw?', ['scripts/dw'], ['cmd_end']],
-    ['How does `tick` move BorderGlow, and when?', [], ['tick', 'borderglow']],
+    ['What is stop_all in scripts/tool?', ['scripts/tool'], ['stop_all']],
+    ['How does `tick` move RowView, and when?', [], ['tick', 'rowview']],
     ['How does src/useCart.ts save the total?', ['src/useCart.ts'], []],
     [
-      'What does `CodePreviews.pin()` do in hud/CodePreview.swift?',
-      ['hud/CodePreview.swift'],
-      ['codepreviews.pin', 'pin'],
+      'What does `RowViews.pin()` do in views/RowView.swift?',
+      ['views/RowView.swift'],
+      ['rowviews.pin', 'pin'],
     ],
     ['How does RGBAColor work?', [], ['rgbacolor']],
-    ['scripts/dwのcmd_endは何をする？', ['scripts/dw'], ['cmd_end']],
+    ['scripts/toolのstop_allは何をする？', ['scripts/tool'], ['stop_all']],
     ['How does saving work?', [], []],
+    ['What does `größe` do, and what `減らす()`?', [], ['größe', '減らす']],
+    ['maxGrößeは何をする？', [], ['maxgröße']],
+    ['在庫を減らすのはどこ？', [], []],
     // The name of a script inside an identifier is a part of the identifier.
     ['What does build_project in ./build do?', ['build'], ['build_project']],
-    ['What does `dw_build` do in `build`?', ['build'], ['dw_build']],
+    ['What does `tool_build` do in `build`?', ['build'], ['tool_build']],
   ]
 
   // Act
@@ -317,25 +314,25 @@ test('a question names its identifiers by backticks, members, underscores and ca
   )
 })
 
-// Value: protects=a one-line shell function reaches the model (desktop-walkthrough's scripts/dw has 38); fails_when=only a function whose brace ends the line is a declaration; no_claim=the model's answer
+// Value: protects=a one-line shell function reaches the model; fails_when=only a function whose brace ends the line is a declaration; no_claim=the model's answer
 test('a question about a one-line shell function gets its line', async (context) => {
   // Arrange
-  const script = DW_SCRIPT.replace(
-    'cmd_start() {',
-    'term_dir() { echo "$DW_HOME/term"; }\ncmd_start() {',
-  ).replaceAll('cmd_end end', 'term_dir end')
+  const script = TOOL_SCRIPT.replace(
+    'start_all() {',
+    'term_dir() { echo "$TOOL_HOME/term"; }\nstart_all() {',
+  ).replaceAll('stop_all end', 'term_dir end')
 
   // Act
   const { excerpts } = await excerptsFor(
     context,
-    { 'scripts/dw': script },
-    'What does term_dir in scripts/dw do?',
+    { 'scripts/tool': script },
+    'What does term_dir in scripts/tool do?',
   )
 
   // Assert
   assert.match(
     excerpts[0]?.lines ?? '',
-    /^\d+: term_dir\(\) \{ echo "\$DW_HOME\/term"; \}$/m,
+    /^\d+: term_dir\(\) \{ echo "\$TOOL_HOME\/term"; \}$/m,
   )
 })
 
@@ -343,11 +340,11 @@ test('a question about a one-line shell function gets its line', async (context)
 test('a question word that is a Swift keyword finds the line that holds it', async (context) => {
   // Arrange
   const swift = [
-    'final class Explainer {',
+    'final class Detail {',
     ...Array.from({ length: 200 }, (_, index) => `  let value${index} = 0`),
     '}',
     '',
-    'extension HUD {',
+    'extension Panel {',
     '}',
     '',
   ].join('\n')
@@ -355,40 +352,12 @@ test('a question word that is a Swift keyword finds the line that holds it', asy
   // Act
   const { excerpts } = await excerptsFor(
     context,
-    { 'hud/Explainer.swift': swift },
-    'What does the extension in hud/Explainer.swift add?',
+    { 'views/Detail.swift': swift },
+    'What does the extension in views/Detail.swift add?',
   )
 
   // Assert
-  assert.ok(excerpts[0]?.lines.includes('204: extension HUD {'))
-})
-
-// Value: protects=TypeScript excerpts stay as they were when a question only names its file; fails_when=useCart from src/useCart.ts counts as an identifier and its long function takes the lines that answer; no_claim=questions that name an identifier themselves
-test('the name of a TypeScript file in a question does not crowd out the lines that answer it', async (context) => {
-  // Arrange
-  const source = [
-    'export function useCart() {',
-    ...Array.from({ length: 150 }, (_, index) => `  step(${index})`),
-    '}',
-    '',
-    'function persist() {',
-    ...Array.from({ length: 68 }, (_, index) => `  save(total, ${index})`),
-    '}',
-    '',
-  ].join('\n')
-
-  // Act
-  const { excerpts } = await excerptsFor(
-    context,
-    { 'src/useCart.ts': source },
-    'How does src/useCart.ts save the total?',
-  )
-
-  // Assert
-  const answering = (excerpts[0]?.lines.split('\n') ?? []).filter((line) =>
-    line.includes('save(total,'),
-  )
-  assert.equal(answering.length, 68)
+  assert.ok(excerpts[0]?.lines.includes('204: extension Panel {'))
 })
 
 // Value: protects=a repository's root script named like a word leaves the routing step on; fails_when=`build` in a sentence counts as naming the script; no_claim=what the router answers
@@ -503,6 +472,24 @@ test('cutting long lines for a question of 600 words stays quick', () => {
   assert.ok(performance.now() - started < 3_000)
 })
 
+// Value: protects=a file of long words, such as an encoded one with a code file's name, does not stop the editor for many seconds at a question; fails_when=a pattern begins anew at each letter of a word (20,000 such lines took 18 s); no_claim=the time of ordinary files
+test('20,000 lines of one long word each are read at once', () => {
+  // Arrange
+  const word = 'a'.repeat(985)
+  const lines = [`${word}.(`, `${word}(`, `x ${word} =(`, `${word}<(`]
+  const started = performance.now()
+
+  // Act
+  for (const path of ['a.ts', 'A.java', 'scripts/tool', 'a.php'])
+    for (const line of lines)
+      for (let count = 0; count < 1_250; count += 1)
+        declarationOnLine(line, path)
+
+  // Assert
+  // gstack-timing-ok: a reading that is not linear takes minutes, this one far under a second
+  assert.ok(performance.now() - started < 10_000)
+})
+
 // Value: protects=one hostile or damaged line of a shell file cannot freeze the editor for every question; fails_when=the time grows with the square of the spaces (12 s for 152 KB in the first version); no_claim=the time of ordinary files
 test('a shell line with hundreds of thousands of spaces is read at once', () => {
   // Arrange
@@ -521,8 +508,8 @@ test('a shell line with hundreds of thousands of spaces is read at once', () => 
   const started = performance.now()
 
   // Act
-  declarationViewOf(lines, 'scripts/build.sh')
-  declarationViewOf(lines, 'hud/Build.swift')
+  for (const path of ['scripts/build.sh', 'src/Build.swift', 'src/Build.java'])
+    for (const line of lines) declarationOnLine(line, path)
 
   // Assert
   assert.ok(performance.now() - started < 1_000)

@@ -8,7 +8,6 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import {
   DEFAULT_SOURCE_MAP_LIMITS,
   SOURCE_MAP_LIMIT_FIELD,
-  type SourceMapLimits,
 } from '../sourceMapLimits'
 import {
   staticPageMapLimitRefusal,
@@ -26,6 +25,7 @@ import { readRepositoryBuildText } from './readRepositoryBuildText'
 import { readStaticPageHtml } from './readStaticPageHtml'
 import { staticPageEntryFile } from './readStaticPageReadiness'
 import type { ResolvedPackage } from './resolveNextPackage'
+import { scanLimitOf } from './scanLimitOf'
 import { sourceMapMappedPositions } from './sourceMapMappedPositions'
 
 /** What {@link sealStaticPageScript} needs to seal one stop of the page's own scripts. */
@@ -41,8 +41,6 @@ export type StaticPageSealRequest = Readonly<{
   /** The configured entry path (`/` when none). */
   entryPath: string
   signal: AbortSignal
-  /** The size limits the scan of the identity map stops at; today's shared limits when absent. */
-  limits?: SourceMapLimits
 }>
 
 /**
@@ -76,10 +74,10 @@ async function readServedBytes(
 
 /**
  * Refuses a stop whose line the identity map does not place within the scan's limits.
- * Called by {@link sealStaticPageScript}; one limits object feeds both the scan and the refusal, so the reported number is the enforced one.
+ * Called by {@link sealStaticPageScript}.
  * @param sourceMap - The identity map text of the stop's script.
- * @param request - The seal request: the stop, its citation end and the optional limits.
- * @throws The unmapped-line refusal when the whole map was read and holds no position; the map-limit refusal naming the enforced segment limit when the scan stopped first.
+ * @param request - The seal request: the stop and its citation end.
+ * @throws The unmapped-line refusal when the whole map was read and holds no position; the map-limit refusal naming the limit reached when the scan stopped first.
  * @example assertStopIsMapped(sourceMap, request) // returns when the stop line has a mapped position
  */
 function assertStopIsMapped(
@@ -87,14 +85,12 @@ function assertStopIsMapped(
   request: StaticPageSealRequest,
 ): void {
   const { source, citationEndLine } = request
-  const limits = request.limits ?? DEFAULT_SOURCE_MAP_LIMITS
+  const { mappings } = JSON.parse(sourceMap)
   const scan = sourceMapMappedPositions(
-    JSON.parse(sourceMap).mappings,
+    mappings,
     0,
     source.line,
     citationEndLine,
-    undefined,
-    limits,
   )
   if (scan.positions.length) return
   if (scan.complete)
@@ -103,9 +99,10 @@ function assertStopIsMapped(
       source.line,
       citationEndLine,
     )
+  const reached = scanLimitOf(mappings)
   throw staticPageMapLimitRefusal(
-    'mapped-position-segments',
-    limits[SOURCE_MAP_LIMIT_FIELD['mapped-position-segments']],
+    reached,
+    DEFAULT_SOURCE_MAP_LIMITS[SOURCE_MAP_LIMIT_FIELD[reached]],
   )
 }
 

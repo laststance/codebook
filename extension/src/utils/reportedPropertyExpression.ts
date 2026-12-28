@@ -5,10 +5,10 @@ import { REPOSITORY_LITERAL_LIMIT_CHARS } from '../constants'
  *
  * Why it exists: a value of a reactive proxy (a Vue or MobX array, an Immer draft) is refused as a possible side effect, because its `get` trap records who reads it, yet the proxy names the same property and value when it is asked for the property itself. The debugger evaluates the expression under the same side-effect check, so a proxy whose own answer runs such code (a Solid store) stays unavailable. The object behind the proxy (`[[Target]]`) is never read instead: a library may put an empty array there while its proxy shows two entries. Called by {@link inspectConfiguredValues} after the plain read was refused.
  *
- * @param path - The path to read, with at least one member (`todos.length`).
+ * @param path - The path to read, with at least one member (`items.length`).
  * @param mode - `value` for the value, `type` for its `typeof`.
  * @returns The expression; it answers a bounded primitive (or its type), and `undefined` for an accessor, a missing property, a function's property, an object or an unbounded value.
- * @example reportedPropertyExpression('todos.length', 'value') // evaluates to 4 for an Immer draft of four entries
+ * @example reportedPropertyExpression('items.length', 'value') // evaluates to 4 for an Immer draft of four entries
  */
 export function reportedPropertyExpression(
   path: string,

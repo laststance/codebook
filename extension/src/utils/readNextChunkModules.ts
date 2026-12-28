@@ -19,12 +19,12 @@ import type {
 /**
  * Reads one chunk of the Next build and decodes its eval modules, once per run and chunk generation: a second stop in the same unchanged chunk takes the cached modules without reading the file again.
  * Called by {@link readPagesDevelopmentBundle} for the page and `_app` chunks (with the owned server as fallback when no file exists), by {@link readNextServerOnlyReason} for the page's server compile and by {@link readPagesServerBundle} for the compile and the server chunks it requires.
- * @param step - The discovery step, which charges reads to the run's budget; its root is the Next package root, so the chunk is read from the package's own `.next/dev`.
+ * @param step - The discovery step, which charges reads to the run's budget; its root is the Next package root, so the chunk is read from the package's own build folder.
  * @param cache - The run's discovery cache.
- * @param chunkPath - The chunk's path in `.next/dev`, e.g. `static/chunks/pages/index.js`.
+ * @param chunkPath - The chunk's path in the build folder, e.g. `static/chunks/pages/index.js`.
  * @param fetchChunk - Fetches the chunk from the owned server when no file of it exists; without it an absent chunk is `undefined`.
  * @returns The decoded chunk, or `undefined` when no file exists and no fetcher is given.
- * @throws `Declared chunk escapes the selected build` for a path outside `.next/dev`; `Build file changed during acquisition` when the file changed while it was read; read, budget and decoding failures.
+ * @throws `Declared chunk escapes the selected build` for a path outside it; `Build file changed during acquisition` when the file changed while it was read; read, budget and decoding failures.
  * @example
  * (await readNextChunkModules(step, cache, 'static/chunks/pages/index.js'))?.moduleTexts.length // => 8
  */
@@ -34,7 +34,7 @@ export async function readNextChunkModules(
   chunkPath: string,
   fetchChunk?: NextPagesChunkFetcher,
 ): Promise<NextPagesChunkModules | undefined> {
-  const buildRoot = resolve(step.root, '.next/dev'),
+  const buildRoot = resolve(step.root, step.buildFolder),
     absolutePath = resolve(buildRoot, chunkPath)
   if (!absolutePath.startsWith(`${buildRoot}${sep}`))
     throw new Error('Declared chunk escapes the selected build')
@@ -57,7 +57,7 @@ export async function readNextChunkModules(
  * Returns the cached decoded chunk of a generation, or reads and decodes it and caches the result; called by {@link readNextChunkModules}.
  * @param step - The discovery step, whose deadline bounds decoding.
  * @param cache - The run's discovery cache.
- * @param location - The chunk's path in `.next/dev` (the cache key) and its absolute path.
+ * @param location - The chunk's path in the build folder (the cache key) and its absolute path.
  * @param generation - The generation the bytes will have.
  * @param read - Reads the chunk's text.
  * @returns The decoded chunk.

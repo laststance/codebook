@@ -111,18 +111,78 @@ test('a click title of 81 characters is refused and 80 is accepted', () => {
   assert.match(refusal.message, /^configuration\.clicks\[0\]\.title: /)
 })
 
-test('zero clicks and four clicks are both refused', () => {
-  // protects=the 1-3 click range; fails_when=a bound moves; no_claim=nothing about the selectors
+test('zero actions and nine actions are both refused, and eight are accepted', () => {
+  // protects=an extension run performs as many actions as a page run; fails_when=a bound moves; no_claim=nothing about the selectors
   // Arrange
   const click = { title: 'Press', selector: '#go' }
   // Act
   const none = refusalOf(baselineConfiguration({ clicks: [] }))
-  const four = refusalOf(
-    baselineConfiguration({ clicks: [click, click, click, click] }),
+  const nine = refusalOf(
+    baselineConfiguration({ clicks: Array.from({ length: 9 }, () => click) }),
+  )
+  const eight = chromeExtensionConfigSchema.safeParse(
+    baselineConfiguration({ clicks: Array.from({ length: 8 }, () => click) }),
   )
   // Assert
   assert.match(none.message, /^configuration\.clicks: /)
-  assert.match(four.message, /^configuration\.clicks: /)
+  assert.match(nine.message, /^configuration\.clicks: /)
+  assert.equal(eight.success, true)
+})
+
+test('text, choose and press take the fields of a page run and refuse those of another kind', () => {
+  // protects=the page run's kinds with their own fields; fails_when=a kind is lost, or a field of another kind is dropped without a word; no_claim=what the actions do in Chrome
+  // Arrange
+  const accepted = [
+    { title: 'Type', kind: 'text', selector: '#q', text: 'tea' },
+    { title: 'Pick', kind: 'choose', selector: '#size', value: 'large' },
+    { title: 'Send', kind: 'press', key: 'Enter' },
+    { title: 'Find', kind: 'press', key: 'Control+k', selector: '#q' },
+  ]
+  const refused = [
+    { title: 'Type', kind: 'text', selector: '#q' },
+    { title: 'Pick', kind: 'choose', selector: '#size', text: 'large' },
+    { title: 'Send', kind: 'press', key: 'NoSuchKey' },
+    { title: 'Press', selector: '#go', key: 'Enter' },
+  ]
+  // Act
+  const results = [accepted, refused].map((clicks) =>
+    clicks.map(
+      (click) =>
+        chromeExtensionConfigSchema.safeParse(
+          baselineConfiguration({ clicks: [click] }),
+        ).success,
+    ),
+  )
+  // Assert
+  assert.deepEqual(results, [
+    [true, true, true, true],
+    [false, false, false, false],
+  ])
+})
+
+test('build belongs to the project-build adapter alone, and its arguments to a script', () => {
+  // protects=a declaration that would build something else than it says is refused; fails_when=a build is ignored, or project-build starts without one; no_claim=that the script or the folder exists
+  // Arrange
+  const build = { folder: 'dist', script: 'build', arguments: ['--sourcemap'] }
+  const parses = (overrides: Record<string, unknown>): boolean =>
+    chromeExtensionConfigSchema.safeParse(baselineConfiguration(overrides))
+      .success
+  // Act, Assert
+  assert.equal(parses({ adapter: 'project-build', build }), true)
+  assert.equal(
+    parses({ adapter: 'project-build', build: { folder: 'dist' } }),
+    true,
+  )
+  assert.equal(parses({ adapter: 'project-build' }), false)
+  assert.equal(parses({ build }), false)
+  assert.equal(parses({ adapter: 'wxt-build', build }), false)
+  assert.equal(
+    parses({
+      adapter: 'project-build',
+      build: { folder: 'dist', arguments: ['--sourcemap'] },
+    }),
+    false,
+  )
 })
 
 test('two inputs on the same selector in one click are refused', () => {
@@ -161,14 +221,14 @@ test('a dialog answer other than accept or dismiss is refused', () => {
   assert.match(refusal.message, /^configuration\.clicks\[0\]\.dialog: /)
 })
 
-test('five stops, a line of zero and an unknown context are each refused', () => {
-  // protects=stop bounds 1-4, 1-based lines, two contexts; fails_when=a bound moves; no_claim=the lines exist
+test('nine stops, a line of zero and an unknown context are each refused', () => {
+  // protects=stop bounds 1-8, 1-based lines, two contexts; fails_when=a bound moves; no_claim=the lines exist
   // Arrange
   const stop = { path: 'popup/popup.js', line: 2, context: 'page' }
   // Act
-  const five = refusalOf(
+  const nine = refusalOf(
     baselineConfiguration({
-      stops: [1, 2, 3, 4, 5].map((line) => ({ ...stop, line })),
+      stops: [1, 2, 3, 4, 5, 6, 7, 8, 9].map((line) => ({ ...stop, line })),
     }),
   )
   const zero = refusalOf(
@@ -178,7 +238,7 @@ test('five stops, a line of zero and an unknown context are each refused', () =>
     baselineConfiguration({ stops: [{ ...stop, context: 'content-script' }] }),
   )
   // Assert
-  assert.match(five.message, /^configuration\.stops: /)
+  assert.match(nine.message, /^configuration\.stops: /)
   assert.match(zero.message, /^configuration\.stops\[0\]\.line: /)
   assert.match(context.message, /^configuration\.stops\[0\]\.context: /)
 })
@@ -379,7 +439,7 @@ test('a wxt-build configuration with a source-file stop and a page surface parse
   // Arrange
   const raw = baselineConfiguration({
     adapter: 'wxt-build',
-    extensionRoot: 'browser-extension',
+    extensionRoot: 'web-extension',
     surface: { kind: 'page', path: 'options.html' },
     stops: [
       { path: 'src/entrypoints/options/App.tsx', line: 64, context: 'page' },
@@ -411,7 +471,7 @@ test('a wxt-build stop in node_modules is refused with its field path', () => {
   // Arrange
   const raw = baselineConfiguration({
     adapter: 'wxt-build',
-    extensionRoot: 'browser-extension',
+    extensionRoot: 'web-extension',
     stops: [
       { path: 'src/background.ts', line: 1, context: 'service-worker' },
       { path: 'src\\node_modules\\lib\\index.js', line: 2, context: 'page' },

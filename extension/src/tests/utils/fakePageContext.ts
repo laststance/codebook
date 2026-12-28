@@ -15,7 +15,7 @@ export type FakePageElement = {
  * Why it exists: tests that evaluate the run's own condition expression against a page before and after an operation need the same minimal DOM. Called by {@link configuredRuntimeHarness} and the quick-start guard test.
  * @param elements - What the page shows, each under the selector that matches it.
  * @returns The context object for `runInNewContext`.
- * @example runInNewContext(expression, fakePageContext([{ selector: 'h1', textContent: 'Invoices' }]))
+ * @example runInNewContext(expression, fakePageContext([{ selector: 'h1', textContent: 'Bookings' }]))
  */
 export function fakePageContext(
   elements: readonly FakePageElement[],

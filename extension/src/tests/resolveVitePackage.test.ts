@@ -73,7 +73,7 @@ test('a Vite packageRoot that is missing, a file, a link out or outside the repo
   for (const declared of declaredValues) {
     const error = await refusalOf(() =>
       resolveVitePackage(root, declared, {
-        suggest: () => ['examples/react/basic'],
+        suggest: () => ['examples/starter/basic'],
       }),
     )
     answers.push([declared, error.code, error.details])
@@ -87,7 +87,7 @@ test('a Vite packageRoot that is missing, a file, a link out or outside the repo
         field: 'packageRoot',
         packageRoot: 'missing/app',
         reason: 'missing',
-        suggestions: ['examples/react/basic'],
+        suggestions: ['examples/starter/basic'],
         sideEffects: 'none',
       },
     ],
@@ -98,7 +98,7 @@ test('a Vite packageRoot that is missing, a file, a link out or outside the repo
         field: 'packageRoot',
         packageRoot: 'file.txt',
         reason: 'not-a-folder',
-        suggestions: ['examples/react/basic'],
+        suggestions: ['examples/starter/basic'],
         sideEffects: 'none',
       },
     ],
@@ -109,7 +109,7 @@ test('a Vite packageRoot that is missing, a file, a link out or outside the repo
         field: 'packageRoot',
         packageRoot: 'escape',
         reason: 'link-leaves-repository',
-        suggestions: ['examples/react/basic'],
+        suggestions: ['examples/starter/basic'],
         sideEffects: 'none',
       },
     ],
@@ -120,7 +120,7 @@ test('a Vite packageRoot that is missing, a file, a link out or outside the repo
         field: 'packageRoot',
         packageRoot: '../elsewhere',
         reason: 'outside-repository',
-        suggestions: ['examples/react/basic'],
+        suggestions: ['examples/starter/basic'],
         sideEffects: 'none',
       },
     ],
@@ -156,29 +156,29 @@ test('a Vite packageRoot that is a Vitest-only package, has no vite or has no ma
 test('a Vite app with an accepted dev script or with an index.html resolves to its folder and maps paths', async (context) => {
   // Arrange
   const root = await makeRepository(context)
-  await viteManifest(join(root, 'examples/react/basic'), { dev: 'vite' })
-  await viteManifest(join(root, 'examples/react/static'))
-  await put(join(root, 'examples/react/static/index.html'), '<html></html>')
+  await viteManifest(join(root, 'examples/starter/basic'), { dev: 'vite' })
+  await viteManifest(join(root, 'examples/starter/static'))
+  await put(join(root, 'examples/starter/static/index.html'), '<html></html>')
   // Act
-  const withScript = await resolveVitePackage(root, 'examples/react/basic')
-  const withPage = await resolveVitePackage(root, 'examples/react/static')
+  const withScript = await resolveVitePackage(root, 'examples/starter/basic')
+  const withPage = await resolveVitePackage(root, 'examples/starter/static')
   // Assert
-  assert.equal(withScript.packageRoot, join(root, 'examples/react/basic'))
-  assert.equal(withScript.packageRootRelative, 'examples/react/basic')
+  assert.equal(withScript.packageRoot, join(root, 'examples/starter/basic'))
+  assert.equal(withScript.packageRootRelative, 'examples/starter/basic')
   assert.equal(withScript.isRoot, false)
   assert.equal(
-    withScript.toPackageRelative('examples/react/basic/src/index.tsx'),
+    withScript.toPackageRelative('examples/starter/basic/src/index.tsx'),
     'src/index.tsx',
   )
   assert.equal(
-    withScript.toPackageRelative('examples/react/static/src/index.tsx'),
+    withScript.toPackageRelative('examples/starter/static/src/index.tsx'),
     undefined,
   )
   assert.equal(
     withScript.toRepositoryRelative('src/index.tsx'),
-    'examples/react/basic/src/index.tsx',
+    'examples/starter/basic/src/index.tsx',
   )
-  assert.equal(withPage.packageRootRelative, 'examples/react/static')
+  assert.equal(withPage.packageRootRelative, 'examples/starter/static')
 })
 
 // protects=AC 1 (root run unchanged): an absent or "." packageRoot is the root package without any disk check, and a packageRoot that links to the repository root is the root; fails_when=the root app is judged by the nested rules or loses isRoot; no_claim=a root run's launch
@@ -201,16 +201,16 @@ test('an absent or dot packageRoot is the root package and a link to the root is
 // protects=AC 2 (stop outside the app): the refusal is VITE_SEAL_FAILED with reason outside-package, every file, the package root and sideEffects none, and a recovery that names fields and says nothing was started; fails_when=the code, reason or details differ from the Next twin, or the recovery claims a started server; no_claim=that the run finds the files (the run's own test)
 test('a stop outside the Vite app is refused with VITE_SEAL_FAILED and reason outside-package', () => {
   // Arrange
-  const files = ['packages/query-core/src/a.ts', 'packages/query-core/src/b.ts']
+  const files = ['packages/cache-core/src/a.ts', 'packages/cache-core/src/b.ts']
   // Act
-  const refusal = viteOutsidePackageRefusal('examples/react/basic', files)
+  const refusal = viteOutsidePackageRefusal('examples/starter/basic', files)
   const described = refusal.describe()
   // Assert
   assert.equal(refusal.code, 'VITE_SEAL_FAILED')
   assert.deepEqual(refusal.details, {
     reason: 'outside-package',
     files,
-    packageRoot: 'examples/react/basic',
+    packageRoot: 'examples/starter/basic',
     sideEffects: 'none',
   })
   assert.match(described.recovery, /Nothing was started/)
@@ -242,7 +242,7 @@ test('a Vite packageRoot below a folder that cannot be read is refused as unread
 test('the start preflight of a nested vite-dev run is judged by its folder and not by the root', async (context) => {
   // Arrange
   const root = await makeRepository(context)
-  await viteManifest(join(root, 'examples/react/basic'), { dev: 'vite' })
+  await viteManifest(join(root, 'examples/starter/basic'), { dev: 'vite' })
   await put(join(root, 'tools/cli/package.json'), '{"name":"cli"}')
   const shared = { ready: true, missing: [] as string[] }
   const configuration = (packageRoot?: string) => ({
@@ -253,7 +253,7 @@ test('the start preflight of a nested vite-dev run is judged by its folder and n
   const nested = await selectedVitePackageStartPrerequisites(
     shared,
     'repository-browser',
-    configuration('examples/react/basic'),
+    configuration('examples/starter/basic'),
     root,
   )
   const rootStart = await selectedVitePackageStartPrerequisites(
@@ -280,7 +280,7 @@ test('the start preflight of a nested vite-dev run is judged by its folder and n
 test('a nested vite-dev start waits while a managed run is preparing', async (context) => {
   // Arrange
   const root = await makeRepository(context)
-  await viteManifest(join(root, 'examples/react/basic'), { dev: 'vite' })
+  await viteManifest(join(root, 'examples/starter/basic'), { dev: 'vite' })
   const prerequisites = {
     ready: true,
     missing: [] as string[],
@@ -295,7 +295,7 @@ test('a nested vite-dev start waits while a managed run is preparing', async (co
   const nested = await selectedVitePackageStartPrerequisites(
     prerequisites,
     'repository-browser',
-    { adapter: 'vite-dev', packageRoot: 'examples/react/basic' },
+    { adapter: 'vite-dev', packageRoot: 'examples/starter/basic' },
     root,
   )
   // Assert

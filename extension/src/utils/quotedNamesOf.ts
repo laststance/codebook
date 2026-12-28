@@ -5,7 +5,6 @@ import type { ZeroBasedLine } from '../domainTypes'
 
 import { codeOnlyLines } from './codeOnlyLines'
 import { matchesRouteIdentifier } from './matchesRouteIdentifier'
-import type { ModuleBinding } from './moduleBindingsOf'
 import { splitNameIntoWords } from './splitNameIntoWords'
 
 /** A source a Wiki question quotes, with the lines it quotes. */
@@ -13,14 +12,12 @@ export type QuotedSource = {
   path: string
   lines: readonly string[]
   selectedLines: readonly number[]
-  /** What it imports, when its lines do not show it ({@link maskSecretSourceValues}). */
-  imports?: { bindings: ModuleBinding[] }
 }
 
 /** A name that a quoted line of code uses. */
 export type QuotedName<Source extends QuotedSource> = {
   name: string
-  /** The name before the dot: `ActingRule` in `ActingRule.notchMargin`. */
+  /** The name before the dot: `LayoutRule` in `LayoutRule.sideMargin`. */
   owner?: string
   source: Source
   /** The first quoted line that uses the name. */
@@ -51,12 +48,12 @@ const LANGUAGE_WORDS: ReadonlySet<string> = new Set(
     .split(/\s+/)
     .filter(Boolean),
 )
-/** A constant by its form: `OUTPUT_ROWS`. */
-const CONSTANT_NAME = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/
+/** A constant by its form: `VISIBLE_ROWS`. */
+const CONSTANT_NAME = /^\p{Lu}[\p{Lu}\d]*(?:_[\p{Lu}\d]+)*$/u
 /** The first line of an import, of any language. */
 export const IMPORT_LINE = /^\s*(?:import|use|using|package|from|#include)\b/
 
-/** Tells whether a name is written as a constant is (`OUTPUT_ROWS`). Called by {@link quotedNamesOf} and {@link definitionsOfQuotedNames}. @example isConstantName('ROWS') // => true */
+/** Tells whether a name is written as a constant is (`VISIBLE_ROWS`). Called by {@link quotedNamesOf} and {@link definitionsOfQuotedNames}. @example isConstantName('ROWS') // => true */
 export function isConstantName(name: string): boolean {
   return name.length > 1 && CONSTANT_NAME.test(name)
 }
@@ -72,7 +69,7 @@ export function namesOfLine(code: string): { name: string; owner?: string }[] {
   let owner: string | undefined
   let ownerEnd = 0
   // A dotted chain is read pair by pair: `a.b.C` gives a, then b of a, then C of b.
-  for (const match of code.matchAll(/[A-Za-z_$][\w$]*/g)) {
+  for (const match of code.matchAll(/[\p{ID_Start}_$][\p{ID_Continue}$]*/gu)) {
     const name = match[0]
     const end = match.index + name.length
     const isMember = /^\s*(?:\?\.|\.|::)\s*$/.test(
@@ -103,7 +100,7 @@ function importLinesOf(codeLines: readonly string[]): Set<number> {
   return importLines
 }
 
-/** Tells whether a line holds a word of the question or a name the model named. Called by {@link quotedNamesOf}. @example isMatchingLine('limit={OUTPUT_ROWS}', { terms: ['rows'], identifiers: [] }) // => true */
+/** Tells whether a line holds a word of the question or a name the model named. Called by {@link quotedNamesOf}. @example isMatchingLine('limit={VISIBLE_ROWS}', { terms: ['rows'], identifiers: [] }) // => true */
 function isMatchingLine(line: string, words: QuestionWords): boolean {
   const lowerLine = line.toLowerCase()
   return (
@@ -112,7 +109,7 @@ function isMatchingLine(line: string, words: QuestionWords): boolean {
   )
 }
 
-/** Places a name in the order in which definitions are looked for: constants beside a word of the question, then names that share a word with it, then other names of those lines, then constants of other quoted lines. Called by {@link quotedNamesOf}. @returns 0 to 3; `undefined` for a name nothing asks about. @example placeOf({ name: 'OUTPUT_ROWS', isOnMatchingLine: true }, new Set(['row'])) // => 0 */
+/** Places a name in the order in which definitions are looked for: constants beside a word of the question, then names that share a word with it, then other names of those lines, then constants of other quoted lines. Called by {@link quotedNamesOf}. @returns 0 to 3; `undefined` for a name nothing asks about. @example placeOf({ name: 'VISIBLE_ROWS', isOnMatchingLine: true }, new Set(['row'])) // => 0 */
 function placeOf(
   name: { name: string; isOnMatchingLine: boolean },
   stems: ReadonlySet<string>,
@@ -193,8 +190,8 @@ function countNames<Source extends QuotedSource>(
  * @param words - The question's words and the names the model named for it.
  * @returns At most {@link WIKI_QUOTED_NAME_LIMIT} names: constants beside a word of the question, names that share a word with it, other names of those lines by how often they are used, then the constants of the other quoted lines.
  * @example
- * quotedNamesOf([{ path: 'a.tsx', lines: ['<Text limit={OUTPUT_ROWS} />'], selectedLines: [0] }], { terms: ['rows'], identifiers: [] })
- * // => [{ name: 'OUTPUT_ROWS', source, line: 0, isOnMatchingLine: true, otherUses: [] }, { name: 'Text', … }]
+ * quotedNamesOf([{ path: 'a.tsx', lines: ['<Text limit={VISIBLE_ROWS} />'], selectedLines: [0] }], { terms: ['rows'], identifiers: [] })
+ * // => [{ name: 'VISIBLE_ROWS', source, line: 0, isOnMatchingLine: true, otherUses: [] }, { name: 'Text', … }]
  */
 export function quotedNamesOf<Source extends QuotedSource>(
   sources: readonly Source[],

@@ -1092,10 +1092,10 @@ test('cancelling a watched run while the agent has a candidate staged leaves the
 })
 
 test(
-  'a watched run in which nothing is published ends as timed out when its fifteen minutes have passed, warns in the editor and leaves the Wiki folder byte-identical',
+  'a watched run in which nothing is published ends as timed out when its twenty minutes have passed, warns in the editor and leaves the Wiki folder byte-identical',
   { timeout: 30_000 },
   async () => {
-    // Arrange: the watch's clock is the test's, so fifteen minutes pass in as many looks without waiting.
+    // Arrange: the watch's clock is the test's, so twenty minutes pass in as many looks without waiting.
     let nowMs = 0
     const wiki = await openPublishedWikiWindow({
       watchClock: {
@@ -1116,13 +1116,13 @@ test(
       assert.equal(ended.state, 'timed-out')
       assert.deepEqual(
         ended.state === 'timed-out' ? [ended.timeoutMs, ended.site] : [],
-        [900_000, 'kept'],
+        [1_200_000, 'kept'],
       )
-      assert.equal(nowMs, 900_000)
+      assert.equal(nowMs, 1_200_000)
       assert.equal(wiki.errors.length, 1)
       assert.match(
         wiki.errors[0] ?? '',
-        /^No new site appeared within 15 minutes, so Codebook stopped watching at \d{1,2}:\d{2}(?:\s?[AP]M)?\. Nothing had been replaced by then\. Check the VS Code chat: answer it if it waits for you; let it finish if it is still working \(it can still publish, and the Wiki page says when it has\)\. If it stopped or reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for that chat\.$/,
+        /^No new site appeared: nothing was written for 20 minutes, so Codebook stopped watching at \d{1,2}:\d{2}(?:\s?[AP]M)?\. Nothing had been replaced by then\. Check the VS Code chat: answer it if it waits for you; let it finish if it is still working \(it can still publish, and the Wiki page says when it has\)\. If it stopped or reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for that chat\.$/,
       )
       assert.equal(await wiki.hashOutput(), hashBefore)
     } finally {
@@ -1136,7 +1136,7 @@ test(
   'the editor shows an ended update’s notification in the same turn the page’s status changes',
   { timeout: 30_000 },
   async () => {
-    // Arrange: a watch whose fifteen minutes pass in as many looks, read once per event-loop turn.
+    // Arrange: a watch whose twenty minutes pass in as many looks, read once per event-loop turn.
     let nowMs = 0
     const wiki = await openPublishedWikiWindow({
       watchClock: {

@@ -14,6 +14,7 @@ import { describeDevServerStart } from './describeDevServerStart'
 import { describeNextDevPreparation } from './describeNextDevPreparation'
 import { hasNextExecutable } from './hasNextExecutable'
 import { isSemverLikeVersion } from './isSemverLikeVersion'
+import { nextVersionRefusal } from './nextVersionSupport'
 import {
   readExpoWebPackageReadiness,
   type ExpoWebAppReadiness,
@@ -146,6 +147,8 @@ export type ReactScriptsAdapterReadiness = ReactScriptsAppReadiness & {
 export type ExpoWebAdapterReadiness = ExpoWebAppReadiness & {
   /** Supported Expo SDK majors (`[57, 58]` since API 1.61). */
   supportedMajors: readonly number[]
+  /** Status only: why the list of apps is incomplete and how to name a missing one. Present for a cut list. */
+  notes?: string[]
   /** Status only: whether the root is itself the Expo app (its `package.json` declares `expo`). */
   rootIsApp?: boolean
   /** Status only: the Expo apps below the root from tracked `package.json` files, each with the readiness a start with its `packageRoot` decides. Empty below the Git root. */
@@ -158,9 +161,11 @@ export type ExpoWebAdapterReadiness = ExpoWebAppReadiness & {
 
 /** The plain-page prerequisite of one workspace: the root page's facts, and in the status answer the pages below the root. */
 export type StaticPageAdapterReadiness = StaticPageAppReadiness & {
-  /** Status only: whether the root is itself a candidate page (an `index.html` and no other adapter's dependency). */
+  /** Status only: why the list of pages is incomplete and how to name a missing one. Present for a cut list. */
+  notes?: string[]
+  /** Status only: whether the root is itself a plain page: it holds one and no other adapter's dependency. */
   rootIsApp?: boolean
-  /** Status only: the plain pages below the root (`examples/*`, `apps/*`), each with the readiness a start with its `packageRoot` decides. Empty below the Git root. */
+  /** Status only: the plain pages below the root, those nearest to it first, each with the readiness a start with its `packageRoot` decides. Empty below the Git root. */
   packages?: StaticPagePackageReadiness[]
   /** Status only: whether `packages` is incomplete. */
   packagesTruncated?: boolean
@@ -189,7 +194,7 @@ const nextPackageSchema = z.object({ version: z.string() })
  * @returns
  * - `installed: false` with the install sentence when the executable is missing
  * - `installed: true` with `ready: false` and the reinstall sentence when `node_modules/next/package.json` does not parse
- * - `installed: true`, `ready: true` and the version when it is readable
+ * - `installed: true`, `ready: true` and the version when it is readable and Codebook runs it; `ready: false` and the reason ({@link nextVersionRefusal}) for an older one
  * - `installed: true`, `ready: true` and no version when the manifest's `version` is not a semantic version of at most {@link NEXT_VERSION_MAX_CHARS} characters: the studied repository chose that text and the run publishes it, so it reads as unread, never as it is
  * @example
  * await readNextInstallation('/repo') // => { installed: true, ready: true, missing: [], version: '16.4.3' }
@@ -236,10 +241,11 @@ export async function readNextInstallation(
   // A version that is no short semantic version is unread: the run publishes it, so the repository's text never goes out raw.
   if (!isSemverLikeVersion(manifest.version, NEXT_VERSION_MAX_CHARS))
     return { installed: true, ready: true, missing: [] }
+  const versionRefusal = nextVersionRefusal(manifest.version)
   return {
     installed: true,
-    ready: true,
-    missing: [],
+    ready: versionRefusal === undefined,
+    missing: versionRefusal === undefined ? [] : [versionRefusal],
     version: manifest.version,
   }
 }
@@ -411,7 +417,7 @@ async function readStaticPageRootReadiness(
  * Called by {@link readRepositoryAdapterReadiness}; a read that throws is a not-ready report, never a rejection.
  * @param workspace - The workspace root, which is the package root.
  * @returns The root app's facts; a root that does not declare expo reports `not-an-expo-app`.
- * @example await readExpoWebReadiness('/repo') // => { installed: false, ready: false, missing: ['not-an-expo-app'], supportedMajors: [57, 58] }
+ * @example await readExpoWebReadiness('/repo') // => { installed: false, ready: false, missing: ['not-an-expo-app'], supportedMajors: [51, …, 59] }
  */
 async function readExpoWebReadiness(
   workspace: string,

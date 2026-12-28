@@ -31,8 +31,8 @@ function targetEntry(sequence: number): RustTestHistoryEntry {
     type: 'target',
     sequence,
     elapsedMs: 0,
-    packageName: 'fallow-types',
-    target: { kind: 'lib', name: 'fallow_types' },
+    packageName: 'pantry-types',
+    target: { kind: 'lib', name: 'pantry_types' },
     toolchain: { cargoVersion: '1.100.0' },
     prettyPrintersLoaded: true,
   }
@@ -68,7 +68,7 @@ function stopEntry(
     hit: 1,
     generation: 1,
     source: { path: RUST_SOURCE_PATH, hash: SOURCE_HASH, line, column: 9 },
-    frame: { name: 'levenshtein::closest_match' },
+    frame: { name: 'near_misses::nearest_label' },
     facts: { 'value:word': '"dta"' },
     unavailable: [],
     debuggerSnapshot,
@@ -101,7 +101,7 @@ test('a failing test with a confirmed exit, its target and every declared stop i
         ignored: 0,
         ranCount: 1,
         reason:
-          'Test "tests::closest_match_finds_typo" failed with exit code 101.',
+          'Test "tests::nearest_label_finds_typo" failed with exit code 101.',
       },
       stopsReached: [0, 1],
       stopsNotReached: [],

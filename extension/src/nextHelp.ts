@@ -1,10 +1,11 @@
 import {
+  API_SERVER_PAGE_ROUTE_RULE,
   BYTES_PER_MIB,
-  LIBRARY_BUILD_DISCOVERY_TIMEOUT_MS,
+  EXPLAIN_A_STOP,
+  EXPO_WEB_APP_SELECTION_RULE,
+  EXPO_WEB_SUPPORTED_MAJORS,
   LIBRARY_BUILD_ENTRY_LIMIT_COUNT,
-  LIBRARY_BUILD_MAP_LIMIT_COUNT,
   LIBRARY_BUILD_FAILED_REASONS,
-  LIBRARY_BUILD_TIMEOUT_MS,
   LIBRARY_BUILD_TOTAL_LIMIT_BYTES,
   LIBRARY_PACK_ERROR_STEPS,
   MILLISECONDS_PER_SECOND,
@@ -13,30 +14,27 @@ import {
   NEXT_MANIFEST_POLL_MS,
   NEXT_PACKAGE_DISCOVERY_APP_LIMIT,
   NEXT_PACKAGE_DISCOVERY_MANIFEST_LIMIT,
-  NEXT_PACKAGE_DISCOVERY_MAX_DEPTH,
   NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE,
   NEXT_PACKAGE_ROOT_MINIMUM_API,
   NEXT_PACKAGE_ROOT_MINIMUM_EXTENSION,
-  NEXT_PAGES_SOURCE_EXTENSIONS,
+  NEXT_DEFAULT_PAGE_EXTENSIONS,
+  NEXT_MINIMUM_VERSION,
   NEXT_SETUP_STEPS,
   NEXT_WEBPACK_COMPATIBILITY_SENTENCE,
   NODE_SCRIPT_LIBRARY_UNSUPPORTED_REASONS,
-  API_SERVER_PAGE_ROUTE_RULE,
-  EXPO_WEB_58_MINIMUM_API,
-  EXPO_WEB_APP_SELECTION_RULE,
-  EXPO_WEB_SUPPORTED_MAJORS,
   REACT_SCRIPTS_APP_SELECTION_RULE,
-  REACT_SCRIPTS_FOUR_MINIMUM_API,
+  REACT_SCRIPTS_SUPPORTED_MAJORS,
   REPOSITORY_DISCOVERY_TIMEOUT_MS,
   REPOSITORY_GIT_TIMEOUT_MS,
   REPOSITORY_MAP_LIMIT_BYTES,
   REPOSITORY_SETUP_TIMEOUT_MS,
   REVERSE_PROXY_MINIMUM_API,
-  STATIC_PAGE_MINIMUM_API,
   REVERSE_PROXY_REFUSAL_REASONS,
   type ReverseProxyRefusalReason,
+  STATIC_PAGE_MINIMUM_API,
 } from './constants'
 import { ERROR_RECOVERY, REVERSE_PROXY_REFUSAL_RECOVERY } from './errors'
+import { LIBRARY_BUILD_HELP } from './libraryBuildHelp'
 import {
   NEXT_REFUSAL_CODES,
   nextHelpAnchor,
@@ -46,13 +44,14 @@ import {
   PAGE_REQUESTS_FORMAT_CLAUSE,
   PAGE_REQUESTS_STUDY_FORMAT_HELP,
 } from './pageRequestsHelp'
+import { majorRange } from './utils/majorRange'
 
 /** The discovery's one deadline in seconds, as the help names it: the discovery works within the Git read bound ({@link REPOSITORY_GIT_TIMEOUT_MS}). */
 const NEXT_PACKAGE_DISCOVERY_DEADLINE_SECONDS =
   REPOSITORY_GIT_TIMEOUT_MS / MILLISECONDS_PER_SECOND
 
 /** The Pages source extensions Codebook tries, as the help names them: `.tsx, .ts, .jsx, .js`. */
-const PAGES_SOURCE_EXTENSIONS_TEXT = NEXT_PAGES_SOURCE_EXTENSIONS.map(
+const PAGES_SOURCE_EXTENSIONS_TEXT = NEXT_DEFAULT_PAGE_EXTENSIONS.map(
   (extension) => `.${extension}`,
 ).join(', ')
 
@@ -66,7 +65,7 @@ const NEXT_SETUP_DEADLINE_SCOPE = `at its early steps (${NEXT_SETUP_STEPS.starti
  * The first key of `codebook://help/repository-browser`: one sentence that sends an agent from `codebook_status` to the quick start of its app's adapter, then the format 26 rule ({@link PAGE_REQUESTS_STUDY_FORMAT_HELP}).
  * Served before both quick starts, so an agent reads it before either, and before every section that names a saved base format.
  */
-export const REPOSITORY_BROWSER_START_HERE = `Read codebook_status first: profiles[].prerequisites.adapters names the adapter that is ready for this workspace, and the next-dev-webpack readiness names routerKind (app, pages, both or none), rootIsApp and packages (the Next apps below the repository root). ${NEXT_APP_SELECTION_RULE} For a Create React App app (react-scripts 4 or 5), the react-scripts-dev readiness (API 1.25 or later; react-scripts 4 needs API ${REACT_SCRIPTS_FOUR_MINIMUM_API} or later) names rootIsApp and packages the same way. ${REACT_SCRIPTS_APP_SELECTION_RULE} For an Expo app (SDK ${EXPO_WEB_SUPPORTED_MAJORS.join(' or ')}, served by Metro; SDK 58 since API ${EXPO_WEB_58_MINIMUM_API}), the expo-web-dev readiness (API 1.30 or later) names supportedMajors, rootIsApp and packages the same way. ${EXPO_WEB_APP_SELECTION_RULE} Then read the matching section of this help, nextQuickStart for a Next app (App Router or Pages Router), viteQuickStart for a Vite app, reactScriptsQuickStart for a Create React App app, expoWebQuickStart for an Expo app or staticPageQuickStart for a plain HTML page whose static-page readiness (API ${STATIC_PAGE_MINIMUM_API} or later) is ready. For a flow of several steps (type, choose an option, click) or a secret typed by the learner, read operationsQuickStart (configuration version 3) after it. For code that runs on the server of a Next app (an App Router page's server render, or a Pages Router page's getServerSideProps or getStaticProps and the code they call), read serverRenderQuickStart, which opens with the router choice and each router's own minimums. For a Next app below the repository root, read nextPackageRoot (its examples, refusals and limits); for a Vite app below the repository root (API 1.20 or later), read vitePackageRoot. For a Next app the learner opens through their own local reverse proxy instead of directly at the dev server's localhost address (API 1.40 or later), read nextReverseProxy. For a Vite app whose pages call a Node API in the same repository and a question about what that API does (API 1.38 or later), read viteApiServer. ${API_SERVER_PAGE_ROUTE_RULE} ${PAGE_REQUESTS_STUDY_FORMAT_HELP}`
+export const REPOSITORY_BROWSER_START_HERE = `Read codebook_status first: profiles[].prerequisites.adapters names the adapter that is ready for this workspace, and the next-dev-webpack readiness names routerKind (app, pages, both or none), rootIsApp and packages (the Next apps below the repository root). ${NEXT_APP_SELECTION_RULE} For a Create React App app (react-scripts ${majorRange(REACT_SCRIPTS_SUPPORTED_MAJORS)}), the react-scripts-dev readiness (API 1.25 or later) names rootIsApp and packages the same way. ${REACT_SCRIPTS_APP_SELECTION_RULE} For an Expo app (SDK ${majorRange(EXPO_WEB_SUPPORTED_MAJORS)}, served by Metro), the expo-web-dev readiness (API 1.30 or later) names supportedMajors, rootIsApp and packages the same way. ${EXPO_WEB_APP_SELECTION_RULE} Then read the matching section of this help, nextQuickStart for a Next app (App Router or Pages Router), viteQuickStart for a Vite app, reactScriptsQuickStart for a Create React App app, expoWebQuickStart for an Expo app or staticPageQuickStart for a plain HTML page whose static-page readiness (API ${STATIC_PAGE_MINIMUM_API} or later) is ready. For a flow of several steps (type, choose an option, click) or a secret typed by the learner, read operationsQuickStart (configuration version 3) after it. For code that runs on the server of a Next app (an App Router page's server render, or a Pages Router page's getServerSideProps or getStaticProps and the code they call), read serverRenderQuickStart, which opens with the router choice and each router's own minimums. For a Next app below the repository root, read nextPackageRoot (its examples, refusals and limits); for a Vite app below the repository root (API 1.20 or later), read vitePackageRoot. For a Next app the learner opens through their own local reverse proxy instead of directly at the dev server's localhost address (API 1.40 or later), read nextReverseProxy. For a Vite app whose pages call a Node API in the same repository and a question about what that API does (API 1.38 or later), read viteApiServer. ${API_SERVER_PAGE_ROUTE_RULE} ${PAGE_REQUESTS_STUDY_FORMAT_HELP}`
 
 /**
  * A minimal valid `next-dev-webpack` configuration, generic on purpose: every identity and hash is a placeholder the agent replaces with the value the step named in {@link NEXT_QUICK_START_COPY_FROM} returned.
@@ -218,8 +217,8 @@ const NEXT_LIBRARY_REFUSALS = {
   'not-a-dependency': {
     code: 'LIBRARY_BUILD_UNSUPPORTED',
     meaning:
-      "The Example's package.json does not list the library in dependencies, devDependencies, peerDependencies or optionalDependencies, so the Example does not use it directly. Nothing started (details.sideEffects none).",
-    fix: 'Tell the learner the Example does not list that library; drop library, saying the Example then runs its installed copy.',
+      "Neither the Example's package.json nor any package installed for it lists the library, so the Example does not use it. Nothing started (details.sideEffects none).",
+    fix: 'Tell the learner the Example does not depend on that library; drop library.',
   },
   'library-redirect-not-applied': {
     code: 'NEXT_UNSUPPORTED_SETTING',
@@ -250,17 +249,18 @@ function nextLibraryHelp() {
     minimumApi: NEXT_LIBRARY_MINIMUM_API,
     requires: `codebook_status reports API ${NEXT_LIBRARY_MINIMUM_API} or later (compare the number after the dot as a whole number). An older Codebook refuses library under next-dev-webpack as an unknown key: tell the learner to update Codebook and do not run the Example by another route.`,
     whenToUse:
-      "The Next Example lives below the root of a library repository and uses that library: its own package.json lists the library, so its node_modules holds an installed copy, not the checked-out source. Declare library.packageRoot (the library package's folder, relative to the repository root; \".\" when the library is the repository root itself, even though the Example lies below it; never the Example's own folder or a folder inside it) together with the Example's nested packageRoot, and the Example runs on the checked-out library. A Next app at the repository root with library is refused (library-needs-package-root). Without library the Example runs the installed copy: say so to the learner and never call that copy the checked-out library.",
+      "The Next Example lives below the root of a library repository and uses that library by a published version, directly or through another package, so the installed packages hold a published copy, not the checked-out source. Declare library.packageRoot (the library package's folder, relative to the repository root; \".\" when the library is the repository root itself, even though the Example lies below it; never the Example's own folder or a folder inside it) together with the Example's nested packageRoot, and the Example runs on the checked-out library. A Next app at the repository root with library is refused (library-needs-package-root). Without library the Example runs the installed copy: say so to the learner and never call that copy the checked-out library.",
     whatRuns: [
       "The learner's editor confirmation comes first and names the build and pack, because the build runs the project's own build scripts. Tell the learner a build will run and to answer the editor's confirmation; a declined confirmation starts nothing.",
-      "The repository's package manager runs the library's own build script in library.packageRoot, then packs the library into the run's private folder with lifecycle scripts off.",
-      "Codebook then starts the Example's own next dev --webpack with a preload that redirects every compiler's imports of the library (client, server and edge) to the packed copy; the Example's files and its node_modules stay as they are, Next writes its own .next dev output as in any run, and the webpack cache goes to the run's private folder.",
-      `The build and pack together are bounded at ${LIBRARY_BUILD_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s. Codebook never installs packages.`,
+      LIBRARY_BUILD_HELP.build,
+      "Codebook then starts the Example's own next dev, with webpack and a preload that redirects every compiler's imports of the library (client, server and edge) to the packed copy; the Example's files and its node_modules stay as they are, Next writes its own build folder as in any run, and the webpack cache goes to the run's private folder.",
+      LIBRARY_BUILD_HELP.limit,
     ],
     phase:
       'The run reads confirming, then building, then running. codebook_start answers its receipt at once; keep reading the run resource with `waitSeconds: 45` while it reads confirming (the learner is answering the editor dialog) and do not end your turn there.',
     facts:
       "The run resource carries library: { package, version, packageRoot, revision, dirty, packageManager, buildMs, packMs, tarballSha256, installedVersion, prepared, observation, loaded, loadCount, publishedCopyLoaded, publishedCopyPath, cleanup }, the same shape as a node-script, vite-dev and react-scripts-dev run. For Next loaded means a module of the packed copy was in a bundle that the page or the server parsed (matched by the parsed script's SHA-256 against the compilation report of its compiler), and publishedCopyLoaded means another copy was in such a bundle, or the server loaded a file of another copy outside webpack (through a dependency webpack left external). The saved replay shows the same correspondence sentence under its title.",
+    dependency: LIBRARY_BUILD_HELP.dependency,
     observationStates: [
       'prepared: the library was built and packed. It alone proves nothing about what the page or the server parsed.',
       'loaded true, publishedCopyLoaded false, observation complete: a module of the packed copy was in a parsed bundle and no other copy was. Say "ran on the checked-out library" only then.',
@@ -275,17 +275,15 @@ function nextLibraryHelp() {
           { anchor: packageRootAnchor(reason), ...entry },
         ]),
       ),
-      packageManagerUnsupported:
-        'LIBRARY_BUILD_UNSUPPORTED, details.reason package-manager-unsupported: Yarn and Bun repositories are refused before the build; the Example runs its installed copy.',
       unsupportedNothingStarted: `LIBRARY_BUILD_UNSUPPORTED, details.reason one of ${NODE_SCRIPT_LIBRARY_UNSUPPORTED_REASONS.join(', ')}: nothing was built or started; the reasons shared with node-script are explained at codebook://help/node-script#LIBRARY_BUILD_UNSUPPORTED.`,
       failedAfterStart: `LIBRARY_BUILD_FAILED, details.reason one of ${LIBRARY_BUILD_FAILED_REASONS.join(', ')}: follow codebook://help/node-script#LIBRARY_BUILD_FAILED. Retry a build-error or timeout once at most; never retry tracked-file-changed or tracked-files-unverified. pack-error details.step is one of ${LIBRARY_PACK_ERROR_STEPS.join(', ')}.`,
     },
     limits: [
       "Stops stay in the Example's own source: a stop in the library's own source is refused before anything is built (library-stop-unsupported).",
       "Versions can differ from a fresh install: the library's dependencies come from its own install, not from the Example's.",
-      "One library per run; the direct dependency rule only (the Example's own package.json lists the library).",
+      'One library per run.',
       'The preload patches every compiler Next creates, but the edge compiler is not proven in this version; a patch failure in any compiler refuses the whole run (library-redirect-not-applied).',
-      'Next 16 with next dev --webpack only; Turbopack, next build and next start are not supported.',
+      'next dev with webpack only; Turbopack, next build and next start are not supported.',
     ],
     studies: `A next-dev-webpack run that declares library is saved as study format 18 (.study.v18.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}, with its retained configuration and the library facts; a run without library keeps the format it takes today. An older Codebook lists a format 18 study as saved by a newer Codebook; update Codebook to open it. The replay reads only the saved facts and recorded evidence.`,
     sample: NEXT_LIBRARY_CONFIGURATION,
@@ -355,14 +353,14 @@ export const PACKAGE_ROOT_REFUSALS = {
   },
   'library-build-unmapped': {
     code: 'NEXT_STOP_NOT_SEALED',
-    meaning: `A stop (a server stop, or since API 1.22 a browser stop) lies in the checked-out source of a workspace library, but its build cannot be tied to that file; details.cause says why: no-map (no build map names the file), no-content (a map names it without the source text), no-line (no build mapping lies on the stop's line or within its citation after it), malformed (a map cannot be parsed), bound (a limit was hit: more than ${LIBRARY_BUILD_MAP_LIMIT_COUNT} build maps, more than ${LIBRARY_BUILD_ENTRY_LIMIT_COUNT} entries in the build folders, a map larger than ${REPOSITORY_MAP_LIMIT_BYTES / BYTES_PER_MIB} MiB, more than ${LIBRARY_BUILD_TOTAL_LIMIT_BYTES / BYTES_PER_MIB} MiB read in total, or a search that did not finish) or deadline (the search ran out of time: the smaller of ${LIBRARY_BUILD_DISCOVERY_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s and what is left of the run's ${REPOSITORY_DISCOVERY_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s discovery time). details.sideEffects is none: refused before anything started.`,
+    meaning: `A stop (a server stop, or since API 1.22 a browser stop) lies in the checked-out source of a workspace library, but its build cannot be tied to that file; details.cause says why: no-map (no build map names the file), no-content (a map names it without the source text), no-line (no build mapping lies on the stop's line or within its citation after it), malformed (a map cannot be parsed), bound (a limit was hit: more than ${LIBRARY_BUILD_ENTRY_LIMIT_COUNT} entries in the folders that the library's package.json names files in, and in build, dist and lib, a map larger than ${REPOSITORY_MAP_LIMIT_BYTES / BYTES_PER_MIB} MiB, more than ${LIBRARY_BUILD_TOTAL_LIMIT_BYTES / BYTES_PER_MIB} MiB read in total, or a search that did not finish) or deadline (the search ran out of time: what the run's ${REPOSITORY_DISCOVERY_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s for reading the project had left). details.sideEffects is none: refused before anything started.`,
     fix: 'Tell the learner the cause. For no-map, no-content and malformed the learner can rebuild the library with source maps that include the source text; for no-line declare the stop on a line that runs; for bound and deadline this version cannot search that library, so a rebuild does not help. Codebook never builds. Do not retry with the same stop.',
   },
   'library-not-in-build': {
     code: 'NEXT_STOP_NOT_SEALED',
     meaning:
       "The library's build matches its checked-out source, but none of the built files that map to the stop, or more than one, is a module of the page's server compile (a server stop) or of the entry chunks of the route and _app (a browser stop, API 1.22 or later), or, for a nested App Router app, of the .js chunks of the entry route's client-reference manifest (a browser stop, API 1.23 or later) or the one (rsc) module of the entry route's server chunk, server/<route>.js (a server stop, API 1.24 or later; an (ssr) copy of a module never counts); the message names the candidates. For a browser stop this also covers a library module the page loads later (next/dynamic, a lazy import) or never loads, and copies of the module whose code differs. For an App Router app it also fires when the module's own map does not name the checked-out file, and then details.mapSource carries the path the map named. App Router refusals carry details.router \"app\". details.sideEffects is unknown: Codebook's readiness request for the entry had already been sent.",
-    fix: "Tell the learner the page does not load that library file when it starts (for a server stop, the page's server code; for a browser stop, the entry chunks of the route and _app, or the .js chunks of the route's client-reference manifest in an App Router app, so a module loaded later does not count; for an App Router server stop, the (rsc) module of the entry route's server chunk, never an (ssr) copy), or loads it from more than one build (another build, such as a legacy build, may be the one it loads), or choose a stop on a line that code runs. Do not start another run with the same stop.",
+    fix: "Tell the learner the page does not load that library file when it starts (for a server stop, the page's server code; for a browser stop, the entry chunks of the route and _app, or the .js chunks of the route's client-reference manifest in an App Router app, so a module loaded later does not count; for an App Router server stop, the (rsc) module of the entry route's server chunk, never an (ssr) copy), or loads it from more than one build (the package may ship several builds of the file), or choose a stop on a line that code runs. Do not start another run with the same stop.",
   },
   'library-place-ambiguous': {
     code: 'NEXT_STOP_NOT_SEALED',
@@ -421,9 +419,9 @@ function nextPackageRootHelp() {
     status: {
       rootIsApp:
         "next-dev-webpack readiness: true when the root package.json names next and the root has a route folder (app, src/app, pages or src/pages). Only then is the root a candidate; the root's ready keeps its meaning.",
-      packages: `Array of the Next apps below the root that tracked package.json files name (depth ${NEXT_PACKAGE_DISCOVERY_MAX_DEPTH} or less, at most ${NEXT_PACKAGE_DISCOVERY_APP_LIMIT}): { packageRoot, routerKind, installed, ready, version?, missing[] }. packageRoot is the exact value to declare; ready and missing are what a start with that packageRoot checks. Entries carry no preparation or notes: a start reports them. Untracked apps are not listed.`,
-      packagesTruncated: `true when the list is incomplete; packagesTruncatedReason says why: limit (more than ${NEXT_PACKAGE_DISCOVERY_APP_LIMIT} apps), manifest-cap (more than ${NEXT_PACKAGE_DISCOVERY_MANIFEST_LIMIT} manifests), deadline (the ${NEXT_PACKAGE_DISCOVERY_DEADLINE_SECONDS} s discovery bound), skipped-path (a path was skipped) or git-failed.`,
-      whenTruncated: `When packagesTruncated is true and the app the question names is not listed, declare its packageRoot from the repository's files (the folder that holds its package.json); the start checks it, and an unlisted depth ${NEXT_PACKAGE_DISCOVERY_MAX_DEPTH + 1} or untracked folder runs when it passes.`,
+      packages: `Array of the Next apps below the root that tracked package.json files name, at any depth (at most ${NEXT_PACKAGE_DISCOVERY_APP_LIMIT}, nearest to the root first): { packageRoot, routerKind, installed, ready, version?, missing[] }. packageRoot is the exact value to declare; ready and missing are what a start with that packageRoot checks. Entries carry no preparation or notes: a start reports them. Untracked apps are not listed.`,
+      packagesTruncated: `true when the list is incomplete; packagesTruncatedReason says why: limit (more than ${NEXT_PACKAGE_DISCOVERY_APP_LIMIT} apps), manifest-cap (more than ${NEXT_PACKAGE_DISCOVERY_MANIFEST_LIMIT} manifests), deadline (the ${NEXT_PACKAGE_DISCOVERY_DEADLINE_SECONDS} s discovery bound), skipped-path (a path was skipped) or git-failed. A sentence in notes says it too.`,
+      whenTruncated: `Whenever the app the question names is not listed, declare its packageRoot from the repository's files (the folder that holds its package.json); the start checks it, and an unlisted or untracked folder runs when it passes.`,
     },
     libraryStops: {
       anchor: packageRootAnchor('library-stops'),
@@ -637,7 +635,7 @@ function nextReverseProxyHelp() {
     whenToDeclare:
       "Declare reverseProxy only when the learner opens the app through a reverse proxy: they say so, or the repository shows it (a proxy configuration such as nginx.conf, a Caddyfile or Traefik files, a docker-compose file that runs a proxy, a host name in next.config allowedDevOrigins, setup notes that name a local host name). An app the learner opens directly at its dev server's http://localhost:<port> address never declares it. Do not declare it to reach a deployed site, a tunnel or another machine: Codebook refuses any host that does not resolve only to loopback addresses.",
     findingTheOriginAndPort:
-      'What you find is a candidate, not a fact. 1. Origin: read the README and setup notes, the proxy and compose files, and next.config (allowedDevOrigins names a host but not its scheme or port). Read .env file key names only (AUTH_URL, NEXTAUTH_URL or NEXT_PUBLIC_*_URL show that the app expects another origin); never open or quote a value. 2. Port: the port the proxy forwards to on this machine (nginx proxy_pass, Caddy reverse_proxy, a Traefik service URL). The proxy\'s own files may lie outside the opened repository, and a proxy in a container may name a container service or host.docker.internal instead of a port on this machine. Do not assume it equals the dev script\'s port, Next\'s default port or the origin\'s port. 3. Ask the learner one question whenever the learner did not state both values in their own words, naming what you found: "I found <origin> and port <port> in <where>; is that the address you open the app at, and the port your local proxy forwards it to (the proxy_pass or reverse_proxy line)?" When you found nothing, ask: "Which address do you open the app at in the browser, and which port does your local proxy forward it to?" Ask for no certificate, password or file contents. 4. Before the start, tell the learner the origin and the port you will declare and that Codebook starts the development server on that port itself, so their own dev server must not be running on it. A port that is wrong costs a refused start with details.sideEffects none or unknown as the refusal says, not a broken run; the budget is two starts per learner request.',
+      "What you find is a candidate, not a fact. 1. Origin: read the README and setup notes, the proxy and compose files, and next.config (allowedDevOrigins names a host but not its scheme or port). Read .env file key names only (AUTH_URL, NEXTAUTH_URL or NEXT_PUBLIC_*_URL show that the app expects another origin); never open or quote a value. 2. Port: the port the proxy forwards to on this machine (nginx proxy_pass, Caddy reverse_proxy, a Traefik service URL). The proxy's own files may lie outside the opened repository, and a proxy in a container may name a container service or host.docker.internal instead of a port on this machine. Do not assume it equals the dev script's port, Next's default port or the origin's port. 3. Ask the learner one question whenever the learner did not state both values in their own words, which address they open the app at, and which port their local proxy forwards it to. Name what you found and where, so that they only have to confirm it. Ask for no certificate, password or file contents. 4. Before the start, tell the learner the origin and the port you will declare and that Codebook starts the development server on that port itself, so their own dev server must not be running on it. A port that is wrong costs a refused start with details.sideEffects none or unknown as the refusal says, not a broken run. Do not start again with the values that were refused; start again once the learner corrected them.",
     configuration: {
       example: NEXT_REVERSE_PROXY_CONFIGURATION,
       note: 'configuration.example is a complete version 3 next-dev-webpack configuration with a server stop in a Pages Router page and reverseProxy declared; the file, line and inspection are placeholders: replace them, the book and the hash with the app the question is about (copyFrom of serverRenderQuickStart), and the origin and upstreamPort with the learner\'s own answers. The origin is a scheme and a host (and a port when it is not 443 for https or 80 for http), never a path, query, fragment or credentials; upstreamPort is an integer from 1024 to 65535. reverseProxy is accepted on a version 3 next-dev-webpack configuration only, and reverseProxy beside library is refused. A host is letters, digits, hyphens and dots; a host named localhost or ending in .localhost, and an IP literal, are refused as origin. An http:// origin runs only with session: "fresh": a saved browser may switch the address to https (HSTS), which the run does not check. Declare the https:// origin your proxy serves, or session: "fresh" for a flow that needs no sign-in.',
@@ -658,7 +656,7 @@ function nextReverseProxyHelp() {
         ]),
       ),
       portTaken:
-        "A taken upstream port keeps Next's own port refusal; the learner stops the process the message names. The budget is two starts per learner request in total.",
+        "A taken upstream port keeps Next's own port refusal; the learner stops the process the message names. Do not start again with the same values; start again once the learner corrected them.",
     },
     signIn:
       "A root app's saved session of such a run is used and set up at the declared origin only. When the run answers SIGN_IN_REQUIRED, the editor's notice offers Set Up Saved Session… for that origin: relay the step to the learner as SIGN_IN_REQUIRED says, and never send them to the command palette for it. A Next app below the repository root keeps the existing limit: it uses no saved session, so only flows that need no sign-in run. The app's own sign-in settings (AUTH_URL or similar) must name the origin the learner opens; Codebook never changes the app's environment. When sign-in fails or loops at the origin, tell the learner the app's settings may still name another address. A saved session holds cookies by host name: one set up at localhost does not apply at the declared host, and one set up for the declared host also applies to that host on another port and to a Domain cookie's subdomains.",
@@ -667,7 +665,7 @@ function nextReverseProxyHelp() {
       'Loopback only: a proxy on another machine, a tunnel or a host that resolves elsewhere is refused. A host named localhost or ending in .localhost is refused: the browser resolves those names itself.',
       "Certificates are never bypassed: the operating system and the browser must both trust the proxy's certificate. Codebook does not start, configure or install the proxy, the certificate or the hosts entry.",
       "A system proxy, a PAC file or a VPN that routes the host elsewhere is refused before any browser of the run opens (browser-address-mismatch); the check covers the host and port a browser uses for Codebook's proof path at launch. Codebook asks the development server it started at its loopback address for its own readiness check, so an app that must see its public host name or https to answer at all can be refused there.",
-      'Next 16.1 only warns about a host missing from allowedDevOrigins in next.config, and a later Next major blocks such dev requests; Codebook never edits next.config, so tell the learner to add the host when the page does not load. The hot-reload connection is not checked.',
+      'Next may warn about a host that is missing from allowedDevOrigins in next.config, and some versions block its dev requests; Codebook never edits next.config, so tell the learner to add the host when the page does not load. The hot-reload connection is not checked.',
       'An http:// origin runs only with session: "fresh": a saved browser may switch the address to https (HSTS), which the run does not check, so declare the https:// origin your proxy serves, or session: "fresh" for a flow that needs no sign-in.',
       'next-dev-webpack and configuration version 3 only; basePath and i18n stay refused.',
     ],
@@ -680,13 +678,13 @@ function nextReverseProxyHelp() {
  */
 const NEXT_REFUSAL_MEANINGS: Record<NextRefusalCode, string> = {
   NEXT_UNSUPPORTED_SETTING:
-    "Next's routes manifest names basePath or i18n routing (the message lists every one found, with the Next version); Codebook's browser run supports neither. A run that declares library can also be refused with this code when the preload did not take the redirect to the packed library (details.reason library-redirect-not-applied): the library section's own entry in nextQuickStart.library.refusals explains it.",
+    "The project's next.config sets basePath, i18n routing in an app with Pages routes, or a distDir that is no folder inside the app (the message lists every one found, with the Next version); Codebook's browser run supports none of them and refuses before anything starts. A run that declares library can also be refused with this code when the preload did not take the redirect to the packed library (details.reason library-redirect-not-applied): the library section's own entry in nextQuickStart.library.refusals explains it.",
   NEXT_ENTRY_REDIRECTED:
-    'The entry page did not stay at entryPath: the server answered a redirect, the loaded page ended at another path, the page router reports another route (a rewrite or middleware), or the path changed before the first input or before the click (also while the before conditions of the page were still awaited). The message names the final path without its origin and with query and fragment values redacted, or says the target is on another origin, which Codebook never fetches.',
-  NEXT_ROUTE_NOT_COMPILED: `The development server answered, but the entry route did not appear in Next's route manifests within ${NEXT_MANIFEST_POLL_MS / MILLISECONDS_PER_SECOND} s, or no .next/dev manifests exist at all: Codebook reads the default .next/dev output, so a custom distDir is not supported. It also covers a listed Pages route whose page answered the entry request with a server error (HTTP 5xx): the page failed on the server, to build or to render. The message quotes the development server's output, masked.`,
+    'The entry page did not stay at entryPath: the server answered a redirect, the loaded page ended at another path, the page router reports another route than that of the page which answered the first request of Codebook, or the path changed before the first input or before the click (also while the before conditions of the page were still awaited). The message names the final path without its origin and with query and fragment values redacted, or says the target is on another origin, which Codebook never fetches.',
+  NEXT_ROUTE_NOT_COMPILED: `The development server answered, but the entry route did not appear in Next's route manifests within ${NEXT_MANIFEST_POLL_MS / MILLISECONDS_PER_SECOND} s, or no manifest exists in the build folder at all (the message names the folder). It also covers a listed Pages route whose page answered the entry request with a server error (HTTP 5xx): the page failed on the server, to build or to render. The message quotes the development server's output, masked.`,
   NEXT_ROUTE_CONFLICT:
-    'Both the App and the Pages route manifests list the entry path with equally specific routes (a more specific route serves the path, as Next decides), or the more specific one has lost its source file; the message says stale when the source file of one of them is gone (a leftover .next/dev).',
-  NEXT_ROUTE_NOT_FOUND: `No route matches the entry path, or the Pages route the manifest lists for it answered the entry request with a client error (HTTP 4xx: notFound, a path getStaticPaths does not return, or a page that needs a sign-in). The message names what was searched (Pages, App or both), the folders and the extensions tried (${PAGES_SOURCE_EXTENSIONS_TEXT}); a route the manifest lists with no source file means a custom pageExtensions, which Codebook does not read.`,
+    'Both the App and the Pages route manifests list the entry path with equally specific routes (a more specific route serves the path, as Next decides), or the more specific one has lost its source file; the message says stale when the source file of one of them is gone (a leftover build).',
+  NEXT_ROUTE_NOT_FOUND: `No route matches the entry path, or the Pages route the manifest lists for it answered the entry request with a client error (HTTP 4xx: notFound, a path getStaticPaths does not return, or a page that needs a sign-in). The message names what was searched (Pages, App or both), the folders and the project's page extensions; a route the manifest lists with no source file is a stale listing of an earlier build.`,
   NEXT_SERVER_ONLY_STOP:
     "The stop cannot be observed where it is declared; every refusal of a stop in a Pages run carries details.router pages. A browser stop (the default participant) in code established to run only on the server: _document, a file under pages/api (a server stop with afterOperation of 1 or more takes its place from API 1.29, apiRouteStops), or a line that maps in the page's server compile and in none of its client chunks (getServerSideProps or getStaticProps, for example); the message tells you to declare a data-function line with participant server in configuration version 3. A server stop (participant server) in _document: _document is not supported in this version, and the refusal comes before the development server starts (details.sideEffects none); a question about the page's data uses a server stop in the page's getServerSideProps or getStaticProps. In a workspace that holds both an app and a pages folder, this refusal comes before the entry route is resolved, so it claims no Pages run: it carries details.sideEffects none without details.router and points at no data function. A server stop in a configuration version 2 Pages run: the page's data functions and the code they call take a server stop only in version 3 (details.requiredVersion 3; serverRenderQuickStart.configurationPagesEntryRender, Codebook 0.2.74.0 and API 1.17 or later).",
   NEXT_STOP_NOT_SEALED:
@@ -709,9 +707,10 @@ export function nextHelp() {
   return {
     nextQuickStart: {
       summary:
-        'For a Next 16 app, App Router or Pages Router: configure adapter "next-dev-webpack" and use the tools in this order. Use it when codebook_status reports profiles[].prerequisites.adapters["next-dev-webpack"].ready true; its routerKind names the routers the workspace holds. For a question about code that runs while the server renders an App Router page (API 1.16 or later), or about a Pages Router page\'s getServerSideProps or getStaticProps and the code they call (API 1.17 or later), read serverRenderQuickStart in this help instead of this configuration: it opens with the router choice. For a Next app below the repository root (API 1.18 or later) this version 1 configuration does not apply: read nextPackageRoot, whose examples are version 3 configurations that declare packageRoot.',
+        'For a Next app, App Router or Pages Router: configure adapter "next-dev-webpack" and use the tools in this order. Use it when codebook_status reports profiles[].prerequisites.adapters["next-dev-webpack"].ready true; its routerKind names the routers the workspace holds. For a question about code that runs while the server renders an App Router page (API 1.16 or later), or about a Pages Router page\'s getServerSideProps or getStaticProps and the code they call (API 1.17 or later), read serverRenderQuickStart in this help instead of this configuration: it opens with the router choice. For a Next app below the repository root (API 1.18 or later) this version 1 configuration does not apply: read nextPackageRoot, whose examples are version 3 configurations that declare packageRoot.',
       prerequisites: [
-        "Stop your own next dev for this workspace first: Codebook starts its own, and a .next/dev/lock another process holds refuses the start with PREREQUISITE_MISSING (Codebook never removes another process's lock).",
+        "Stop your own next dev for this workspace first: Codebook starts its own. Next 16 keeps a lock in its build folder, and a lock another process holds refuses the start with PREREQUISITE_MISSING (Codebook never removes another process's lock). An earlier Next keeps none, so Codebook cannot see another next dev or next build that writes the same folder.",
+        'Before Next 16 the development server writes to the folder next build uses (.next): as with your own next dev, a run replaces a production build there.',
         'The dependencies are installed (node_modules/next; for an app below the repository root, the first node_modules/next from its folder up to the repository root, inside the repository); Codebook installs nothing.',
         'When the next-dev-webpack readiness reports preparation skipped (statements before next dev in package.json scripts.dev, a predev script, or the pre<name> script of a script that dev runs), the learner runs that preparation from the workspace root before the start: Codebook never runs it. The environment settings its notes name are not applied either.',
       ],
@@ -722,18 +721,17 @@ export function nextHelp() {
         `codebook_status: read profiles[].prerequisites.adapters["next-dev-webpack"] (ready, rootIsApp, routerKind, preparation, packages) and apply the selection rule; copy instanceId. ${NEXT_APP_SELECTION_RULE}`,
         'codebook://help/repository-browser (this help): read nextSupport for the code a stop can be in and nextRefusals for the codes a start can answer.',
         'codebook_sources, then codebook_source: read the file the stop is in; copy its path, full SHA-256 and the line and column from numberedText.',
-        'codebook_publish_book: publish a source-only article whose node cites that file; copy bookId, revision and nodeId.',
+        'codebook_publish_book: publish an article whose node cites that file (one short sentence of text is enough); copy bookId, revision and nodeId.',
         'codebook_start: profile repository-browser, the configuration above with the copied values and a stable key; the answer is a receipt with a run id, not success.',
         "Poll the run resource it names until the run reads ready, or a failed state with an error code; for a code in nextRefusals, follow that code's recovery.",
         'codebook_action repository-click: copy the run id and revision from the run resource (its nextActions), send it once with a stable action key.',
-        'At each pause read inspectionUri and sourceUri, explain the values in the chat, then codebook_continue with the continueArguments of the current run resource.',
+        `At each pause read inspectionUri and sourceUri and ${EXPLAIN_A_STOP}. Then codebook_continue with the continueArguments of the current run resource.`,
       ],
     },
     nextSupport: {
-      supportedNext:
-        'Next 16, whose development server writes the default .next/dev output.',
+      supportedNext: `Next ${NEXT_MINIMUM_VERSION.join('.')} or later: codebook_status reports an older one as not ready, with the reason. The build is read from the folder the installed version and the project's distDir give.`,
       pagesStops: [
-        `The page module of the entry route, under pages/ or src/pages/ (pages/ wins when both exist), a ${PAGES_SOURCE_EXTENSIONS_TEXT} file.`,
+        `The page module of the entry route, under pages/ or src/pages/ (pages/ wins when both exist), with one of the project's pageExtensions (${PAGES_SOURCE_EXTENSIONS_TEXT} when next.config sets none).`,
         'A client component the page imports.',
         '_app (pages/_app or src/pages/_app).',
       ],
@@ -748,14 +746,12 @@ export function nextHelp() {
       ],
       compatibility: NEXT_WEBPACK_COMPATIBILITY_SENTENCE,
       preparation:
-        'Codebook starts next dev --webpack itself and never runs scripts.dev: statements before next dev (and a predev script, or the pre<name> script of a script that dev runs through npm run, pnpm, yarn or bun run, when the package manager that runs it runs pre scripts: npm, Yarn 1 and Bun do, pnpm 9 or later by default, pnpm 7 and 8 only with enable-pre-post-scripts=true in an .npmrc, and Yarn 2 and later never) are skipped, and environment settings the script gives next dev are not applied (a PORT assignment only sets the port). codebook_status reports both on the next-dev-webpack readiness, only when there is something to report: preparation.status skipped with the statements count, or unknown for a script it could not read, preparation.envSettings with the names of the settings it does not apply, and notes that say the same in sentences (one more when a counted pre script may or may not run because the package manager or its version is unknown); values are never reported.',
+        "Codebook starts next dev itself, with webpack, and never runs scripts.dev: a server of the project's own (node server.js) is not started, so what only that server adds is missing from the run; statements before next dev (and a predev script, or the pre<name> script of a script that dev runs through npm run, pnpm, yarn or bun run, when the package manager that runs it runs pre scripts: npm, Yarn 1 and Bun do, pnpm 9 or later by default, pnpm 7 and 8 only with enable-pre-post-scripts=true in an .npmrc, and Yarn 2 and later never) are skipped, and environment settings the script gives next dev are not applied (a PORT assignment only sets the port). codebook_status reports both on the next-dev-webpack readiness, only when there is something to report: preparation.status skipped with the statements count, or unknown for a script it could not read, preparation.envSettings with the names of the settings it does not apply, and notes that say the same in sentences (one more when a counted pre script may or may not run because the package manager or its version is unknown); values are never reported.",
       unsupported: [
-        'basePath or i18n routing in next.config: refused with NEXT_UNSUPPORTED_SETTING; Codebook never edits next.config.',
-        'A custom distDir: Codebook reads the default .next/dev output, so the route reads as not compiled (NEXT_ROUTE_NOT_COMPILED).',
-        `A custom pageExtensions: page sources are found only as ${PAGES_SOURCE_EXTENSIONS_TEXT} files, so a route without such a file is refused with NEXT_ROUTE_NOT_FOUND.`,
+        "basePath, i18n routing in an app with Pages routes, or a distDir that is no folder inside the app: Codebook loads next.config with the project's own Next before the start and refuses with NEXT_UNSUPPORTED_SETTING while nothing has started; it never edits next.config.",
       ],
       afterReadiness:
-        "A refusal of the Pages entry that comes after Codebook's readiness request (NEXT_UNSUPPORTED_SETTING, NEXT_ENTRY_REDIRECTED, NEXT_ROUTE_NOT_COMPILED, which an HTTP 5xx answer of the page also raises, NEXT_ROUTE_CONFLICT or NEXT_ROUTE_NOT_FOUND) carries details.router pages and details.sideEffects unknown: that request ran the entry page's data function once, and the run resource's readinessRequest reads its status. When the data function writes or sends, ask the learner before another start. The one exception is a run that declares library: its NEXT_UNSUPPORTED_SETTING (library-redirect-not-applied) comes after the owned server starts and before any request, carries details.sideEffects partial and no details.router, and ran no data function.",
+        "A refusal of the Pages entry that comes after Codebook's readiness request (NEXT_ENTRY_REDIRECTED, NEXT_ROUTE_NOT_COMPILED, which an HTTP 5xx answer of the page also raises, NEXT_ROUTE_CONFLICT or NEXT_ROUTE_NOT_FOUND) carries details.router pages and details.sideEffects unknown: that request ran the entry page's data function once, and the run resource's readinessRequest reads its status. When the data function writes or sends, ask the learner before another start. The one exception is a run that declares library: its NEXT_UNSUPPORTED_SETTING (library-redirect-not-applied) comes after the owned server starts and before any request, carries details.sideEffects partial and no details.router, and ran no data function.",
       fastRefresh:
         'Saving a change to a loaded module during a run (Fast Refresh) ends the run with SOURCE_CHANGED; the observations before it stay readable.',
       setupBudget: `Preparation has ${setupSeconds} s in all, with no override: starting Next, the entry page, the route manifests, sealing the stops, the browser and the page router. A Next run in a workspace with a Pages folder (pages/ or src/pages/) past it is refused with NEXT_SETUP_DEADLINE ${NEXT_SETUP_DEADLINE_SCOPE}; any other Next run past it fails with Repository setup deadline exceeded, with no Next code.`,

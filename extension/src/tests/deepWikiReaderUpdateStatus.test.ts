@@ -181,7 +181,7 @@ test('the update state is served while a publish has left the manifest unreadabl
     state: 'running',
     host: 'vscode',
     startedAt: '2026-10-03T12:03:00.000Z',
-    timeoutMs: 900_000,
+    timeoutMs: 1_200_000,
     candidateStaged: false,
     outputDirectory,
     outputLabel: '.codebook/wiki',
@@ -234,7 +234,7 @@ test('a reader of one Wiki folder answers idle while the window’s update run i
     state: 'running',
     host: 'vscode',
     startedAt: '2026-10-03T12:03:00.000Z',
-    timeoutMs: 900_000,
+    timeoutMs: 1_200_000,
     candidateStaged: false,
     outputDirectory: '/repo/docs/wiki',
     outputLabel: 'docs/wiki',
@@ -486,6 +486,8 @@ test('a changed file without an extension raises the stamp only when it is a scr
   const projectRoot = await realpath(resolve(wiki.outputDirectory, '../..'))
   await writeFile(join(projectRoot, 'LICENSE'), 'MIT License\n')
   await writeFile(join(projectRoot, 'tool'), '#!/bin/bash\n')
+  // Only a project in Git has files that count as added.
+  await promisify(execFile)('git', ['init', '-q'], { cwd: projectRoot })
   const stampAfter = async (path: string): Promise<number> => {
     await wiki.reader.noteSourceChange(join(projectRoot, path))
     context.mock.timers.tick(1_000)
@@ -503,6 +505,39 @@ test('a changed file without an extension raises the stamp only when it is a scr
 
     // Assert
     assert.deepEqual(stamps, [0, 1, 2])
+  } finally {
+    context.mock.timers.reset()
+    await wiki.close()
+  }
+})
+
+// Protects: a build that writes hundreds of files does not make an open Wiki page hash every source again and again, and new source in a folder called build still reaches it.
+test('a changed file the Wiki does not index raises the stamp only when Git does not ignore it', async (context) => {
+  // Arrange
+  const wiki = await serveMinimalWiki()
+  const projectRoot = await realpath(resolve(wiki.outputDirectory, '../..'))
+  await writeFile(join(projectRoot, '.gitignore'), 'dist/\n')
+  await promisify(execFile)('git', ['init', '-q'], { cwd: projectRoot })
+  const stampAfter = async (paths: string[]): Promise<number> => {
+    await Promise.all(
+      paths.map((path) =>
+        wiki.reader.noteSourceChange(join(projectRoot, path)),
+      ),
+    )
+    context.mock.timers.tick(1_000)
+    const response = await fetch(new URL('api/update-status', wiki.reader.url))
+    return (await response.json()).sourceChangeStamp
+  }
+  context.mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    // Act
+    const stamps = [
+      await stampAfter(['dist/main.js', 'dist/part.js']),
+      await stampAfter(['dist/main.js', 'src/build/plan.ts']),
+    ]
+
+    // Assert
+    assert.deepEqual(stamps, [0, 1])
   } finally {
     context.mock.timers.reset()
     await wiki.close()

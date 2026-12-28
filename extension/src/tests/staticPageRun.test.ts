@@ -74,6 +74,8 @@ test('a request for an absent library path fails the run with a restorable libra
     },
     staticPagePackedFiles: library.files,
     staticPagePackage: await repository.resolvePage(),
+    definition: { configuration: { entryPath: '/' } },
+    abort: new AbortController(),
     evidence: { record: () => undefined },
     fail: (text: string) => failures.push(text),
   })
@@ -101,6 +103,42 @@ test('a request for an absent library path fails the run with a restorable libra
   )
 })
 
+// Value: protects=a page that pins its library's published file by integrity ends the run with that reason, since the browser would silently refuse the packed build; fails_when=the redirect is installed and the page's script never runs, or a pin of another package counts; no_claim=the browser's own check
+test('a page that pins the library by integrity ends the run before the page loads', async (context) => {
+  // Arrange
+  const library = await createPackedLibrary(context)
+  const refusalOf = async (source: string) => {
+    const repository = await createStaticPageRepository(context, {
+      'index.html': `<!doctype html><script src="${source}" integrity="sha384-abc"></script>`,
+    })
+    const failures: string[] = []
+    const session = new FakePageSession()
+    const run = await bareRun({
+      staticPageLibraryRoute: {
+        packedLibrary: () => ({ packageName: 'lib' }),
+      },
+      staticPagePackedFiles: library.files,
+      staticPagePackage: await repository.resolvePage(),
+      definition: { configuration: { entryPath: '/' } },
+      abort: new AbortController(),
+      evidence: { record: () => undefined },
+      fail: (text: string) => failures.push(text),
+    })
+    await run.enableCdnImportRedirect!(session.cdp)
+    const details = refusalFailureOf(failures[0] ?? '')?.libraryDetails
+    return {
+      cause: details && 'cause' in details ? details.cause : undefined,
+      commandCount: session.commands.length,
+    }
+  }
+  // Act
+  const pinned = await refusalOf('https://unpkg.com/lib@1/dist/lib.js')
+  const other = await refusalOf('https://unpkg.com/other@1/dist/other.js')
+  // Assert
+  assert.deepEqual(pinned, { cause: 'integrity', commandCount: 0 })
+  assert.deepEqual(other, { cause: undefined, commandCount: 2 })
+})
+
 // Value: protects=AC 4 a run without a declared library installs no interception: the page session sees no command; fails_when=Fetch is enabled for a run that declares no library; no_claim=the note that the page loads a published copy (journal)
 test('a run without a declared library sends nothing to the page session', async () => {
   // Arrange
@@ -122,6 +160,7 @@ test('the library finalization disables the interception before anything else', 
     packageName: 'lib',
     files: library.files,
     record: () => undefined,
+    importMapKeys: [],
     onPathAbsent: () => undefined,
   })
   await redirect.enable()
@@ -260,7 +299,7 @@ test('the published-copy note names the CDN address of the served page', async (
     {
       type: 'static-page.published-copy',
       detail: {
-        note: 'The page loaded a published copy from a CDN, not the checked-out library: https://unpkg.com/lib@1/dist/served.js',
+        note: 'The page loads a published package from a CDN, not source of this repository: https://unpkg.com/lib@1/dist/served.js',
         url: 'https://unpkg.com/lib@1/dist/served.js',
       },
     },

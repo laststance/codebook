@@ -33,7 +33,7 @@ export const SHARED_SOURCE = 'export const shared = 1\n'
 
 const MEASURED_BUILD_MANIFEST = join(
   __dirname,
-  '../../../src/tests/fixtures/next-pages/nextjs/build-manifest.json',
+  '../../../src/tests/fixtures/next-pages/reading-room/build-manifest.json',
 )
 
 /**

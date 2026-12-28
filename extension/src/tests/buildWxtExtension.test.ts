@@ -15,7 +15,7 @@ import { after, beforeEach, test } from 'node:test'
 
 import {
   EXTENSION_BUILD_KILL_GRACE_MS,
-  EXTENSION_BUILD_TIMEOUT_MS,
+  PROJECT_BUILD_TIMEOUT_MS,
 } from '../constants'
 import { StudyError } from '../errors'
 import type {
@@ -147,13 +147,16 @@ function createProject(wxtVersion: string | null = '0.21.4') {
 const NODE_24 = { executable: '/usr/local/bin/node', version: '24.1.0' }
 
 /** Writes what a successful WXT run leaves behind: the result file and the Chrome build's manifest. */
-function writeSuccessfulBuild(privateFolder: string): void {
-  const loadRoot = join(privateFolder, 'wxt-build', 'chrome-mv3-dev')
+function writeSuccessfulBuild(
+  privateFolder: string,
+  { folder, version } = { folder: 'chrome-mv3-dev', version: '0.21.4' },
+): void {
+  const loadRoot = join(privateFolder, 'wxt-build', folder)
   mkdirSync(loadRoot, { recursive: true })
   writeFileSync(join(loadRoot, 'manifest.json'), '{}')
   writeFileSync(
     join(privateFolder, 'wxt-build-result.json'),
-    JSON.stringify({ ok: true, wxtVersion: '0.21.4' }),
+    JSON.stringify({ ok: true, wxtVersion: version }),
   )
 }
 
@@ -244,25 +247,36 @@ test('finds a hoisted WXT whose exports hide its package.json and starts the bui
   assert.equal(result.kind, 'built')
 })
 
-for (const version of ['0.20.9', '0.22.0', '0.21.0-beta.1']) {
-  // protects=only a 0.21.x release builds, so an older, newer or prerelease WXT is refused with its version; fails_when=a neighbouring minor or a prerelease is built; no_claim=that 0.21.x builds (the native check)
-  test(`refuses WXT ${version} as an unsupported version before any process starts`, async () => {
+for (const { version, folder } of [
+  { version: '0.17.12', folder: 'chrome-mv3' },
+  { version: '0.20.27', folder: 'chrome-mv3-dev' },
+  { version: '0.23.0-beta.1', folder: 'chrome-mv3-canary' },
+]) {
+  // protects=a project of any WXT line builds, and the folder that line writes is the one Chrome loads; fails_when=a version is refused by its number, or the folder's name is taken from one line; no_claim=that these versions build (their own builds were tried by hand)
+  test(`builds a project of WXT ${version} and loads its ${folder} folder`, async () => {
     // Arrange
     const project = createProject(version)
+    const fake = createFakeSpawner({
+      onSpawn(control) {
+        writeSuccessfulBuild(project.privateFolder, { folder, version })
+        control.exit({ code: 0, signal: null })
+      },
+    })
     // Act
-    const refusal = await refusalOf(
-      buildWxtExtension({
-        ...project,
-        node: NODE_24,
-        signal: new AbortController().signal,
-        spawner: refusesBeforeSpawn.spawner,
-      }),
-    )
+    const result = await buildWxtExtension({
+      ...project,
+      node: NODE_24,
+      signal: new AbortController().signal,
+      spawner: fake.spawner,
+      clock: createFakeClock(),
+    })
     // Assert
-    assert.equal(refusal.code, 'EXTENSION_BUILD_UNSUPPORTED')
-    assert.equal(refusal.details?.reason, 'wxt-version')
-    assert.equal(refusal.details?.version, version)
-    assert.equal(refusesBeforeSpawn.spawned.length, 0)
+    assert.deepEqual(result, {
+      kind: 'built',
+      loadRoot: join(project.privateFolder, 'wxt-build', folder),
+      wxtVersion: version,
+      durationMs: 0,
+    })
   })
 }
 
@@ -383,7 +397,7 @@ test('hands the build only the allow-listed host variables, not credentials or N
   assert.equal(environment?.PATH, '/usr/bin')
   assert.equal(environment?.GITHUB_TOKEN, undefined)
   assert.equal(environment?.NODE_OPTIONS, undefined)
-  assert.equal(environment?.CI, 'true')
+  assert.equal(environment?.CI, undefined)
 })
 
 // protects=a failed WXT build is refused as build-error with only masked output lines, the versions and the exit code; fails_when=a token the build printed reaches the message or the details are missing; no_claim=every secret shape (the redactor's own tests)
@@ -442,7 +456,7 @@ test('reports a build that left no result file as build-error', async () => {
   assert.equal(refusal.details?.reason, 'build-error')
 })
 
-// protects=a build that succeeds without a chrome-mv3-dev manifest is no-output; fails_when=a missing manifest is loaded as success; no_claim=the manifest's content
+// protects=a build that succeeds without a manifest in its output is no-output; fails_when=a missing manifest is loaded as success; no_claim=the manifest's content
 test('reports a build without a Chrome manifest as no-output', async () => {
   // Arrange
   const project = createProject()
@@ -469,7 +483,7 @@ test('reports a build without a Chrome manifest as no-output', async () => {
   assert.equal(refusal.details?.reason, 'no-output')
 })
 
-// protects=a build past its budget ends its process tree with SIGTERM and is reported as timeout; fails_when=the tree is left running or another reason is reported; no_claim=the real 120 s wait (a fake clock stands in)
+// protects=a build past its budget ends its process tree with SIGTERM and is reported as timeout; fails_when=the tree is left running or another reason is reported; no_claim=the real wait (a fake clock stands in)
 test('ends the process tree and reports timeout when the build exceeds its budget', async () => {
   // Arrange
   const project = createProject()
@@ -486,11 +500,36 @@ test('ends the process tree and reports timeout when the build exceeds its budge
   )
   await fake.hasSpawned
   // Act
-  await clock.advance(EXTENSION_BUILD_TIMEOUT_MS)
+  await clock.advance(PROJECT_BUILD_TIMEOUT_MS)
   const refusal = await building
   // Assert
   assert.equal(refusal.code, 'EXTENSION_BUILD_FAILED')
   assert.equal(refusal.details?.reason, 'timeout')
+  assert.deepEqual(fake.signals, ['SIGTERM'])
+})
+
+// protects=an extension build that hangs ends after five silent minutes and the learner reads that it was silent; fails_when=the run waits for the whole budget or the message names another cause; no_claim=the real wait (a fake clock stands in)
+test('ends a silent extension build and says that it wrote nothing', async () => {
+  // Arrange
+  const project = createProject()
+  const clock = createFakeClock()
+  const fake = createFakeSpawner({ onSpawn: () => undefined })
+  const building = refusalOf(
+    buildWxtExtension({
+      ...project,
+      node: NODE_24,
+      signal: new AbortController().signal,
+      spawner: fake.spawner,
+      clock,
+    }),
+  )
+  await fake.hasSpawned
+  // Act
+  await clock.advance(300_000)
+  const refusal = await building
+  // Assert
+  assert.equal(refusal.details?.reason, 'timeout')
+  assert.match(refusal.message, /wrote nothing for 5 minutes/)
   assert.deepEqual(fake.signals, ['SIGTERM'])
 })
 
@@ -546,7 +585,7 @@ test('reports tracked-file-changed when a timed-out build changed a tracked file
   )
   await fake.hasSpawned
   // Act
-  await clock.advance(EXTENSION_BUILD_TIMEOUT_MS)
+  await clock.advance(PROJECT_BUILD_TIMEOUT_MS)
   const refusal = await building
   // Assert
   assert.equal(refusal.details?.reason, 'tracked-file-changed')
@@ -570,7 +609,7 @@ test('reports tracked-files-unverified when the build tree cannot be confirmed e
   )
   await fake.hasSpawned
   // Act
-  await clock.advance(EXTENSION_BUILD_TIMEOUT_MS)
+  await clock.advance(PROJECT_BUILD_TIMEOUT_MS)
   await clock.advance(EXTENSION_BUILD_KILL_GRACE_MS)
   await clock.advance(EXTENSION_BUILD_KILL_GRACE_MS)
   const refusal = await building
@@ -727,7 +766,7 @@ test('returns a cancelled outcome when the signal ends a build that changed noth
   assert.deepEqual(fake.signals, ['SIGTERM'])
 })
 
-// protects=a successful build returns the chrome-mv3-dev load root inside the private folder with the WXT version and the clock's duration; fails_when=the load root, version or duration is wrong; no_claim=that Chrome loads the build
+// protects=a successful build returns the load root inside the private folder with the WXT version and the clock's duration; fails_when=the load root, version or duration is wrong; no_claim=that Chrome loads the build
 test('returns the Chrome development build as the load root after a successful build', async () => {
   // Arrange
   const project = createProject()
@@ -840,7 +879,7 @@ test(
       fake.spawner,
       createFakeClock(),
       controller.signal,
-      EXTENSION_BUILD_TIMEOUT_MS,
+      PROJECT_BUILD_TIMEOUT_MS,
     )
     // Assert
     assert.equal(end.ending, 'cancelled')

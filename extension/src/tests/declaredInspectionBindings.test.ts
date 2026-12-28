@@ -10,7 +10,7 @@ test("a line declares an inspected binding for const, let and destructured names
     plainConst: ['const user = await getUser(email)', ['user.email']],
     plainLet: ['let total = sum(rows)', ['total']],
     arrayPattern: [
-      '  const [state, dispatch] = useActionState(authenticate, undefined)',
+      '  const [state, dispatch] = useActionState(checkInGuest, undefined)',
       ['state', 'dispatch', 'pending'],
     ],
     objectPattern: [

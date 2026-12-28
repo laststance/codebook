@@ -18,10 +18,12 @@ import { launchNodeTest } from '../utils/launchNodeTest'
 import type { RootClaimListing } from '../utils/listVitestForRootClaim'
 import {
   listVitestTestFiles,
-  VitestListingDeadlineError,
-  VitestListingFailedError,
   type ListVitestTestFilesRequest,
 } from '../utils/listVitestTestFiles'
+import {
+  RunnerListingDeadlineError,
+  RunnerListingFailedError,
+} from '../utils/listWithTestRunner'
 import { planNodeTestExecution } from '../utils/planNodeTestExecution'
 import {
   prepareNodeTestLaunch,
@@ -30,8 +32,8 @@ import {
 
 import { removeTestFolder } from './utils/removeTestFolder'
 
-const SOURCE_TEXT = 'export function subscribe() { return true }\n'
-const TEST_TEXT = 'import { subscribe } from "./subscribable"\n'
+const SOURCE_TEXT = 'export function listen() { return true }\n'
+const TEST_TEXT = 'import { listen } from "./listenable"\n'
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
 /** One start of the stand-in Vitest, as it recorded its arguments and working directory. */
@@ -65,18 +67,18 @@ async function createRepository(
   })
   const testFile =
     folder === '.'
-      ? 'src/subscribable.test.ts'
-      : `${folder}/src/subscribable.test.ts`
+      ? 'src/listenable.test.ts'
+      : `${folder}/src/listenable.test.ts`
   const write = async (path: string, text: string): Promise<void> => {
     await mkdir(dirname(join(root, path)), { recursive: true })
     await writeFile(join(root, path), text)
   }
   await write(testFile.replace('.test.ts', '.ts'), SOURCE_TEXT)
   await write(testFile, TEST_TEXT)
-  await write(join(folder, 'copy', 'src', 'subscribable.test.ts'), TEST_TEXT)
+  await write(join(folder, 'copy', 'src', 'listenable.test.ts'), TEST_TEXT)
   for (const config of configFiles) await write(config, 'export default {}\n')
   const cited = join(root, testFile)
-  const copy = join(root, folder, 'copy', 'src', 'subscribable.test.ts')
+  const copy = join(root, folder, 'copy', 'src', 'listenable.test.ts')
   await write(
     'node_modules/vitest/package.json',
     JSON.stringify({ name: 'vitest', version: '5.0.2' }),
@@ -103,13 +105,13 @@ if (argv[0] === 'list') {
     version: 1,
     adapter: 'vitest-node',
     book: {
-      bookId: 'subscription',
+      bookId: 'listening',
       revision: 1,
-      nodeId: 'subscribe',
+      nodeId: 'listen',
       anchorIndex: 0,
     },
     testFile,
-    testTitles: ['subscription', 'subscribes once'],
+    testTitles: ['listening', 'listens once'],
     testHash: sha256(TEST_TEXT),
     source: {
       path: testFile.replace('.test.ts', '.ts'),
@@ -230,7 +232,7 @@ function stable(
   )
 }
 
-// Value: protects=a root-mode run (no config up to the root) starting exactly as at 83a07385: the same listings, argv, working directory, excludes, journal cwd and configuration hash; fails_when=any of them differs from the literals captured at 83a07385 (artifacts/cycle-0053/h4/baseline.json, same fixture); why_new=AC 3 (H4): root-mode runs keep their behavior; seam=a stand-in Vitest program run by the real listing and launch; no_claim=Vitest's own behavior and the debugger attach (unchanged; ownedNodeTestRun tests)
+// Value: protects=a root-mode run (no config up to the root) starting exactly as at 83a07385: the same listings, argv, working directory, excludes, journal cwd and configuration hash; fails_when=any of them differs from the literals captured at 83a07385 (with the names of this fixture in them); why_new=AC 3 (H4): root-mode runs keep their behavior; seam=a stand-in Vitest program run by the real listing and launch; no_claim=Vitest's own behavior and the debugger attach (unchanged; ownedNodeTestRun tests)
 test('a test under no config starts with the same listings, argv, working directory and journal as at 83a07385', async (context) => {
   // Arrange
   const { root, configuration, calls } = await createRepository(
@@ -247,16 +249,16 @@ test('a test under no config starts with the same listings, argv, working direct
   const started = events.find((event) => event.type === 'node-test.started')
   assert.equal(
     sha256(JSON.stringify(configuration)),
-    '5263e8948d7d8bcfe42b91510b6db6715f54ab083c86f75d79927e17802661e8',
+    '06bd4030d1780951af080a2feeb72f8146fad5cdc489d88ea3e5079dcd4b783c',
   )
   assert.deepEqual(stable(launch.args, root, launch), [
     'run',
-    'src/subscribable.test.ts',
+    'src/listenable.test.ts',
     '--inspect-brk',
     '--no-file-parallelism',
     '--testTimeout=600000',
-    '--exclude=<root>/copy/src/subscribable.test.ts',
-    '--testNamePattern=^subscription > subscribes once$',
+    '--exclude=<root>/copy/src/listenable.test.ts',
+    '--testNamePattern=^listening > listens once$',
     '--reporter=default',
     '--reporter=json',
     '--outputFile.json=<report>',
@@ -265,7 +267,7 @@ test('a test under no config starts with the same listings, argv, working direct
     recorded.map((call) => [stable(call.argv, root, launch), call.cwd]),
     [
       [
-        ['list', '--filesOnly', '--json=<list>', 'src/subscribable.test.ts'],
+        ['list', '--filesOnly', '--json=<list>', 'src/listenable.test.ts'],
         root,
       ],
       [
@@ -273,20 +275,20 @@ test('a test under no config starts with the same listings, argv, working direct
           'list',
           '--filesOnly',
           '--json=<list>',
-          'src/subscribable.test.ts',
-          '--exclude=<root>/copy/src/subscribable.test.ts',
+          'src/listenable.test.ts',
+          '--exclude=<root>/copy/src/listenable.test.ts',
         ],
         root,
       ],
       [
         [
           'run',
-          'src/subscribable.test.ts',
+          'src/listenable.test.ts',
           '--inspect-brk=<port>',
           '--no-file-parallelism',
           '--testTimeout=600000',
-          '--exclude=<root>/copy/src/subscribable.test.ts',
-          '--testNamePattern=^subscription > subscribes once$',
+          '--exclude=<root>/copy/src/listenable.test.ts',
+          '--testNamePattern=^listening > listens once$',
           '--reporter=default',
           '--reporter=json',
           '--outputFile.json=<report>',
@@ -331,12 +333,12 @@ test('a test under a package config lists and launches in its package and journa
           'list',
           '--filesOnly',
           '--json=<list>',
-          'packages/a/src/subscribable.test.ts',
+          'packages/a/src/listenable.test.ts',
         ],
         root,
       ],
       [
-        ['list', '--filesOnly', '--json=<list>', 'src/subscribable.test.ts'],
+        ['list', '--filesOnly', '--json=<list>', 'src/listenable.test.ts'],
         packageFolder,
       ],
       [
@@ -344,15 +346,15 @@ test('a test under a package config lists and launches in its package and journa
           'list',
           '--filesOnly',
           '--json=<list>',
-          'src/subscribable.test.ts',
-          '--exclude=<root>/packages/a/copy/src/subscribable.test.ts',
+          'src/listenable.test.ts',
+          '--exclude=<root>/packages/a/copy/src/listenable.test.ts',
         ],
         packageFolder,
       ],
       [
         [
           'run',
-          'src/subscribable.test.ts',
+          'src/listenable.test.ts',
           '--inspect-brk=<port>',
           '--no-file-parallelism',
           '--testTimeout=600000',
@@ -410,7 +412,7 @@ test('a package test Vitest does not select is refused with the same message and
   )
   assert.equal(
     refusal.describe().cause,
-    "node-test listed packages/a/src/subscribable.test.ts from the Vitest root packages/a (root claim: not-applicable) with the filter src/subscribable.test.ts. The config's own root, dir or include may exclude the file.",
+    "node-test listed packages/a/src/listenable.test.ts from the Vitest root packages/a (root claim: not-applicable) with the filter src/listenable.test.ts. The config's own root, dir or include may exclude the file.",
   )
 })
 
@@ -449,7 +451,7 @@ test('a nearer config added after the plan refuses the launch, naming what chang
   assert.equal(refusal.code, 'INVALID_CONFIGURATION')
   assert.equal(
     refusal.message,
-    "node-test's plan for packages/a/src/subscribable.test.ts changed while the run was preparing (the nearest Vitest config is now in packages/a/src, not packages/a); start the test again.",
+    "node-test's plan for packages/a/src/listenable.test.ts changed while the run was preparing (the nearest Vitest config is now in packages/a/src, not packages/a); start the test again.",
   )
   assert.deepEqual(await calls(), [])
 })
@@ -484,7 +486,7 @@ test('a second config file, a config-named folder or a nearer Vitest added after
     return { code: refusal.code, message: refusal.message }
   }
   const changedPrefix =
-    "node-test's plan for packages/a/src/subscribable.test.ts changed while the run was preparing ("
+    "node-test's plan for packages/a/src/listenable.test.ts changed while the run was preparing ("
 
   // Act
   const secondConfig = await refusalAfter((root) =>
@@ -573,7 +575,7 @@ test('a root config added or edited, or the root Vitest replaced, after a packag
     return { outcome, vitestStarts: (await calls()).length }
   }
   const changedPrefix =
-    "INVALID_CONFIGURATION: node-test's plan for packages/a/src/subscribable.test.ts changed while the run was preparing ("
+    "INVALID_CONFIGURATION: node-test's plan for packages/a/src/listenable.test.ts changed while the run was preparing ("
 
   // Act
   const unchanged = await launchAfter(['vitest.config.ts'], async () => {})
@@ -660,7 +662,7 @@ test('a root config changed while the launch lists its test files refuses the la
   assert.ok(refusal instanceof StudyError)
   assert.equal(
     refusal.message,
-    "node-test's plan for packages/a/src/subscribable.test.ts changed while the run was preparing (the Vitest or Vite config files at the repository root changed after the root claim was decided); start the test again.",
+    "node-test's plan for packages/a/src/listenable.test.ts changed while the run was preparing (the Vitest or Vite config files at the repository root changed after the root claim was decided); start the test again.",
   )
   assert.equal((await calls()).length, 3)
 })
@@ -680,7 +682,7 @@ test('a package test the repository root now selects once is refused at launch b
     listRootClaim: async () => ({ outcome: 'listed', files: [] }),
   })
   await answerFromRoot({
-    files: [{ file: 'packages/a/src/subscribable.test.ts' }],
+    files: [{ file: 'packages/a/src/listenable.test.ts' }],
   })
 
   // Act
@@ -701,7 +703,7 @@ test('a package test the repository root now selects once is refused at launch b
     {
       code: 'INVALID_CONFIGURATION',
       message:
-        "node-test's plan for packages/a/src/subscribable.test.ts changed while the run was preparing (the repository root's Vitest now answers rootClaim selected-once, not not-selected); start the test again.",
+        "node-test's plan for packages/a/src/listenable.test.ts changed while the run was preparing (the repository root's Vitest now answers rootClaim selected-once, not not-selected); start the test again.",
     },
   )
   assert.deepEqual((await calls()).map(listingCall), [
@@ -710,17 +712,17 @@ test('a package test the repository root now selects once is refused at launch b
         'list',
         '--filesOnly',
         '--json=<list>',
-        'packages/a/src/subscribable.test.ts',
+        'packages/a/src/listenable.test.ts',
       ],
       root,
     ],
   ])
 })
 
-// Value: protects=a package-mode plan launching in its package when the repository root's Vitest answers the same root claim at launch: none selected (not-selected), several projects (several-projects) and a failure Vitest itself reported (listing-failed); fails_when=an unchanged answer is refused, the launch does not ask the root before its package listings, or the root listing runs from the package; why_new=Cycle 0054 task 2 (CR-OD1); seam=the stand-in root Vitest answers a scripted root listing at launch; no_claim=the time the extra listing takes (measured on nsx, Issue #130)
+// Value: protects=a package-mode plan launching in its package when the repository root's Vitest answers the same root claim at launch: none selected (not-selected), several projects (several-projects) and a failure Vitest itself reported (listing-failed); fails_when=an unchanged answer is refused, the launch does not ask the root before its package listings, or the root listing runs from the package; why_new=Cycle 0054 task 2 (CR-OD1); seam=the stand-in root Vitest answers a scripted root listing at launch; no_claim=the time the extra listing takes
 test('a package test whose root answers the same root claim at launch lists and launches in its package', async (context) => {
   // Arrange
-  const cited = 'packages/a/src/subscribable.test.ts'
+  const cited = 'packages/a/src/listenable.test.ts'
   const launchWith = async (
     planned: (root: string) => RootClaimListing,
     atLaunch: RootListingAnswer,
@@ -800,7 +802,7 @@ test('a package test whose root answers the same root claim at launch lists and 
 // Value: protects=a package-mode plan being refused at launch, before its package listing, when the repository root's Vitest now answers a different root claim: a clean failure that now selects the test once, none selected that now lists it under several projects, and several projects that now select it once; fails_when=either launch goes on in the package, or the refusal does not name both answers; why_new=Cycle 0054 task 2 (CR-OD1); seam=the stand-in root Vitest answers a scripted root listing at launch; no_claim=a selected-once plan whose root now selects the test twice (prepareNodeTestLaunch's exactly-once refusal pins it)
 test('a package test whose root now answers a different root claim is refused at launch, naming both answers', async (context) => {
   // Arrange
-  const cited = 'packages/a/src/subscribable.test.ts'
+  const cited = 'packages/a/src/listenable.test.ts'
   const refusalOf = async (
     planned: (root: string) => RootClaimListing,
     atLaunch: RootListingAnswer,
@@ -871,17 +873,17 @@ test('a package test whose root now answers a different root claim is refused at
     [
       {
         message:
-          "INVALID_CONFIGURATION: node-test's plan for packages/a/src/subscribable.test.ts changed while the run was preparing (the repository root's Vitest now answers rootClaim selected-once, not listing-failed); start the test again.",
+          "INVALID_CONFIGURATION: node-test's plan for packages/a/src/listenable.test.ts changed while the run was preparing (the repository root's Vitest now answers rootClaim selected-once, not listing-failed); start the test again.",
         vitestStarts: 1,
       },
       {
         message:
-          "INVALID_CONFIGURATION: node-test's plan for packages/a/src/subscribable.test.ts changed while the run was preparing (the repository root's Vitest now answers rootClaim several-projects, not not-selected); start the test again.",
+          "INVALID_CONFIGURATION: node-test's plan for packages/a/src/listenable.test.ts changed while the run was preparing (the repository root's Vitest now answers rootClaim several-projects, not not-selected); start the test again.",
         vitestStarts: 1,
       },
       {
         message:
-          "INVALID_CONFIGURATION: node-test's plan for packages/a/src/subscribable.test.ts changed while the run was preparing (the repository root's Vitest now answers rootClaim selected-once, not several-projects); start the test again.",
+          "INVALID_CONFIGURATION: node-test's plan for packages/a/src/listenable.test.ts changed while the run was preparing (the repository root's Vitest now answers rootClaim selected-once, not several-projects); start the test again.",
         vitestStarts: 1,
       },
     ],
@@ -925,10 +927,10 @@ test('a root listing at launch that times out or cannot confirm its process grou
     )
     return { thrown, packageListings }
   }
-  const deadline = new VitestListingDeadlineError(
-    'Vitest did not list its test files within 15000 ms.',
+  const deadline = new RunnerListingDeadlineError(
+    'Vitest did not list the cited test file within 300 seconds.',
   )
-  const failedUnreleased = new VitestListingFailedError(
+  const failedUnreleased = new RunnerListingFailedError(
     'Vitest could not list the cited test file (exit code 1): ',
   )
 
@@ -944,11 +946,11 @@ test('a root listing at launch that times out or cannot confirm its process grou
       outcome: 'listed',
       files: [
         {
-          file: join(root, 'packages/a/src/subscribable.test.ts'),
+          file: join(root, 'packages/a/src/listenable.test.ts'),
           projectName: 'unit',
         },
         {
-          file: join(root, 'packages/a/src/subscribable.test.ts'),
+          file: join(root, 'packages/a/src/listenable.test.ts'),
           projectName: 'browser',
         },
       ],

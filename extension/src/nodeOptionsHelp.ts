@@ -9,9 +9,9 @@ import {
  * Served by {@link nodeOptionsHelp} and parsed by a test with {@link nodeOptionsSchema}, so they cannot drift from the schema.
  */
 export const NODE_OPTIONS_EXAMPLES = {
-  'node --import remix/node-tsx server.ts': { imports: ['remix/node-tsx'] },
-  'node --conditions=development ssr-dev.js': { conditions: ['development'] },
-  'node --no-experimental-require-module check.cjs': {
+  'node --import tsx server.ts': { imports: ['tsx'] },
+  'node --conditions=development server.js': { conditions: ['development'] },
+  'node --no-experimental-require-module script.cjs': {
     flags: ['--no-experimental-require-module'],
   },
   'node --experimental-test-module-mocks --import ./test/setup.ts --test …': {
@@ -25,14 +25,14 @@ export const NODE_OPTIONS_EXAMPLES = {
  * Why it exists: the three runs take one declaration with one set of rules, so one text states it.
  * @param entry - What the run's own entry is, for the sentence about TypeScript: the servers and scripts declare a loader, a test does not.
  * @returns The JSON-serializable section.
- * @example nodeOptionsHelp('entry').examples['node --import remix/node-tsx server.ts'] // => { imports: ['remix/node-tsx'] }
+ * @example nodeOptionsHelp('entry').examples['node --import tsx server.ts'] // => { imports: ['tsx'] }
  */
 export function nodeOptionsHelp(entry: 'entry' | 'test') {
   return {
     minimumApi: START_OPTIONS_API,
     when: "Declare nodeOptions when the project's own command (a package.json script, its README) gives Node options before the file. Copy those options and add none.",
     fields: {
-      imports: `--import modules in the order of the command, 1 to ${NODE_OPTION_LIST_LIMIT}: a package as its own files import it (remix/node-tsx, tsx, @swc-node/register/esm-register), or a file of the repository written from the folder the process runs in (./test/setup.ts, ../../scripts/raw-loader.mjs). Before the start Codebook asks the run's own Node where each one resolves, under the declared conditions and without loading it; a module that does not resolve, is no file or lies outside the repository by its real path is refused.`,
+      imports: `--import modules in the order of the command, 1 to ${NODE_OPTION_LIST_LIMIT}: a package as its own files import it (tsx, my-loader/register), or a file of the repository written from the folder the process runs in (./test/setup.ts, ../../scripts/loader.mjs). Before the start Codebook asks the run's own Node where each one resolves, under the declared conditions and without loading it; a module that does not resolve, is no file or lies outside the repository by its real path is refused.`,
       conditions: `--conditions names, 1 to ${NODE_OPTION_LIST_LIMIT}, such as development.`,
       flags: `Named flags only: ${NODE_OPTION_FLAGS.join(' and ')}. Any other option (an inspector, --require, --env-file, --watch, --loader, a V8 flag) is refused: Codebook owns the debugger, and the rest reads files or takes free text. Leave --watch out, and tell the learner when an --env-file is left out, because the server then runs without its variables.`,
     },

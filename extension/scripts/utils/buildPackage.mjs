@@ -121,6 +121,10 @@ export async function buildPackage(
           // An `adapter: "node-native"` test run imports this preload (`--import`) and loads this NDJSON reporter (`--test-reporter=`) into the learner's Node 24+ `node --test` process.
           nodeNativeTestBootstrap: 'extension/dist/nodeNativeTestBootstrap.js',
           nodeNativeTestReporter: 'extension/dist/nodeNativeTestReporter.js',
+          // An `adapter: "jest"` or `adapter: "mocha"` test run requires one of these into the learner's Node (`--require`) and names it as Jest's `--testRunner` or Mocha's `--reporter`; the probe asks Mocha's launcher which command it starts.
+          jestTestBootstrap: 'extension/dist/jestTestBootstrap.js',
+          mochaTestBootstrap: 'extension/dist/mochaTestBootstrap.js',
+          mochaCommandProbe: 'extension/dist/mochaCommandProbe.js',
           // A node or tsx server run imports this preload into the learner's Node first (`node --import`), so it sits beside the extension's bundle as well.
           nodeRequestContext:
             'extension/dist/runtimeSupport/nodeRequestContext.js',
@@ -207,6 +211,9 @@ export async function buildPackage(
         'bunTestBootstrap',
         'nodeNativeTestBootstrap',
         'nodeNativeTestReporter',
+        'jestTestBootstrap',
+        'mochaTestBootstrap',
+        'mochaCommandProbe',
         'nodeRequestContext',
         'baselineTierOff',
         'wikiFigureSource',

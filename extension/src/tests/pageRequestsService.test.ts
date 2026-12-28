@@ -243,12 +243,12 @@ test('a study saved from a pause with pageRequests is format 26 and keeps the pa
   assert.deepEqual(listed, ['v26'])
 })
 
-// Value: protects=a study of a real Vite run whose mask hides an env-file value that starts a request path (`VITE_API_BASE=/api/v1`) saves, as format 26 with the pause's fact, its path reading `/[masked]` with the leading "/" (Cycle 0167 review: captureStudy threw a ZodError at that checkpoint and at every later one, "History not saved"; ship review pass 3, D19: a path any mask touches reads `/[masked]` whole); fails_when=the run keeps the path as `[masked]/invoices`, so the save throws, drops the fact or keeps the study at its base format, or keeps a part of the path (`/[masked]/invoices` before D19); why_new=the service test above runs with no env value in the run's mask; seam=maskedValues stands in for the launcher's env-file values; no_claim=a real Vite launcher and page (the harness stands in for both)
+// Value: protects=a study of a real Vite run whose mask hides an env-file value that starts a request path (`VITE_API_BASE=/api/v1`) saves, as format 26 with the pause's fact, its path reading `/[masked]` with the leading "/" (Cycle 0167 review: captureStudy threw a ZodError at that checkpoint and at every later one, "History not saved"; ship review pass 3, D19: a path any mask touches reads `/[masked]` whole); fails_when=the run keeps the path as `[masked]/bookings`, so the save throws, drops the fact or keeps the study at its base format, or keeps a part of the path (`/[masked]/bookings` before D19); why_new=the service test above runs with no env value in the run's mask; seam=maskedValues stands in for the launcher's env-file values; no_claim=a real Vite launcher and page (the harness stands in for both)
 test('a study of a Vite run whose mask hides the start of a request path saves as format 26 with the fact', async (context) => {
   // Arrange
   const { service, record, library, harness } =
     await pausedRunWithSearchRequest(context, {
-      path: '/api/v1/invoices',
+      path: '/api/v1/bookings',
       extra: { adapter: 'vite-dev', maskedValues: ['/api/v1'] },
     })
   const fact = plain(harness.run.view().snapshots[0]!.pageRequests)

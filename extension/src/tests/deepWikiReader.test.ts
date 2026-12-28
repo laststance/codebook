@@ -502,13 +502,13 @@ test('a question whose editor model fails ends as a failed turn that keeps the q
   try {
     // Act
     const turn = await wikiReaderClient(reader.url).ask(
-      'Where is invoice creation validated?',
+      'Where is booking creation validated?',
     )
 
     // Assert
     assert.deepEqual(turn, {
       id: 1,
-      question: 'Where is invoice creation validated?',
+      question: 'Where is booking creation validated?',
       state: 'failed',
       blocks: [],
       sources: [],
@@ -579,7 +579,7 @@ test('a reader question gets no source that the Wiki excludes, by its own path o
   assert.deepEqual(asked, [['src/app.swift', 'src/deleted.swift']])
 })
 
-// Value: protects=a reader question on a large Wiki can route through the Wiki's own pages: the reader hands the answer each published page's title, the start of its first paragraph and the sources its list and its diagrams cite; fails_when=the answer gets no page guide, or a guide without a page's diagram sources (Cycle 0119 F1: a Cursor question on TanStack/query's Wiki routed through raw paths in path order and never reached the core); why_new=Cycle 0119 (H1 E2 step 6, F1); seam=the reader's real api/ask endpoint with a recording answer function; no_claim=how the answer uses the guide (answerDeepWikiQuestion's tests) or that a real model picks the right page
+// Value: protects=a reader question on a large Wiki can route through the Wiki's own pages: the reader hands the answer each published page's title, the start of its first paragraph and the sources its list and its diagrams cite; fails_when=the answer gets no page guide, or a guide without a page's diagram sources, so a question on a repository of thousands of files is routed through raw paths in path order and never reaches the code that answers it; seam=the reader's real api/ask endpoint with a recording answer function; no_claim=how the answer uses the guide (answerDeepWikiQuestion's tests) or that a real model picks the right page
 test('a reader question hands the answer the guide of the published Wiki pages', async () => {
   // Arrange
   const projectDirectory = await mkdtemp(
@@ -1588,11 +1588,14 @@ const SERVED_SCRIPT_HASHES = [
   // One script for each family of figures, and the released one before it.
   'GGDgTJ/JBLbBX0GV8Cg8pUlsxnB7ebrcy2xa+L96gzw=',
   'bT4ApEK/4K5s53410Vw5UPbq382zMkK1zLk1g7ncxOY=',
+  'uJo4tYjMNCsL2nT8JZWyhiHNvKOOL5/eVFr8u2OxbzU=',
   'Ry1iZvPUWl6exfG3+UeeXq+6L3qSwp3CSyjBoYkAhik=',
   'rItHkG3Mc+dUwaNTPMoDK1ELaG10MUqoA29j633woug=',
   'KbfQ/iMTuWKi4KiY+wvA1GIe6E8d5yV7Ab2rENEvGbc=',
+  'kIuJn/bm7ntzNWE9mtbYPh42HwyfCTI3jlf7x6kUAZY=',
   // Of explainer-reading.mjs.
   'm9u8HWgOLhnDzWfGM6bE+yVfj5Tl+GzEZknTXDYuNoM=',
+  'QfCwq4UvFc01HEXA7qfe+hetYWKOqSrY5AiOv0Rykik=',
   // Of explainer-practising.mjs.
   'WLfE9pxU/kou+TbiNDHzA21XQzzDxSqsI1Z5EULDHQ8=',
 ]

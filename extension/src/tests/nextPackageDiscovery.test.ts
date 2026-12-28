@@ -76,7 +76,7 @@ async function installNext(root: string, folder: string): Promise<void> {
   await put(root, `${folder}/node_modules/next/dist/bin/next`)
 }
 
-// protects=AC 4: status lists the tracked Next apps shallow-first with exact packageRoot values and the readiness a start decides, ignoring the decoy root, an untracked app, a depth-5 app, foo-package.json and a non-Next package; fails_when=discovery reads the root's package/Next, lists an untracked or too-deep or misnamed manifest, or orders by path alone; no_claim=truncation (own tests)
+// protects=status lists the tracked Next apps at any depth, nearest to the root first, with exact packageRoot values and the readiness a start decides, ignoring the decoy root, an untracked app, foo-package.json and a non-Next package; fails_when=discovery reads the root's package/Next, stops at a depth, lists an untracked or misnamed manifest, or orders by path alone; no_claim=truncation (own tests)
 test('discovery lists tracked Next apps shallow-first with their own readiness', async (context) => {
   // Arrange
   const root = await makeRepository(context)
@@ -89,8 +89,7 @@ test('discovery lists tracked Next apps shallow-first with their own readiness',
   await installNext(root, 'apps/web')
   await trackedApp(root, 'apps/docs')
   await put(root, 'apps/docs/pages/index.tsx')
-  await trackedApp(root, 'a/b/c/d')
-  await trackedApp(root, 'a/b/c/d/e')
+  await trackedApp(root, 'products/europe/shops/checkout/clients/web')
   await put(root, 'apps/misnamed/foo-package.json', NEXT_MANIFEST)
   await track(root, 'apps/misnamed/foo-package.json')
   await put(root, 'tools/cli/package.json', '{"name":"cli"}')
@@ -101,7 +100,7 @@ test('discovery lists tracked Next apps shallow-first with their own readiness',
   // Assert
   assert.deepEqual(
     discovery.packages.map((entry) => entry.packageRoot),
-    ['apps/docs', 'apps/web', 'a/b/c/d'],
+    ['apps/docs', 'apps/web', 'products/europe/shops/checkout/clients/web'],
   )
   assert.deepEqual(discovery.packages[1], {
     packageRoot: 'apps/web',
@@ -178,23 +177,19 @@ test('discovery lists at most 50 apps and reports the limit', async (context) =>
   assert.equal(scan.truncation, 'limit')
 })
 
-// protects=S4/S20 500-manifest cap: at most 500 manifests are read, shallow-first, and the list says why; fails_when=the 501st manifest is read or the truncation reason is missing; no_claim=timing
-test('discovery reads at most 500 manifests and reports the manifest cap', async (context) => {
+// protects=the manifest number: no more manifests than it are read, nearest to the root first, and the list says why; fails_when=a manifest past the number is read or the truncation reason is missing; no_claim=the number itself
+test('discovery reads no more manifests than its limit and reports the manifest cap', async (context) => {
   // Arrange
   const root = await makeRepository(context)
-  for (let index = 0; index < 501; index += 1)
-    await put(
-      root,
-      `pkgs/p${String(index).padStart(3, '0')}/package.json`,
-      '{"name":"p"}',
-    )
-  // the only app lies after the 500th manifest in path order
-  await trackedApp(root, 'pkgs/zzz')
-  await track(root, 'pkgs')
+  await trackedApp(root, 'near')
+  await trackedApp(root, 'pkgs/first')
+  await trackedApp(root, 'pkgs/second')
   // Act
-  const scan = await scanNextPackages(root, async (app) => app.packageRoot)
+  const scan = await scanNextPackages(root, async (app) => app.packageRoot, {
+    limits: { manifests: 2 },
+  })
   // Assert
-  assert.deepEqual(scan.items, [])
+  assert.deepEqual(scan.items, ['near', 'pkgs/first'])
   assert.equal(scan.truncation, 'manifest-cap')
 })
 
@@ -233,14 +228,14 @@ test('discovery skips oversized, linked and FIFO manifests without blocking', as
   assert.equal(scan.truncation, 'skipped-path')
 })
 
-// protects=S3 path rule: a path over 256 characters and a path with a control character are not listed and truncate the list; fails_when=either is read or the skip is silent; no_claim=file systems that refuse the name
+// protects=path rule: a path too long for a configuration and a path with a control character are not listed and truncate the list; fails_when=either is read or the skip is silent; no_claim=file systems that refuse the name
 test('discovery skips a path that is too long or holds a control character', async (context) => {
   // Arrange
   const root = await makeRepository(context)
   await trackedApp(root, 'apps/ok')
   await trackedApp(
     root,
-    `${'a'.repeat(100)}/${'b'.repeat(100)}/${'c'.repeat(60)}`,
+    `${'a'.repeat(200)}/${'b'.repeat(200)}/${'c'.repeat(120)}`,
   )
   await trackedApp(root, 'apps/bell\u0007')
   // Act
@@ -318,17 +313,21 @@ test(
   },
 )
 
-// protects=E15 Git failure: a folder in no repository and a listing past maxBuffer end as git-failed with an empty list; fails_when=a Git failure throws out of status or reads as complete; no_claim=a missing Git binary
-test('discovery reports git-failed when Git cannot list the files', async (context) => {
+// protects=Git failure: a listing past maxBuffer ends as git-failed with an empty list, and a folder in no repository is searched by its folders; fails_when=a Git failure throws out of status or reads as complete, or a project without Git shows no app; no_claim=a missing Git binary
+test('discovery reports git-failed when Git cannot list the files, and searches the folders where no Git is', async (context) => {
   // Arrange
   const outside = await realpath(
     await mkdtemp(join(tmpdir(), 'codebook-nogit-')),
   )
   context.after(() => removeTestFolder(outside))
+  await put(outside, 'clients/shop/package.json', NEXT_MANIFEST)
   const root = await makeRepository(context)
   await trackedApp(root, 'apps/web')
   // Act
-  const notARepository = await discoverNextPackages(outside)
+  const withoutGit = await scanNextPackages(
+    outside,
+    async (app) => app.packageRoot,
+  )
   const overflow = await scanNextPackages(
     root,
     async (app) => app.packageRoot,
@@ -337,11 +336,7 @@ test('discovery reports git-failed when Git cannot list the files', async (conte
     },
   )
   // Assert
-  assert.deepEqual(notARepository, {
-    packages: [],
-    packagesTruncated: true,
-    packagesTruncatedReason: 'git-failed',
-  })
+  assert.deepEqual(withoutGit, { items: ['clients/shop'] })
   assert.deepEqual(overflow, { items: [], truncation: 'git-failed' })
 })
 
@@ -378,34 +373,34 @@ test('rootIsApp needs a next dependency and a route folder at the root', async (
   )
 })
 
-// protects=R4/DX-14/DX-19: a root without Next points to packages and packageRoot when apps exist, and says discovery was incomplete (and why) when the list is empty and truncated; fails_when=the root keeps only the install sentence; no_claim=the learner's install decision
-test('a root without Next points to packages and says why an empty list is incomplete', async (context) => {
+// protects=a root without Next points to packages and packageRoot when apps exist, and a cut list says in notes why and how to name an app that is missing from it; fails_when=the root keeps only the install sentence, or a list is cut without a word; no_claim=the learner's install decision
+test('a root without Next points to packages, and a cut list says how to name a missing app', async (context) => {
   // Arrange
-  const withApps = await makeRepository(context)
-  await trackedApp(withApps, 'apps/web')
-  const noGit = await realpath(await mkdtemp(join(tmpdir(), 'codebook-nogit-')))
-  context.after(() => removeTestFolder(noGit))
+  const root = await makeRepository(context)
+  await trackedApp(root, 'apps/web')
+  await trackedApp(root, 'tools/admin')
   // Act
-  const pointed = await readStatusAdapterReadiness(
-    withApps,
+  const complete = await readStatusAdapterReadiness(
+    root,
     process.execPath,
     SIGNAL,
   )
-  const incomplete = await readStatusAdapterReadiness(
-    noGit,
-    process.execPath,
-    SIGNAL,
-  )
+  const cut = await readStatusAdapterReadiness(root, process.execPath, SIGNAL, {
+    discovery: { limits: { apps: 1 } },
+  })
   // Assert
   assert.match(
-    pointed['next-dev-webpack'].missing[0] ?? '',
+    complete['next-dev-webpack'].missing[0] ?? '',
     /^Next is not installed at the repository root.*packages.*packageRoot/,
   )
-  assert.equal(pointed['next-dev-webpack'].ready, false)
-  assert.deepEqual(incomplete['next-dev-webpack'].missing, [
-    'Install the selected workspace dependencies, including Next, before using next-dev-webpack.',
-    "The list of Next apps below the repository root is incomplete: Git could not list the tracked files. Only Git-tracked package.json files are listed. Folders deeper than 4 levels are not listed. If the app the question names is not in packages, declare its packageRoot from the repository's files and let the start check it.",
-  ])
+  assert.equal(complete['next-dev-webpack'].ready, false)
+  assert.equal(complete['next-dev-webpack'].notes, undefined)
+  assert.equal(cut['next-dev-webpack'].packagesTruncatedReason, 'limit')
+  const [note = ''] = cut['next-dev-webpack'].notes ?? []
+  assert.match(note, /^The list of Next apps is incomplete: /)
+  assert.match(note, /declare that folder as packageRoot/)
+  // Every other kind was listed whole.
+  assert.equal(cut['vite-dev'].notes, undefined)
 })
 
 // protects=AC 5/K4/C7: a workspace opened below the Git root reports every repository-browser adapter not ready, an empty packages list and the adapter-aware recovery naming the Git root folder and the exact packageRoot; fails_when=an adapter reads ready there or the recovery omits the folder name, packageRoot or the do-not-retry instruction; no_claim=the start refusal (own test)
@@ -630,7 +625,7 @@ test('codebook_status discovers packages and words their gaps without a private 
               ...ready,
               installed: false,
               supportedMajor: 8,
-              supportedMajors: [6, 7, 8],
+              supportedMajors: [4, 5, 6, 7, 8],
               yarnPnp: false,
             },
             'react-scripts-dev': {
@@ -641,7 +636,7 @@ test('codebook_status discovers packages and words their gaps without a private 
             'expo-web-dev': {
               ...ready,
               installed: false,
-              supportedMajors: [57, 58],
+              supportedMajors: [51, 52, 53, 54, 55, 56, 57, 58, 59],
             },
             'static-page': { ...ready, entry: 'index.html' },
           },
@@ -720,12 +715,11 @@ test("a nested package holding the run's own development lock reads ready; a for
     await installNext(root, `apps/${name}`)
     await put(root, `apps/${name}/.next/dev/lock`)
   }
-  const mine = await lstat(join(root, 'apps/mine/.next/dev/lock'), {
-    bigint: true,
-  })
+  const path = join(root, 'apps/mine/.next/dev/lock')
+  const mine = await lstat(path, { bigint: true })
   // Act
   const owned = await discoverNextPackages(root, {
-    ownedLock: { dev: mine.dev, ino: mine.ino },
+    ownedLock: { path, dev: mine.dev, ino: mine.ino },
   })
   const withoutOwner = await discoverNextPackages(root)
   // Assert
@@ -764,8 +758,8 @@ test('a placement read that used the shared deadline leaves the discovery no tim
   assert.equal(next.packagesTruncatedReason, 'deadline')
 })
 
-// protects=OCR 4: rootIsApp is read although Git cannot place the folder; fails_when=a Git failure forces rootIsApp false; no_claim=the packages list (git-failed)
-test('rootIsApp is read when Git cannot place the opened folder', async (context) => {
+// protects=a folder without Git reads rootIsApp and lists its apps; fails_when=a missing repository forces rootIsApp false or empties the list; no_claim=that a run starts there
+test('a folder without Git reads rootIsApp and lists the apps below it', async (context) => {
   // Arrange
   const folder = await realpath(
     await mkdtemp(join(tmpdir(), 'codebook-nogit-')),
@@ -773,6 +767,7 @@ test('rootIsApp is read when Git cannot place the opened folder', async (context
   context.after(() => removeTestFolder(folder))
   await put(folder, 'package.json', NEXT_MANIFEST)
   await put(folder, 'app/page.tsx')
+  await put(folder, 'clients/shop/package.json', NEXT_MANIFEST)
   // Act
   const readiness = await readStatusAdapterReadiness(
     folder,
@@ -781,9 +776,9 @@ test('rootIsApp is read when Git cannot place the opened folder', async (context
   )
   // Assert
   assert.equal(readiness['next-dev-webpack'].rootIsApp, true)
-  assert.equal(
-    readiness['next-dev-webpack'].packagesTruncatedReason,
-    'git-failed',
+  assert.deepEqual(
+    readiness['next-dev-webpack'].packages?.map((entry) => entry.packageRoot),
+    ['clients/shop'],
   )
 })
 
@@ -856,28 +851,4 @@ test('a folder longer than the declaration cut is not offered as a packageRoot',
   assert.equal(pointed[0]?.includes('aaaa'), false)
   assert.match(pointed[0] ?? '', /for example "apps\/web"\)/)
   assert.equal(nested.packageRoot, undefined)
-})
-
-// protects=OCR 8: the root pointer says that folders deeper than 4 are not listed, because the scan drops them without a truncation flag; fails_when=the depth limit is unsaid; no_claim=listing deeper folders
-test('the root pointer says that folders deeper than four levels are not listed', async (context) => {
-  // Arrange
-  const root = await makeRepository(context)
-  await trackedApp(root, 'apps/web')
-  await trackedApp(root, 'a/b/c/d/e')
-  // Act
-  const readiness = await readStatusAdapterReadiness(
-    root,
-    process.execPath,
-    SIGNAL,
-  )
-  // Assert
-  assert.deepEqual(
-    readiness['next-dev-webpack'].packages?.map((entry) => entry.packageRoot),
-    ['apps/web'],
-  )
-  assert.ok(
-    readiness['next-dev-webpack'].missing.includes(
-      'Folders deeper than 4 levels are not listed.',
-    ),
-  )
 })

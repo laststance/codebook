@@ -141,7 +141,7 @@ export function describeNodeServerStatus(
       return {
         text: '$(check) Learning saved · Open replay',
         tooltip:
-          'Saved: the server history is complete and the chat explained it. Opens the server replay.',
+          'Saved: the server history is complete. Opens the server replay.',
       }
     case 'partial':
       return {

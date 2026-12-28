@@ -76,11 +76,7 @@ export async function readExplainersFile(
   if (!bytes)
     throw new Error('The saved figures are not a bounded regular file.')
   const file = explainersFileSchema.parse(JSON.parse(bytes.toString('utf8')))
-  const isAboveLimits =
-    bytes.length > fileLimitOf(file.version) ||
-    (file.version <= EXPLAINER_RECORDS_VERSION &&
-      file.records.length > REPLAY_FIGURE_LIMITS.records)
-  if (isAboveLimits)
+  if (bytes.length > fileLimitOf(file.version))
     throw new Error('The saved figures are more than a replay can have.')
   const isOfRevision =
     file.studyId === studyId &&

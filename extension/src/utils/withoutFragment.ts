@@ -4,7 +4,7 @@
  * @param url - A target's url as Chrome lists it.
  * @returns The url without `#…`, or the url itself when it has no fragment.
  * @example
- * withoutFragment('chrome-extension://abc/fullpage.html#split') // => 'chrome-extension://abc/fullpage.html'
+ * withoutFragment('chrome-extension://abc/page.html#split') // => 'chrome-extension://abc/page.html'
  * withoutFragment('chrome-extension://abc/page.html?tab=2') // => 'chrome-extension://abc/page.html?tab=2'
  */
 export function withoutFragment(url: string): string {

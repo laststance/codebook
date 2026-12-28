@@ -1,5 +1,5 @@
 import { realpath } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 
 import {
   NEXT_PACKAGE_DISCOVERY_APP_LIMIT,
@@ -7,23 +7,17 @@ import {
   NEXT_PACKAGE_DISCOVERY_GIT_BYTES,
   NEXT_PACKAGE_DISCOVERY_MANIFEST_BYTES,
   NEXT_PACKAGE_DISCOVERY_MANIFEST_LIMIT,
-  NEXT_PACKAGE_DISCOVERY_MAX_DEPTH,
-  NEXT_PACKAGE_DISCOVERY_MAX_PATH_CHARS,
   NEXT_PACKAGE_SUGGESTION_LIMIT,
   NEXT_PACKAGE_SUGGESTION_TIMEOUT_MS,
   REPOSITORY_GIT_TIMEOUT_MS,
 } from '../constants'
-import { repositoryPathSchema } from '../sourceSchemas'
 
+import { listRepositoryFiles } from './listRepositoryFiles'
 import { manifestDeclaresExpo } from './manifestDeclaresPackage'
 import { manifestNamesNext } from './nextManifest'
 import { manifestDeclaresReactScripts } from './reactScriptsManifest'
 import { readRepositoryBuildText } from './readRepositoryBuildText'
 import { sanitizeDeclaredPath, type PackageAppKind } from './resolveNextPackage'
-import {
-  runOpenedFolderGit,
-  type OpenedFolderGitLimits,
-} from './runOpenedFolderGit'
 import { isViteAppManifest } from './viteAppManifest'
 
 /** Why a discovered list is incomplete, as `codebook_status` reports it in `packagesTruncatedReason`. */
@@ -85,16 +79,6 @@ const REASON_STRENGTH: readonly NextPackageTruncationReason[] = [
   'skipped-path',
 ]
 
-const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/
-
-/** Orders folders shallow-first, then by path (E15). */
-function compareFolders(left: string, right: string): number {
-  const depthDifference = left.split('/').length - right.split('/').length
-  if (depthDifference !== 0) return depthDifference
-  if (left < right) return -1
-  return left > right ? 1 : 0
-}
-
 /**
  * Keeps the strongest of two truncation reasons.
  * @param current - The reason held so far, if any.
@@ -123,50 +107,13 @@ function isMissingFile(error: unknown): boolean {
 }
 
 /**
- * Lists the Git-tracked folders below the repository root, shallow-first, whose `package.json` could hold a Next app (a folder deeper than the depth limit is not listed).
- * @param output - NUL-separated `git ls-files -z` output.
- * @returns The folders to read and whether a path was skipped for its length or a control character.
- * @example listManifestFolders('a/package.json\0b/c/package.json\0package.json\0') // => { folders: ['a', 'b/c'], skippedPath: false }
- */
-function listManifestFolders(output: string): {
-  folders: string[]
-  skippedPath: boolean
-} {
-  const folders: string[] = []
-  let skippedPath = false
-  for (const path of output.split('\0')) {
-    const segments = path.split('/')
-    // Only a file named exactly package.json counts (`foo-package.json` does not), and the root has its own `packageRoot: "."`.
-    if (segments.at(-1) !== 'package.json') continue
-    const folderSegments = segments.slice(0, -1)
-    // Depth is judged before anything is read.
-    if (
-      folderSegments.length === 0 ||
-      folderSegments.length > NEXT_PACKAGE_DISCOVERY_MAX_DEPTH
-    )
-      continue
-    // A folder the start schema refuses (a backslash is legal on POSIX) is never offered as a packageRoot.
-    if (
-      path.length > NEXT_PACKAGE_DISCOVERY_MAX_PATH_CHARS ||
-      CONTROL_CHARACTERS.test(path) ||
-      !repositoryPathSchema.safeParse(folderSegments.join('/')).success
-    ) {
-      skippedPath = true
-      continue
-    }
-    folders.push(folderSegments.join('/'))
-  }
-  return { folders: folders.sort(compareFolders), skippedPath }
-}
-
-/**
- * Reads one tracked manifest safely and says which kinds of app it is, in the one pass both kinds share.
+ * Reads one manifest safely and says which kinds of app it is, in the one pass every kind shares.
  * @param root - The repository's real path.
  * @param folder - The repository-relative folder of the manifest.
  * @param kinds - The kinds the caller lists; a kind not asked for costs no check.
  * @param signal - Ends the read.
  * @returns
- * - `apps` with the kinds the manifest is: `next` when it names `next`, `vite` when it is a Vite app by decision D5 ({@link isViteAppManifest}); a manifest of no asked kind reads as `none`
+ * - `apps` with the kinds the manifest is: `next` when it names `next`, `vite` when it is a Vite app ({@link isViteAppManifest}); a manifest of no asked kind reads as `none`
  * - `none` when it is no app of an asked kind, is not JSON, or is gone from the working tree
  * - `skipped` when it could not be read safely: a link, a FIFO or other non-regular file, over the byte cap, or unreadable
  * @example await readManifestKinds('/repo', 'apps/web', ['next', 'vite'], signal) // => { kind: 'apps', kinds: ['next'] }
@@ -371,67 +318,6 @@ function visitorsOfOpenKinds<NextItem, ViteItem, ReactScriptsItem, ExpoWebItem>(
   }
 }
 
-/**
- * Lists the tracked `package.json` paths through the hardened Git invocation.
- * @param repositoryRoot - The repository's root.
- * @param limits - Timeout, output cap and cancellation.
- * @param isPastDeadline - Whether the scan's deadline has passed.
- * @returns The NUL-separated listing, or the truncation reason of the failure: `deadline` for a killed process or a late failure, `git-failed` otherwise.
- * @example await listTrackedManifests('/repo', limits, () => false) // => { output: 'apps/web/package.json\0' }
- */
-async function listTrackedManifests(
-  repositoryRoot: string,
-  limits: OpenedFolderGitLimits,
-  isPastDeadline: () => boolean,
-): Promise<
-  | { output: string; failure?: undefined }
-  | { output?: undefined; failure: NextPackageTruncationReason }
-> {
-  try {
-    return {
-      output: await runOpenedFolderGit(
-        repositoryRoot,
-        ['ls-files', '-z', '--', ':(glob)**/package.json'],
-        { ...limits, timeoutMs: Math.max(1, limits.timeoutMs) },
-      ),
-    }
-  } catch (error) {
-    // A killed process ran into the deadline; any other failure is the listing's (missing program, not a repository, output past the buffer).
-    const timedOut =
-      typeof error === 'object' &&
-      error !== null &&
-      'killed' in error &&
-      error.killed === true
-    return { failure: timedOut || isPastDeadline() ? 'deadline' : 'git-failed' }
-  }
-}
-
-/**
- * Picks the kinds whose full lists end the scan early.
- *
- * Why it exists: react-scripts apps are rare, so a pass that also asks for them must not read every manifest of a large monorepo just to look for them once Next and Vite are full. Called by {@link scanPackages}.
- * @param visitors - The visitors the scan was asked for.
- * @returns The asked kinds among Next and Vite; the react-scripts kind alone when neither is asked.
- * @example gatingKindsOf({ next: nextVisit, reactScripts: rsVisit }) // => ['next']
- */
-function gatingKindsOf(
-  visitors: ScanVisitors<unknown, unknown, unknown, unknown>,
-): ScanKind[] {
-  const framework = SCAN_KINDS.filter(
-    (kind) =>
-      kind !== 'reactScripts' &&
-      kind !== 'expoWeb' &&
-      visitors[kind] !== undefined,
-  )
-  if (framework.length > 0) return framework
-  // Without Next or Vite the rarer kinds gate the scan together.
-  return SCAN_KINDS.filter(
-    (kind) =>
-      (kind === 'reactScripts' || kind === 'expoWeb') &&
-      visitors[kind] !== undefined,
-  )
-}
-
 /** The `visit` of each kind of app one pass of {@link scanPackages} lists; a kind without a visitor is not classified. */
 type ScanVisitors<
   NextItem,
@@ -455,7 +341,7 @@ type ScanVisitors<
  * @param options - Clock, deadline, cancellation and limits.
  * @returns The finished items in folder order, and a `truncation` reason when the list is incomplete (see {@link scanPackages}).
  * @example
- * await scanNextPackages('/repo', async (app) => app.packageRoot) // => { items: ['examples/react/nextjs'] }
+ * await scanNextPackages('/repo', async (app) => app.packageRoot) // => { items: ['apps/shop'] }
  */
 export async function scanNextPackages<Item>(
   repositoryRoot: string,
@@ -472,7 +358,7 @@ export async function scanNextPackages<Item>(
  * @param visit - Turns a found Vite app into an item.
  * @param options - Clock, deadline, cancellation and limits.
  * @returns The finished items and the truncation reason, as {@link scanNextPackages}.
- * @example await scanVitePackages('/repo', async (app) => app.packageRoot) // => { items: ['examples/react/basic'] }
+ * @example await scanVitePackages('/repo', async (app) => app.packageRoot) // => { items: ['apps/admin'] }
  */
 export async function scanVitePackages<Item>(
   repositoryRoot: string,
@@ -483,17 +369,17 @@ export async function scanVitePackages<Item>(
 }
 
 /**
- * Finds the Next apps and the Vite apps below the repository root in one pass over the tracked `package.json` files, within one deadline, and hands each to the `visit` of its kind.
+ * Finds the apps below the repository root in one pass over its `package.json` files, within one deadline, and hands each to the `visit` of its kind.
  *
- * Why it exists: `codebook_status` lists the apps a chat can start with `packageRoot` (AC 4), and refusals suggest them; Next and Vite are listed from one `git ls-files`, one manifest read each and one deadline (Cycle 0077). It reads through the hardened Git invocation ({@link runOpenedFolderGit}): `git ls-files -z -- ':(glob)**\/package.json'`, keeps exact `package.json` basenames of depth 1 to 4, skips a path over 256 characters or with a control character, orders folders shallow-first then by path, reads at most 500 manifests of at most 256 KiB through {@link readRepositoryBuildText} (no link, no FIFO), and lists at most 50 apps of each kind. One deadline covers Git, the reads and every `visit`; when it passes, what was finished is returned.
+ * Why it exists: `codebook_status` lists the apps a chat can start with `packageRoot`, and refusals suggest them, from one listing ({@link listRepositoryFiles}), one read of each manifest ({@link readRepositoryBuildText}: no link, no FIFO) and one deadline. Apps count at any depth, those nearest to the root first; when the deadline passes, what was finished is returned.
  * Called by {@link scanNextPackages}, {@link scanVitePackages} and {@link discoverPackages}.
  *
  * @param repositoryRoot - The opened repository's root (the Git top level).
  * @param visitors - Turns a found app of each kind into an item; a kind without a visitor is not classified.
  * @param options - Clock, deadline, cancellation and limits.
- * @returns One scan per kind: the finished items in folder order, and a `truncation` reason when that list is incomplete: `git-failed` (no Git, a Git failure or an output past the buffer), `deadline`, `limit` (more than 50 apps of that kind), `manifest-cap` (more than 500 manifests), `skipped-path` (a path or manifest that could not be read safely). The reasons other than `limit` hold for both lists.
+ * @returns One scan per kind: the finished items in folder order, and a `truncation` reason when that list is incomplete: `git-failed` (Git could not list the files), `deadline`, `limit` (more apps of that kind than {@link NEXT_PACKAGE_DISCOVERY_APP_LIMIT}), `manifest-cap` (more manifests than {@link NEXT_PACKAGE_DISCOVERY_MANIFEST_LIMIT}), `skipped-path` (a path or manifest that could not be read safely). The reasons other than `limit` hold for every list.
  * @example
- * await scanPackages('/repo', { next: async (app) => app.packageRoot, vite: async (app) => app.packageRoot }) // => { next: { items: ['examples/react/nextjs'] }, vite: { items: ['examples/react/basic'] } }
+ * await scanPackages('/repo', { next: async (app) => app.packageRoot, vite: async (app) => app.packageRoot }) // => { next: { items: ['apps/shop'] }, vite: { items: ['apps/admin'] } }
  */
 export async function scanPackages<
   NextItem,
@@ -557,13 +443,9 @@ export async function scanPackages<
     if (items.length >= limits.apps) limitReached[kind] = true
     else items.push(entry.item)
   }
-  /** Set when the scan stopped before the last manifest because the gating kinds were full. */
-  let endedEarly = false
-  /** Says whether every gating kind has reached the app limit, so the scan stops reading manifests. */
-  const isFinished = (): boolean => {
-    const gating = gatingKindsOf(visitors)
-    return gating.length > 0 && gating.every((kind) => limitReached[kind])
-  }
+  /** Says whether every asked kind has reached the app limit, so the scan stops reading manifests. */
+  const isFinished = (): boolean =>
+    SCAN_KINDS.every((kind) => !visitors[kind] || limitReached[kind])
 
   /** Takes a chunk's results in order; false when every asked kind has reached the app limit, which ends the scan. */
   const absorb = (
@@ -582,35 +464,28 @@ export async function scanPackages<
       take('vite', viteItems, result.vite)
       take('reactScripts', reactScriptsItems, result.reactScripts)
       take('expoWeb', expoWebItems, result.expoWeb)
-      if (isFinished()) {
-        endedEarly = true
-        return false
-      }
+      if (isFinished()) return false
     }
     return true
   }
 
   const collect = async (): Promise<void> => {
-    const listed = await listTrackedManifests(
-      repositoryRoot,
-      {
-        timeoutMs: deadlineAt - now(),
-        maxBuffer: limits.gitBytes,
-        signal: stop.signal,
-      },
-      () => now() >= deadlineAt,
-    )
-    if (listed.failure) {
-      note(listed.failure)
-      return
-    }
     const real = await realpath(repositoryRoot).catch(() => undefined)
     if (real === undefined) {
       note('git-failed')
       return
     }
-    const { folders, skippedPath } = listManifestFolders(listed.output)
-    if (skippedPath) note('skipped-path')
+    const listed = await listRepositoryFiles(real, ['package.json'], {
+      timeoutMs: Math.max(1, deadlineAt - now()),
+      maxBuffer: limits.gitBytes,
+      signal: stop.signal,
+      isPastDeadline: () => now() >= deadlineAt,
+    })
+    if (listed.cut) note(listed.cut)
+    const folders = listed.paths
+      .map((path) => posix.dirname(path))
+      // The root has its own readiness and its own `packageRoot: "."`.
+      .filter((folder) => folder !== '.')
     if (folders.length > limits.manifests) note('manifest-cap')
     const readable = folders.slice(0, limits.manifests)
     for (let start = 0; start < readable.length; start += limits.concurrency) {
@@ -653,9 +528,6 @@ export async function scanPackages<
     stop.abort()
     note('deadline')
   }
-  // A kind that was asked for but not full when the scan ended early may miss apps, which `limit` says truthfully.
-  const isCutShort = (kind: ScanKind): boolean =>
-    endedEarly && visitors[kind] !== undefined
   const truncationOf = (
     didReachLimit: boolean,
   ): { truncation?: NextPackageTruncationReason } => {
@@ -665,32 +537,32 @@ export async function scanPackages<
   return {
     next: {
       items: [...nextItems],
-      ...truncationOf(limitReached.next || isCutShort('next')),
+      ...truncationOf(limitReached.next),
     },
     vite: {
       items: [...viteItems],
-      ...truncationOf(limitReached.vite || isCutShort('vite')),
+      ...truncationOf(limitReached.vite),
     },
     reactScripts: {
       items: [...reactScriptsItems],
-      ...truncationOf(limitReached.reactScripts || isCutShort('reactScripts')),
+      ...truncationOf(limitReached.reactScripts),
     },
     expoWeb: {
       items: [...expoWebItems],
-      ...truncationOf(limitReached.expoWeb || isCutShort('expoWeb')),
+      ...truncationOf(limitReached.expoWeb),
     },
   }
 }
 
 /**
- * Lists up to five discovered `packageRoot` values for a refusal's `details.suggestions` (DX-5/9/12).
+ * Lists up to five discovered `packageRoot` values for a refusal's `details.suggestions`.
  *
  * Called as the `suggest` option of {@link resolveNextPackage} by the configured run and by the start preflight, so a wrong or missing `packageRoot` names real apps. It waits at most 2 s and never throws: no Git or no apps gives an empty list.
  *
  * @param repositoryRoot - The opened repository's root.
  * @param options - Clock and cancellation; the deadline is {@link NEXT_PACKAGE_SUGGESTION_TIMEOUT_MS}.
  * @returns The first five Next-app folders whose names can be declared exactly, shallow-first then by path.
- * @example await suggestNextPackageRoots('/repo') // => ['examples/react/nextjs']
+ * @example await suggestNextPackageRoots('/repo') // => ['apps/shop']
  */
 export async function suggestNextPackageRoots(
   repositoryRoot: string,
@@ -710,8 +582,8 @@ export async function suggestNextPackageRoots(
  *
  * @param repositoryRoot - The opened repository's root.
  * @param options - Clock and cancellation; the deadline is {@link NEXT_PACKAGE_SUGGESTION_TIMEOUT_MS}.
- * @returns The first five Vite-app folders (decision D5) whose names can be declared exactly, shallow-first then by path.
- * @example await suggestVitePackageRoots('/repo') // => ['examples/react/basic']
+ * @returns The first five Vite-app folders whose names can be declared exactly, shallow-first then by path.
+ * @example await suggestVitePackageRoots('/repo') // => ['apps/admin']
  */
 export async function suggestVitePackageRoots(
   repositoryRoot: string,

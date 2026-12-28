@@ -6,14 +6,13 @@ import type { StudyError } from '../errors'
 import { EXPO_WEB_SINGLE_BUNDLE_PROFILE } from '../expoWebSingleBundleProfile'
 import { REACT_SCRIPTS_SINGLE_BUNDLE_PROFILE } from '../reactScriptsSingleBundleProfile'
 import type { SingleBundleProfile } from '../singleBundleProfile'
-import { EXPO_WEB_SOURCE_MAP_LIMITS } from '../sourceMapLimits'
 import {
   readSingleServedBundle,
   SingleBundleCache,
   SingleBundleNotReadyError,
 } from '../utils/readSingleServedBundle'
 
-import { profileWith } from './utils/singleBundleProfileWith'
+import { PLAIN_SINGLE_BUNDLE_PROFILE } from './utils/plainSingleBundleProfile'
 
 const BUNDLE_PATH = '/entry.bundle?platform=web'
 const MAP_PATH = '/entry.map'
@@ -93,6 +92,7 @@ for (const reference of [
   'http://localhost:PORT//evil.example/x.map',
   'http://localhost:PORT/.//evil.example/m.map',
   '//evil.example/x.map',
+  '//evil.example:1/x.map',
 ]) {
   test(`the Expo profile refuses the map reference ${reference} and fetches no map`, async (context) => {
     // Arrange
@@ -122,7 +122,7 @@ test('the shared read refuses a map address another origin even when the profile
     bundleNaming('http://localhost:PORT/entry.map'),
   )
   const profile: SingleBundleProfile = {
-    ...profileWith(EXPO_WEB_SOURCE_MAP_LIMITS),
+    ...PLAIN_SINGLE_BUNDLE_PROFILE,
     resolveMapUrl: () => new URL('http://evil.example/x.map'),
   }
   // Act
@@ -136,19 +136,24 @@ test('the shared read refuses a map address another origin even when the profile
   assert.deepEqual(requested, ['/', BUNDLE_PATH])
 })
 
-// Value: protects=a normal Metro map reference naming localhost is still rebased onto the owned origin and read; fails_when=the stricter origin checks refuse Metro's own host name; why_new=regression guard for the SSRF fix; seam=a loopback server and the real Expo profile; no_claim=a real Metro
-test('the Expo profile still rebases a localhost map reference onto the owned origin', async (context) => {
-  // Arrange
-  const { origin } = await serve(
-    context,
-    BUNDLE_PATH,
-    bundleNaming('http://localhost:PORT/entry.map'),
-  )
-  // Act
-  const result = await readUnder(origin, EXPO_WEB_SINGLE_BUNDLE_PROFILE)
-  // Assert
-  assert.equal('served' in result && result.served.map.version, 3)
-})
+// Value: protects=Metro's own map reference is read from the owned origin, also as SDK 53 and older write it, without a protocol; fails_when=the origin checks refuse Metro's own host name; seam=a loopback server and the real Expo profile; no_claim=a real Metro
+for (const reference of [
+  'http://localhost:PORT/entry.map',
+  '//localhost:PORT/entry.map',
+]) {
+  test(`the Expo profile reads the map reference ${reference} from the owned origin`, async (context) => {
+    // Arrange
+    const { origin } = await serve(
+      context,
+      BUNDLE_PATH,
+      bundleNaming(reference),
+    )
+    // Act
+    const result = await readUnder(origin, EXPO_WEB_SINGLE_BUNDLE_PROFILE)
+    // Assert
+    assert.equal('served' in result && result.served.map.version, 3)
+  })
+}
 
 // Value: protects=review round: an inline data: map reference is refused at once as unreadable, not requested as a garbage path until the deadline; fails_when=the reference is resolved as a path and fetched; why_new=non-http map reference; seam=a loopback server and the Expo-shaped profile; no_claim=decoding inline maps
 test('a data: sourceMappingURL is refused at once as an unreadable map', async (context) => {
@@ -159,10 +164,7 @@ test('a data: sourceMappingURL is refused at once as an unreadable map', async (
     bundleNaming('data:application/json;base64,e30='),
   )
   // Act
-  const result = await readUnder(
-    origin,
-    profileWith(EXPO_WEB_SOURCE_MAP_LIMITS),
-  )
+  const result = await readUnder(origin, PLAIN_SINGLE_BUNDLE_PROFILE)
   // Assert
   assert.deepEqual('error' in result && (result.error as StudyError).details, {
     reason: 'map-unreadable',

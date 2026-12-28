@@ -159,7 +159,7 @@ function* readTarEntries(
  * @returns The number of files written.
  * @throws When the archive is not gzip or tar, holds an entry that is not a file or directory, leaves the folder, or passes the entry or size limit.
  * @example
- * await extractPackageTarball('/tmp/run/toolkit-2.14.0.tgz', '/tmp/run/node_modules/@reduxjs/toolkit') // => 53
+ * await extractPackageTarball('/tmp/run/widgets-1.2.0.tgz', '/tmp/run/node_modules/@acme/widgets') // => 53
  */
 export async function extractPackageTarball(
   tarballPath: string,

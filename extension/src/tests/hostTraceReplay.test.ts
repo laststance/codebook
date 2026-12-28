@@ -784,7 +784,7 @@ test('a state is compared by roles: panes, captured source and chat group by wha
           isActive: false,
           tabs: [
             learnerTab('article-source.ts'),
-            learnerTab('data.ts'),
+            learnerTab('stock.ts'),
             webview(
               'mainThreadWebview-codebook.scopedBrowser',
               'codebook · Application',
@@ -812,7 +812,7 @@ test('a state is compared by roles: panes, captured source and chat group by wha
           isActive: false,
           tabs: [
             {
-              label: 'Fix login',
+              label: 'Fix rounding',
               input: { kind: 'unknown' as const },
               isActive: true,
               isPreview: false,
@@ -840,7 +840,7 @@ test('a state is compared by roles: panes, captured source and chat group by wha
   assert.deepEqual(normalized, {
     groups: [
       {
-        tabs: ['text:data.ts', 'application'],
+        tabs: ['text:stock.ts', 'application'],
         frontTab: 'application',
         isActive: false,
       },

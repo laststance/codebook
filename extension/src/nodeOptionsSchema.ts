@@ -20,12 +20,12 @@ const LIST_TEXT = `expected 1 to ${NODE_OPTION_LIST_LIMIT} entries.`
 const REPEAT_TEXT = 'expected every entry once.'
 
 /**
- * The optional `nodeOptions` declaration of a `node-server`, `node-script` or `node-test` (`adapter: "node-native"`) configuration (MCP API 1.63): the start options of Node that the project's own command writes before its file.
+ * The optional `nodeOptions` declaration of a `node-server`, `node-script` or `node-test` configuration of every runner but Vitest and Bun (MCP API 1.63): the start options of Node that the project's own command writes before its file.
  * A closed set on purpose: nothing in it moves the debugger, loads code from outside the checkout or is a free text. Where each import lies is checked at the start ({@link resolveNodeOptions}).
  * Read by {@link nodeServerConfigSchema}, {@link nodeScriptConfigSchema}, {@link nodeTestConfigSchema} and the headers of their saved histories.
  * @example
- * nodeOptionsSchema.parse({ imports: ['remix/node-tsx'] }) // => same object, for `node --import remix/node-tsx server.ts`
- * nodeOptionsSchema.parse({ conditions: ['development'] }) // => same object, for `node --conditions=development ssr-dev.js`
+ * nodeOptionsSchema.parse({ imports: ['tsx'] }) // => same object, for `node --import tsx server.ts`
+ * nodeOptionsSchema.parse({ conditions: ['development'] }) // => same object, for `node --conditions=development server.js`
  */
 export const nodeOptionsSchema = z
   .strictObject({
@@ -44,7 +44,7 @@ export const nodeOptionsSchema = z
       .refine(isWithoutRepeats, REPEAT_TEXT)
       .optional()
       .describe(
-        'The modules of --import, in the order of the command: a package ("tsx", "remix/node-tsx", "@swc-node/register/esm-register") or a file of the repository relative to the folder the process runs in ("./test/setup.ts", "../../scripts/raw-loader.mjs"). Node resolves each one before the start; one that lies outside the repository by its real path is refused.',
+        'The modules of --import, in the order of the command: a package ("tsx", "my-loader/register") or a file of the repository relative to the folder the process runs in ("./test/setup.ts", "../../scripts/loader.mjs"). Node resolves each one before the start; one that lies outside the repository by its real path is refused.',
       ),
     conditions: z
       .array(
@@ -82,7 +82,7 @@ export const nodeOptionsSchema = z
     'expected imports, conditions or flags; leave nodeOptions out when none is needed.',
   )
   .describe(
-    `Optional (API ${START_OPTIONS_API}): the start options the project's own command gives Node before its file, for example { "imports": ["remix/node-tsx"] } for node --import remix/node-tsx server.ts. Copy them from that command; declare none it does not have.`,
+    `Optional (API ${START_OPTIONS_API}): the start options the project's own command gives Node before its file, for example { "imports": ["tsx"] } for node --import tsx server.ts. Copy them from that command; declare none it does not have.`,
   )
 
 /** The parsed `nodeOptions` declaration. */

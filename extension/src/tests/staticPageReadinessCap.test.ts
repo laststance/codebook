@@ -30,29 +30,27 @@ function manyScripts(count: number, lastText: string): Record<string, string> {
   return files
 }
 
-// Value: protects=a page naming more than 16 same-origin scripts is never called ready while later scripts go unread; fails_when=the 17th script's bare import leaves the page ready, or 16 clean scripts are refused; no_claim=that scripts past the cap are read
-test('a page with 17 same-origin scripts is not ready while 16 clean scripts are', async (context) => {
+// Value: protects=a page with many scripts of its own is served, and the last of them is checked like the first; fails_when=a number of scripts refuses the page, or a later script's import goes unseen; no_claim=the bound in bytes
+test('a page with 80 scripts is ready, and a bare import in the last one still needs a bundler', async (context) => {
   // Arrange
-  const seventeen = await createStaticPageRepository(
+  const clean = await createStaticPageRepository(
     context,
-    manyScripts(17, "import 'lib'"),
+    manyScripts(80, 'export {}'),
   )
-  const sixteen = await createStaticPageRepository(
+  const bundled = await createStaticPageRepository(
     context,
-    manyScripts(16, 'export {}'),
+    manyScripts(80, "import 'lib'"),
   )
   // Act
-  const seventeenReadiness = await readStaticPageReadiness(seventeen.pageFolder)
-  const sixteenReadiness = await readStaticPageReadiness(sixteen.pageFolder)
-  const problem = await judgeStaticPage(seventeen.pageFolder, '/')
+  const cleanReadiness = await readStaticPageReadiness(clean.pageFolder)
+  const bundledReadiness = await readStaticPageReadiness(bundled.pageFolder)
   // Assert
-  assert.equal(seventeenReadiness.ready, false)
-  assert.deepEqual(problem, {
-    gap: 'needs-bundler',
-    reference: 's17.js (more than 16 same-origin scripts were not all judged)',
-    kind: 'scripts-not-all-judged',
+  assert.deepEqual(cleanReadiness, {
+    ready: true,
+    missing: [],
+    entry: 'index.html',
   })
-  assert.equal(sixteenReadiness.ready, true)
+  assert.deepEqual(bundledReadiness.missing, ['needs-bundler: lib'])
 })
 
 // Value: protects=an import written inside a comment or string leaves a valid page ready, while a real dynamic import of a bare specifier still needs a bundler; fails_when=a commented or quoted import('lib') refuses the page, or a real one passes; no_claim=regex literals are skipped
@@ -88,7 +86,10 @@ test('a file named ..app.js is present and ../x.js leaves the folder', async (co
   })
   // Act
   const dottedReadiness = await readStaticPageReadiness(dotted.pageFolder)
-  const leavingProblem = await judgeStaticPage(leaving.pageFolder, '/')
+  const { problem: leavingProblem } = await judgeStaticPage(
+    leaving.pageFolder,
+    '/',
+  )
   const entry = staticPageEntryFile('/..page.html')
   const escaping = staticPageEntryFile('/../page.html')
   const scriptPath = resolveStaticPageScriptPath('..app.js', '.')
@@ -106,29 +107,28 @@ test('a file named ..app.js is present and ../x.js leaves the folder', async (co
   assert.equal(scriptLeaving, undefined)
 })
 
-// Value: protects=a same-origin script too large to read is never treated as clean, so its bare imports cannot slip past readiness; fails_when=an oversized script is skipped and the page reads ready; no_claim=that an oversized script would run in the browser
-test('a page whose same-origin script is too large to read is not ready', async (context) => {
+// Value: protects=a page with a script too large to check starts, and says which script was not checked; fails_when=the page is refused for the size of a script, or the script is left out without a word; no_claim=that the script runs in a browser
+test('a page whose script is too large to check is ready and names that script', async (context) => {
   // Arrange
   const repository = await createStaticPageRepository(context, {
     'index.html':
-      '<!doctype html><html><body><script type="module" src="big.js"></script></body></html>',
-    'big.js': `import 'lib'\n${' '.repeat(1_048_577)}`,
+      '<!doctype html><html><body><script src="vendor/big.js"></script><script src="main.js"></script></body></html>',
+    'vendor/big.js': ' '.repeat(33 * 1_048_576),
+    'main.js': 'window.started = true',
   })
   // Act
   const readiness = await readStaticPageReadiness(repository.pageFolder)
-  const problem = await judgeStaticPage(repository.pageFolder, '/')
   // Assert
-  assert.equal(readiness.ready, false)
-  assert.deepEqual(problem, {
-    gap: 'needs-bundler',
-    reference:
-      'big.js (a same-origin script could not be read within the size limit, so it was not judged)',
-    kind: 'scripts-not-all-judged',
+  assert.deepEqual(readiness, {
+    ready: true,
+    missing: [],
+    entry: 'index.html',
+    notChecked: ['vendor/big.js'],
   })
 })
 
-// Value: protects=a same-origin script named after 64 remote references is never skipped, so the page is not called ready; fails_when=the 65th-plus same-origin script is ignored and the page reads ready; why_new=Cycle 0105 hosted review (reference cap hid later scripts); seam=judgeStaticPage; no_claim=that scripts past the cap are read
-test('a page with a same-origin script after 64 remote scripts is not ready', async (context) => {
+// Value: protects=a script named after many references to a CDN is checked too; fails_when=references past a number are not looked at; no_claim=remote scripts themselves
+test('a bare import in a script after 64 remote scripts needs a bundler', async (context) => {
   // Arrange
   const remote = Array.from(
     { length: 64 },
@@ -141,13 +141,6 @@ test('a page with a same-origin script after 64 remote scripts is not ready', as
   })
   // Act
   const readiness = await readStaticPageReadiness(repository.pageFolder)
-  const problem = await judgeStaticPage(repository.pageFolder, '/')
   // Assert
-  assert.equal(readiness.ready, false)
-  assert.deepEqual(problem, {
-    gap: 'needs-bundler',
-    reference:
-      'late.js (named past the first 64 references, so it was not judged)',
-    kind: 'scripts-not-all-judged',
-  })
+  assert.deepEqual(readiness.missing, ['needs-bundler: lib'])
 })

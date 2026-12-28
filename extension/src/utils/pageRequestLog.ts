@@ -122,8 +122,8 @@ function isIgnoredPagePath(pathname: string): boolean {
  * const log = new PageRequestLog({ isApplicationOrigin: (origin) => origin === 'http://app.test:3000', maskers: [], learnerSecrets: () => [] })
  * log.noteEntryRequested(1_000)
  * log.noteDispatch(1, 2_000)
- * log.start({ requestId: '7', method: 'GET', url: 'http://app.test:3000/dashboard/invoices?query=a', type: 'Fetch', wallTime: 2.312 })
- * // => { accepted: true, journal: { method: 'GET', path: '/dashboard/invoices', type: 'fetch', window: 1, sentAfterMs: 312 } }
+ * log.start({ requestId: '7', method: 'GET', url: 'http://app.test:3000/shop/orders?query=a', type: 'Fetch', wallTime: 2.312 })
+ * // => { accepted: true, journal: { method: 'GET', path: '/shop/orders', type: 'fetch', window: 1, sentAfterMs: 312 } }
  * log.factAt({ pausedAtWallMs: 2_500, settled: true }).available // => true
  * ```
  */

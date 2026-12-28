@@ -73,7 +73,7 @@ function isRandomSlashedRun(run: string): boolean {
  * Says whether a text looks like a credential by itself, whatever it is called: a known form ({@link redactSecretText}, the rule of `devServer.env`), or a long random run.
  * Called by {@link secretArgumentValues} for each argument of a program. A commit's or a file's hash counts as random, a UUID does not.
  * @param text - The text.
- * @example hasSecretShape('gret') // => false
+ * @example hasSecretShape('plum') // => false
  * @example hasSecretShape('q7RzT0aXb93LkVw2MnY4') // => true
  */
 export function hasSecretShape(text: string): boolean {

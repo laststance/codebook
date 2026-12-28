@@ -202,6 +202,51 @@ test('`$value` is judged by the `$key` and `$name` of its function', async () =>
   assert.deepEqual([secret.questions.length, other.questions.length], [4, 1])
 })
 
+// Value: protects=the answer to "why was this request sent away?" in PHP: the token is missing; fails_when=a variable or a declared path reads [masked] although nothing stands there, or a text that spells `null` passes for a missing one; no_claim=which names are secret
+test('a pause shows that a value is missing also under the name of a secret', async () => {
+  // Arrange
+  const { reader } = pauseWith(
+    {
+      kind: 'variables',
+      isCut: false,
+      variables: [
+        { name: base64('token'), value: { kind: 'null' } },
+        {
+          name: base64('password'),
+          value: { kind: 'string', size: 0, bytes: '' },
+        },
+        { name: base64('session'), value: { kind: 'uninitialized' } },
+        {
+          name: base64('apiToken'),
+          value: { kind: 'string', size: 4, bytes: base64('null') },
+        },
+        { name: base64('pinToken'), value: { kind: 'int', text: '4711' } },
+      ],
+    },
+    valueOf({ kind: 'null' }, [{}]),
+  )
+
+  // Act
+  const [locals] = await reader.scopes(0)
+  const variables = await locals!.read()
+  const declared = await reader.at("$user['remember_token']")
+
+  // Assert
+  assert.deepEqual(
+    variables.map(({ name, value }) => `${name} = ${value}`),
+    [
+      '$token = null',
+      "$password = ''",
+      '$session = uninitialized',
+      '$apiToken = [masked]',
+      '$pinToken = [masked]',
+    ],
+  )
+  assert.deepEqual(declared, {
+    variable: { name: "$user['remember_token']", value: 'null', type: 'null' },
+  })
+})
+
 // Value: protects=a secret in every place a name can stand; fails_when=a value named for a secret shows what it is or can be opened, or the name of a data set or a key carries a known secret; no_claim=the names isSecretName knows
 test('a value named for a secret shows its type alone and cannot be opened', async () => {
   // Arrange

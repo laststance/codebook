@@ -35,7 +35,7 @@ const POST_OBSERVED: PageRequestsFact = {
   requests: [
     {
       method: 'POST',
-      path: '/dashboard/invoices',
+      path: '/reception/bookings',
       type: 'fetch',
       sentAfterMs: 40,
       state: 'unanswered',
@@ -45,7 +45,7 @@ const POST_OBSERVED: PageRequestsFact = {
   settled: true,
   basis: 'observed',
   sentence:
-    "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /dashboard/invoices (40 ms after the input, no answer yet).",
+    "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /reception/bookings (40 ms after the input, no answer yet).",
 }
 
 /**
@@ -151,7 +151,7 @@ test('the Study view message of a reopened format 26 replay names each moment’
       {
         id: 'server-session:1',
         pageRequestsSentence:
-          "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /dashboard/invoices (40 ms after the input, no answer yet).",
+          "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /reception/bookings (40 ms after the input, no answer yet).",
       },
       {
         id: 'browser-session:2',
@@ -273,6 +273,6 @@ test('a replay shows a stop’s page request sentence from that stop’s recorde
     undefined,
     "No request of the page to the application was observed between operation 2's input and this pause.",
     undefined,
-    "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /dashboard/invoices (40 ms after the input, no answer yet).",
+    "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /reception/bookings (40 ms after the input, no answer yet).",
   ])
 })

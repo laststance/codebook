@@ -10,14 +10,14 @@ import type { RunBunProgram } from '../utils/resolveBunRuntime'
 
 import { createHarness } from './helpers'
 
-/** The sentence the Vitest search gives when no folder it looked at holds a Vitest. */
+/** The beginning of the sentence for a repository without a Vitest. */
 const NO_VITEST =
-  "node-test needs Vitest 3 or later at the repository root or in a package one or two levels below it; none was found. Ask the learner to install Vitest, then call codebook_status again. A test in a deeper package can still start: the start checks that test's own package."
+  'No Vitest was found. A test of the runner that Node brings (node:test) needs none.'
 
 /** What codebook_status says beside bunTest about the runner `ready` answers for. */
 const READINESS_NOTE =
   // pregate-literal: API_VERSION=1.47 the note names the APIs that added bun-test and node-native, not only the current API
-  'ready and missing answer for adapter "vitest-node" (vitestSearch names what the search for a usable Vitest found). A start with adapter "bun-test" (API 1.47) needs bunTest.ready instead of that Vitest, and no external Node; bunTest.missing names what Bun lacks, and every missing entry other than the Vitest search\'s and the external Node\'s (codebook.nodeExecutable) applies to it too. A start with adapter "node-native" (API 1.55) runs on the external Node 24+ (codebook.nodeExecutable) and native debugger, needing neither Vitest nor Bun.'
+  'ready and missing answer for adapter "vitest-node" (vitestSearch names what the search for a usable Vitest found). A start with adapter "bun-test" (API 1.47) needs bunTest.ready instead of that Vitest, and no external Node; bunTest.missing names what Bun lacks, and every missing entry other than the Vitest search\'s and the external Node\'s (codebook.nodeExecutable) applies to it too. A start with adapter "node-native" (API 1.55) runs on the external Node 24+ (codebook.nodeExecutable) and native debugger, needing neither Vitest nor Bun. So does one with adapter "jest" or "mocha" (API 1.74); the members jest and mocha, present when the repository uses that runner, list the folders whose tests it runs, and otherRunners those of tape, uvu, tap, Jasmine and AVA, each with what runs a test there.'
 
 /** A Bun reader that answers as a Bun 1.4.5 on the PATH does. */
 const bunOnPath: RunBunProgram = async (program) => {
@@ -281,7 +281,7 @@ test('codebook_status answers within its bound while the remembered Bun file sto
 })
 
 // protects=an agent can read from codebook_status which runners the node-test profile takes, while a reader of the old single adapter still finds vitest-node there; fails_when=adapters is missing or omits bun-test, adapter stops reading vitest-node, or the description still names Vitest as the only runner; no_claim=that either runner starts here (prerequisites answer that)
-test("codebook_status's node-test profile names both runners and keeps vitest-node as its adapter", async () => {
+test("codebook_status's node-test profile names every runner and keeps vitest-node as its adapter", async () => {
   // Arrange
   const { harness, service } = await bunTestStatusService({
     nodeTest: { ready: true, missing: [], vitestSearch: 'usable' },
@@ -304,10 +304,10 @@ test("codebook_status's node-test profile names both runners and keeps vitest-no
       },
       {
         adapter: 'vitest-node',
-        adapters: ['vitest-node', 'bun-test', 'node-native'],
+        adapters: ['vitest-node', 'bun-test', 'node-native', 'jest', 'mocha'],
         description:
           // pregate-literal: API_VERSION=1.47 the profile description names the APIs that added bun-test and node-native, not only the current API
-          "Run one cited repository test (Vitest on Node, Bun's test runner from API 1.47, or Node's built-in test runner from API 1.55) with ordered native source stops.",
+          "Run one cited repository test (Vitest on Node, Bun's test runner from API 1.47, Node's built-in test runner from API 1.55, or the project's own Jest or Mocha from API 1.74) with ordered native source stops.",
       },
     )
   } finally {
