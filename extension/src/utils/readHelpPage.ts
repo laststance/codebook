@@ -4,6 +4,7 @@ import {
 } from '../constants'
 import { StudyError } from '../errors'
 import {
+  adapterPageAddressOf,
   BROWSER_ADAPTER_PAGES,
   BROWSER_QUICK_START_RULES,
   HELP_SECTION_TOPICS,
@@ -52,10 +53,11 @@ const FIRST_NEEDED_MEMBERS: ReadonlySet<string> = new Set([
 
 /** What the learner hears first on each browser adapter's start page, by the section that is that page. */
 const ADAPTER_DUTIES: ReadonlyMap<string, readonly string[]> = new Map(
-  Object.values(BROWSER_ADAPTER_PAGES).map((page) => [
-    page.section,
-    page.tellTheLearnerFirst,
-  ]),
+  Object.values(BROWSER_ADAPTER_PAGES).flatMap((page) =>
+    'section' in page
+      ? [[page.section, page.tellTheLearnerFirst] as const]
+      : [],
+  ),
 )
 
 /** Says how a chat chooses among the places that carry one anchor. */
@@ -173,14 +175,26 @@ function wholeSectionsOf(page: HelpStartPage): string[] {
   ]
 }
 
-/** Names each browser adapter's start page. @example browserAdapterPages('codebook://help/repository-browser')['vite-dev'].readAt // => 'codebook://help/repository-browser/viteQuickStart' */
-function browserAdapterPages(uri: string) {
+/** Names each browser adapter's start page. @example browserAdapterPages()['vite-dev'].readAt // => 'codebook://help/repository-browser/viteQuickStart' */
+function browserAdapterPages() {
   return Object.fromEntries(
     Object.entries(BROWSER_ADAPTER_PAGES).map(([adapter, page]) => [
       adapter,
-      { when: page.when, readAt: `${uri}/${page.section}` },
+      { when: page.when, readAt: adapterPageAddressOf(page) },
     ]),
   )
+}
+
+/** Gives the whole `codebook_start` that a start page shows, with the profile it is of: a help can stand for one adapter of a profile, and its example is then the configuration alone. Called by {@link startPageOf}. */
+function shownStartOf(
+  page: HelpStartPage,
+  help: object,
+  profile: string,
+): { profile: string; example: unknown } {
+  const example = markedExampleOf(helpPassageOf(help, { from: page.example }))
+  if (!page.completes) return { profile, example }
+  const { profile: completed } = page.completes
+  return { profile: completed, example: completeStartOf(completed, example) }
 }
 
 /**
@@ -195,18 +209,16 @@ function startPageOf(profile: string, help: object, uri: string): unknown {
     ? HELP_START_PAGES[profile]
     : undefined
   if (!page) return foldToFit(help, uri)
-  const example = markedExampleOf(helpPassageOf(help, { from: page.example }))
+  const shown = shownStartOf(page, help, profile)
   const isBrowser = profile === REPOSITORY_BROWSER_PROFILE
   return foldToFit(
     {
-      profile,
+      profile: shown.profile,
       chooseWhen: page.chooseWhen,
       ...(isBrowser && {
-        adapters: browserAdapterPages(uri),
+        adapters: browserAdapterPages(),
       }),
-      example: page.completes
-        ? completeStartOf(page.completes.profile, example)
-        : example,
+      example: shown.example,
       exampleUse: `${EXAMPLE_USE} ${page.exampleChanges ?? ONE_ADAPTER}`,
       rules: textsOf(help, page.rules),
       tellTheLearnerFirst: textsOf(help, page.tellTheLearnerFirst),

@@ -1,5 +1,16 @@
 import type { ApiRequestWatched } from '../configuredStudySchemas'
 
+const ORDINAL_RULES = new Intl.PluralRules('en', { type: 'ordinal' })
+/** The ending of a number in English by its ordinal rule: 21st, 22nd, 23rd, 24th; the last two rules exist in other languages only. */
+const ORDINAL_ENDINGS: Record<Intl.LDMLPluralRule, string> = {
+  one: 'st',
+  two: 'nd',
+  few: 'rd',
+  other: 'th',
+  zero: 'th',
+  many: 'th',
+}
+
 /** What {@link describeApiRequestSentence} words: one API pause's attribution outcome. */
 type ApiRequestSentenceInput =
   | {
@@ -10,6 +21,10 @@ type ApiRequestSentenceInput =
       title: string
       /** `server-request` when the request was read inside the server that served it, not matched by time. */
       basis?: 'time-window' | 'server-request'
+      /** Which server a `server-request` was read in; the Vite dev server when absent. */
+      server?: 'vite' | 'php'
+      /** For PHP: the request's place, from 1, among those after the operation with the same method and path; absent while there is no other one. */
+      placeAmongAlike?: number
       /** The declared prefix the page's request was sent under; present only for the dev-server proxy route. */
       proxyPath?: string
     }
@@ -48,8 +63,21 @@ function describeWatched(watched: ApiRequestWatched): string {
   return `${api} and ${server} under ${watched.proxyPaths.join(', ')}`
 }
 
+/** Names the page's request that PHP served; one of several alike ones is told by its place. @example phpRequestWords({ method: 'GET', path: '/orders', placeAmongAlike: 2, … }) // => 'the second GET /orders that the page sent' */
+function phpRequestWords({
+  method,
+  path,
+  placeAmongAlike,
+}: Extract<ApiRequestSentenceInput, { state: 'attributed' }>): string {
+  if (placeAmongAlike === undefined) return `the page's ${method} ${path}, sent`
+  const place =
+    ['first', 'second', 'third'][placeAmongAlike - 1] ??
+    `${placeAmongAlike}${ORDINAL_ENDINGS[ORDINAL_RULES.select(placeAmongAlike)]}`
+  return `the ${place} ${method} ${path} that the page sent`
+}
+
 /**
- * Words the sentence a server (API) pause carries about the page request that waited for it.
+ * Words the sentence a server pause (the app's own API, the Vite dev server, PHP) carries about the page request that waited for it.
  *
  * Why it exists: the chat relays this sentence instead of wording a time-window match itself (DX-5, with the OV-2 amendment that `none` claims no cause). Called by {@link apiRequestFactOf} and by anything that must render the same sentence again.
  * @param input - The outcome; `path` must already be masked by the caller.
@@ -65,6 +93,9 @@ export function describeApiRequestSentence(
 ): string {
   // Attributed: matched by time only; never claim the API read the request.
   if (input.state === 'attributed') {
+    // PHP serves one request at a time, and Codebook's debugger read which one before the first statement ran: nothing is left to add.
+    if (input.basis === 'server-request' && input.server === 'php')
+      return `This PHP code ran for ${phpRequestWords(input)} after operation ${input.operation} "${input.title}"; Codebook read the request inside PHP before the application began.`
     // Read in the paused process itself: the request that led to this code. A batch works for others too, and nothing in the process tells.
     if (input.basis === 'server-request')
       return `This server code ran for the page's ${input.method} ${input.path}, sent after operation ${input.operation} "${input.title}", which had no answer yet when the code paused here; Codebook read the request inside the Vite dev server. Code that works for several requests at once (a batch) names the one that started it.`

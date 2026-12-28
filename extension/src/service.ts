@@ -408,6 +408,7 @@ import {
   sessionFieldsOf,
 } from './utils/runResourceFields'
 import { sameAcceptedDefinition } from './utils/sameAcceptedDefinition'
+import { sanitizeAdapterReadiness } from './utils/sanitizeAdapterReadiness'
 import {
   createRootHider,
   sanitizeCause,
@@ -2063,6 +2064,25 @@ export class StudyService {
   }
 
   /**
+   * Writes every explanation of a run again, hidden by what is known now. The chat's answers and the study are hidden where they are read and saved; this file was written once.
+   * Called by the run of a Laravel page ({@link RuntimeControl.saveExplanationsAgain}) once a request told a secret that a pause before it shows.
+   * @param record - The run.
+   * @example await this.saveExplanationsAgain(record) // agent-explanation-<id>.json reads '[masked]' where it held the token
+   */
+  private async saveExplanationsAgain(record: StudyRecord): Promise<void> {
+    if (!record.runtime) return
+    for (const explanation of record.explanations.values())
+      await this.saveExplanationWithSecretPermit(
+        record.runtime.evidence,
+        explanation,
+        declaredInspectionsOf(
+          record,
+          this.snapshot(record, explanation.snapshotUri),
+        ) ?? [],
+      )
+  }
+
+  /**
    * Masks the learner's secrets in a sentence the service words, writes or answers (ENG-4).
    * @param text - Any text.
    * @returns The text with every learner secret, raw or JSON-escaped, masked.
@@ -2214,64 +2234,10 @@ export class StudyService {
       // Each adapter's gaps are sentences too (they can quote a file error), so they pass the same sanitizer.
       ...(prerequisite.adapters
         ? {
-            adapters: {
-              'next-dev-webpack': {
-                ...prerequisite.adapters['next-dev-webpack'],
-                missing: prerequisite.adapters['next-dev-webpack'].missing.map(
-                  (sentence) => this.sanitizedCause(sentence),
-                ),
-                // Each nested app's gaps are sentences too (a file error, a folder name), so they pass the same sanitizer.
-                ...(prerequisite.adapters['next-dev-webpack'].packages
-                  ? {
-                      packages: prerequisite.adapters[
-                        'next-dev-webpack'
-                      ].packages.map((entry) => ({
-                        ...entry,
-                        missing: entry.missing.map((sentence) =>
-                          this.sanitizedCause(sentence),
-                        ),
-                      })),
-                    }
-                  : {}),
-              },
-              'vite-dev': {
-                ...prerequisite.adapters['vite-dev'],
-                missing: prerequisite.adapters['vite-dev'].missing.map(
-                  (sentence) => this.sanitizedCause(sentence),
-                ),
-              },
-              'react-scripts-dev': {
-                ...prerequisite.adapters['react-scripts-dev'],
-                missing: prerequisite.adapters['react-scripts-dev'].missing.map(
-                  (sentence) => this.sanitizedCause(sentence),
-                ),
-              },
-              'expo-web-dev': {
-                ...prerequisite.adapters['expo-web-dev'],
-                missing: prerequisite.adapters['expo-web-dev'].missing.map(
-                  (sentence) => this.sanitizedCause(sentence),
-                ),
-              },
-              // A `needs-bundler` gap quotes a reference the page wrote, so each listed page's gaps pass the same sanitizer.
-              'static-page': {
-                ...prerequisite.adapters['static-page'],
-                missing: prerequisite.adapters['static-page'].missing.map(
-                  (sentence) => this.sanitizedCause(sentence),
-                ),
-                ...(prerequisite.adapters['static-page'].packages
-                  ? {
-                      packages: prerequisite.adapters[
-                        'static-page'
-                      ].packages.map((entry) => ({
-                        ...entry,
-                        missing: entry.missing.map((sentence) =>
-                          this.sanitizedCause(sentence),
-                        ),
-                      })),
-                    }
-                  : {}),
-              },
-            },
+            adapters: sanitizeAdapterReadiness(
+              prerequisite.adapters,
+              (sentence) => this.sanitizedCause(sentence),
+            ),
           }
         : {}),
     })
@@ -6242,21 +6208,29 @@ export class StudyService {
    * Says that the editor waits for the learner, for an answer or for its window to come to the front, and what the chat does meanwhile.
    * Called by {@link StudyService.state}; {@link waitForRunNews} takes the sentence for the sign of an open question.
    * @param reading - The run as it was read ({@link StudyService.readRun}).
-   * @param shown - Its state, and the phase of a library's build: both read `confirming` while a start waits for the learner.
+   * @param shown - Its state, the phase of a library's build and the state of a Laravel application: each reads `confirming` while a start waits for the learner.
    * @returns `whileAsking`, or nothing.
    * @example this.openQuestionOf(reading, { state: 'confirming' }).whileAsking // => 'The editor asks the learner now. …'
    */
   private openQuestionOf(
     reading: RunReading,
-    { state, libraryPhase }: { state: string; libraryPhase?: string },
+    {
+      state,
+      libraryPhase,
+      laravel,
+    }: {
+      state: string
+      libraryPhase?: string
+      laravel?: { state: string }
+    },
   ): { whileAsking?: string } {
     const { record } = reading
+    // The dialog of Review again has no pending call.
+    const dialogs = [record.operationsConfirmation, record.nodeServer]
     const isAsking =
-      [state, libraryPhase].includes('confirming') ||
+      [state, libraryPhase, laravel?.state].includes('confirming') ||
       record.operationAsk !== undefined ||
-      // The dialog of Review again has no pending call.
-      record.operationsConfirmation?.isAsking === true ||
-      record.nodeServer?.isAsking === true
+      dialogs.some((dialog) => dialog?.isAsking === true)
     if (isAsking) return { whileAsking: WHILE_EDITOR_ASKS }
     return isWindowAwaited(reading) ? { whileAsking: WHILE_WINDOW_AWAITED } : {}
   }
@@ -8126,10 +8100,12 @@ export class StudyService {
         preparationDeadlineAt: record.createdAt + REPOSITORY_SETUP_TIMEOUT_MS,
         // A version 3 run names its operations by the service's run id in its log lines and failure fields.
         runId: record.id,
+        privateRoots: this.causeRoots,
         outputLog: (line) => this.writeOutputLine(line),
         // Read-only: a request path the run keeps is cut at a secret the learner typed in an earlier run too.
         learnerSecretsOfRuns: () => this.learnerSecretsOfRuns(),
         registerLearnerSecrets: (values) => this.registerLearnerSecrets(values),
+        saveExplanationsAgain: () => this.saveExplanationsAgain(record),
         snapshotLearnerSecrets: () => this.snapshotLearnerSecrets(),
         withSecretWritePermit: (snapshot, work) =>
           this.withSecretWritePermit(snapshot, work),

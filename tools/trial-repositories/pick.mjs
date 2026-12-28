@@ -16,7 +16,7 @@
  *
  * It asks `gh api` for all that the filters find and takes a random one. Of more than GitHub lists (1,000), it takes
  * those created in a random month. It draws until one fits:
- * at least 200 stars, a license, pushed within three years, no fork, not archived, neither forbidden nor used.
+ * at least 200 stars, a license GitHub knows by name, pushed within three years, no fork, not archived, neither forbidden nor used.
  * Exit codes: 0 drawn, 1 nothing fitted within the tries, 2 wrong arguments, 3 GitHub could not be asked, or the
  * ledger could not be written.
  */
@@ -37,6 +37,8 @@ const FIRST_YEAR = 2010
 /** GitHub's search answers at most this many results, 100 a page. */
 const SEARCH_LIMIT = 1000
 const TRIES = 60
+/** GitHub's word for a license text it does not know, such as an agreement of the owner's own: public code, but no open source. */
+const UNKNOWN_LICENSE = 'NOASSERTION'
 const SEARCH_PAUSE_MS = 2_100
 
 const { values: options } = parseArgs({
@@ -186,7 +188,8 @@ if (total === 0) {
 }
 for (let attempt = 0; attempt < TRIES; attempt++) {
   const found = await draw()
-  if (!found?.license || closed.has(found.full_name.toLowerCase())) continue
+  if (!found?.license || found.license.spdx_id === UNKNOWN_LICENSE) continue
+  if (closed.has(found.full_name.toLowerCase())) continue
   const revision = api(
     `repos/${found.full_name}/commits/${encodeURIComponent(found.default_branch)}`,
   )?.sha

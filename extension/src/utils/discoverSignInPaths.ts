@@ -3,6 +3,7 @@ import { lstat, open, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
+  LARAVEL_ADAPTER,
   NEXT_DEFAULT_PAGE_EXTENSIONS,
   SIGN_IN_PATH_CANDIDATES,
   SIGN_IN_PATH_SCAN_FILE_BYTES,
@@ -16,8 +17,22 @@ import { isUnlinkedRegularFile } from './isUnlinkedRegularFile'
 /** What the search for an app's sign-in paths found, and whether its time was over before it had read everything. */
 type SignInPathSearch = { paths: string[]; isCut: boolean }
 
-/** The source file kinds a Vite sign-in path scan reads. */
-const VITE_SOURCE_PATTERN = /\.(?:tsx?|jsx?|vue|svelte)$/
+/** Where a scan for sign-in paths reads: a folder of the app and the kinds of files in it. */
+type PathScan = { folder: string; files: RegExp }
+/** The sources of a Vite app. */
+const VITE_SOURCES: PathScan = {
+  folder: 'src',
+  files: /\.(?:tsx?|jsx?|vue|svelte)$/,
+}
+/** The route files of a Laravel application. */
+const LARAVEL_ROUTES: PathScan = { folder: 'routes', files: /\.php$/ }
+/** Laravel's own packages that bring an application its sign-in page at `/login`, without that path in its route files. */
+const LARAVEL_SIGN_IN_PACKAGES = [
+  'fortify',
+  'breeze',
+  'jetstream',
+  'ui',
+] as const
 
 /** Says whether any default-extension page file exists at `<base>.<ext>`, links never followed; a path whose status cannot be read (permission, I/O) counts as no file. */
 async function hasSourceWithExtension(
@@ -100,7 +115,7 @@ async function discoverNextSignInPaths(packageRoot: string): Promise<string[]> {
   return found
 }
 
-/** Lists one folder of the Vite scan only when a real folder stands at its own path ({@link isFolderOfItsOwn}), so a linked `src` (or a junction below it) never leads the scan out of the repository; none when it cannot be read. */
+/** Lists one folder of the scan only when a real folder stands at its own path ({@link isFolderOfItsOwn}), so a linked folder (or a junction below it) never leads the scan out of the repository; none when it cannot be read. */
 async function ownFolderEntries(
   packageRoot: string,
   folder: string,
@@ -111,21 +126,25 @@ async function ownFolderEntries(
   return readdir(path, { withFileTypes: true }).catch(() => [])
 }
 
-/** Walks `src/` breadth-first without following any link, not even a `src` that is one, until the signal ends it; skips `node_modules` and dot folders. */
-async function* viteSourceFiles(
+/** Tells whether the scan goes into a folder's entry: a folder that is no link, no installed packages and no hidden folder. Called by {@link scannedFiles}. */
+const isScannedFolder = (entry: Dirent): boolean =>
+  entry.isDirectory() &&
+  entry.name !== 'node_modules' &&
+  !entry.name.startsWith('.')
+
+/** Walks the scan's folder breadth-first without following any link, not even a folder that is one, until the signal ends it; skips `node_modules` and dot folders. */
+async function* scannedFiles(
   packageRoot: string,
+  scan: PathScan,
   signal: AbortSignal,
 ): AsyncGenerator<string> {
-  const queue = ['src']
+  const queue = [scan.folder]
   while (queue.length > 0 && !signal.aborted) {
     const folder = queue.shift() ?? ''
     for (const entry of await ownFolderEntries(packageRoot, folder)) {
       const relative = `${folder}/${entry.name}`
-      if (entry.isDirectory()) {
-        if (entry.name !== 'node_modules' && !entry.name.startsWith('.'))
-          queue.push(relative)
-      } else if (entry.isFile() && VITE_SOURCE_PATTERN.test(entry.name))
-        yield relative
+      if (isScannedFolder(entry)) queue.push(relative)
+      else if (entry.isFile() && scan.files.test(entry.name)) yield relative
     }
   }
 }
@@ -149,26 +168,72 @@ async function boundedText(
   }
 }
 
-/** Finds the candidates a Vite app's `src/` names as a quoted literal, in candidate order, and whether every file was read. */
-async function discoverViteSignInPaths(
+/**
+ * Finds the candidates that the files of a scan name as a quoted literal, until the signal ends it.
+ * Called by {@link discoverViteSignInPaths} and {@link discoverLaravelSignInPaths}.
+ * @param spellingsOf - How a path may be written in these files.
+ * @returns The candidates found, in no order.
+ */
+async function namedCandidates(
   packageRoot: string,
+  scan: PathScan,
+  spellingsOf: (candidate: string) => readonly string[],
   signal: AbortSignal,
-): Promise<SignInPathSearch> {
+): Promise<Set<string>> {
   const remaining = new Set<string>(SIGN_IN_PATH_CANDIDATES)
   const found = new Set<string>()
-  for await (const relative of viteSourceFiles(packageRoot, signal)) {
+  for await (const relative of scannedFiles(packageRoot, scan, signal)) {
     if (signal.aborted) break
     const text = await boundedText(packageRoot, relative)
     for (const candidate of remaining)
       if (
-        [`'${candidate}'`, `"${candidate}"`, `\`${candidate}\``].some(
-          (literal) => text.includes(literal),
-        )
+        spellingsOf(candidate)
+          .flatMap((path) => [`'${path}'`, `"${path}"`, `\`${path}\``])
+          .some((literal) => text.includes(literal))
       ) {
         found.add(candidate)
         remaining.delete(candidate)
       }
   }
+  return found
+}
+
+/** Finds the candidates a Vite app's `src/` names, in candidate order, and whether every file was read. */
+async function discoverViteSignInPaths(
+  packageRoot: string,
+  signal: AbortSignal,
+): Promise<SignInPathSearch> {
+  const found = await namedCandidates(
+    packageRoot,
+    VITE_SOURCES,
+    (candidate) => [candidate],
+    signal,
+  )
+  return {
+    paths: SIGN_IN_PATH_CANDIDATES.filter((candidate) => found.has(candidate)),
+    isCut: signal.aborted,
+  }
+}
+
+/** Finds the candidates a Laravel application has a route for, in candidate order, and whether every route file was read: those its route files name, with or without the leading slash, and `/login` where a package brings the page. */
+async function discoverLaravelSignInPaths(
+  packageRoot: string,
+  signal: AbortSignal,
+): Promise<SignInPathSearch> {
+  const found = await namedCandidates(
+    packageRoot,
+    LARAVEL_ROUTES,
+    (candidate) => [candidate, candidate.slice(1)],
+    signal,
+  )
+  const packages = await Promise.all(
+    LARAVEL_SIGN_IN_PACKAGES.map((name) =>
+      isFolderOfItsOwn(join(packageRoot, 'vendor/laravel', name)).catch(
+        () => false,
+      ),
+    ),
+  )
+  if (packages.includes(true)) found.add('/login')
   return {
     paths: SIGN_IN_PATH_CANDIDATES.filter((candidate) => found.has(candidate)),
     isCut: signal.aborted,
@@ -178,7 +243,7 @@ async function discoverViteSignInPaths(
 /**
  * Finds which of the usual sign-in paths the app at the package root has, so the setup offers the app's own route first.
  * Called by the Set Up Saved Session command before it asks where the app signs in (DX-14).
- * Next: a page file at the path in the App Router (directly or under one top-level route group) or the Pages Router; links are never followed. Vite has no route files, so a scan of `src/` looks for the path as a quoted literal until the signal ends it; a `src` that is a link (or any folder below it that leads elsewhere) is not read. A folder or file that cannot be read counts as having no route, so discovery never fails the setup.
+ * Next: a page file at the path in the App Router (directly or under one top-level route group) or the Pages Router; links are never followed. Vite has no route files, so a scan of `src/` looks for the path as a quoted literal until the signal ends it; a `src` that is a link (or any folder below it that leads elsewhere) is not read. Laravel: the same scan of the files in `routes/`, and `/login` for an application whose sign-in page comes from a package of Laravel's own (Fortify, Breeze, Jetstream, `laravel/ui`). A folder or file that cannot be read counts as having no route, so discovery never fails the setup.
  * @param packageRoot - The root of the app whose routes are read: the package root (D11). Saved-session setup runs for the root app, so its caller passes the repository root, which is the package root of a root run; a package below the root has no saved session in this version.
  * @param adapter - The repository's development server adapter.
  * @param signal - Ends the scan, which then answers with what it has found.
@@ -191,6 +256,8 @@ export async function discoverSignInPaths(
   adapter: DevelopmentServerAdapterName,
   signal: AbortSignal,
 ): Promise<SignInPathSearch> {
+  if (adapter === LARAVEL_ADAPTER)
+    return discoverLaravelSignInPaths(packageRoot, signal)
   return adapter === 'vite-dev'
     ? discoverViteSignInPaths(packageRoot, signal)
     : { paths: await discoverNextSignInPaths(packageRoot), isCut: false }

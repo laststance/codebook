@@ -47,8 +47,10 @@ export type ProcessStartInputs = ProcessStartFormInputs & {
   ownStart?: OwnProcessStart
   /** A clock that no correction of the wall clock moves (milliseconds), by which a failed read of this process's own start is read again. */
   now?: () => number
-  /** How long one start query may run before it is ended (milliseconds); {@link PROCESS_START_QUERY_TIMEOUT_MS} unless a caller names its own, as a test does that waits for a real PowerShell that starts cold. */
+  /** How long one start query may run before it is ended (milliseconds); {@link PROCESS_START_QUERY_TIMEOUT_MS} unless a caller names its own: {@link PhpRunFolder}, whose run cannot go on without the start, and a test that waits for a real PowerShell that starts cold. */
   queryTimeoutMs?: number
+  /** Ends the query before its time bound, once its caller no longer needs the start, which then counts as unreadable. Not for this process's own start: every caller shares that one read. */
+  signal?: AbortSignal
   /** The environment the Windows system root is read from (`SystemRoot`, then `windir`), under which PowerShell is started by its full path ({@link windowsPowerShellPath}); `process.env` unless a test names its own. */
   environment?: SystemRootEnvironment
 }
@@ -79,20 +81,21 @@ const ownProcessStart: OwnProcessStart = {}
 
 /**
  * Gives the bounds of one start query: a query that runs longer or prints more is ended, with a signal no process can ignore; called by {@link macStartOf} and {@link windowsStartOf} for the query they run.
- * @param inputs - The bound of {@link ProcessStartInputs} a caller may name (`queryTimeoutMs`).
- * @returns The options of the query: the caller's time bound, or {@link PROCESS_START_QUERY_TIMEOUT_MS}; {@link PROCESS_START_QUERY_MAX_BYTES}; the signal `SIGKILL`; and no console window on Windows.
+ * @param inputs - The bounds of {@link ProcessStartInputs} a caller may name (`queryTimeoutMs`, `signal`).
+ * @returns The options of the query: the caller's time bound, or {@link PROCESS_START_QUERY_TIMEOUT_MS}; {@link PROCESS_START_QUERY_MAX_BYTES}; the signal `SIGKILL`; no console window on Windows; and the caller's abort signal, if it names one.
  * @example
  * queryBoundsOf({})                         // => { timeout: 3_000, maxBuffer: 1_024, killSignal: 'SIGKILL', windowsHide: true }
  * queryBoundsOf({ queryTimeoutMs: 30_000 }) // => { timeout: 30_000, maxBuffer: 1_024, killSignal: 'SIGKILL', windowsHide: true }
  */
 function queryBoundsOf(
-  inputs: Pick<ProcessStartInputs, 'queryTimeoutMs'>,
+  inputs: Pick<ProcessStartInputs, 'queryTimeoutMs' | 'signal'>,
 ): BoundedQueryOptions {
   return {
     timeout: inputs.queryTimeoutMs ?? PROCESS_START_QUERY_TIMEOUT_MS,
     maxBuffer: PROCESS_START_QUERY_MAX_BYTES,
     killSignal: 'SIGKILL',
     windowsHide: true,
+    ...(inputs.signal && { signal: inputs.signal }),
   }
 }
 

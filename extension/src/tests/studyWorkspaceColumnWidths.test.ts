@@ -75,7 +75,7 @@ for (const host of ['VS Code', 'Cursor with its Agent chat open'])
       // Assert
       assert.deepEqual(widths(harness), [650, 650])
       assert.equal(harness.panelColumn('codebook.scopedBrowser'), 1)
-      assert.equal(columns(harness)[1]!.includes('Captured-source.mts'), true)
+      assert.equal(columns(harness)[1]!.includes('Captured-source'), true)
       assert.equal(harness.reader.presentationState().layoutConfirmed, true)
     } finally {
       await harness.close()
@@ -331,7 +331,7 @@ test('a replay opened after a run closes the column in which only the run’s st
     // Assert
     assert.deepEqual(columns(harness), [
       ['codebook · Recorded application'],
-      ['Captured-source.mts'],
+      ['Captured-source'],
     ])
     assert.deepEqual(widths(harness), [650, 650])
     assert.equal(harness.reader.presentationState().layoutConfirmed, true)

@@ -1,22 +1,15 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
-import { setTimeout as delay } from 'node:timers/promises'
 
-import {
-  OperationRefusal,
-  prepareOperation,
-  type OperationPort,
-} from '../configuredOperations'
 import type { RepositoryOperation } from '../repositoryConfigSchemas'
 import { configuredDomExpression } from '../utils/configuredDomExpression'
 import { writeTextInput } from '../utils/prepareRepositoryInputs'
 
-import { NEVER_HELD } from './utils/neverHeld'
 import {
-  closeRealChrome,
-  openRealChromePage,
-  type RealChromePage,
-} from './utils/realChromePage'
+  readPage as read,
+  sendOperation as send,
+} from './utils/realChromeOperations'
+import { closeRealChrome, openRealChromePage } from './utils/realChromePage'
 
 after(closeRealChrome)
 
@@ -39,63 +32,6 @@ body { margin: 0 }
 <div class="row"><input id="off" class="clear" type="checkbox" disabled></div>
 <script>window.events = []; document.addEventListener('change', (event) => window.events.push(event.target.id))</script>
 </body></html>`
-
-/** Reads a value out of the page. */
-async function read(
-  page: RealChromePage,
-  expression: string,
-): Promise<unknown> {
-  const answer = await page.cdp.request('Runtime.evaluate', {
-    expression,
-    returnByValue: true,
-  })
-  return answer.result.value
-}
-
-/** Builds the port a run gives the engine; its click point comes from the run's own condition expression. */
-function portOf(page: RealChromePage): OperationPort {
-  return {
-    pageCdp: async () => page.cdp,
-    origins: () => [page.origin],
-    assertCurrent: (): void => {},
-    millisecondsSinceNavigation: () => Number.POSITIVE_INFINITY,
-    ...NEVER_HELD,
-    isPagePaused: () => false,
-    sleep: (delayMs): Promise<void> => delay(delayMs),
-    readClickPoint: async (selector) => {
-      const answer = await read(page, configuredDomExpression([], selector))
-      assert.ok(typeof answer === 'object' && answer !== null)
-      if (!('x' in answer && 'y' in answer))
-        throw new Error(JSON.stringify(answer))
-      return { x: Number(answer.x), y: Number(answer.y) }
-    },
-  }
-}
-
-/** Sends one operation through the engine; gives the refusal's code and message when nothing was sent. */
-async function send(
-  page: RealChromePage,
-  operation: RepositoryOperation,
-  learnerSecret?: string,
-): Promise<string> {
-  try {
-    const prepared = await prepareOperation(portOf(page), {
-      index: 1,
-      total: 1,
-      operation,
-      learnerSecret,
-    })
-    await prepared.send({
-      beforeInput: () => {},
-      acknowledged: () => {},
-      valueChecked: () => {},
-    })
-    return 'sent'
-  } catch (error) {
-    if (!(error instanceof OperationRefusal)) throw error
-    return `${error.code}: ${error.message}`
-  }
-}
 
 // Protects from: the learner's run ending because Codebook calls a check box of TodoMVC "not visible", although a person clicks exactly there.
 test('a visible condition holds on a transparent control that a click reaches, and says that the control is transparent', async (context) => {

@@ -45,8 +45,8 @@ type PackageRootRefusalReason =
 /** Which adapter's app a `packageRoot` must hold; decides the words of a refusal. */
 export type PackageAppKind = 'next' | 'vite' | 'reactScripts' | 'expoWeb'
 
-/** Whose folder a declared `packageRoot` must be: an app of {@link PackageAppKind}, or the plain page of the `static-page` adapter (which has no `package.json` rule and no package discovery). */
-type PackageFolderKind = PackageAppKind | 'staticPage'
+/** Whose folder a declared `packageRoot` must be: an app of {@link PackageAppKind}, the plain page of the `static-page` adapter or a Laravel application (both have no `package.json` rule and no package discovery). */
+export type PackageFolderKind = PackageAppKind | 'staticPage' | 'laravel'
 
 /** How a module id Next printed relates to the package: inside it (with both relative paths) or outside it. */
 type NextModuleIdClassification =
@@ -191,6 +191,7 @@ export async function invalidPackageRoot(
     reactScripts: 'react-scripts',
     expoWeb: 'Expo',
     staticPage: 'plain page',
+    laravel: 'Laravel',
   }[appKind]
   const message = `packageRoot "${shown}" ${words[reason]}. Declare packageRoot as the repository-relative folder of the ${appName} app (one of details.suggestions), or remove it for an app at the repository root; nothing was started.`
   return new StudyError(

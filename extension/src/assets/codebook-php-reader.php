@@ -53,9 +53,9 @@
 
                         return false;
                     };
-                    // What an object holds, in four parts: its members by the exact names PHP keeps, what stands for the properties it has no value for, why the value of a member is withheld (`sensitive` for one that the program marks so, `property-hook` for one that the program reads through a hook), and why its members are not told.
+                    // What an object holds, in four parts: its members by the exact names PHP keeps, what stands for the properties it has no value for, why the value of a member is withheld (`sensitive` for one that the program marks so, `holder` for each one of an object that only keeps secrets, `property-hook` for one that the program reads through a hook), and why its members are not told.
                     // Nothing may be written into the members: one that is a reference of PHP is still the program's own variable.
-                    $contentOf = static function (object $value) use ($isMarked): array {
+                    $contentOf = static function (object $value) use ($isMarked, $question): array {
                         if ($value instanceof \Closure) {
                             $function = new \ReflectionFunction($value);
 
@@ -95,6 +95,12 @@
                         $whyWithheld = [];
                         $isOfPhp = false;
                         $only = null;
+                        foreach ($question['secretHolders'] as $holder) {
+                            // An object of a class that descends from it counts, too; a class that the program has not loaded is not loaded for this.
+                            foreach ($value instanceof $holder ? $members : [] as $name => $_) {
+                                $whyWithheld[$name] = 'holder';
+                            }
+                        }
                         for ($class = new \ReflectionClass($value); $class; $class = $class->getParentClass()) {
                             $isOfPhp = $isOfPhp || $class->isInternal() && 'stdClass' !== $class->name;
                             foreach ($class->getProperties($only) as $property) {
@@ -175,6 +181,23 @@
 
                         return $answerOf(['kind' => 'test', 'test' => ['className' => \base64_encode($case::class), 'methodName' => \base64_encode($method)] + ('' === $set ? [] : ['dataSet' => \is_int($set) ? $set : \base64_encode($set)])]);
                     }
+                    if ('kept-secrets' === $question['kind']) {
+                        // Laravel's container keeps the session once it was started. It is looked at and never asked: the container, a manager and a session would each make what is missing.
+                        $container = 'Illuminate\\Container\\Container';
+                        $kept = static fn (mixed $holder, string $name): mixed => \is_object($holder) ? (\get_mangled_object_vars($holder)["\0*\0".$name] ?? null) : null;
+                        $application = \class_exists($container, false) ? (new \ReflectionProperty($container, 'instance'))->getValue() : null;
+                        $drivers = $kept($kept($application, 'instances')['session'] ?? null, 'drivers');
+                        $texts = [];
+                        foreach (\is_array($drivers) ? $drivers : [] as $store) {
+                            foreach ([$kept($store, 'id'), $kept($store, 'attributes')['_token'] ?? null] as $text) {
+                                if (\is_string($text) && '' !== $text && \strlen($text) <= $question['nameBytes']) {
+                                    $texts[] = $packed($text);
+                                }
+                            }
+                        }
+
+                        return $answerOf(['kind' => 'kept-secrets', 'texts' => $texts]);
+                    }
                     // The exact name of a property by its plain one, as the paused code finds it: the private one of the class that code is written in, then the object's own private one, a public one, a protected one, then any private one of a parent.
                     $exactNameOf = static function (object $value, string $plain, ?string $scope, array ...$lists): ?string {
                         foreach (["\0".$scope."\0".$plain, "\0".$value::class."\0".$plain, $plain, "\0*\0".$plain] as $name) {
@@ -225,7 +248,7 @@
                         return ['kind' => 'withheld', 'type' => $packed($type)];
                     };
                     // Stands for a member by the reason why its value is withheld.
-                    $standInFor = static fn (string $why): array => 'property-hook' === $why ? ['kind' => $why] : $withheld();
+                    $standInFor = static fn (string $why, mixed $member): array => 'property-hook' === $why ? ['kind' => $why] : $withheld('holder' === $why ? \get_debug_type($member) : 'SensitiveParameterValue');
                     // It is handed to itself: a function that keeps itself is garbage that stays in the program.
                     $describe = static function (\Closure $describe, mixed $value, int $depth, int $offset = 0, bool $areArguments = false) use (&$left, &$bytesLeft, &$isCut, $question, $isAsleep, $contentOf, $namingOf, $nameOf, $classOf, $packed, $isArguments, $withheld, $standInFor): array {
                         // PHP's own class for what the program marks as sensitive.
@@ -298,7 +321,7 @@
                                 if ($areArguments) {
                                     $member = $withheld(\get_debug_type($member));
                                 } elseif (isset($whyWithheld[$name])) {
-                                    $member = $standInFor($whyWithheld[$name]);
+                                    $member = $standInFor($whyWithheld[$name], $member);
                                 } elseif (0 === $part) {
                                     $member = $describe($describe, $member, $depth - 1, 0, $isArguments($holder, $name));
                                 }
@@ -409,7 +432,9 @@
                             $naming[] = $namingOf(\is_object($holder), $value, \is_int($name) && $name > 0 ? ($value[$name - 1] ?? null) : null);
                         }
                         if (null === $name || !\array_key_exists($name, $value) && !\array_key_exists($name, $empty)) {
-                            $found = ['missing' => 'not-set'];
+                            // The class can answer for a name it does not declare, by code of the program that is never run here.
+                            $isAnswered = 'property' === $step['kind'] && \is_object($holder) && \method_exists($holder, '__get');
+                            $found = ['missing' => $isAnswered ? 'answered-by-code' : 'not-set'];
                             break;
                         }
                         if (!\array_key_exists($name, $value)) {
@@ -420,7 +445,7 @@
                         }
                         $value = $value[$name];
                         if (isset($whyWithheld[$name])) {
-                            $found = ['value' => $standInFor($whyWithheld[$name])];
+                            $found = ['value' => $standInFor($whyWithheld[$name], $value)];
                             break;
                         }
                         if ($areArguments || $value instanceof \SensitiveParameterValue) {

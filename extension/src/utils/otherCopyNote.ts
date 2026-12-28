@@ -1,7 +1,4 @@
-import type {
-  PreparedStop,
-  RouteHandlerStop,
-} from './configuredBrowserRunHelpers'
+import type { ModuleStop, HandlerStop } from './configuredBrowserRunHelpers'
 import { loadedServerPathsOf } from './loadedServerPathsOf'
 import { moduleLoadedInOtherCase } from './moduleLoadedInOtherCase'
 
@@ -33,7 +30,7 @@ function otherCopyNote(
  * @example otherPageCopyNote(stop, this.participants.browser.scriptUrls) // => ' The file was loaded as src/App.tsx, …'
  */
 export function otherPageCopyNote(
-  stop: Pick<PreparedStop, 'source' | 'bundle'>,
+  stop: Pick<ModuleStop, 'source' | 'bundle'>,
   scriptUrls: ReadonlyMap<string, string>,
 ): string {
   return otherCopyNote(
@@ -53,7 +50,7 @@ export function otherPageCopyNote(
  * @example otherServerCopyNote(entry, this.participants.server.scriptUrls) // => '' when src/db.ts was loaded as src/db.ts only
  */
 export function otherServerCopyNote(
-  entry: Pick<RouteHandlerStop, 'kind' | 'stop' | 'sourcePath'>,
+  entry: Pick<HandlerStop, 'kind' | 'stop' | 'sourcePath'>,
   scriptUrls: ReadonlyMap<string, string>,
 ): string {
   if (entry.kind !== 'vite-server') return ''

@@ -13,10 +13,12 @@ import {
   ConfiguredBrowserRun,
   developmentServerAdapterOf,
 } from './configuredBrowserRun'
+import type { LaravelRunParts } from './configuredBrowserRun/laravelRunParts'
 import type { ConfiguredDescriptor } from './configuredStudySchemas'
 import {
   CHROME_LINUX_EXECUTABLE_NAMES,
   CONFIRM_SAVED_SESSION_OPERATIONS_SETTING,
+  LARAVEL_ADAPTER,
   PREREQUISITE_TIMEOUT_MS,
   REVIEW_AGAIN_LABEL,
   RUST_TOOLCHAIN_STATUS_WAIT_MS,
@@ -25,6 +27,7 @@ import {
 import type { RuntimeId, RunId } from './domainTypes'
 import { StudyError } from './errors'
 import { LldbDebugAdapterHost } from './lldbDebugAdapter'
+import { loadLaravelRunParts } from './loadLaravelRunParts'
 import type { NodeScriptConfiguration } from './nodeScriptConfigSchemas'
 import type { NodeScriptHistorySink } from './nodeScriptHistorySink'
 import type { NodeServerConfiguration } from './nodeServerConfigSchemas'
@@ -69,9 +72,11 @@ import { causeRootsFor } from './utils/causeRootsFor'
 import { checkNodeTestFiles } from './utils/checkNodeTestFiles'
 import { chromeExtensionPrerequisiteGaps } from './utils/chromeExtensionPrerequisiteGaps'
 import { composeAdapterReadiness } from './utils/composeAdapterReadiness'
+import { composeLaravelReadiness } from './utils/composeLaravelReadiness'
 import { createBashScriptRunAsker } from './utils/createBashScriptRunAsker'
 import { createBunTestReadinessCheck } from './utils/createBunTestReadinessCheck'
 import { createChromeExecutableLookup } from './utils/createChromeExecutableLookup'
+import { createLaravelRunAsker } from './utils/createLaravelRunAsker'
 import { createLearnerSecretAsker } from './utils/createLearnerSecretAsker'
 import { createMemoryOrphanStore } from './utils/createMemoryOrphanStore'
 import { createNodeScriptRunAsker } from './utils/createNodeScriptRunAsker'
@@ -106,6 +111,7 @@ import {
 } from './utils/planNodeTestExecution'
 import { planPackageTestExecution } from './utils/planPackageTestExecution'
 import { readChromeVersion } from './utils/readChromeVersion'
+import { readLaravelReadiness } from './utils/readLaravelReadiness'
 import { readRepositoryAdapterReadiness } from './utils/readRepositoryAdapterReadiness'
 import { readStatusAdapterReadiness } from './utils/readStatusAdapterReadiness'
 import { readWxtProjectStatus } from './utils/readWxtProjectStatus'
@@ -701,6 +707,18 @@ export async function createEnvironment(
         ),
     ),
   )
+  // One asker for the window's life: the run of a Laravel page asks before the application starts.
+  const confirmLaravelRun = askInModal((show) =>
+    createLaravelRunAsker(
+      show,
+      (shortRunId) =>
+        void showPlainNotice(
+          vscode.window,
+          'information',
+          `Codebook did not start the Laravel application: run ${shortRunId} already ended before the question was answered. Ask the chat to start a new run if you still want it.`,
+        ),
+    ),
+  )
   // One asker for the window's life: a Vite library run asks before it builds anything.
   const confirmViteLibraryRun = askInModal((show) =>
     createViteLibraryRunAsker(
@@ -713,6 +731,23 @@ export async function createEnvironment(
         ),
     ),
   )
+  /** Makes Laravel's side for the run of a Laravel page; a run of another adapter has none. */
+  const laravelPartsOf = async (
+    { configuration }: RuntimeDefinition,
+    control: RuntimeControl | undefined,
+  ): Promise<LaravelRunParts | undefined> =>
+    configuration.adapter === LARAVEL_ADAPTER
+      ? loadLaravelRunParts({
+          adapterHost: lldbAdapterHost,
+          confirmRun: confirmLaravelRun,
+          privateRoots: control?.privateRoots,
+          runClock: {
+            now: () => performance.now(),
+            set: REAL_DEADLINE_TIMERS.set,
+          },
+          logLine: context.logLine,
+        })
+      : undefined
   // Each ask of the saved-session operations question is its own native modal (ENG-6).
   const confirmSavedSessionOperations = askInModal(
     createSavedSessionOperationsAsker,
@@ -839,7 +874,7 @@ export async function createEnvironment(
         missing: [...missing, ...specific],
       })
       // Only the status answer pays for the discovery of Next apps below the root; a start judges its own package.
-      const adapters = options?.discoverPackages
+      const found = options?.discoverPackages
         ? await readStatusAdapterReadiness(
             workspace,
             nodeExecutable,
@@ -852,6 +887,7 @@ export async function createEnvironment(
             nodeExecutable,
             new AbortController().signal,
           )
+      const adapters = await readLaravelReadiness(workspace, found, phpStatus)
       return {
         ready,
         missing,
@@ -904,6 +940,8 @@ export async function createEnvironment(
                 check,
                 managedRunState,
               ),
+              // Listed only in a repository that holds a Laravel application; it composes the same way.
+              ...composeLaravelReadiness(adapters, check, managedRunState),
             },
           },
           'node-test': {
@@ -977,6 +1015,7 @@ export async function createEnvironment(
           'PREREQUISITE_MISSING',
           prerequisites.missing.join('; '),
         )
+      const laravel = await laravelPartsOf(profile, control)
       control?.signal.throwIfAborted()
       // A released run gets no further debugger events; keeping it would hold its journal and script maps for the window's life.
       for (const [id, released] of runs)
@@ -996,6 +1035,7 @@ export async function createEnvironment(
             )
         },
         createViewport: presentation?.createViewport,
+        laravel,
         // Only a version 3 run reads the store; the run decides, and versions 1 and 2 never call it.
         savedSession: savedSessionPortOf(context.savedSessions, workspace),
         onSignInRequired: ({ reason, reverseProxy }) =>
@@ -1548,10 +1588,14 @@ export async function createEnvironment(
         ready: true,
         node: prerequisites.nodeExecutable,
         chrome: prerequisites.chrome,
-        adapters: await readRepositoryAdapterReadiness(
+        adapters: await readLaravelReadiness(
           workspace,
-          prerequisites.nodeExecutable,
-          new AbortController().signal,
+          await readRepositoryAdapterReadiness(
+            workspace,
+            prerequisites.nodeExecutable,
+            new AbortController().signal,
+          ),
+          await checkPhp(RUST_TOOLCHAIN_STATUS_WAIT_MS),
         ),
       }
     },

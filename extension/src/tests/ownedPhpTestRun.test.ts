@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 
 import { StudyError } from '../errors'
+import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { createPhpTestRunAsker } from '../utils/createPhpTestRunAsker'
 import { rustBinCwdChangedError } from '../utils/verifyRustBinCwd'
@@ -130,12 +131,18 @@ test('one mask hides the project’s secrets in the output, the chat and the his
   )
 })
 
-// Value: protects=what changed while the dialog stood open counts: a new secret is hidden, a PHPUnit that would now be another one is taken as it is, and one that would be installed is refused, as is a configuration that was cached; fails_when=the plan's old answers start the test; no_claim=a change after the start
+// Value: protects=what changed while the dialog stood open counts: a new secret is hidden, a moved folder of compiled views is looked at, a PHPUnit that would now be another one is taken as it is, and one that would be installed is refused, as is a configuration that was cached; fails_when=the plan's old answers start the test; no_claim=a change after the start
 test('the project’s settings are read once more after the learner agreed', async (context) => {
   // Arrange
+  let component = ''
   const changed = await phpTestRun(context, {
     whileAsked: (at) => {
-      writeFileSync(at('.env'), 'A_KEY=late-hunter2')
+      writeFileSync(
+        at('.env'),
+        'VIEW_COMPILED_PATH=/tmp/late/views\nA_KEY=late-hunter2\n',
+      )
+      component = at('order.blade.php')
+      writeFileSync(component, '<?php\nnew class {\n}\n?>\n<p></p>\n')
       writeFileSync(
         at('vendor/phpunit/phpunit/src/Runner/Version.php'),
         "<?php new VersionId('9.6.21', $path);",
@@ -164,6 +171,13 @@ test('the project’s settings are read once more after the learner agreed', asy
   assert.equal(cached.server(), undefined)
   assert.equal(changed.masks[0]?.hide('late-hunter2'), '[masked]')
   assert.equal(running.target?.phpunitVersion, '9.6.21')
+  assert.equal(
+    changed
+      .server()
+      ?.target.copies?.copiesOf(component, 2)
+      .some(({ path }) => path.startsWith('/tmp/late/views/')),
+    true,
+  )
   assert.equal(
     changed.server()?.launched().args.includes('--cache-directory'),
     false,
@@ -361,6 +375,133 @@ test('stops that were run over outside the chosen test are counted', async (cont
   // Assert
   assert.deepEqual(view.stopsPassed, [{ stopIndex: 0, count: 3 }])
   assert.deepEqual(heard.end[0]?.stopsPassed, [{ stopIndex: 0, count: 3 }])
+})
+
+// Value: protects=a chat's stop is shown although the learner has a breakpoint on its very line: the first pause is the stop's, a later one is theirs, and their breakpoint stays; fails_when=the first pause counts as theirs and the chat gets no values, the run waits for the editor to take a breakpoint away that stays there, or the later pause is run over; no_claim=the real editor, whose rule of one breakpoint for a line the stand-in follows
+test('the learner’s own breakpoint on the line of a stop leaves the stop to the chat, and pauses there from then on', async (context) => {
+  // Arrange
+  let markLine = (): void => undefined
+  const { run, server, reaches, fake, project, heard } = await phpTestRun(
+    context,
+    {
+      whileAsked: () => markLine(),
+      onStart: async (started) => {
+        await started.startPhp()
+        started.pauseAtStop(0)
+      },
+    },
+  )
+  const cart = project.at('src/Cart.php')
+  fake.keepOneBreakpointPerLine()
+  markLine = (): void => fake.addLearnerBreakpoint(cart, 6)
+
+  // Act
+  await run.prepare()
+  const first = await reaches('paused', 'learner-paused')
+  assert.ok(first.pause, `it reads ${first.state}`)
+  const continuedAt = performance.now()
+  await run.continue(first.pause)
+  const goesOnAfter = performance.now() - continuedAt
+  server()!.pauseAtStop(0)
+  const later = await reaches('learner-paused')
+  server()!.settle({ kind: 'ended', exitCode: 0 })
+  const ended = await reaches('ended')
+
+  // Assert
+  assert.equal(first.state, 'paused')
+  assert.deepEqual(
+    heard.stops.map(({ stopIndex, source }) => [stopIndex, source.line]),
+    [[0, 6]],
+  )
+  // The editor is given 3 seconds to answer when a breakpoint is taken away.
+  assert.ok(goesOnAfter < 2500, `PHP went on after ${goesOnAfter} ms`)
+  assert.equal(later.pause, undefined)
+  assert.deepEqual(ended.stopsReached, [0])
+  assert.deepEqual(fake.linesShownIn(cart), [6])
+  assert.equal(fake.breakpoints().length, 1)
+})
+
+// Value: protects=the same for a breakpoint that the learner sets during the run: the line of a later stop shows Codebook's already, so they click it away and back; fails_when=the stop is lost for the chat once the learner's stands in its place; no_claim=a line they leave without a breakpoint, where nothing pauses
+test('a breakpoint the learner sets on a later stop’s line, while an earlier one is shown, leaves that stop to the chat', async (context) => {
+  // Arrange
+  const { run, server, reaches, fake, project } = await phpTestRun(context, {
+    declares: {
+      additionalStops: [
+        {
+          path: 'src/Cart.php',
+          hash: sha256(CART_PROJECT['src/Cart.php']),
+          line: 4,
+          column: 1,
+          anchorIndex: 0,
+          inspections: [{ path: '$prices[0]', mode: 'value', required: true }],
+        },
+      ],
+    },
+    onStart: async (started) => {
+      await started.startPhp()
+      started.pauseAtStop(1)
+    },
+  })
+  const cart = project.at('src/Cart.php')
+  fake.keepOneBreakpointPerLine()
+  await run.prepare()
+  const earlier = await reaches('paused')
+
+  // Act
+  await fake.clickGutter(cart, 6)
+  const linesBetween = fake.linesShownIn(cart)
+  await fake.clickGutter(cart, 6)
+  // The shown stop's own breakpoint goes, too: the editor has nothing left to take away there.
+  await fake.clickGutter(cart, 4)
+  const continuedAt = performance.now()
+  await run.continue(earlier.pause!)
+  const goesOnAfter = performance.now() - continuedAt
+  server()!.pauseAtStop(0)
+  await waitUntil(
+    () =>
+      run.view().captures.length > 1 || run.view().state === 'learner-paused',
+    'the later pause',
+  )
+  const later = run.view()
+
+  // Assert
+  assert.deepEqual(linesBetween, [4])
+  assert.ok(goesOnAfter < 2500, `PHP went on after ${goesOnAfter} ms`)
+  assert.equal(later.state, 'paused')
+  assert.deepEqual(
+    later.captures.map(({ stopIndex }) => stopIndex),
+    [1, 0],
+  )
+  assert.deepEqual(fake.linesShownIn(cart), [6])
+})
+
+// Value: protects=a learner whose switched-off breakpoint stands on the line of a stop is told before the test starts, instead of a test that runs through without its pause; fails_when=PHP starts, or the run blames the line, which PHP has checked, in place of the breakpoint; no_claim=the real editor, which keeps the first breakpoint of a line, switched off or not
+test('a switched-off breakpoint of the learner’s on the line of a stop refuses the run before the test starts', async (context) => {
+  // Arrange
+  let markLine = (): void => undefined
+  let hasStarted = false
+  const { run, fake, project } = await phpTestRun(context, {
+    whileAsked: () => markLine(),
+    onStart: () => {
+      hasStarted = true
+    },
+  })
+  fake.keepOneBreakpointPerLine()
+  markLine = (): void =>
+    fake.addLearnerBreakpoint(project.at('src/Cart.php'), 6, false)
+
+  // Act
+  await run.prepare().catch(() => undefined)
+  await waitUntil(() => run.view().state === 'failed', 'the refusal')
+  const { runFailure } = run.view()
+
+  // Assert
+  assert.equal(hasStarted, false)
+  assert.equal(runFailure?.details?.reason, 'breakpoint-unbound')
+  assert.equal(
+    runFailure?.message,
+    "A declared stop did not bind before the test started: stop 0 (src/Cart.php:6) did not bind. The learner's own breakpoint on src/Cart.php:6 is switched off or has a condition, a hit count or a log message, and the editor keeps one breakpoint for a line. The test did not run. Ask the learner to take that breakpoint out, then start again.",
+  )
 })
 
 // Value: protects=no expression of a chat or a learner runs in the program, and the declared pause stays Codebook's; fails_when=the Debug Console reaches PHP; no_claim=none

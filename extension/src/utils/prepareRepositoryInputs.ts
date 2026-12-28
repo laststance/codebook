@@ -11,6 +11,7 @@ import {
   type pointerAtMiddleOf,
   withPointerAtMiddle,
 } from './pointerAtMiddleOf'
+import type { scrollMiddleIntoView } from './scrollMiddleIntoView'
 import { FOCUS_CHANGED_REASON, TextControlRefusal } from './textControlRefusal'
 
 /** The page's answer, with the resolved control's identity from the focus phase so its text can be classified before it is sent. */
@@ -60,7 +61,7 @@ export async function prepareRepositoryInputs(
 }
 
 /**
- * Writes one text into the unique text control its selector names: focus and select all, CDP `Input.insertText`, then a check that the control reads the text and holds the focus. An uncertain insert is never retried.
+ * Writes one text into the unique text control its selector names: a scroll to the middle of the viewport when the control lies outside it, focus and select all, CDP `Input.insertText`, then a check that the control reads the text and holds the focus. An uncertain insert is never retried.
  * Called by {@link prepareRepositoryInputs} for each prepared input and by {@link prepareOperation} for a `text` operation into a text-like control.
  * @param cdp - The owned page's channel.
  * @param input - The control's selector and the text to write.
@@ -69,7 +70,7 @@ export async function prepareRepositoryInputs(
  * @param label - How a failure names the input (`Input 2`, `Operation 3`).
  * @param progress - Told which input is being written, whether its text is in flight and whether it is secret, and, through `beforeInsert`, offered the last look at the resolved control before any text is sent.
  * @param index - The input's place in its declaration, passed to `progress.classified`.
- * @throws {@link TextControlRefusal} when the control is not unique, not editable or obscured, and when the text did not land; what `beforeInsert` throws; a plain error for a page without the control. The failure names `label` and the step (`focus` or `verify`).
+ * @throws {@link TextControlRefusal} when the control is not unique, not editable, obscured or still outside the viewport after the scroll, and when the text did not land; what `beforeInsert` throws; a plain error for a page without the control. The failure names `label` and the step (`focus` or `verify`).
  * @example await writeTextInput(cdp, { selector: '#email', text: 'a@b.c' }, origins, assertCurrent, 'Input 1')
  */
 export async function writeTextInput(
@@ -175,7 +176,17 @@ export function selectInput(selector: string, origins: readonly string[]) {
   return matches.length === 1 ? matches[0] : undefined
 }
 
-/** Inspects the exact retained node in the owned page; a replaced control never inherits input authority. @example inspectInput.call(element, {selector:'#email',text:'invalid@example.invalid',origin,phase:'focus'}) */
+/**
+ * Inspects the exact retained node in the owned page; a replaced control never inherits input authority. Serialized by {@link withPointerAtMiddle}, for {@link writeTextInput} and the Chrome extension click executor.
+ *
+ * The `focus` phase first scrolls a field whose middle lies outside the viewport to its middle, as a click does with its target, then gives it the focus. The `verify` phase, after the text, only reads: it scrolls nothing.
+ *
+ * @param input - The field's selector, the text, the loopback origins the page may be at and the phase.
+ * @param pointerAt - {@link pointerAtMiddleOf}, as the page has it.
+ * @param scrollIntoViewport - {@link scrollMiddleIntoView}, as the page has it.
+ * @returns `ready`, with the reason when it is `false`; the `focus` phase also describes the control.
+ * @example inspectInput.call(element, { selector: '#email', text: 'invalid@example.invalid', origins, phase: 'focus' }, pointerAtMiddleOf, scrollMiddleIntoView) // => { ready: true, control: { type: 'email', … }, … }
+ */
 export function inspectInput(
   this: Element,
   input: {
@@ -185,6 +196,7 @@ export function inspectInput(
     phase: 'focus' | 'verify'
   },
   pointerAt: typeof pointerAtMiddleOf,
+  scrollIntoViewport: typeof scrollMiddleIntoView,
 ) {
   type TextControl = HTMLInputElement | HTMLTextAreaElement
   const isTextControl = (element: Element): element is TextControl =>
@@ -215,13 +227,22 @@ export function inspectInput(
     !control.disabled &&
     !control.readOnly &&
     isDrawn(control)
+  // The field's own opacity says nothing: a pointer at its middle must meet it, or the label that operates it. The app may scroll the field away while it takes the text: nothing covers it there, and the check reads its value where it lies.
+  const hitTestRefusals = {
+    focus: { other: 'input-obscured', outside: 'input-outside-viewport' },
+    verify: { other: 'input-obscured', outside: undefined },
+  }
+  const hitTestRefusalOf = (control: TextControl): string | undefined => {
+    if (input.phase === 'focus') scrollIntoViewport(control, pointerAt)
+    const { meets } = pointerAt(control)
+    return meets === 'other' || meets === 'outside'
+      ? hitTestRefusals[input.phase][meets]
+      : undefined
+  }
   const refusalOf = (control: TextControl): string | undefined => {
     if (!takesPlainText(control)) return 'unsupported-input-type'
     if (!isEditable(control)) return 'input-not-editable'
-    // The field's own opacity says nothing: a pointer at its middle must meet it, or the label that operates it.
-    return ['element', 'label'].includes(pointerAt(control).meets)
-      ? undefined
-      : 'input-obscured'
+    return hitTestRefusalOf(control)
   }
   const answers = {
     focus: (control: TextControl) => {

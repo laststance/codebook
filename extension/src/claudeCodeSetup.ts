@@ -28,6 +28,7 @@ import { captureSkillRemoval } from './utils/captureSkillRemoval'
 import { createStepOrder } from './utils/createStepOrder'
 import { declaresProjectMcpServer } from './utils/declaresProjectMcpServer'
 import { isCommandStartable } from './utils/isCommandStartable'
+import { missingNodeSentence } from './utils/missingNodeSentence'
 import {
   refreshSetupPieces,
   type SetupRefreshResult,
@@ -61,8 +62,10 @@ export const CLAUDE_WINDOWS_SENTENCE =
   "Codebook's Claude Code setup needs macOS or Linux in this version: the bridge names its VS Code window from the process listing, which Windows does not have. Nothing was installed for Claude Code."
 
 /** What the learner reads when no external Node.js 24 or later could be resolved; the failure's own text can carry the program's stderr, so it never reaches the learner. */
-export const CLAUDE_NODE_FAILURE_SENTENCE =
-  'Codebook could not find an external Node.js 24 or later for the Claude Code bridge. Set codebook.nodeExecutable to one, then run Codebook: Set Up AI Chat again.'
+export const CLAUDE_NODE_FAILURE_SENTENCE = missingNodeSentence(
+  'Claude Code',
+  'VS Code',
+)
 
 /** What the learner reads when another window is changing the Claude Code setup at this moment; the setup command and the removal command both end with it, so it names neither. */
 const CLAUDE_SETUP_BUSY_SENTENCE =

@@ -647,7 +647,10 @@ test(
       (error: Error) => error.message,
     )
     // Assert
-    assert.equal(message, CLAUDE_NODE_FAILURE_SENTENCE)
+    assert.equal(
+      message,
+      'Codebook found no Node.js 24 or later for its connection to Claude Code. Install it from nodejs.org and restart VS Code, or enter its path in the setting codebook.nodeExecutable. Then run Codebook: Set Up AI Chat again.',
+    )
     await assert.rejects(readFile(paths.skillPath), { code: 'ENOENT' })
     assert.deepEqual(await paths.servers(), {})
     assert.equal(await exists(paths.launcherPath), false)

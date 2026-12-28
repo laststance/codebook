@@ -3359,7 +3359,7 @@ for (const moment of [
       // Assert: the Application is alone in its group, the source stands in a group of its own, and the replay is ready at the clicked moment.
       assert.deepEqual(editorGroupTabs(harness), [
         { column: 1, tabs: ['codebook · Recorded application'] },
-        { column: 2, tabs: ['Captured-source.mts'] },
+        { column: 2, tabs: ['Captured-source'] },
         { column: 3, tabs: ['New Agent'] },
       ])
       assert.deepEqual(

@@ -10,25 +10,28 @@ import {
 } from './routeHandlerStackOf'
 import { viteServerScriptPathOf } from './viteServerScriptPathOf'
 
-/** The forms of server stop that pause in a request handler the run arms by source: an App Router route handler and a Pages API route (Next compiles both on demand), a handler of the app's own Node API server (Cycle 0099, `apiServer`), and code the Vite dev server runs in its own process (Cycle 0203). */
+/** The forms of server stop that pause in a request handler the run arms by source: an App Router route handler and a Pages API route (Next compiles both on demand), a handler of the app's own Node API server (Cycle 0099, `apiServer`), code the Vite dev server runs in its own process (Cycle 0203), and the PHP that serves a request of a `laravel-dev` page. */
 export type RouteHandlerKind =
-  'app-route' | 'pages-api' | 'node-api' | 'vite-server'
+  'app-route' | 'pages-api' | 'node-api' | 'vite-server' | 'php-request'
 
 /** What differs between {@link RouteHandlerKind}s; everything else (arming, holding, sealing, identity) is one machinery (E-0, Cycle 0088). */
 interface RouteHandlerProfile {
-  /** The webpack layer of the route file's script address (`webpack-internal:///(<layer>)/./<file>`); `node` for a plain module the Node API loads from disk or Vite's module runner evaluates. */
-  layer: 'rsc' | 'api-node' | 'node'
+  /** The webpack layer of the route file's script address (`webpack-internal:///(<layer>)/./<file>`); `node` for a plain module the Node API loads from disk or Vite's module runner evaluates; none for PHP, which runs the declared file itself. */
+  layer: 'rsc' | 'api-node' | 'node' | undefined
   /** The Next frame that calls the handler; none for an API server stop, which is not found by a framework frame. */
   caller: RouteHandlerCaller | undefined
   /** The `execution` the pause reports. */
   execution: 'route-handler' | 'api-route' | 'server-action'
   /** The run resource field that names the request; an API server stop names it in `apiRequest` instead. */
   field: 'routeHandler' | 'apiRoute' | undefined
-  /** Where the pause's method comes from: the handler's exported name, the request object the handler holds, or nowhere (the page's request is judged by time). */
-  methodSource: 'handler-name' | 'request-object' | 'none'
-  /** How a pause is matched to the stop's script: Next's webpack address, or the module's `file://` URL or path plus the acknowledged breakpoint id (D19). */
+  /** Where the pause's method comes from: the handler's exported name, the request object the handler holds, the browser's record of the request whose stamp the debugger read, or nowhere (the page's request is judged by time). */
+  methodSource: 'handler-name' | 'request-object' | 'stamped-request' | 'none'
+  /** How a pause is matched to the stop's script: Next's webpack address, the module's `file://` URL or path plus the acknowledged breakpoint id (D19), or not at all: PHP's debugger names the declared stop itself. */
   scriptMatch:
-    'webpack-address' | 'file-url-and-breakpoint' | 'file-path-and-breakpoint'
+    | 'webpack-address'
+    | 'file-url-and-breakpoint'
+    | 'file-path-and-breakpoint'
+    | 'declared-stop'
   /** Which lines of the stop's file the debugger may bind the stop to: any line from the declared one to the end of its citation, or the requested line only. */
   linePolicy: 'citation-range' | 'requested-line'
 }
@@ -85,14 +88,24 @@ const ROUTE_HANDLER_PROFILES: Record<RouteHandlerKind, RouteHandlerProfile> = {
     // A framework's compiler may leave the declared line without a position of its own, as Next's compile does.
     linePolicy: 'citation-range',
   },
+  'php-request': {
+    layer: undefined,
+    caller: undefined,
+    execution: 'server-action',
+    field: undefined,
+    methodSource: 'stamped-request',
+    scriptMatch: 'declared-stop',
+    // A line without code is refused before anything starts, so PHP never moves the stop.
+    linePolicy: 'requested-line',
+  },
 }
 
 /**
  * Gives the profile of a webpack-addressed kind with its Next caller and field present.
- * Called by the Next route-handler path of {@link ConfiguredBrowserRun}, which never sees an API server stop or a Vite server stop.
- * @param kind - A kind other than `node-api` and `vite-server`.
+ * Called by the Next route-handler path of {@link ConfiguredBrowserRun}, which never sees an API server stop, a Vite server stop or a PHP stop.
+ * @param kind - A kind other than `node-api`, `vite-server` and `php-request`.
  * @returns The narrowed profile.
- * @throws For `node-api` and `vite-server`, which have no webpack address and are never judged by the Next path (a programming error).
+ * @throws For `node-api`, `vite-server` and `php-request`, which have no webpack address and are never judged by the Next path (a programming error).
  * @example
  * webpackProfileOf('pages-api').caller === PAGES_API_CALLER // => true
  */
@@ -101,6 +114,7 @@ export function webpackProfileOf(
 ): WebpackRouteHandlerProfile {
   const profile = ROUTE_HANDLER_PROFILES[kind]
   if (
+    profile.layer === undefined ||
     profile.layer === 'node' ||
     profile.caller === undefined ||
     profile.field === undefined

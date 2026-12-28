@@ -5,6 +5,7 @@ export const HEAVY_TEST_HELPERS = {
   'src/tests/utils/bashUnderDebugger.ts': 'starts the Bash debugger',
   'src/tests/utils/bashScriptHarness.ts': 'starts the Bash debugger',
   'src/tests/utils/phpAtStop.ts': 'starts PHP under its debugger',
+  'src/tests/utils/phpWebServerUnderXdebug.ts': 'starts PHP under its debugger',
   'src/tests/utils/realPhp.ts': 'starts PHP',
   'src/tests/utils/phpShopProject.ts': 'starts PHP under its debugger',
   'src/tests/utils/cdpNodeServerDebugger.ts': 'debugs a Node server',
@@ -12,6 +13,8 @@ export const HEAVY_TEST_HELPERS = {
   'src/tests/utils/startFixtureServer.ts': 'starts a server of a project',
   'src/tests/utils/pagesServedInChildProcess.ts':
     'starts a server of a project',
+  'src/tests/utils/laravelServerHarness.ts': 'starts a server of a project',
+  'src/tests/utils/laravelRealRun.ts': 'starts PHP and a server of a project',
 }
 
 /** Product modules that start a server or a debugged test run. A test that imports one itself, or through a helper of the tests, calls it (every such test did on 2026-12-26); product code that imports one starts nothing by being loaded. The reason is what the run prints. */

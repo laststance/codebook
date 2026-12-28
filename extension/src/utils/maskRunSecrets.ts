@@ -1,5 +1,6 @@
 import {
   DEV_SERVER_STARTABLE_WITH,
+  LARAVEL_STARTABLE_WITH,
   MAX_MASK_RESCAN_PASSES,
   REDACTION_MASK,
   REPOSITORY_INSPECTION_LIMIT,
@@ -354,9 +355,12 @@ function maskInspectionPathRecords(
   })
 }
 
-/** Says whether a member holds a text that only Codebook writes, whole: the address of an error's recovery, or the declaration that starts an app. A secret like `code` or `command` is part of the word, never of what it tells. @example isOwnWord('startableWith', 'devServer.command') // => true */
+/** Says whether a member holds a text that only Codebook writes, whole: the address of an error's recovery, or the declaration or the adapter that starts an app. A secret like `code` or `command` is part of the word, never of what it tells. @example isOwnWord('startableWith', 'devServer.command') // => true */
 function isOwnWord(key: string, entry: unknown): boolean {
-  if (key === 'startableWith') return entry === DEV_SERVER_STARTABLE_WITH
+  if (key === 'startableWith')
+    return (
+      entry === DEV_SERVER_STARTABLE_WITH || entry === LARAVEL_STARTABLE_WITH
+    )
   return (
     key === 'docs' &&
     typeof entry === 'string' &&

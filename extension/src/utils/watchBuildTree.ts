@@ -12,7 +12,7 @@ type GroupKnowledge = 'watching' | 'probe-failed' | 'gone'
  * "no such group" ({@link sendGroupSignal}), which is latched at once instead of being checked by a second call that a reused id could answer.
  * The probe rethrows errors such as `EPERM`; inside a timer that would be an uncaught exception of the extension host, and inside the build step it
  * would reject the build before the tracked-file comparison.
- * Called by {@link createBuildSpawner} (the WXT build, the library build, the `rust-test` run's Cargo commands) and {@link spawnLldbDapProcess}.
+ * Called by {@link createBuildSpawner} (the WXT build, the library build, the `rust-test` run's Cargo commands), {@link spawnLldbDapProcess} and {@link launchDevelopmentServer}.
  * The latch guarantees only that after the first observed end the id is never touched again; the owner narrows the time before that observation by
  * looking at the leader's exit itself, and the poll looks again every `pollMs`. Before the leader's own exit was seen nothing is latched, also not a
  * signal answered "no such group": the leader's live pid holds the id, and a group without members while the leader lives means the leader left it.

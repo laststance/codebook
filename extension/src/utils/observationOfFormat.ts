@@ -8,6 +8,7 @@ import {
   PAGE_REQUESTS_STUDY_VERSION,
 } from '../constants'
 
+import { declaresLaravelPage } from './declaresLaravelPage'
 import { declaresViteServerStop } from './declaresViteServerStop'
 import { mayHoldFormat28Fields } from './format28Fields'
 import { mayHoldUnmetDeclarations } from './mayHoldUnmetDeclarations'
@@ -18,7 +19,7 @@ import {
 } from './studyFormatOfConfiguration'
 
 /**
- * Shapes an observation by the evidence rules of its study: format 8 rules keep the observation (without `apiRequest` outside formats 19, 20 and 30), format 7 rules drop the nine format 8 fields.
+ * Shapes an observation by the evidence rules of its study: format 8 rules keep the observation (without `apiRequest` outside formats 19, 20, 30 and 33), format 7 rules drop the nine format 8 fields.
  * Called by {@link observationOfFormat}.
  * @param observation - The observation built from a pause snapshot.
  * @param study - The study being written.
@@ -30,9 +31,10 @@ function observationOfRules(
   study: Pick<ConfiguredStudy, 'version' | 'configuration'>,
 ): ConfiguredObservation {
   if (usesServerRenderEvidence(study)) {
-    // `apiRequest` (with the `route`, `proxyPath` and `watched` of format 20) exists in formats 19, 20 and 30 only; another format 8 rules study never keeps it.
+    // `apiRequest` (with the `route`, `proxyPath` and `watched` of format 20) exists in formats 19, 20, 30 and 33 only; another format 8 rules study never keeps it.
     if (
       declaresViteServerStop(study.configuration) ||
+      declaresLaravelPage(study.configuration) ||
       isApiServerStudyFormat(studyRulesVersionOf(study)) ||
       observation.apiRequest === undefined
     )
@@ -56,7 +58,7 @@ function observationOfRules(
 }
 
 /**
- * Shapes a pause snapshot's observation for the study format being written: format 8 keeps `execution`, `attribution`, `operationIndex`, `declaredIndex` and `executionIndex`, every earlier format drops them so a browser-only study stays the 0.2.72.0 shape; format 26 keeps the fields of its base format plus `pageRequests`, which every other format but 27 drops; format 27 keeps those plus `pageDrawn`, which every other format drops; formats 31 and 32 keep `declaredIndex` under every rule.
+ * Shapes a pause snapshot's observation for the study format being written: format 8 keeps `execution`, `attribution`, `operationIndex`, `declaredIndex` and `executionIndex`, every earlier format drops them so a browser-only study stays the 0.2.72.0 shape; format 26 keeps the fields of its base format plus `pageRequests`, which every other format but 27 drops; format 27 keeps those plus `pageDrawn`, which every other format drops; formats 31 to 33 keep `declaredIndex` under every rule.
  * Called by {@link captureStudy} for every observation, because the runtime puts those fields on every pause of every run.
  * @param observation - The observation built from a pause snapshot.
  * @param study - The study being written: its `version` from {@link studyFormatOfEvidence} and its sealed `configuration`.
@@ -69,7 +71,7 @@ export function observationOfFormat(
   observation: ConfiguredObservation,
   study: Pick<ConfiguredStudy, 'version' | 'configuration'>,
 ): ConfiguredObservation {
-  // Formats 31 and 32 name the stop of every observation, whatever rules its base format has: a stop that was not reached leaves a gap in the declared order.
+  // Formats 31 to 33 name the stop of every observation, whatever rules its base format has: a stop that was not reached leaves a gap in the declared order.
   const shaped = mayHoldUnmetDeclarations(study.version)
     ? {
         ...observationOfRules(observation, study),
@@ -79,13 +81,13 @@ export function observationOfFormat(
   const isV3Format28 =
     mayHoldFormat28Fields(study.version) &&
     study.configuration.version === OPERATIONS_CONFIG_VERSION
-  // `pageDrawn` exists in format 27, and in formats 28 to 30 on a version 3 configuration.
+  // `pageDrawn` exists in format 27, and in formats 28 to 33 on a version 3 configuration.
   const { pageDrawn: _pageDrawn, ...withoutPageDrawn } = shaped
   const kept =
     study.version === PAGE_NOT_DRAWN_STUDY_VERSION || isV3Format28
       ? shaped
       : withoutPageDrawn
-  // `pageRequests` exists in formats 26 and 27, and in formats 28 to 30 on a version 3 configuration.
+  // `pageRequests` exists in formats 26 and 27, and in formats 28 to 33 on a version 3 configuration.
   if (
     study.version === PAGE_REQUESTS_STUDY_VERSION ||
     study.version === PAGE_NOT_DRAWN_STUDY_VERSION ||

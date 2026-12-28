@@ -120,18 +120,19 @@ test('the README names every refusal reason the static-page help lists', async (
   )
 })
 
-// Value: protects=the README names static-page as the fifth repository-browser adapter and points at the Plain HTML pages section; fails_when=the adapter count says four or static-page is missing from the adapter list; no_claim=that codebook_status lists five adapters
-test('the README lists static-page among the five repository-browser adapters', async () => {
+// Value: protects=the README names static-page as a repository-browser adapter and points at the Plain HTML pages section; fails_when=the adapter count differs from the profile's six or static-page is missing from the adapter list; no_claim=that codebook_status lists six adapters
+test('the README lists static-page among the six repository-browser adapters', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
   // Act
   const missing = [
-    'has five adapters',
-    '`static-page` for a plain HTML page (see **Plain HTML pages (MCP API 1.42)** above); `codebook_status` names all five',
+    'has six adapters',
+    '`static-page` for a plain HTML page (see **Plain HTML pages (MCP API 1.42)** above) and `laravel-dev` for a page of a Laravel application',
+    '`codebook_status` names all six',
   ].filter((phrase) => !readme.includes(phrase))
   // Assert
   assert.deepEqual(missing, [])
-  assert.equal(readme.includes('has four adapters'), false)
+  assert.equal(readme.includes('has five adapters'), false)
 })
 
 // Value: protects=README, skill and help tell a chat which page folders status lists and what a page may contain (remote references, judged links, import maps, loopback-only server without dot files, CDN import discovery); fails_when=any of these sentences is dropped from one of the three; no_claim=that the code enforces them

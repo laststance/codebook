@@ -27,13 +27,15 @@ import type {
 import type { CompletedBindingPlace } from '../utils/completeBindingPlace'
 import { completeBindingPlace } from '../utils/completeBindingPlace'
 import type {
-  PreparedStop,
+  ModuleStop,
   RegistrationStatus,
   ServerStopPlace,
   StopModule,
 } from '../utils/configuredBrowserRunHelpers'
 import {
   declaredLineOf,
+  moduleStopsOf,
+  requireModuleStop,
   sourceLineOf,
   sourceTermsOf,
 } from '../utils/configuredBrowserRunHelpers'
@@ -91,7 +93,7 @@ export class StopBinding {
 
   /**
    * Arms the next expected stop before any input or resume can reach it, called by {@link ConfiguredBrowserRun.prepareOwned} for the first stop and by {@link ConfiguredBrowserRun.continue} for each later one.
-   * The breakpoint is requested at {@link PreparedStop.armed}: the declared position, or, because the debugger verifies nothing on a line without a mapped position, the first mapped position after such a declared line ({@link resolveArmedPlace}). The stop's rule is measured from that requested line. The requested column is a preference: a browser stop records the debugger's verified binding as its position, on the requested line or on a line the rule accepts, and a server stop's owned breakpoint is given the same rule for its acknowledgement.
+   * The breakpoint is requested at {@link ModuleStop.armed}: the declared position, or, because the debugger verifies nothing on a line without a mapped position, the first mapped position after such a declared line ({@link resolveArmedPlace}). The stop's rule is measured from that requested line. The requested column is a preference: a browser stop records the debugger's verified binding as its position, on the requested line or on a line the rule accepts, and a server stop's owned breakpoint is given the same rule for its acknowledgement.
    * For both participants, a binding acknowledged on a later line although the requested line can pause is answered with one more request, at that line's break location before the requested column ({@link rearmOnRequestedLine}), whether the stop's rule accepts that later line or refuses it; the stop is refused only when the second request is bound on a later line again, or no break location lies before the requested column. A later line the rule refuses is refused as such only when the requested line cannot pause, or the debugger cannot say.
    * @param stop - The declared stop that is next in order.
    * @param beforeOperation - Whether the stop is armed before its operation is sent; a library stop whose module is not yet parsed is then refused ({@link ConfiguredBrowserRun.refuseLazyLibraryModule}).
@@ -101,7 +103,7 @@ export class StopBinding {
    * await this.armStop(this.host.stops[0]!)
    * ```
    */
-  async armStop(stop: PreparedStop, beforeOperation = false): Promise<void> {
+  async armStop(stop: ModuleStop, beforeOperation = false): Promise<void> {
     const position = stop.source,
       participant = this.host.participants[stop.participant]
     if (!participant.selected || !participant.cdp)
@@ -173,7 +175,7 @@ export class StopBinding {
    * await this.armBrowserEntryStop(this.host.stops[1]!)
    * ```
    */
-  async armBrowserEntryStop(stop: PreparedStop): Promise<void> {
+  async armBrowserEntryStop(stop: ModuleStop): Promise<void> {
     const participant = this.host.participants.browser
     if (!participant.selected || !participant.cdp)
       throw new Error('Declared debugger was not acquired')
@@ -199,7 +201,7 @@ export class StopBinding {
    * ```
    */
   private async assertBindingAccepted(
-    stop: PreparedStop,
+    stop: ModuleStop,
     binding: { line: OneBasedLine; column: OneBasedColumn },
   ): Promise<void> {
     const accepted = await this.acceptsByBreakLocations(stop, binding)
@@ -212,7 +214,7 @@ export class StopBinding {
    * Waits until the adapter acknowledged a server stop's registration while the stop is armed, for {@link armStop}; a pending registration is judged at its pause.
    * An acknowledgement on a later line, one the stop's rule accepts or one it refuses, is answered with one more request on the requested line when that line can pause ({@link rearmOnRequestedLine}).
    * @param stop - The server stop being armed; its owned breakpoint exists.
-   * @param firstRequest - Where the stop was requested first ({@link PreparedStop.armed} before a second request).
+   * @param firstRequest - Where the stop was requested first ({@link ModuleStop.armed} before a second request).
    * @throws The registration's refusal when no second request could be made for it; the slide refusal ({@link slideRefusal}) when the second request was acknowledged on a later line again.
    * @example
    * ```ts
@@ -220,7 +222,7 @@ export class StopBinding {
    * ```
    */
   private async acknowledgedOnRequestedLine(
-    stop: PreparedStop,
+    stop: ModuleStop,
     firstRequest: { line: OneBasedLine; column: OneBasedColumn },
   ): Promise<void> {
     let acknowledged = await this.serverAcknowledgement(stop)
@@ -243,7 +245,7 @@ export class StopBinding {
    * ```
    */
   private async requestRefusedAgain(
-    stop: PreparedStop,
+    stop: ModuleStop,
     refused: Awaited<ReturnType<StopBinding['serverAcknowledgement']>>,
   ): Promise<void> {
     // A reply the source map alone refused on a later line is requested again when the debugger's own break locations accept that line.
@@ -261,7 +263,7 @@ export class StopBinding {
    * @throws When the debugger does not confirm the retirement.
    * @example await this.retireForNewRequest(stop)
    */
-  private async retireForNewRequest(stop: PreparedStop): Promise<void> {
+  private async retireForNewRequest(stop: ModuleStop): Promise<void> {
     // A page pause held for this stop's page answer is judged before the retirement forgets the breakpoint's ids.
     await this.host.judgeHeldBrowserStopsOf(stop)
     this.host.rememberServerCopyId(stop)
@@ -283,7 +285,7 @@ export class StopBinding {
    * ```
    */
   private async requestAgainUnderBreakLocations(
-    stop: PreparedStop,
+    stop: ModuleStop,
     place: { line: OneBasedLine; column: OneBasedColumn },
   ): Promise<Awaited<ReturnType<StopBinding['serverAcknowledgement']>>> {
     try {
@@ -322,7 +324,7 @@ export class StopBinding {
    * ```
    */
   private async secondServerAcknowledgement(
-    stop: PreparedStop,
+    stop: ModuleStop,
     firstRequest: { line: OneBasedLine; column: OneBasedColumn },
   ): Promise<Awaited<ReturnType<StopBinding['serverAcknowledgement']>>> {
     const acknowledged = await this.serverAcknowledgement(stop)
@@ -344,7 +346,7 @@ export class StopBinding {
    * await this.serverAcknowledgement(stop) // { place: { line: 23, column: 5 } } for a stop requested at 22:40
    * ```
    */
-  private async serverAcknowledgement(stop: PreparedStop): Promise<{
+  private async serverAcknowledgement(stop: ModuleStop): Promise<{
     place: { line: OneBasedLine; column: OneBasedColumn } | undefined
     refusal?: unknown
   }> {
@@ -369,7 +371,7 @@ export class StopBinding {
   }
 
   /**
-   * Adds a stop's owned breakpoint to the editor at the place the stop is requested at ({@link PreparedStop.armed}), with the stop's line rule for its acknowledgement; {@link armStop} calls it for the first request and {@link rearmOnRequestedLine} for the second.
+   * Adds a stop's owned breakpoint to the editor at the place the stop is requested at ({@link ModuleStop.armed}), with the stop's line rule for its acknowledgement; {@link armStop} calls it for the first request and {@link rearmOnRequestedLine} for the second.
    * @param stop - The stop being armed.
    * @returns The owner of the new editor breakpoint; the adapter has not acknowledged it yet.
    * @example
@@ -377,7 +379,7 @@ export class StopBinding {
    * stop.breakpoint ??= this.requestBreakpoint(stop)
    * ```
    */
-  private requestBreakpoint(stop: PreparedStop): OwnedRepositoryBreakpoint {
+  private requestBreakpoint(stop: ModuleStop): OwnedRepositoryBreakpoint {
     return new OwnedRepositoryBreakpoint(
       stop.bundle.sourcePath,
       stop.armed.line,
@@ -398,7 +400,7 @@ export class StopBinding {
    * ```
    */
   private async verifiedBrowserBinding(
-    stop: PreparedStop,
+    stop: ModuleStop,
   ): Promise<z.infer<typeof verifiedPlaceSchema>> {
     const session = this.host.participants[stop.participant].selected!
     let boundElsewhere: z.infer<typeof verifiedPlaceSchema> | undefined,
@@ -446,7 +448,7 @@ export class StopBinding {
    * ```
    */
   private verifiedBinding(
-    stop: PreparedStop,
+    stop: ModuleStop,
     answered: unknown,
   ): z.infer<typeof verifiedPlaceSchema> | undefined {
     const place = this.completedPlace(
@@ -468,7 +470,7 @@ export class StopBinding {
    * ```
    */
   completedPlace(
-    stop: PreparedStop,
+    stop: ModuleStop,
     binding: { line: OneBasedLine; column?: OneBasedColumn } | undefined,
     pausedAt?: Protocol.Debugger.Location,
   ): CompletedBindingPlace | undefined {
@@ -492,7 +494,7 @@ export class StopBinding {
    * ```
    */
   sourcePlaceOf(
-    stop: PreparedStop,
+    stop: ModuleStop,
     location: Pick<Protocol.Debugger.Location, 'lineNumber' | 'columnNumber'> &
       Partial<Pick<Protocol.Debugger.Location, 'scriptId'>>,
   ): { line: OneBasedLine; column: OneBasedColumn } | undefined {
@@ -521,7 +523,7 @@ export class StopBinding {
    * ```
    */
   private bindingWaitFailure(
-    stop: PreparedStop,
+    stop: ModuleStop,
     error: unknown,
     boundElsewhere: z.infer<typeof verifiedPlaceSchema> | undefined,
     pollFailure: unknown,
@@ -543,7 +545,7 @@ export class StopBinding {
    * @param stop - The stop being armed; the adapter acknowledged its owned breakpoint.
    * @param binding - Where the debugger acknowledged the breakpoint, on a later line than requested.
    * @returns
-   * - `true` when the stop was requested again: {@link PreparedStop.armed} names the new request and `stop.breakpoint` owns the new registration, whose acknowledgement the caller waits for
+   * - `true` when the stop was requested again: {@link ModuleStop.armed} names the new request and `stop.breakpoint` owns the new registration, whose acknowledgement the caller waits for
    * - `false` when the requested line cannot pause, the adapter cannot list break locations, or the stop's module is not parsed yet: the binding is left to the stop's line rule
    * @throws The slide refusal ({@link slideRefusal}) when the requested line can pause but has no break location before the requested column; and when the first registration's retirement is not confirmed.
    * @example
@@ -552,7 +554,7 @@ export class StopBinding {
    * ```
    */
   private async rearmOnRequestedLine(
-    stop: PreparedStop,
+    stop: ModuleStop,
     binding: { line: OneBasedLine; column: OneBasedColumn },
   ): Promise<boolean> {
     // A server module the runtime has not announced has no break locations to ask for.
@@ -604,7 +606,7 @@ export class StopBinding {
    * ```
    */
   private acceptBindingInsideRequestedStatement(
-    stop: PreparedStop,
+    stop: ModuleStop,
     binding: { line: OneBasedLine; column: OneBasedColumn },
   ): boolean {
     if (
@@ -658,7 +660,7 @@ export class StopBinding {
    * ```
    */
   private secondRequestColumn(
-    stop: PreparedStop,
+    stop: ModuleStop,
     binding: { line: OneBasedLine; column: OneBasedColumn },
     pausableColumns: number[],
     requestedColumn: number,
@@ -691,7 +693,7 @@ export class StopBinding {
    * ```
    */
   private retirementFailure(
-    stop: PreparedStop,
+    stop: ModuleStop,
     binding: { line: OneBasedLine; column: OneBasedColumn },
     requestedLine: number,
     column: OneBasedColumn,
@@ -717,7 +719,7 @@ export class StopBinding {
    * ```
    */
   async registeredStop(
-    stop: PreparedStop,
+    stop: ModuleStop,
     pausedAt?: Protocol.Debugger.Location,
   ): Promise<Awaited<ReturnType<OwnedRepositoryBreakpoint['registered']>>> {
     const session = this.host.participants[stop.participant].selected!
@@ -746,7 +748,7 @@ export class StopBinding {
    * ```
    */
   private async registeredAfterRefusedNews(
-    stop: PreparedStop,
+    stop: ModuleStop,
     session: vscode.DebugSession,
     moved: OwnedBreakpointMovedError,
     pausedAt?: Protocol.Debugger.Location,
@@ -778,7 +780,7 @@ export class StopBinding {
    * ```
    */
   private async moduleAnnouncedForJudgement(
-    stop: PreparedStop,
+    stop: ModuleStop,
     line: OneBasedLine,
   ): Promise<void> {
     const citation = this.host.citationOf(stop)
@@ -808,7 +810,7 @@ export class StopBinding {
    * throw this.registrationFailure(stop, error) // 'Declared stop app/actions.ts:36 was not registered: …. Start a new run; if the registration is refused again, declare this stop on another statement of its citation (configuration.source). Frozen source map positions …'
    * ```
    */
-  registrationFailure(stop: PreparedStop, error: unknown): Error {
+  registrationFailure(stop: ModuleStop, error: unknown): Error {
     // The adapter's later news put the acknowledged breakpoint on a line the stop's rule refuses.
     if (error instanceof OwnedBreakpointMovedError)
       return this.bindingFailure(
@@ -837,7 +839,7 @@ export class StopBinding {
   }
 
   /** Names the configuration field that holds a declared stop's position, for the refusals that tell the agent what to change ({@link registrationFailure}, {@link slideRefusal}). @example this.declaredField(stop) // 'configuration.source' for the first stop */
-  private declaredField(stop: PreparedStop): string {
+  private declaredField(stop: ModuleStop): string {
     return configuredStopFields(
       this.host.definition.configuration.version,
       stop.declaredIndex,
@@ -860,7 +862,7 @@ export class StopBinding {
 
   /** Words a binding the stop's rule refuses, naming the condition that refused it, for {@link armStop} and {@link ConfiguredBrowserRun.inspect}. @example this.refusedBindingText(stop, { line: 3, column: 1 }) // 'Declared stop src/theme.ts:1 bound at 3:1, refused: line 2 between the declared line 1 and line 3 has a mapped position' */
   refusedBindingText(
-    stop: PreparedStop,
+    stop: ModuleStop,
     place: { line: OneBasedLine; column: OneBasedColumn },
   ): string {
     if (!isPositionAllowedForStop(stop, place.line, place.column))
@@ -879,7 +881,7 @@ export class StopBinding {
    * ```
    */
   bindBoundPlace(
-    stop: PreparedStop,
+    stop: ModuleStop,
     place: { line: OneBasedLine; column: OneBasedColumn },
   ): void {
     if (!isPositionAllowedForStop(stop, place.line, place.column))
@@ -888,7 +890,7 @@ export class StopBinding {
         `Declared stop ${this.declaredAt(stop)} bound at ${place.line}:${place.column}, refused: position ${place.line}:${place.column} lies outside the declared SFC ${stop.sfcRegion!.kind} block`,
       )
     // `expectedStopFor` reorders `this.host.stops`, so "earlier" is the declared order, not the array position.
-    const earlier = this.host.stops
+    const earlier = moduleStopsOf(this.host.stops)
       .filter((candidate) => candidate.declaredIndex < stop.declaredIndex)
       .find(
         (candidate) =>
@@ -916,7 +918,7 @@ export class StopBinding {
    * ```
    */
   async journalSlidePastPausableLine(
-    stop: PreparedStop,
+    stop: ModuleStop,
     bound: { line: OneBasedLine; column: OneBasedColumn },
   ): Promise<void> {
     if (bound.line <= stop.armed.line || !stop.script) return
@@ -943,7 +945,7 @@ export class StopBinding {
    * Builds the refusal of a stop the debugger bound on a later line although the line it was requested on can pause: the requested column lay after that line's last break location, so the later line is not the requested statement. {@link rearmOnRequestedLine} throws it when no break location lies before the requested column, and {@link armStop} when a second request there was bound on a later line again.
    * @param stop - The stop being armed.
    * @param binding - Where the debugger bound the breakpoint, on a later line than requested.
-   * @param firstRequest - Where the stop was requested first, when it was then requested again at {@link PreparedStop.armed}; absent when no second request was made.
+   * @param firstRequest - Where the stop was requested first, when it was then requested again at {@link ModuleStop.armed}; absent when no second request was made.
    * @param firstBreakColumn - The line's first break location when the requested column lay before it; the text then says so instead of "after its statement".
    * @returns The error to throw, with the mapping hints: it names the declared stop, the bound place, the line that can pause, the second request when there was one, and what to declare.
    * @example
@@ -952,7 +954,7 @@ export class StopBinding {
    * ```
    */
   private slideRefusal(
-    stop: PreparedStop,
+    stop: ModuleStop,
     binding: { line: OneBasedLine; column: OneBasedColumn },
     firstRequest?: { line: OneBasedLine; column: OneBasedColumn },
     firstBreakColumn?: number,
@@ -988,7 +990,7 @@ export class StopBinding {
    * this.slideAdvice(stop) // 'declare the column where the statement begins (configuration.source.column)'
    * ```
    */
-  private slideAdvice(stop: PreparedStop, firstBreakColumn?: number): string {
+  private slideAdvice(stop: ModuleStop, firstBreakColumn?: number): string {
     const { armed, source } = stop,
       field = this.declaredField(stop)
     // A requested column before the line's first break location is told to move onto it.
@@ -1017,7 +1019,7 @@ export class StopBinding {
    * ```
    */
   private async pausableColumns(
-    stop: PreparedStop,
+    stop: ModuleStop,
     line: OneBasedLine,
     timeoutMs?: number,
   ): Promise<number[] | undefined> {
@@ -1050,9 +1052,9 @@ export class StopBinding {
    * ```
    */
   private async mappedBreakLocations(
-    stop: PreparedStop,
+    stop: ModuleStop,
     range?: NonNullable<
-      ReturnType<PreparedStop['verifier']['generatedRangeOfLine']>['range']
+      ReturnType<ModuleStop['verifier']['generatedRangeOfLine']>['range']
     >,
     timeoutMs?: number,
     module: StopModule = stop,
@@ -1088,7 +1090,7 @@ export class StopBinding {
 
   /**
    * Chooses the place of a stop whose sealed map was too large to scan completely and whose scan found no position on the line it is requested on, when {@link armStop} first arms it: a partial scan cannot say whether that line, or which later line, holds code, so the debugger's break locations decide.
-   * The stop is requested at the first place the debugger can pause at from its earliest line ({@link PreparedStop.earliestRequestLine}) to the end of its citation: the declared line itself when it can pause there ("not found in a partial scan" is not "absent"), otherwise the first later line that can, and the stop's line rule is then measured from that line. A stop whose declared line declares a binding it requires is searched from the line after that whole declaration, so a break location inside a multi-line initializer or its callback, where the binding has no value yet, is never requested. A line that only looks like code in the text (the body of a block comment, a `>` that closes an opening tag) has no break location and is never requested.
+   * The stop is requested at the first place the debugger can pause at from its earliest line ({@link ModuleStop.earliestRequestLine}) to the end of its citation: the declared line itself when it can pause there ("not found in a partial scan" is not "absent"), otherwise the first later line that can, and the stop's line rule is then measured from that line. A stop whose declared line declares a binding it requires is searched from the line after that whole declaration, so a break location inside a multi-line initializer or its callback, where the binding has no value yet, is never requested. A line that only looks like code in the text (the body of a block comment, a `>` that closes an opening tag) has no break location and is never requested.
    * The place chosen at preparation is kept when the debugger cannot be asked: the module is not parsed yet (a server stop before the input), the adapter cannot list break locations, or none lies in the citation. A server stop whose module is not parsed yet and whose place lies before its earliest line, inside the statement that declares a binding it requires, is refused instead ({@link armsInsideDeclarationUnasked}): it would pause where that binding has no value yet.
    * @param stop - The stop being armed for the first time.
    * @throws The binding failure that names the declared stop, the declaring statement and the line to declare the stop on ({@link insideUnloadedDeclarationText}), for such a server stop: before the input for the first stop, before the preceding stop is resumed for a later one.
@@ -1097,7 +1099,7 @@ export class StopBinding {
    * await this.confirmRequestedPlace(stop) // stop.armed: { line: 39, column: 9 } for a blank declared line 38
    * ```
    */
-  private async confirmRequestedPlace(stop: PreparedStop): Promise<void> {
+  private async confirmRequestedPlace(stop: ModuleStop): Promise<void> {
     // No break locations can move this server stop past its declaring statement, so it is refused before it can pause inside it.
     if (armsInsideDeclarationUnasked(stop))
       throw this.bindingFailure(stop, this.insideUnloadedDeclarationText(stop))
@@ -1136,7 +1138,7 @@ export class StopBinding {
    * this.insideUnloadedDeclarationText(stop) // 'Declared stop src/mode.ts:1 requires mode, which line 1 declares in a statement that ends on line 3, so mode has no value before line 4; … Declare this stop on line 4 or a later line, within a citation that covers that line (configuration.source)'
    * ```
    */
-  private insideUnloadedDeclarationText(stop: PreparedStop): string {
+  private insideUnloadedDeclarationText(stop: ModuleStop): string {
     const bindings = requiredBindingsDeclaredOn(
         stop,
         stop.sourceLines ?? stop.bundle.source.split(/\r\n|\r|\n/),
@@ -1168,7 +1170,7 @@ export class StopBinding {
    * ```
    */
   async acceptsByBreakLocations(
-    stop: PreparedStop,
+    stop: ModuleStop,
     bound: { line: OneBasedLine; column: OneBasedColumn },
     pausedAt?: Protocol.Debugger.Location,
   ): Promise<boolean> {
@@ -1211,7 +1213,7 @@ export class StopBinding {
    * ```
    */
   private pausedOnLine(
-    stop: PreparedStop,
+    stop: ModuleStop,
     line: OneBasedLine,
     pausedAt: Protocol.Debugger.Location | undefined,
   ): GeneratedPosition | undefined {
@@ -1223,7 +1225,7 @@ export class StopBinding {
 
   /** Tells {@link pausedOnLine} whether a generated location lies in a stop's module (the sealed script or an accepted instance) and the map of that script puts it on a line. @example this.isInModuleOnLine(stop, { scriptId: '1922', lineNumber: 32, columnNumber: 52 }, 32) // true */
   private isInModuleOnLine(
-    stop: PreparedStop,
+    stop: ModuleStop,
     location: Protocol.Debugger.Location,
     line: OneBasedLine,
   ): boolean {
@@ -1236,7 +1238,7 @@ export class StopBinding {
 
   /**
    * Says whether a stop's rule already accepts a bound line for the generated place it is judged at, as the first check of {@link acceptsByBreakLocations} and of {@link acceptsUnderBreakLocations}, so the debugger is asked only for a line the rule refuses, or for a pause the rule was not built for.
-   * A rule rebuilt for this line before its pause took the binding's generated place from the sealed map ({@link PreparedStop.judgedBinding}); a pause at another generated place is judged once more, up to where the program really stands.
+   * A rule rebuilt for this line before its pause took the binding's generated place from the sealed map ({@link ModuleStop.judgedBinding}); a pause at another generated place is judged once more, up to where the program really stands.
    * @param stop - The stop whose binding is judged.
    * @param line - The line the debugger bound the stop on.
    * @param pausedThere - The generated place of the paused top frame on that line ({@link pausedOnLine}); `undefined` before any pause.
@@ -1247,7 +1249,7 @@ export class StopBinding {
    * ```
    */
   private acceptsAsJudged(
-    stop: PreparedStop,
+    stop: ModuleStop,
     line: OneBasedLine,
     pausedThere: GeneratedPosition | undefined,
     module: StopModule = stop,
@@ -1276,7 +1278,7 @@ export class StopBinding {
    * ```
    */
   private acceptsUnderBreakLocations(
-    stop: PreparedStop,
+    stop: ModuleStop,
     bound: { line: OneBasedLine; column: OneBasedColumn },
     citation: { endLine: OneBasedLine },
     places: MappedBreakLocation[] | undefined,
@@ -1312,7 +1314,7 @@ export class StopBinding {
    * ```
    */
   private rebuildRuleFromBreakLocations(
-    stop: PreparedStop,
+    stop: ModuleStop,
     bound: { line: OneBasedLine; column: OneBasedColumn },
     citation: { endLine: OneBasedLine },
     places: MappedBreakLocation[],
@@ -1369,7 +1371,7 @@ export class StopBinding {
    * ```
    */
   private journalRuleFromBreakLocations(
-    stop: PreparedStop,
+    stop: ModuleStop,
     boundLine: OneBasedLine,
     citation: { endLine: OneBasedLine },
     counted: BreakLocationsOnTheWay | readonly number[],
@@ -1414,7 +1416,7 @@ export class StopBinding {
    * ```
    */
   async retakeNewsByBreakLocations(
-    stop: PreparedStop,
+    stop: ModuleStop,
     session: vscode.DebugSession,
   ): Promise<void> {
     const place = stop.breakpoint?.refusedPlace(session)
@@ -1436,7 +1438,7 @@ export class StopBinding {
    * ```
    */
   movedPlace(
-    stop: PreparedStop,
+    stop: ModuleStop,
   ): { line: OneBasedLine; column: OneBasedColumn } | undefined {
     if (stop.bound)
       return stop.bound.line === stop.source.line ? undefined : stop.bound
@@ -1454,7 +1456,7 @@ export class StopBinding {
    * ```
    */
   unreachedFirstStopReason(): string {
-    const stop = this.host.stops[0]!,
+    const stop = requireModuleStop(this.host.stops[0]),
       opening = 'Repository input reached no verified pause'
     if (!this.host.operation?.inputDispatched) return opening
     const paused = this.unannouncedStopPlace(stop)
@@ -1473,7 +1475,7 @@ export class StopBinding {
    * this.notHitFirstStopReason(stop, 'Repository input reached no verified pause') // '…: declared stop app/components/sign-in-form.tsx:74 was not hit within 20 s of the accepted action; its line must execute after the input'
    * ```
    */
-  notHitFirstStopReason(stop: PreparedStop, opening: string): string {
+  notHitFirstStopReason(stop: ModuleStop, opening: string): string {
     // The page stands paused under the run's own resume: no line of a declared stop is to blame.
     if (this.host.openPageResume()) return opening
     const moved = this.movedPlace(stop),
@@ -1497,7 +1499,7 @@ export class StopBinding {
    * ```
    */
   private notHitServerFirstStopReason(
-    stop: PreparedStop,
+    stop: ModuleStop,
     opening: string,
     notHit: string,
   ): string {
@@ -1510,7 +1512,7 @@ export class StopBinding {
   }
 
   /** Names where the expected stop's own pause is held when the debugger never announced it, for the two deadline texts; such a pause was admitted at the stop's place, so saying the stop was not hit would be wrong. @example this.unannouncedStopPlace(stop) // 'auth.ts:42' */
-  unannouncedStopPlace(stop: PreparedStop): string | undefined {
+  unannouncedStopPlace(stop: ModuleStop): string | undefined {
     const held = this.host.participants[stop.participant].stopped
     return held && held.generation === undefined
       ? this.host.placeOf(stop.participant, held.event)
@@ -1529,7 +1531,7 @@ export class StopBinding {
    * this.registrationStatus(stop) // { status: 'refused', reason: 'Owned breakpoint was removed before registration' }
    * ```
    */
-  private registrationStatus(stop: PreparedStop): RegistrationStatus {
+  private registrationStatus(stop: ModuleStop): RegistrationStatus {
     const session = this.host.participants[stop.participant].selected
     if (!session || !stop.breakpoint) return { status: 'unknown' }
     try {
@@ -1571,7 +1573,7 @@ export class StopBinding {
    * ```
    */
   private unacknowledgedText(
-    stop: PreparedStop,
+    stop: ModuleStop,
     registration: RegistrationStatus,
   ): string {
     // The adapter moved the acknowledged breakpoint to a refused line: the declaration, not the run, is what to change.
@@ -1595,7 +1597,7 @@ export class StopBinding {
    * ```
    */
   private movedToRefusedLineText(
-    stop: PreparedStop,
+    stop: ModuleStop,
     movedTo: { line: OneBasedLine; column: OneBasedColumn },
   ): string {
     const { line, column } = movedTo
@@ -1611,7 +1613,7 @@ export class StopBinding {
    * this.unreachedNextStopReason(stop) // '... declared stop app/components/sign-in-form.tsx:74 (bound at 75:13) was not hit within 20 s; the bound line, not the declared one, must execute after the preceding continuation'
    * ```
    */
-  unreachedNextStopReason(stop: PreparedStop): string {
+  unreachedNextStopReason(stop: ModuleStop): string {
     if (isRenderStopAfterOperation(stop))
       return this.host.afterOperationNotReachedText(stop)
     const unreached = 'Repository continuation reached no next declared pause',
@@ -1635,7 +1637,7 @@ export class StopBinding {
    * this.notHitNextStopReason(stop, opening) // '... declared stop app/components/sign-in-form.tsx:74 was not hit within 20 s; its line must execute after the preceding continuation'
    * ```
    */
-  private notHitNextStopReason(stop: PreparedStop, opening: string): string {
+  private notHitNextStopReason(stop: ModuleStop, opening: string): string {
     const moved = this.movedPlace(stop),
       within = `was not hit within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s`
     if (moved)
@@ -1661,7 +1663,7 @@ export class StopBinding {
    * ```
    */
   private unboundServerNextStopReason(
-    stop: PreparedStop,
+    stop: ModuleStop,
     opening: string,
     within: string,
   ): string | undefined {
@@ -1685,9 +1687,7 @@ export class StopBinding {
    * this.unboundServerRegistration(stop) // { status: 'pending' }
    * ```
    */
-  unboundServerRegistration(
-    stop: PreparedStop,
-  ): RegistrationStatus | undefined {
+  unboundServerRegistration(stop: ModuleStop): RegistrationStatus | undefined {
     // A server stop is bound only at its pause; until then the order rule would claim more than its registration says.
     return stop.participant === 'server' && !stop.bound
       ? this.registrationStatus(stop)
@@ -1704,7 +1704,7 @@ export class StopBinding {
    * this.withRequestedPlace(stop, opening) // '… declared stop app/actions.ts:38 (requested at 39:9)'
    * ```
    */
-  private withRequestedPlace(stop: PreparedStop, opening: string): string {
+  private withRequestedPlace(stop: ModuleStop, opening: string): string {
     const requested = requestedElsewhere(stop)
     // A server stop that was requested at another place than declared says so, because that place is where its breakpoint waits.
     return requested ? `${opening} (${requested})` : opening
@@ -1723,7 +1723,7 @@ export class StopBinding {
    * ```
    */
   bindingFailure(
-    stop: PreparedStop,
+    stop: ModuleStop,
     message: string,
     placement = message,
   ): Error {
@@ -1789,7 +1789,7 @@ export class StopBinding {
    * ```
    */
   isModuleOfStop(
-    stop: PreparedStop,
+    stop: ModuleStop,
     name: Participant,
     event: Protocol.Debugger.ScriptParsedEvent,
   ): boolean {

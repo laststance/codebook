@@ -20,7 +20,7 @@ export async function rowsBelow(
 
 /** The value of a declared path, or why there is none. */
 export async function valueAt(
-  reader: PhpValueReader,
+  reader: Pick<PhpValueReader, 'at'>,
   path: string,
 ): Promise<string> {
   const inspection = await reader.at(path)
@@ -31,7 +31,7 @@ export async function valueAt(
 
 /** Several declared paths, each as `path = value`. */
 export async function valuesAt(
-  reader: PhpValueReader,
+  reader: Pick<PhpValueReader, 'at'>,
   paths: readonly string[],
 ): Promise<string[]> {
   const values = []

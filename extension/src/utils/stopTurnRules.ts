@@ -6,10 +6,11 @@ import type { z } from 'zod'
 import { apiStopParticipantFolderRefusal } from '../apiServerRealPathRefusals'
 
 import { afterOperationOf } from './afterOperationOf'
-import type {
-  domResultSchema,
-  EventReceipt,
-  PreparedStop,
+import {
+  isPhpStop,
+  type domResultSchema,
+  type EventReceipt,
+  type PreparedStop,
 } from './configuredBrowserRunHelpers'
 import type { ConfiguredStop } from './configuredStops'
 import { isInsideFolder } from './isInsideFolder'
@@ -41,6 +42,7 @@ export function isStopDueBy(
 export function isRenderStopAfterOperation(stop: PreparedStop): boolean {
   return (
     stop.participant === 'server' &&
+    !isPhpStop(stop) &&
     (stop.sealedLayer === 'rsc' || stop.sealedLayer === 'pages-dir-node') &&
     (afterOperationOf(stop) ?? 0) >= 1
   )

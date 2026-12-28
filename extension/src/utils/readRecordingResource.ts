@@ -23,6 +23,7 @@ import {
 } from './projectResourceSecrets'
 import { readLibraryPage } from './readLibraryPage'
 import { readMaskedJsonPage } from './readMaskedJsonPage'
+import { withScriptUrlMasked } from './withScriptUrlMasked'
 
 /** A saved study as a recording context retains it. */
 type SavedStudy = RecordingContext['study']
@@ -204,10 +205,9 @@ function projectContextObservationForResource(
   )
   return {
     ...maskedObs,
-    source: {
-      ...observation.source,
-      scriptUrl: maskLearnerSecretText(observation.source.scriptUrl, secrets),
-    },
+    source: withScriptUrlMasked(observation.source, (scriptUrl) =>
+      maskLearnerSecretText(scriptUrl, secrets),
+    ),
     values: projectedFields.values,
     ...(projectedFields.unavailableValues !== undefined && {
       unavailableValues: projectedFields.unavailableValues,

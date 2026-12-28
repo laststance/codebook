@@ -3,136 +3,145 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
-  NODE_SERVER_GROUP_EXIT_POLL_MS,
+  PHP_LEFT_FOLDER_MIN_AGE_MS,
   PHP_LEFT_RUN_TERM_WAIT_MS,
-  PHP_RUN_FOLDER_PREFIX,
+  PHP_LEFT_SERVER_ANSWER_MS,
+  PHP_RUN_FOLDER_NAME,
   PHP_RUN_OWNER_LIMIT_BYTES,
 } from '../constants'
 import {
   PHP_RUN_OWNER_FILE,
+  type PhpRunOwner,
   phpRunOwnerSchema,
   type RecordedPhpProcess,
 } from '../phpRunOwnerSchema'
-import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
+import { acceptsLoopbackConnection } from './acceptsLoopbackConnection'
+import {
+  endRecordedGroup,
+  REAL_GROUP_MEANS,
+  type RecordedGroupMeans,
+  stateOfRecordedProcess,
+} from './endRecordedGroup'
 import { isGroupCertainlyGone } from './isGroupCertainlyGone'
-import { isProcessGone } from './isProcessGone'
+import { isMissingEntryError } from './isMissingEntryError'
 import { isProcessGroupGone } from './isProcessGroupGone'
-import { processStartFormHere } from './processStartFormHere'
 import { readBoundedFile } from './readBoundedFile'
 import { readProcessPsField } from './readProcessPsField'
-import { readProcessStart } from './readProcessStart'
-import { signalProcessGroup } from './signalProcessGroup'
 
 /** What {@link removeLeftPhpRuns} looks and acts through; each is the real one unless a test names its own. */
-type LeftPhpRunInputs = {
+type LeftPhpRunInputs = Partial<RecordedGroupMeans> & {
   /** Where runs keep their folders; the system's temporary folder. */
   parent?: string
-  /** Hears one line about a test that was ended, and about programs nobody can identify. */
+  /** Hears one line about a program that was ended, and about programs nobody can identify. */
   log?: (line: string) => void
-  readStart?: (processId: number) => Promise<string | undefined>
-  signalGroup?: (processGroup: number, signal: NodeJS.Signals) => void
-  /** How long a test has after `SIGTERM`. */
+  /** How long a program has after `SIGTERM`. */
   graceMs?: number
 }
 type Readers = Required<Omit<LeftPhpRunInputs, 'parent'>>
 
-/**
- * What became of a recorded process:
- * - `runs`: a process has its id and its start
- * - `ended`: no process has its id
- * - `replaced`: its id went to another process, which the system only does once nothing of its group is left
- * - `unknown`: nobody can tell here
- */
-type RecordedState = 'runs' | 'ended' | 'replaced' | 'unknown'
-
-/** The system and the space of process ids a start was read in: `ps` in `ps:Sun Dec 27 …`. */
-function formOf(startedAt: string): string {
-  return startedAt.slice(0, startedAt.indexOf(':'))
-}
-
-/** Judges a recorded process by its id and its start together, never by its id alone. */
-async function stateOf(
-  { processId, startedAt }: RecordedPhpProcess,
-  readStart: Readers['readStart'],
-): Promise<RecordedState> {
-  // A container can share the temporary folder; its process ids name other processes here.
-  if (formOf(startedAt) !== processStartFormHere()) return 'unknown'
-  const startedNow = await readStart(processId)
-  if (startedNow === undefined)
-    return isProcessGone(processId) ? 'ended' : 'unknown'
-  return startedNow === startedAt ? 'runs' : 'replaced'
-}
-
-/**
- * Ends a left test with everything in its process group.
- * @returns Whether it was ended; `false` once nobody can tell any more whose process has the number.
- */
-async function endGroup(
-  test: RecordedPhpProcess,
+/** Ends a left program with everything in its process group, and says so. @returns As {@link endRecordedGroup}. */
+async function endLeftProgram(
+  program: RecordedPhpProcess,
   readers: Readers,
 ): Promise<boolean> {
-  const { processId: processGroup } = test
-  readers.signalGroup(processGroup, 'SIGTERM')
-  const isGone = await waitUntil(
-    () => isGroupCertainlyGone(isProcessGroupGone, processGroup),
-    'the left test to end',
-    readers.graceMs,
-    undefined,
-    NODE_SERVER_GROUP_EXIT_POLL_MS,
-  ).catch(() => false)
-  if (!isGone) {
-    // The number can have gone to another program during the wait. A leader that ended is no doubt: its number stays with the group while a member of it runs.
-    const state = await stateOf(test, readers.readStart)
-    if (state === 'replaced' || state === 'unknown') {
-      readers.log(
-        `Asked a PHP test that an editor window left running to end (process ${processGroup}). Codebook cannot tell any more whether that process is the test, so it did not kill it. The next PHP test run looks again.`,
-      )
-      return false
-    }
-    readers.signalGroup(processGroup, 'SIGKILL')
-  }
+  const { processId } = program
+  const isEnded = await endRecordedGroup(program, readers.graceMs, readers)
   readers.log(
-    `Ended a PHP test that an editor window left running when it was closed by force (process ${processGroup}).`,
+    isEnded
+      ? `Ended a PHP program that an editor window left running when it was closed by force (process ${processId}).`
+      : `Asked a PHP program that an editor window left running to end (process ${processId}). Codebook cannot tell any more whether that process is the program, so it did not kill it. The next run with PHP looks again.`,
   )
-  return true
+  return isEnded
 }
 
 /**
- * Clears what is left of the test of an ended window.
+ * Looks for a web server that a window started and could not write down any more, because it was killed in that moment.
+ * @param port - Where the server was to listen; a test has none.
+ * @returns Whether its folder can go: not while something listens there, which is probably that server, and nobody can say so for certain.
+ */
+async function isServerGone(
+  port: number | undefined,
+  { log }: Readers,
+): Promise<boolean> {
+  if (port === undefined) return true
+  const answers = await acceptsLoopbackConnection(
+    '127.0.0.1',
+    port,
+    PHP_LEFT_SERVER_ANSWER_MS,
+    new AbortController().signal,
+  )
+  if (!answers) return true
+  log(
+    `An editor window was closed by force while it started PHP's web server on 127.0.0.1:${port}, and something still listens there. Codebook cannot tell whether it is that server, so it did not end it. Find it with "lsof -nP -iTCP:${port} -sTCP:LISTEN".`,
+  )
+  return false
+}
+
+/** Looks for a program whose start the system did not tell: its number alone does not say whose a process is, so nothing is ended. @returns Whether its folder can go: nobody has the number, or nothing listens at the server's port. */
+async function isUndatedProgramGone(
+  processId: number,
+  port: number | undefined,
+  readers: Readers,
+): Promise<boolean> {
+  if (isGroupCertainlyGone(isProcessGroupGone, processId)) return true
+  return port !== undefined && isServerGone(port, readers)
+}
+
+/**
+ * Clears what is left of the program of an ended window: a test, or the web server of a page.
  * @returns Whether its folder can go: not while something may still run that nobody can identify.
  */
-async function clearLeftTest(
-  test: RecordedPhpProcess | undefined,
+async function clearLeftProgram(
+  { test: program, port }: PhpRunOwner,
   readers: Readers,
 ): Promise<boolean> {
-  if (!test) return true
-  const { processId } = test
-  const state = await stateOf(test, readers.readStart)
+  if (!program) return isServerGone(port, readers)
+  const { processId, startedAt } = program
+  if (startedAt === undefined)
+    return isUndatedProgramGone(processId, port, readers)
+  const recorded = { processId, startedAt }
+  const state = await stateOfRecordedProcess(recorded, readers.readStart)
   if (state === 'unknown') return false
   if (state === 'replaced') return true
   if (state === 'runs') {
     // The debugger starts PHP as the leader of a group; a process that leads none is not what was started.
     if ((await readProcessPsField(processId, 'pgid')) !== String(processId))
       return false
-    return endGroup(test, readers)
+    return endLeftProgram(recorded, readers)
   }
   if (isGroupCertainlyGone(isProcessGroupGone, processId)) return true
   readers.log(
-    `A PHP test of a closed editor window has ended, but programs of its process group ${processId} still run. Codebook cannot tell whose they are, so it ended none of them. List them with "pgrep -l -g ${processId}".`,
+    `A PHP program of a closed editor window has ended, but programs of its process group ${processId} still run. Codebook cannot tell whose they are, so it ended none of them. List them with "pgrep -l -g ${processId}".`,
   )
   return false
 }
 
-/** Reads whose a folder is; nothing for one of another user, for a link, and for a file that says anything else. */
+/** What a run puts into its folder: whose it is, first under a name for the moment, PHP's settings and PHPUnit's cache. */
+const RUN_FILES = /^(?:owner\.json\.[\da-f-]{36}\.tmp|codebook\.ini|phpunit)$/
+
+/** Whether a folder that does not say whose it is holds nothing that a run would not write, so that it can be one's. */
+async function holdsOnlyRunFiles(folder: string): Promise<boolean> {
+  return (await readdir(folder)).every((name) => RUN_FILES.test(name))
+}
+
+/** Whether nothing has a name; a name that cannot be looked at is not missing. */
+function isMissing(path: string): Promise<boolean> {
+  return lstat(path).then(() => false, isMissingEntryError)
+}
+
+/** Reads whose a folder is: `nobody` for one that a run left before it could say so; nothing for one of another user, for a link, and for one that is being made. @throws For a file that says anything else. */
 async function ownerOf(folder: string) {
   const entry = await lstat(folder)
   // Everybody may write into a shared temporary folder, and what stands there names processes to end.
   if (!entry.isDirectory() || entry.uid !== process.getuid?.()) return undefined
-  const bytes = await readBoundedFile(
-    join(folder, PHP_RUN_OWNER_FILE),
-    PHP_RUN_OWNER_LIMIT_BYTES,
-  )
+  const path = join(folder, PHP_RUN_OWNER_FILE)
+  // A run says whose the folder is before it starts anything: one that never did was killed at that, unless it is being made or removed right now.
+  if (await isMissing(path)) {
+    const isOld = Date.now() - entry.mtimeMs > PHP_LEFT_FOLDER_MIN_AGE_MS
+    return isOld && (await holdsOnlyRunFiles(folder)) ? 'nobody' : undefined
+  }
+  const bytes = await readBoundedFile(path, PHP_RUN_OWNER_LIMIT_BYTES)
   return phpRunOwnerSchema.parse(JSON.parse(bytes.toString('utf8')))
 }
 
@@ -140,18 +149,22 @@ async function ownerOf(folder: string) {
 async function clearFolder(folder: string, readers: Readers): Promise<void> {
   const owner = await ownerOf(folder)
   if (!owner) return
-  const host = await stateOf(owner.host, readers.readStart)
+  if (owner === 'nobody') {
+    await rm(folder, { recursive: true, force: true })
+    return
+  }
+  const host = await stateOfRecordedProcess(owner.host, readers.readStart)
   // Another window's run, or one nobody can judge.
   if (host === 'runs' || host === 'unknown') return
-  if (await clearLeftTest(owner.test, readers))
+  if (await clearLeftProgram(owner, readers))
     await rm(folder, { recursive: true, force: true })
 }
 
 /**
- * Takes away what the `php-test` runs of killed editor windows left: a test that still runs, and the runs' private folders.
+ * Takes away what the runs of killed editor windows left: a PHP program that still runs, a test or the web server of a page, and the runs' private folders.
  *
- * Why it exists: when an editor is killed, PHP loses its debugger and runs on without a pause, until its end or PHPUnit's next output; the next run then finds what is left. A process is ended only when its id, its start and its group are those of the recorded test, because an id alone can have gone to any other program by now; before the second signal, which nothing survives, both are asked for once more.
- * Called by {@link OwnedPhpTestRun} before it plans a run. It never throws: a folder that cannot be judged or cleared waits for the next run.
+ * Why it exists: when an editor is killed, PHP loses its debugger and runs on without a pause: a test until its end or PHPUnit's next output, a server until somebody ends it. The next run then finds what is left. A process is ended only when its id, its start and its group are those of the recorded one, because an id alone can have gone to any other program by now; before the second signal, which nothing survives, both are asked for once more. Everybody can put a folder into the system's temporary one, so only the exact name of a run's folder counts ({@link PHP_RUN_FOLDER_NAME}).
+ * Called by {@link OwnedPhpTestRun} before it plans a run, and before the servers of a Laravel page start. It never throws: a folder that cannot be judged or cleared waits for the next run.
  *
  * @param inputs - The folder, the readers and the signal to use, and the log ({@link LeftPhpRunInputs}).
  * @example await removeLeftPhpRuns({ log: (line) => output.info(line) })
@@ -159,15 +172,16 @@ async function clearFolder(folder: string, readers: Readers): Promise<void> {
 export async function removeLeftPhpRuns(
   inputs: LeftPhpRunInputs = {},
 ): Promise<void> {
-  const readers: Readers = {
-    log: inputs.log ?? ((): void => undefined),
-    readStart: inputs.readStart ?? readProcessStart,
-    signalGroup: inputs.signalGroup ?? signalProcessGroup,
-    graceMs: inputs.graceMs ?? PHP_LEFT_RUN_TERM_WAIT_MS,
-  }
-  const parent = inputs.parent ?? (await realpath(tmpdir()))
+  const {
+    parent = await realpath(tmpdir()),
+    log = (): void => undefined,
+    graceMs = PHP_LEFT_RUN_TERM_WAIT_MS,
+    readStart = REAL_GROUP_MEANS.readStart,
+    signalGroup = REAL_GROUP_MEANS.signalGroup,
+  } = inputs
+  const readers: Readers = { log, graceMs, readStart, signalGroup }
   const names = await readdir(parent).catch(() => [])
   for (const name of names)
-    if (name.startsWith(PHP_RUN_FOLDER_PREFIX))
+    if (PHP_RUN_FOLDER_NAME.test(name))
       await clearFolder(join(parent, name), readers).catch(() => undefined)
 }

@@ -44,7 +44,7 @@ function formsOf(repository: string): string[] {
   return isOneProjectsName ? [`${owner}/${name}`, name] : [`${owner}/${name}`]
 }
 
-/** Lists each name of the repositories that a text holds, with its place. A longer name that only begins or ends alike is another name. */
+/** Lists each name of the repositories that a text holds, with its place. A longer name that only begins or ends alike is another name, and one behind `vendor/` is none: Composer installs a package there in every application that uses it, so that path says where a library lies and points at no repository. */
 function namesIn(
   texts: readonly PlacedText[],
   repositories: readonly string[],
@@ -53,7 +53,7 @@ function namesIn(
     .sort((left, right) => right.length - left.length)
     .map((form) => form.replaceAll('.', String.raw`\.`))
   const anyForm = new RegExp(
-    String.raw`(?<![\w-])(?:${forms.join('|')})(?![\w-])`,
+    String.raw`(?<![\w-]|\bvendor/)(?:${forms.join('|')})(?![\w-])`,
     'gi',
   )
   return texts.flatMap(({ place, text }) =>
@@ -167,17 +167,18 @@ test('no source of the product names a project that a trial or the final accepta
   assert.deepEqual(names, [])
 })
 
-// protects=the two tests above from passing because they look for nothing, or failing on ordinary words; fails_when=a repository is no longer found by its full name or by a name of several words, or a tool's own name counts as a project's; no_claim=the names the list holds
-test('a project is found by its full name and by a name of several words, a tool’s name and an ordinary word are not', () => {
+// protects=the two tests above from passing because they look for nothing, or failing on ordinary words; fails_when=a repository is no longer found by its full name or by a name of several words, or a tool's own name or the folder of an installed package counts as a project's; no_claim=the names the list holds
+test('a project is found by its full name and by a name of several words, a tool’s name, an ordinary word and an installed package are not', () => {
   // Arrange
   const repositories = [
     'acme/shop-template',
     'cartjs/react-cart',
     'acme/orders',
     'laststance/ledger',
+    'acme/kit',
   ]
   const text =
-    'Copy github.com/Acme/Shop-Template, as shop-template does; my-shop-template, react-cart and the orders of cartjs/react-cart2 are others. See acme/orders and ledger.'
+    'Copy github.com/Acme/Shop-Template, as shop-template does; my-shop-template, react-cart and the orders of cartjs/react-cart2 are others. See acme/orders and ledger, and vendor/acme/kit/src.'
   // Act
   const names = namesIn([{ place: 'a.md', text }], repositories)
   // Assert

@@ -84,6 +84,18 @@ export type StubViteBehavior = {
     plugin?: string
     runsElsewhere?: boolean
   }
+  /**
+   * Makes the stub's config behave as one with laravel-vite-plugin 3.2: it refuses to serve where `CI` is set, sets the placeholder as `server.origin`, writes `public/hot` once the server listens, with the host of `server.hmr` when there is one, and removes the file when the process ends, whoever wrote it.
+   * `securedHost` is the host of a site that Laravel Herd or Valet secured: the plugin then turns HTTPS on unless the inline config says otherwise. `hotFile` names another file than the default.
+   * `fonts` stands for the fonts that every starter kit declares: the plugin writes them beside the hot file a moment after the server listens, and removes that file when the server closes and when the process ends, whoever wrote it.
+   */
+  laravelPlugin?: { securedHost?: string; hotFile?: string; fonts?: true }
+  /** Gives the stub Vite's restart: a request for `/config-changed` stands for a change of the project's config, for which Vite puts a new server in place of the first, here at this port, and its plugins begin anew. */
+  restartPort?: number
+  /** A file of the project, relative to the root, into which another plugin writes the server's address once it listens. */
+  writesAddressTo?: string
+  /** Files that appear in the project after the launcher was told to listen and before it does, as those of a dev server that the learner starts in that moment. */
+  appearsBeforeListen?: Record<string, string>
 }
 
 /** A temporary package root that holds a stub `vite` package. */
@@ -96,7 +108,7 @@ export type ViteRepository = {
 /** The stub package's ESM entry: a `createServer` that reads `stub-vite.json`, reports a config the test controls, and listens on a tiny HTTP server. */
 const STUB_ENTRY = `
 import { createServer as createHttpServer } from 'node:http'
-import { readFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 export const version = '8.3.5'
@@ -178,6 +190,14 @@ export async function createServer(inline) {
   if (behavior.createServerDelayMs !== undefined)
     await new Promise((resolve) => setTimeout(resolve, behavior.createServerDelayMs))
   if (behavior.throws) throw new Error(behavior.throws)
+  const laravel = behavior.laravelPlugin
+  if (laravel && globalThis.process.env.CI !== undefined)
+    throw new Error('You should not run the Vite HMR server in CI environments.')
+  const hotFile = laravel && join(cwd, laravel.hotFile ?? 'public/hot')
+  if (hotFile) globalThis.process.on('exit', () => rmSync(hotFile, { force: true }))
+  const fontsFile = laravel?.fonts && join(dirname(hotFile), 'fonts-manifest.dev.json')
+  const removeFonts = () => rmSync(fontsFile, { force: true })
+  if (fontsFile) globalThis.process.on('exit', removeFonts)
   if (behavior.importsModule) await import(behavior.importsModule)
   let timestamp
   if (behavior.leaveTimestampFile) {
@@ -199,9 +219,13 @@ export async function createServer(inline) {
       port,
       host: inline.server.host,
       ...(behavior.httpsUnless && globalThis.process.env[behavior.httpsUnless] !== '0' ? { https: {} } : {}),
+      ...(laravel ? { origin: 'http://__laravel_vite_placeholder__.test' } : {}),
+      ...(laravel?.securedHost ? { https: inline.server.https ?? {}, hmr: { host: laravel.securedHost } } : {}),
       ...behavior.server,
     },
   }
+  // Like Vite: the config hooks of plugins see and change the merged config; the inline plugins come after the project's.
+  if (laravel) for (const plugin of inline.plugins ?? []) plugin.config?.handler?.(config)
   // The inline settings the launcher passed, for a test to read (plugins are reported by name).
   // Written inside the stub package folder so no file appears in the app's own folders.
   await writeFile(new URL('./inline-config.json', import.meta.url), JSON.stringify({
@@ -218,6 +242,11 @@ export async function createServer(inline) {
   const ssr = behavior.serverModule && Object.assign(serverEnvironmentOf(behavior.serverModule, root), { fetchedFirst: behavior.serverModule.fetchedFirst })
   // Like Vite's, the HTTP server exists before it listens.
   const http = createHttpServer((request, response) => {
+    if (behavior.restartPort !== undefined && request.url === '/config-changed') {
+      response.end('changed')
+      void server.restart()
+      return
+    }
     if (behavior.entryResponse) {
       response.statusCode = behavior.entryResponse.status
       if (behavior.entryResponse.contentType !== undefined)
@@ -239,11 +268,19 @@ export async function createServer(inline) {
     response.setHeader('content-type', 'text/html')
     response.end('<html></html>')
   })
+  // Like the plugin: its listener is registered while the server is created, and writes the file in the event itself.
+  if (hotFile) http.once('listening', () => writeFileSync(hotFile, (config.server.https ? 'https' : 'http') + '://' + (config.server.hmr?.host ?? config.server.host) + ':' + port))
+  if (behavior.writesAddressTo) http.once('listening', () => writeFileSync(join(cwd, behavior.writesAddressTo), 'http://' + config.server.host + ':' + port))
+  if (fontsFile) {
+    http.once('listening', () => setTimeout(() => writeFileSync(fontsFile, JSON.stringify({ style: 'src: url("' + readFileSync(hotFile, 'utf8') + '/fonts/arial.woff2")' })), 1))
+    http.once('close', removeFonts)
+  }
   const server = {
     config: { ...config, plugins: serverPlugins },
     httpServer: http,
     async listen() {
       if (behavior.listenThrows) throw new Error(behavior.listenThrows)
+      for (const [name, text] of Object.entries(behavior.appearsBeforeListen ?? {})) writeFileSync(join(cwd, name), text)
       await new Promise((resolve, reject) => {
         http.once('error', reject)
         http.listen(port, '127.0.0.1', resolve)
@@ -289,6 +326,13 @@ export async function createServer(inline) {
     printUrls() {
       if (behavior.silent) return
       console.log('  Local:   http://127.0.0.1:' + port + '/')
+    },
+    async restart() {
+      const next = createHttpServer((request, response) => response.end('restarted'))
+      if (hotFile) next.once('listening', () => writeFileSync(hotFile, 'http://' + config.server.host + ':' + behavior.restartPort))
+      http.close()
+      server.httpServer = next
+      await new Promise((resolve) => next.listen(behavior.restartPort, '127.0.0.1', resolve))
     },
     async close() {
       if (behavior.closeLogPath) {

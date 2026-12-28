@@ -203,7 +203,7 @@ test('a pause in a pre-attach module that is no stop module is not taken as the 
   await new Promise<void>((resolve) => setTimeout(resolve, 200))
   // Assert
   assert.equal(harness.run.view().participants.server?.snapshot, undefined)
-  assert.equal(harness.run['stops'][0]!.script, undefined)
+  assert.equal(harness.run['moduleStops'][0]!.script, undefined)
 })
 
 // Value: protects=SOURCE_CHANGED for a pre-attach instance: a script of the stop's module parsed before the attach whose inline map names another original ends the run with SOURCE_CHANGED; fails_when=the changed original is accepted as an instance of the stop; no_claim=the wording of the failure

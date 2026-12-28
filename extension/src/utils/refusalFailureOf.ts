@@ -9,6 +9,7 @@ import {
   apiServerOutputTailOf,
 } from '../apiServerRefusals'
 import {
+  EVERY_LARAVEL_SERVER_FAILURE_REASON,
   SIGN_IN_REQUIRED_REASONS,
   type SignInRequiredReason,
 } from '../constants'
@@ -77,6 +78,8 @@ const CODED_FAILURE_CODES = [
   'ENTRY_LOAD_TIMEOUT',
   // A library stop's build that changed after the freeze, only with its `library-build-changed` variant ({@link refusalFailureOf}).
   'RUNTIME_FAILED',
+  // The servers of a `laravel-dev` run, which can fail while the page is used; the variant names the reason ({@link EVERY_LARAVEL_SERVER_FAILURE_REASON}).
+  'LARAVEL_SERVER_FAILED',
   // The app's own API server that exited during an `expo-web-dev` run, only with its `api-server` variant ({@link refusalFailureOf}).
   'SERVER_EXITED',
 ] as const satisfies readonly ErrorCode[]
@@ -105,6 +108,13 @@ type RefusalFailure = {
     | ApiServerExitedFailureDetails
     | ApiSealFailureDetails
     | StaticPageLibraryPathAbsentDetails
+    | LaravelServerFailureDetails
+}
+
+/** The fields a failure of the Laravel servers restores; what the page and the application did until then is unknown. */
+type LaravelServerFailureDetails = {
+  reason: (typeof EVERY_LARAVEL_SERVER_FAILURE_REASON)[number]
+  sideEffects: 'unknown'
 }
 
 /** The fields a static-page library path failure text restores: the reason, the requested path, the library, the page's package root and the side effects. */
@@ -196,11 +206,8 @@ export function refusalFailureOf(text: string): RefusalFailure | undefined {
       recoveryOverride: apiSealRecoveryOf(code, apiSeal.reason),
       libraryDetails: apiSeal,
     }
-  if (code === 'SIGN_IN_REQUIRED')
-    return signInRequiredFailure(message, variant)
-  // A page request for a path the packed library lacks carries the path, library and page as its variant.
-  if (code === 'REPOSITORY_BROWSER_LIBRARY_REFUSED')
-    return staticPageLibraryPathAbsentFailure(message, variant)
+  const restore = RESTORED_BY_VARIANT.get(code)
+  if (restore) return restore(message, variant)
   // A Pages entry redirect carries the Pages fields as its variant; any other variant restores the code alone.
   if (code === 'NEXT_ENTRY_REDIRECTED')
     return variant === NEXT_PAGES_FAILURE_VARIANT
@@ -227,6 +234,38 @@ export function refusalFailureOf(text: string): RefusalFailure | undefined {
   return recoveryOverride === undefined
     ? { code, message }
     : { code, message, recoveryOverride }
+}
+
+/** The codes whose variant alone says what is restored beside the message. */
+const RESTORED_BY_VARIANT: ReadonlyMap<
+  RefusalFailureCode,
+  (message: string, variant: string | undefined) => RefusalFailure
+> = new Map([
+  ['SIGN_IN_REQUIRED', signInRequiredFailure],
+  ['LARAVEL_SERVER_FAILED', laravelServerFailureOf],
+  // A page request for a path the packed library lacks carries the path, library and page as its variant.
+  ['REPOSITORY_BROWSER_LIBRARY_REFUSED', staticPageLibraryPathAbsentFailure],
+])
+
+/**
+ * Restores a failure of the Laravel servers: the reason is the variant, and an unknown one restores the code alone.
+ * Called by {@link refusalFailureOf}.
+ * @param message - The text after the lead.
+ * @param variant - The lead's variant, a reason when known.
+ * @returns The failure with `details.reason`.
+ * @example laravelServerFailureOf("PHP's web server ended …", 'server-exited').libraryDetails // => { reason: 'server-exited', sideEffects: 'unknown' }
+ */
+function laravelServerFailureOf(
+  message: string,
+  variant: string | undefined,
+): RefusalFailure {
+  const code = 'LARAVEL_SERVER_FAILED'
+  const reason = EVERY_LARAVEL_SERVER_FAILURE_REASON.find(
+    (known) => known === variant,
+  )
+  return reason === undefined
+    ? { code, message }
+    : { code, message, libraryDetails: { reason, sideEffects: 'unknown' } }
 }
 
 /**

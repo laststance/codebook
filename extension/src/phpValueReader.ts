@@ -1,6 +1,7 @@
 import {
   BASH_NOT_LISTED_NAME,
   PEST_METHOD_PREFIX,
+  PHP_KEPT_BEHIND_GET,
   PHP_READ_MAX_BYTES,
   PHP_READ_MAX_VALUES,
 } from './constants'
@@ -12,6 +13,7 @@ import type {
   PhpStopReader,
   ShownPhpVariable,
 } from './phpDebugTypes'
+import { phpInspectionPathSchema } from './phpInspectionPathSchema'
 import type {
   PhpNamingTexts,
   PhpPathStep,
@@ -25,7 +27,7 @@ import { askPhpReader, PhpReaderFailure } from './utils/askPhpReader'
 import { decodePhpBytes } from './utils/decodePhpBytes'
 import { isSecretPhpPath, judgePhpMembers } from './utils/judgePhpMembers'
 import { phpMemberLabel } from './utils/phpMemberLabel'
-import { phpPathSteps } from './utils/phpPathSteps'
+import { phpPathSteps, phpPathTexts } from './utils/phpPathSteps'
 import { placesInPhpTrace } from './utils/placesInPhpTrace'
 import { maskedPhpValue, shownPhpValue } from './utils/shownPhpValue'
 import { onOneLine, writtenPhpName } from './utils/writtenPhpText'
@@ -48,6 +50,8 @@ const WHY_MISSING: Readonly<
     string
   >
 > = {
+  'answered-by-code':
+    'the object has no such property, and its class answers for one by code of the program (__get), which Codebook does not run',
   'lazy-object':
     'the step before it is a lazy object that the program has not initialized',
   'program-code':
@@ -137,6 +141,17 @@ export class PhpValueReader implements PhpStopReader {
     }
   }
 
+  /** What Laravel's session holds, so its token is hidden in `$csrf = csrf_token()` too. A look that fails leaves them unknown, as every other look at this pause would fail. */
+  async keptSecrets(): Promise<string[]> {
+    try {
+      const { texts } = await this.ask({ kind: 'kept-secrets' })
+      return texts.map(decodePhpBytes)
+    } catch (error) {
+      if (error instanceof PhpReaderFailure) return []
+      throw error
+    }
+  }
+
   /** The name of a data set as a sentence can hold it: a project can name one after a secret. */
   private shownName(dataSet: string): string {
     return onOneLine(this.options.mask.hide(dataSet))
@@ -214,6 +229,17 @@ export class PhpValueReader implements PhpStopReader {
     return isCut ? [...shown, this.notListed(ANSWER_CUT)] : shown
   }
 
+  /** Asks for the value a path leads to, without its members. */
+  private valueAt(steps: PhpPathStep[]): Promise<ValueAnswer> {
+    return this.ask({
+      kind: 'value',
+      level: 0,
+      path: steps,
+      depth: 0,
+      offset: 0,
+    })
+  }
+
   /**
    * Reads one declared path. Nothing of the path is evaluated in the program.
    * @param path - A variable with up to three members.
@@ -223,14 +249,10 @@ export class PhpValueReader implements PhpStopReader {
   async at(path: string): Promise<PhpInspection> {
     const steps = phpPathSteps(path)
     try {
-      const answer = await this.ask({
-        kind: 'value',
-        level: 0,
-        path: steps,
-        depth: 0,
-        offset: 0,
-      })
-      return await this.inspectionOf(path, steps, answer)
+      const answer = await this.valueAt(steps)
+      return answer.missing === 'answered-by-code'
+        ? await this.answeredByCode(path, answer)
+        : await this.inspectionOf(path, steps, answer)
     } catch (error) {
       if (error instanceof PhpReaderFailure) return couldNotRead(error.message)
       throw error
@@ -252,6 +274,43 @@ export class PhpValueReader implements PhpStopReader {
         ? maskedPhpValue(path, value, this.options.mask)
         : this.shown(path, value, 0, steps),
     }
+  }
+
+  /** Says that a class answers for a name by code of the program, and names the path that holds the value, if there is one. Called by {@link at}. */
+  private async answeredByCode(
+    path: string,
+    { naming }: ValueAnswer,
+  ): Promise<PhpInspection> {
+    const instead = await this.readableInstead(path, naming.length)
+    const why = WHY_MISSING['answered-by-code']
+    return couldNotRead(
+      instead === undefined
+        ? why
+        : `${why}; ${instead} holds what it answers from, so name that path`,
+    )
+  }
+
+  /**
+   * Finds a path that reads what a `__get` would answer from ({@link PHP_KEPT_BEHIND_GET}).
+   * @param path - The path as it was declared.
+   * @param place - The step whose name the class answers for; the variable is step 0.
+   * @returns The whole path, or `undefined` when none of them holds it or a declaration takes no path that long.
+   * @example await this.readableInstead('$order->user->exists', 1) // => "$order->relations['user']->exists"
+   */
+  private async readableInstead(
+    path: string,
+    place: number,
+  ): Promise<string | undefined> {
+    const texts = phpPathTexts(path)
+    const name = texts[place]!.slice('->'.length)
+    for (const kept of PHP_KEPT_BEHIND_GET) {
+      const instead = texts.with(place, `${kept.join('')}['${name}']`).join('')
+      if (!phpInspectionPathSchema.safeParse(instead).success) continue
+      const { value } = await this.valueAt(phpPathSteps(instead))
+      if (value !== undefined && WHY_COMPUTED[value.kind] === undefined)
+        return instead
+    }
+    return undefined
   }
 
   /** Says why a path has no value; the step that failed is the one behind the last container the reader stepped into. */

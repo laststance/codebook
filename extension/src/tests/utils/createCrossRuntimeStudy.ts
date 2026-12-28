@@ -1,6 +1,7 @@
 import type { ConfiguredStudy } from '../../configuredStudySchemas'
 import { crossRuntimeRepositoryConfigSchema } from '../../repositoryConfigSchemas'
 import { sha256 } from '../../runtimeSupport/utils/sha256'
+import { isPhpObservedSource } from '../../utils/isPhpObservedSource'
 
 import { createConfiguredStudy } from './createConfiguredStudy'
 
@@ -52,6 +53,8 @@ export function createCrossRuntimeStudy(): ConfiguredStudy {
       },
     ],
   })
+  if (isPhpObservedSource(browser.source))
+    throw new Error('The study this one is made from pauses in the page.')
   const server: ConfiguredStudy['observations'][number] = {
     ...browser,
     id: 'server-session:1',

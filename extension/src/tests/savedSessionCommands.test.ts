@@ -666,7 +666,7 @@ test('Set Up with only react-scripts ready says a saved session is not available
     {
       severity: 'error',
       message:
-        'Saved session setup cannot start: a saved sign-in session is not available for a Create React App (react-scripts) app in this version. It covers Next.js and Vite apps.',
+        'Saved session setup cannot start: a saved sign-in session is not available for a Create React App (react-scripts) app in this version. It covers Next.js, Vite and Laravel apps.',
       actions: [],
     },
   ])

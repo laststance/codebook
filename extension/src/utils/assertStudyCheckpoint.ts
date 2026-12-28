@@ -1,6 +1,8 @@
 import type { RetainedStudy } from '../retainedStudySchemas'
 
 import { assertOperationRecordsAdvance } from './assertOperationRecordsAdvance'
+import { declaresLaravelPage } from './declaresLaravelPage'
+import { isHiddenFurther } from './isHiddenFurther'
 import { isSameCapturedObservation } from './isSameCapturedObservation'
 import { isSaveDefaultImageSentence } from './savedImageReasonOf'
 import { isCheckpointFormatKept } from './studyFormatOfConfiguration'
@@ -92,23 +94,26 @@ function assertOperationKept(prior: RetainedStudy, study: RetainedStudy): void {
 }
 
 /**
- * Refuses a checkpoint that rewrites or drops a stop, or an explanation of one; called by {@link assertStudyCheckpoint}. A later checkpoint may append stops and explanations.
+ * Refuses a checkpoint that rewrites or drops a stop, or an explanation of one; called by {@link assertStudyCheckpoint}. A later checkpoint may append stops and explanations, and that of a Laravel page may hide in the earlier ones what a request told as a secret since then ({@link isHiddenFurther}).
  * @param prior - The saved checkpoint.
  * @param study - The checkpoint that is to replace it.
  * @throws When a captured fact changed, a stop is gone, or an earlier explanation changed or moved.
  * @example assertStopsKept(prior, { ...study, observations: [] }) // throws 'Captured observation or interpretation history changed.'
  */
 function assertStopsKept(prior: RetainedStudy, study: RetainedStudy): void {
+  const mayHideMore = declaresLaravelPage(study.configuration)
   for (const [index, previous] of prior.observations.entries()) {
     const next = study.observations[index]
     if (
       !next ||
-      !isSameCapturedObservation(previous, next) ||
-      previous.interpretations.some(
-        (value, position) =>
-          JSON.stringify(next.interpretations[position]) !==
-          JSON.stringify(value),
-      )
+      !isSameCapturedObservation(previous, next, mayHideMore) ||
+      previous.interpretations.some((value, position) => {
+        const later = next.interpretations[position]
+        return (
+          JSON.stringify(later) !== JSON.stringify(value) &&
+          !(mayHideMore && isHiddenFurther(value, later))
+        )
+      })
     )
       throw new Error('Captured observation or interpretation history changed.')
   }

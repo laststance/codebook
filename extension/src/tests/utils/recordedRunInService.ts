@@ -4,6 +4,7 @@ import type { TestContext } from 'node:test'
 import { LearningLibrary } from '../../learningLibrary'
 import { RecordingStore } from '../../recordingStore'
 import { RepositoryBookStore } from '../../repositoryBook'
+import type { RuntimeControl } from '../../runtime'
 import { StudyService } from '../../service'
 import { createRecordingObserver } from '../../utils/createRecordingObserver'
 
@@ -13,12 +14,14 @@ import type { ConfiguredRuntimeHarness } from './configuredRuntimeHarness'
  * Hosts a harness's run in a service that records and saves it, with its article published, and prepares it.
  * @param context - The test, which shuts the service down before the harness removes its folder.
  * @param harnessOf - Opens the harness, after the service's cleanup was registered.
+ * @param onControl - Gets what the service hands to the run it makes; the harness made its run with a control of its own.
  * @returns The harness, the service with the run's receipt and record, and the library its studies go to.
  * @example const { service, record } = await recordedRunInService(context, () => configuredRuntimeHarness(context))
  */
 export async function recordedRunInService(
   context: TestContext,
   harnessOf: () => Promise<ConfiguredRuntimeHarness>,
+  onControl: (control: RuntimeControl | undefined) => void = () => undefined,
 ) {
   let service: StudyService | undefined, books: RepositoryBookStore | undefined
   context.after(async () => {
@@ -64,7 +67,10 @@ export async function recordedRunInService(
         sourceHash: '0'.repeat(64),
       },
       prerequisites: async () => ({ ready: true, missing: [] }),
-      createRuntime: async () => harness.run,
+      createRuntime: async (_directory, _definition, control) => {
+        onControl(control)
+        return harness.run
+      },
     },
     join(harness.directory, '.service'),
   )

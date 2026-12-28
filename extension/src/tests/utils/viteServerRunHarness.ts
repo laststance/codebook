@@ -102,21 +102,29 @@ export async function viteServerRunHarness(
  * @param requestId - The request's id.
  * @param method - Its method.
  * @param path - Its path with its query and its fragment.
- * @param options - `startedAtMs` is when the browser says it started (now by default); `report` is when its `Network` event comes: before the hold by default, after it, or never.
+ * @param options - `startedAtMs` is when the browser says it started (now by default); `report` is when its `Network` event comes: before the hold by default, after it, or never; `origin` is the server's, the stand-in application's by default; `type` is `Document` for a form without scripts or a link; `hop` tells a later hop of a redirected request, which the browser names by the same id and holds anew.
  * @returns The stamp the run gave the request, which the server side then serves.
  * @example harness.serves(await sendPageRequest(harness, '9', 'POST', '/api/notes'))
  */
 export async function sendPageRequest(
-  harness: ViteServerRunHarness,
+  harness: Pick<ViteServerRunHarness, 'emitPageEvent' | 'continuedRequests'>,
   requestId: string,
   method: string,
   path: string,
-  options: { startedAtMs?: number; report?: 'after-hold' | 'never' } = {},
+  options: {
+    startedAtMs?: number
+    report?: 'after-hold' | 'never'
+    origin?: string
+    type?: 'Fetch' | 'Document'
+    hop?: number
+  } = {},
 ): Promise<string> {
   const [target, fragment] = path.split('#')
+  const type = options.type ?? 'Fetch'
+  const heldId = `held-${requestId}${options.hop === undefined ? '' : `-${options.hop}`}`
   const request = {
     method,
-    url: `${APP_ORIGIN}${target}`,
+    url: `${options.origin ?? APP_ORIGIN}${target}`,
     ...(fragment === undefined ? {} : { urlFragment: `#${fragment}` }),
     headers: { Accept: 'application/json' },
   }
@@ -127,22 +135,24 @@ export async function sendPageRequest(
       loaderId: 'loader',
       timestamp: 100,
       wallTime: (options.startedAtMs ?? Date.now()) / 1000,
-      type: 'Fetch',
+      type,
       request,
+      // The browser reports a later hop together with the answer that led to it.
+      ...(options.hop !== undefined && { redirectResponse: { status: 302 } }),
     })
   if (options.report === undefined) reportStart()
   harness.emitPageEvent('Fetch.requestPaused', {
-    requestId: `held-${requestId}`,
+    requestId: heldId,
     networkId: requestId,
     frameId: 'main',
-    resourceType: 'Fetch',
+    resourceType: type,
     request,
   })
   if (options.report === 'after-hold') reportStart()
   const released = await waitUntil(
     () =>
       harness.continuedRequests.find(
-        (continued) => continued.requestId === `held-${requestId}`,
+        (continued) => continued.requestId === heldId,
       ),
     'the run let the request go on',
   )

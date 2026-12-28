@@ -5,6 +5,7 @@ import {
   ASK_LEARNER_SECRET,
   CONFIGURED_OBSERVATION_LIMIT,
   EXPO_WEB_API_SERVER_MINIMUM_API,
+  LARAVEL_ADAPTER,
   CROSS_RUNTIME_CONFIG_VERSION,
   OPERATIONS_CONFIG_VERSION,
   OPERATIONS_REPOSITORY_BROWSER_ADAPTERS,
@@ -34,6 +35,7 @@ import {
   REPOSITORY_STORAGE_VALUE_LIMIT_CHARS,
   REPOSITORY_ENTRY_PATH_LIMIT_CHARS,
   REPOSITORY_INPUT_LIMIT,
+  RESULT_CONDITION_RULE,
   SELF_DECLARED_BINDING_HELP,
   CALLBACK_SCOPE_HELP,
   TYPING_PACE_MAX_MS,
@@ -43,6 +45,11 @@ import { devServerDeclarationSchema } from './devServerDeclarationSchema'
 import type { Participant } from './domainTypes'
 import { bookIdSchema } from './identitySchemas'
 import { libraryDeclarationSchema } from './libraryDeclarationSchema'
+import {
+  phpInspectionPathSchema,
+  PHP_INSPECTIONS_DESCRIPTION,
+} from './phpInspectionPathSchema'
+import { phpServerDeclarationSchema } from './phpServerDeclarationSchema'
 import {
   REVERSE_PROXY_ADAPTER_MESSAGE,
   REVERSE_PROXY_HTTP_SESSION_MESSAGE,
@@ -383,6 +390,16 @@ const afterOperationSchema = z
 /** How a version 3 stop treats the program once its observation is committed: `explain` (the default) holds it until `codebook_continue`; `record` resumes at once, for a request the app bounds with its own deadline (API 1.43; on a stop of the repository's own server API 1.72). */
 export const stopHoldSchema = z.enum(['explain', 'record'])
 
+/** One further stop of a version 3 configuration, after the first one, which stands at the configuration's root. */
+const operationsAdditionalStopSchema = z.strictObject({
+  participant: z.enum(['browser', 'server']),
+  source: repositorySourceStopSchema,
+  anchorIndex: repositoryBookSelectionSchema.shape.anchorIndex,
+  inspections: stopInspectionsSchema,
+  afterOperation: afterOperationSchema,
+  hold: stopHoldSchema.optional(),
+})
+
 /**
  * The version 3 configuration: version 2's fields without `initialInputs` and `action`, the run-level `before` and `after`, 1 to 8 ordered `operations`, and an `afterOperation` on every stop. Only version 3 may name the third adapter, `react-scripts-dev` (browser stops only).
  * Called through {@link operationsRepositoryConfigSchema}, which adds the cross-field rules.
@@ -396,7 +413,7 @@ const operationsConfigurationShape = z.strictObject({
   afterOperation: afterOperationSchema,
   hold: stopHoldSchema.optional(),
   before: conditionsSchema,
-  after: conditionsSchema,
+  after: conditionsSchema.describe(RESULT_CONDITION_RULE),
   // Omitted only when every stop is an entry-render stop (`afterOperation: 0`); an empty list is refused so the two spellings never mean the same.
   operations: z
     .array(repositoryOperationSchema)
@@ -408,16 +425,7 @@ const operationsConfigurationShape = z.strictObject({
     .optional(),
   inspections: stopInspectionsSchema,
   additionalStops: z
-    .array(
-      z.strictObject({
-        participant: z.enum(['browser', 'server']),
-        source: repositorySourceStopSchema,
-        anchorIndex: repositoryBookSelectionSchema.shape.anchorIndex,
-        inspections: stopInspectionsSchema,
-        afterOperation: afterOperationSchema,
-        hold: stopHoldSchema.optional(),
-      }),
-    )
+    .array(operationsAdditionalStopSchema)
     .max(CONFIGURED_OBSERVATION_LIMIT - 1)
     .optional(),
   entryPath: repositoryEntryPathSchema.optional(),
@@ -445,6 +453,53 @@ const operationsConfigurationShape = z.strictObject({
   devServer: devServerDeclarationSchema.optional(),
 })
 
+/** The inspections of a stop of a `laravel-dev` run. A page's stop and a PHP stop name values in two grammars, and only the stop says which one it is, so {@link validateLaravelInspections} checks the paths. */
+const laravelStopInspectionsSchema = z
+  .array(
+    repositoryInspectionSchema.extend({
+      path: z.string().min(1).max(REPOSITORY_INSPECTION_PATH_LIMIT_CHARS),
+    }),
+  )
+  .min(1)
+  .max(REPOSITORY_INSPECTION_LIMIT)
+  .describe(
+    `Of a stop with participant "browser": ${INSPECTIONS_RULE_DESCRIPTION} Of a stop with participant "server", in PHP: ${PHP_INSPECTIONS_DESCRIPTION}`,
+  )
+
+/**
+ * The version 3 configuration of a `laravel-dev` run: the fields of every version 3 run, `phpServer`, and PHP's own paths for the values of a server stop.
+ *
+ * Why it is a shape of its own and not one more value of `adapter`: the other adapters keep their schema, its published form and its refusals word for word, and leaving this shape out of {@link liveRepositoryConfigSchema} is all it takes to refuse the adapter as an unknown one.
+ * Called through {@link laravelRepositoryConfigSchema}, which adds the cross-field rules.
+ */
+const laravelConfigurationShape = operationsConfigurationShape.extend({
+  adapter: z.literal(LARAVEL_ADAPTER),
+  inspections: laravelStopInspectionsSchema,
+  additionalStops: z
+    .array(
+      operationsAdditionalStopSchema.extend({
+        inspections: laravelStopInspectionsSchema,
+      }),
+    )
+    .max(CONFIGURED_OBSERVATION_LIMIT - 1)
+    .optional(),
+  packageRoot: operationsConfigurationShape.shape.packageRoot.describe(
+    'The folder that holds artisan, relative to the opened repository root. Omit it, or declare ".", for an application at the repository root. A stop of the page lies inside this folder; a PHP stop may lie anywhere in the repository.',
+  ),
+  phpServer: phpServerDeclarationSchema.optional(),
+  assets: z
+    .literal('built')
+    .optional()
+    .describe(
+      'Serves the page with the assets that `npm run build` made last (public/build) and starts no Vite dev server. Leave it out unless the learner asks for the built assets, or a stop lies in a built script; a project without Vite needs no such field. A stop of the page then needs a source map of its built script. Not together with devServer.',
+    ),
+})
+
+/** Any version 3 configuration, as the cross-field rules read it. */
+type VersionThreeConfiguration =
+  | z.infer<typeof operationsConfigurationShape>
+  | z.infer<typeof laravelConfigurationShape>
+
 /**
  * Refuses a repeated sign-in path (after one trailing slash is removed) and a sign-in path that is the entry path.
  * Called by {@link validateOperations}.
@@ -453,7 +508,7 @@ const operationsConfigurationShape = z.strictObject({
  * @example validateSignInPaths({ entryPath: '/login', signInPaths: ['/login'], … }, context) // adds an issue at ['signInPaths', 0]
  */
 function validateSignInPaths(
-  configuration: z.infer<typeof operationsConfigurationShape>,
+  configuration: VersionThreeConfiguration,
   context: z.RefinementCtx,
 ): void {
   const entryPathname = normalizedSignInPathname(
@@ -490,9 +545,7 @@ function validateSignInPaths(
  * @returns One entry per stop: participant, source file, `afterOperation` and the two configuration paths.
  * @example declaredStopLocations(configuration)[0]?.sourcePath // => ['source', 'path']
  */
-function declaredStopLocations(
-  configuration: z.infer<typeof operationsConfigurationShape>,
-) {
+function declaredStopLocations(configuration: VersionThreeConfiguration) {
   return [
     {
       participant: configuration.participant,
@@ -519,7 +572,7 @@ function declaredStopLocations(
  * @example validateApiServer({ adapter: 'expo-web-dev', packageRoot: 'apps/mobile', apiServer: { packageRoot: 'apps/mobile/api', … }, … }, context) // adds an issue at ['apiServer', 'packageRoot']
  */
 function validateApiServer(
-  configuration: z.infer<typeof operationsConfigurationShape>,
+  configuration: VersionThreeConfiguration,
   context: z.RefinementCtx,
 ): void {
   const { apiServer } = configuration
@@ -599,7 +652,7 @@ function validateProxyPaths(
  * @example validateBrowserStopFolder(configuration, 'server/src/page.ts', ['source', 'path'], true, context) // adds an issue at ['source', 'path'] (vite-dev)
  */
 function validateBrowserStopFolder(
-  configuration: z.infer<typeof operationsConfigurationShape>,
+  configuration: VersionThreeConfiguration,
   file: string,
   sourcePath: (string | number)[],
   isInsideApi: boolean,
@@ -633,7 +686,7 @@ function validateBrowserStopFolder(
  * @example validateApiServerStops(configuration, context) // adds an issue at ['additionalStops', 0, 'source', 'path'] for a server stop outside the API folder
  */
 function validateApiServerStops(
-  configuration: z.infer<typeof operationsConfigurationShape>,
+  configuration: VersionThreeConfiguration,
   context: z.RefinementCtx,
 ): void {
   const { apiServer } = configuration
@@ -675,7 +728,7 @@ function validateApiServerStops(
  * @example validateViteServerStops({ adapter: 'vite-dev', participant: 'server', afterOperation: 0, … }, context) // adds an issue at ['afterOperation']
  */
 function validateViteServerStops(
-  configuration: z.infer<typeof operationsConfigurationShape>,
+  configuration: VersionThreeConfiguration,
   context: z.RefinementCtx,
 ): void {
   if (configuration.adapter !== 'vite-dev' || configuration.apiServer) return
@@ -708,6 +761,105 @@ function validateViteServerStops(
 /** The files a server stop of a `vite-dev` run can lie in: a component's server render is not paused, and no other file is code the server runs. */
 const JAVASCRIPT_OR_TYPESCRIPT_FILE = /\.(?:[cm]?[jt]s|[jt]sx)$/i
 
+/** The files of a PHP stop. A Blade template ends so too: which of its lines PHP runs, {@link checkPhpStopLines} says once it can read the file. */
+const PHP_FILE = /\.php$/
+
+/**
+ * Words why a `laravel-dev` stop cannot lie in its file: a PHP stop needs a PHP file, and a page's stop none.
+ * Called by {@link validateLaravelStops} for each stop.
+ * @param stop - The stop's participant and repository-relative file.
+ * @param field - The dotted configuration path of that file.
+ * @returns The refusal sentence, or `undefined` for a file the stop can lie in.
+ * @example laravelStopFileRefusal({ participant: 'server', file: 'app/Models/Order.php' }, 'configuration.source.path') // => undefined
+ */
+function laravelStopFileRefusal(
+  stop: { participant: Participant; file: string },
+  field: string,
+): string | undefined {
+  const isPhpFile = PHP_FILE.test(stop.file)
+  if (stop.participant === 'server' && !isPhpFile)
+    return `A server stop of a laravel-dev run lies in a PHP file; ${stop.file} is declared at ${field}. Declare participant "browser" for a stop in the page's own code.`
+  return stop.participant === 'browser' && isPhpFile
+    ? `A browser stop of a laravel-dev run lies in a file of the page; ${stop.file} is declared at ${field}. Declare participant "server" for a stop in PHP.`
+    : undefined
+}
+
+/**
+ * Checks the paths of one `laravel-dev` stop's inspections in the grammar of its participant: JavaScript's of the page, PHP's of the server.
+ * Called by {@link validateLaravelStops} for each stop.
+ * @param participant - Where the stop pauses.
+ * @param inspections - The stop's inspections.
+ * @param path - The configuration path of the inspections.
+ * @param context - The refinement context that receives each issue of a path at that path.
+ * @example validateLaravelInspections('server', [{ path: 'data.title', … }], ['inspections'], context) // adds an issue at ['inspections', 0, 'path']
+ */
+function validateLaravelInspections(
+  participant: Participant,
+  inspections: readonly { path: string }[],
+  path: (string | number)[],
+  context: z.RefinementCtx,
+): void {
+  const grammar =
+    participant === 'server' ? phpInspectionPathSchema : inspectionPathSchema
+  for (const [index, inspection] of inspections.entries())
+    for (const { message } of grammar.safeParse(inspection.path).error
+      ?.issues ?? [])
+      context.addIssue({
+        code: 'custom',
+        path: [...path, index, 'path'],
+        message,
+      })
+}
+
+/**
+ * Refuses the rules of a `laravel-dev` configuration that a field schema cannot state: `devServer` has no server beside `assets: "built"`, and each stop follows an operation, lies in a file of its participant ({@link laravelStopFileRefusal}) and names its values in that participant's grammar ({@link validateLaravelInspections}).
+ * Called by {@link laravelRepositoryConfigSchema}.
+ * @param configuration - A parsed `laravel-dev` configuration.
+ * @param context - The refinement context that receives one issue per violation, each naming its field.
+ * @example validateLaravelStops({ afterOperation: 0, … }, context) // adds an issue at ['afterOperation']
+ */
+function validateLaravelStops(
+  configuration: z.infer<typeof laravelConfigurationShape>,
+  context: z.RefinementCtx,
+): void {
+  if (configuration.assets !== undefined && configuration.devServer)
+    context.addIssue({
+      code: 'custom',
+      path: ['devServer'],
+      message:
+        'devServer speaks to the Vite dev server, and assets "built" starts none. Declare one of the two.',
+    })
+  const declaredInspections = [
+    configuration.inspections,
+    ...(configuration.additionalStops ?? []).map((stop) => stop.inspections),
+  ]
+  for (const [index, stop] of declaredStopLocations(configuration).entries()) {
+    if (stop.afterOperation === 0)
+      context.addIssue({
+        code: 'custom',
+        path: stop.afterOperationPath,
+        message: `configuration.${stop.afterOperationPath.join('.')} is 0 for a stop under adapter "${LARAVEL_ADAPTER}". A stop there follows an operation: declare 1 or more, for example the press on the link that opens the page.`,
+      })
+    const fileRefusal = laravelStopFileRefusal(
+      stop,
+      `configuration.${stop.sourcePath.join('.')}`,
+    )
+    if (fileRefusal !== undefined)
+      context.addIssue({
+        code: 'custom',
+        path: stop.sourcePath,
+        message: fileRefusal,
+      })
+    validateLaravelInspections(
+      stop.participant,
+      declaredInspections[index] ?? [],
+      // The inspections stand beside the stop's source.
+      [...stop.sourcePath.slice(0, -2), 'inspections'],
+      context,
+    )
+  }
+}
+
 /**
  * Refuses a press whose `key` is outside the grammar, and a press that is not the last operation and declares no `after`.
  * Called by {@link validateOperations}; the issues sit at `operations[i].key` and `operations[i].after`, and each message stands alone (the path is the issue's `path`).
@@ -716,7 +868,7 @@ const JAVASCRIPT_OR_TYPESCRIPT_FILE = /\.(?:[cm]?[jt]s|[jt]sx)$/i
  * @example validatePressOperations(configuration, context) // adds an issue at ['operations', 2, 'key'] for "Ctrl+k"
  */
 function validatePressOperations(
-  configuration: z.infer<typeof operationsConfigurationShape>,
+  configuration: VersionThreeConfiguration,
   context: z.RefinementCtx,
 ): void {
   const operations = configuration.operations ?? []
@@ -748,7 +900,7 @@ function validatePressOperations(
  * @example validateTypedTexts(configuration, context) // adds an issue at ['operations', 0, 'typing'] for a text of 60 characters
  */
 function validateTypedTexts(
-  configuration: z.infer<typeof operationsConfigurationShape>,
+  configuration: VersionThreeConfiguration,
   context: z.RefinementCtx,
 ): void {
   for (const [index, operation] of (configuration.operations ?? []).entries()) {
@@ -771,7 +923,7 @@ function validateTypedTexts(
  * @example validateReverseProxy({ adapter: 'vite-dev', reverseProxy: { … }, … }, context) // adds an issue at ['reverseProxy']
  */
 function validateReverseProxy(
-  configuration: z.infer<typeof operationsConfigurationShape>,
+  configuration: VersionThreeConfiguration,
   context: z.RefinementCtx,
 ): void {
   const { reverseProxy } = configuration
@@ -808,21 +960,32 @@ function validateReverseProxy(
     })
 }
 
+/** The adapters whose dev server a `devServer` declaration speaks to, each with the adapter whose start-script grammar reads its `command`: the page of a Laravel application is served by the project's own Vite. */
+const DEV_SERVER_GRAMMARS: ReadonlyMap<
+  string,
+  Parameters<typeof refusedDevServerCommand>[0]
+> = new Map([
+  ['vite-dev', 'vite-dev'],
+  ['react-scripts-dev', 'react-scripts-dev'],
+  [LARAVEL_ADAPTER, 'vite-dev'],
+])
+
 /**
- * Refuses `devServer` under any adapter but `vite-dev` and `react-scripts-dev`, and a `devServer.command` that is not one start command of the declared adapter, read with the grammar of its start script.
+ * Refuses `devServer` under any adapter but `vite-dev`, `react-scripts-dev` and `laravel-dev`, and a `devServer.command` that is not one start command of the declared adapter, read with the grammar of its start script.
  * Called by {@link validateOperations}; whether the project's own script needs the command is decided at the start.
  * @param configuration - A parsed version 3 configuration.
  * @param context - The refinement context that receives one issue per violation, each naming its field.
  * @example validateDevServer({ adapter: 'vite-dev', devServer: { command: 'node dev.mjs' }, … }, context) // adds an issue at ['devServer', 'command']
  */
 function validateDevServer(
-  configuration: z.infer<typeof operationsConfigurationShape>,
+  configuration: VersionThreeConfiguration,
   context: z.RefinementCtx,
 ): void {
   const { adapter, devServer } = configuration
   if (devServer === undefined) return
   // Every other adapter refuses the key exactly as an unknown key of the strict shape.
-  if (adapter !== 'vite-dev' && adapter !== 'react-scripts-dev') {
+  const grammar = DEV_SERVER_GRAMMARS.get(adapter)
+  if (grammar === undefined) {
     context.addIssue({
       code: 'unrecognized_keys',
       keys: ['devServer'],
@@ -831,12 +994,12 @@ function validateDevServer(
     return
   }
   if (devServer.command === undefined) return
-  const refused = refusedDevServerCommand(adapter, devServer.command)
+  const refused = refusedDevServerCommand(grammar, devServer.command)
   if (refused.length > 0)
     context.addIssue({
       code: 'custom',
       path: ['devServer', 'command'],
-      message: `expected the one command that starts the server, such as ${adapter === 'vite-dev' ? '"vite" or "vp dev"' : '"react-scripts start"'}; it holds ${refused.join('; ')}.`,
+      message: `expected the one command that starts the server, such as ${grammar === 'vite-dev' ? '"vite" or "vp dev"' : '"react-scripts start"'}; it holds ${refused.join('; ')}.`,
     })
 }
 
@@ -848,7 +1011,7 @@ function validateDevServer(
  * @example validateOperations(configuration, context) // adds an issue at ['operations', 1, 'title'] for a repeated title
  */
 function validateOperations(
-  configuration: z.infer<typeof operationsConfigurationShape>,
+  configuration: VersionThreeConfiguration,
   context: z.RefinementCtx,
 ): void {
   // Only a vite-dev, react-scripts-dev, next-dev-webpack or static-page configuration declares `library`; every other adapter refuses it exactly as an unknown key of the strict shape.
@@ -902,16 +1065,18 @@ function validateOperations(
  * @param value - The stop's `afterOperation` (1 or more).
  * @param field - The dotted configuration path of that field.
  * @param participant - The stop's participant; a server stop may use afterOperation 0, and so may a browser stop under adapter next-dev-webpack.
+ * @param adapter - The configuration's adapter; under `laravel-dev` no stop may use afterOperation 0.
  * @returns The refusal sentence; a browser stop is told to declare the operations only.
- * @example describeOmittedOperationsRefusal(1, 'configuration.afterOperation', 'browser') // '… but operations is omitted; declare the operations.'
+ * @example describeOmittedOperationsRefusal(1, 'configuration.afterOperation', 'browser', 'vite-dev') // '… but operations is omitted; declare the operations.'
  */
 function describeOmittedOperationsRefusal(
   value: number,
   field: string,
   participant: Participant,
+  adapter: string,
 ): string {
   const advice =
-    participant === 'server'
+    participant === 'server' && adapter !== LARAVEL_ADAPTER
       ? 'declare the operations, or use afterOperation 0 on every server stop.'
       : 'declare the operations.'
   return `afterOperation ${value} is declared at ${field}, but operations is omitted; ${advice}`
@@ -933,6 +1098,8 @@ function describeEntryStopRefusals(
   }[],
   adapter: string,
 ): (string | undefined)[] {
+  // No stop of a laravel-dev run may stand at the entry load; validateLaravelStops says so for both participants.
+  if (adapter === LARAVEL_ADAPTER) return declared.map(() => undefined)
   let hasEntryBrowserStop = false
   return declared.map(({ path, value, participant }) => {
     if (value !== 0) return undefined
@@ -959,7 +1126,7 @@ function describeEntryStopRefusals(
  * @example validateStopAfterOperations({ participant: 'browser', afterOperation: 0, … }, context) // adds an issue at ['afterOperation']
  */
 function validateStopAfterOperations(
-  configuration: z.infer<typeof operationsConfigurationShape>,
+  configuration: VersionThreeConfiguration,
   context: z.RefinementCtx,
 ): void {
   const declared = [
@@ -1003,7 +1170,12 @@ function validateStopAfterOperations(
         path,
         message:
           configuration.operations === undefined
-            ? describeOmittedOperationsRefusal(value, field, participant)
+            ? describeOmittedOperationsRefusal(
+                value,
+                field,
+                participant,
+                configuration.adapter,
+              )
             : `afterOperation ${value} is declared at ${field}, but the run declares ${operationCount} operations.`,
       })
     // A later stop cannot belong to an earlier operation than the stop before it: the stops are taken in declared order.
@@ -1069,7 +1241,7 @@ function refuseBrowserOnlyServerParticipants(
   configuration:
     | z.infer<typeof repositoryConfigurationShape>
     | z.infer<typeof crossRuntimeConfigurationShape>
-    | z.infer<typeof operationsConfigurationShape>,
+    | VersionThreeConfiguration,
   context: z.RefinementCtx,
 ): void {
   if (
@@ -1211,7 +1383,7 @@ function validateInspections(
   configuration:
     | z.infer<typeof repositoryConfigurationShape>
     | z.infer<typeof crossRuntimeConfigurationShape>
-    | z.infer<typeof operationsConfigurationShape>,
+    | VersionThreeConfiguration,
   context: z.RefinementCtx,
 ): void {
   refuseBrowserOnlyServerParticipants(configuration, context)
@@ -1271,15 +1443,71 @@ export const operationsRepositoryConfigSchema =
     validateOperations(configuration, context)
   })
 /**
- * The configuration `codebook_start` accepts for the `repository-browser` profile: versions 1 to 3, where version 3 may declare `packageRoot` (`next-dev-webpack`, `vite-dev` and `react-scripts-dev`; versions 1 and 2 have no such field and refuse it as an unknown key).
- * Why it exists: the start, its idempotency intent, the help's `configurationSchema` and the source preparation must admit a nested Next app, while a saved study of formats 3 to 8 must not ({@link retainedRepositoryConfigSchema}).
- * Read by the start schemas in `schemas.ts`, the help resource and {@link prepareRepositoryStudy}.
- * @example liveRepositoryConfigSchema.parse({ version: 3, adapter: 'next-dev-webpack', packageRoot: 'examples/app', ... }) // accepted
+ * The version 3 configuration of a `laravel-dev` run (API {@link LARAVEL_API}).
+ *
+ * Read by a start that declares the adapter ({@link startSchema}), as a member of {@link liveRepositoryConfigSchema} and of {@link studyConfigurationSchema}; `codebook://help/laravel-dev` publishes it as {@link publishedLaravelConfigSchema}.
+ * @example laravelRepositoryConfigSchema.parse({ version: 3, adapter: 'laravel-dev', phpServer: { env: { QUEUE_CONNECTION: 'sync' } }, … }) // accepted
  */
-export const liveRepositoryConfigSchema = z.union([
+export const laravelRepositoryConfigSchema =
+  laravelConfigurationShape.superRefine((configuration, context) => {
+    validateInspections(configuration, context)
+    validateOperations(configuration, context)
+    validateLaravelStops(configuration, context)
+  })
+/** Where a stop of a `laravel-dev` run may wait: the entry load pauses nowhere there ({@link validateLaravelStops}). */
+const laravelAfterOperationSchema = z
+  .number()
+  .int()
+  .min(1)
+  .max(REPOSITORY_OPERATION_LIMIT)
+/**
+ * The shape of a `laravel-dev` configuration as a chat reads it: what {@link laravelRepositoryConfigSchema} accepts, without the fields that a start refuses under this adapter (`library`, `apiServer`, `reverseProxy`), without `afterOperation` 0 and with `operations` required, since every stop follows one.
+ *
+ * Why it is not the checked schema itself: the checked one keeps those fields, so that every version 3 configuration has one type and a declared one is refused with its own sentence; published, they read as an offer.
+ * Read by `codebook://help/laravel-dev` for its `configurationSchema`; nothing is parsed with it.
+ * @example 'library' in publishedLaravelConfigSchema.shape // => false
+ */
+export const publishedLaravelConfigSchema = laravelConfigurationShape
+  .omit({ library: true, apiServer: true, reverseProxy: true })
+  .extend({
+    operations: laravelConfigurationShape.shape.operations.unwrap(),
+    afterOperation: laravelAfterOperationSchema,
+    additionalStops: z
+      .array(
+        operationsAdditionalStopSchema.extend({
+          inspections: laravelStopInspectionsSchema,
+          afterOperation: laravelAfterOperationSchema,
+        }),
+      )
+      .max(CONFIGURED_OBSERVATION_LIMIT - 1)
+      .optional(),
+    devServer: devServerDeclarationSchema
+      .optional()
+      .describe(
+        'Speaks to the project\'s own Vite. Declare it only when Vite does not start as the dev script of package.json says: with command for a script that wraps it (concurrently "php artisan serve" "vite" needs command "vite"), or with env for a variable that the Vite config reads. PHP takes its variables from phpServer.env.',
+      ),
+  })
+/**
+ * The configurations of every adapter whose page a JavaScript server or Codebook itself serves: all but `laravel-dev`.
+ *
+ * Why it stands apart: a `laravel-dev` configuration is as long as a version 3 one, so publishing both together would double what every chat carries of `codebook_start`, and each refusal would name the other's fields beside its own.
+ * Read by {@link startSchema} for the published input and the refusals of these adapters, by `codebook://help/repository-browser` for its `configurationSchema`, and by {@link liveRepositoryConfigSchema} and {@link retainedRepositoryConfigSchema}.
+ * @example javaScriptServerConfigSchema.safeParse({ version: 3, adapter: 'laravel-dev', … }).success // => false
+ */
+export const javaScriptServerConfigSchema = z.union([
   repositoryConfigSchema,
   crossRuntimeRepositoryConfigSchema,
   operationsRepositoryConfigSchema,
+])
+/**
+ * The configuration `codebook_start` accepts for the `repository-browser` profile: versions 1 to 3, where version 3 may declare `packageRoot` (`next-dev-webpack`, `vite-dev` and `react-scripts-dev`; versions 1 and 2 have no such field and refuse it as an unknown key).
+ * Why it exists: the start, its idempotency intent and the source preparation must admit a nested Next app, while a saved study of formats 3 to 8 must not ({@link retainedRepositoryConfigSchema}).
+ * Read by {@link startIntentSchema} and {@link prepareRepositoryStudy}; what a chat sees of it is {@link javaScriptServerConfigSchema} and {@link publishedLaravelConfigSchema}.
+ * @example liveRepositoryConfigSchema.parse({ version: 3, adapter: 'next-dev-webpack', packageRoot: 'examples/app', ... }) // accepted
+ */
+export const liveRepositoryConfigSchema = z.union([
+  ...javaScriptServerConfigSchema.options,
+  laravelRepositoryConfigSchema,
 ])
 /** Why every older retained variant refuses a `static-page` configuration: a run that declares that adapter is saved as format 23 only. */
 const FORMAT_23_ONLY_MESSAGE =
@@ -1293,9 +1521,9 @@ const FORMAT_25_ONLY_MESSAGE =
 const FORMAT_22_ONLY_MESSAGE = 'Only a study of format 22 keeps a reverseProxy.'
 /**
  * The configuration of a study of formats 3 to 8: versions 1 to 3 as before, and none of them may carry a `packageRoot` (the field exists only in format 9, see {@link packageRootRepositoryConfigSchema}).
- * The explicit refusal keeps formats 3 to 8 closed although the live version 3 shape ({@link liveRepositoryConfigSchema}) has an optional `packageRoot`.
+ * The explicit refusal keeps formats 3 to 8 closed although the live version 3 shape ({@link javaScriptServerConfigSchema}) has an optional `packageRoot`; a `laravel-dev` configuration is no member at all, since only format 33 keeps one.
  */
-export const retainedRepositoryConfigSchema = liveRepositoryConfigSchema
+export const retainedRepositoryConfigSchema = javaScriptServerConfigSchema
   .refine(
     (configuration) => !('packageRoot' in configuration),
     'Only a study of format 9 keeps a packageRoot.',
@@ -1423,7 +1651,7 @@ function declaresNoLibrary(configuration: { library?: unknown }): boolean {
  * @example validateRetainedStudyConfiguration(configuration, context) // adds issues for a broken inspection
  */
 function validateRetainedStudyConfiguration(
-  configuration: z.infer<typeof operationsConfigurationShape>,
+  configuration: VersionThreeConfiguration,
   context: z.RefinementCtx,
 ): void {
   validateInspections(configuration, context)
@@ -1711,7 +1939,7 @@ const entryBrowserRepositoryConfigSchema = operationsRepositoryConfigSchema
     originIsCanonical,
     'A format 25 study keeps the reverseProxy origin in canonical spelling.',
   )
-/** Every configuration a saved study can hold: the retained union of formats 3 to 8, the format 9 package-root variant (Next), the format 10 package-root variant (Vite), the format 11 variant (react-scripts), the format 15 variant (Expo web), the format 16 variant (Vite with a library), the format 17 variant (react-scripts with a library) the format 18 variant (Next with a library) the format 19 variant (Expo web with an apiServer) the format 20 variant (Vite with an apiServer) the format 21 variant (a press) the format 22 variant (a reverseProxy) the format 24 variant (a stop hold) or the format 25 variant (a browser stop at the entry load). */
+/** Every configuration a saved study can hold: the retained union of formats 3 to 8, the format 9 package-root variant (Next), the format 10 package-root variant (Vite), the format 11 variant (react-scripts), the format 15 variant (Expo web), the format 16 variant (Vite with a library), the format 17 variant (react-scripts with a library) the format 18 variant (Next with a library) the format 19 variant (Expo web with an apiServer) the format 20 variant (Vite with an apiServer) the format 21 variant (a press) the format 22 variant (a reverseProxy) the format 24 variant (a stop hold) the format 25 variant (a browser stop at the entry load) or the configuration of a `laravel-dev` run, which only a study of format 33 may hold ({@link isReadableStudyFormatOfConfiguration}). */
 export const studyConfigurationSchema = z.union([
   retainedRepositoryConfigSchema,
   packageRootRepositoryConfigSchema,
@@ -1728,14 +1956,18 @@ export const studyConfigurationSchema = z.union([
   staticPageRepositoryConfigSchema,
   holdRepositoryConfigSchema,
   entryBrowserRepositoryConfigSchema,
+  laravelRepositoryConfigSchema,
 ])
 export type RepositoryConfiguration = z.infer<typeof repositoryConfigSchema>
-export type RetainedRepositoryConfiguration = z.infer<
-  typeof retainedRepositoryConfigSchema
->
-export type OperationsRepositoryConfiguration = z.infer<
-  typeof operationsRepositoryConfigSchema
->
+/** Any configuration a run seals or a saved study holds. */
+export type RetainedRepositoryConfiguration =
+  | RepositoryConfiguration
+  | z.infer<typeof crossRuntimeRepositoryConfigSchema>
+  | VersionThreeConfiguration
+/** The configuration of a `laravel-dev` run, as its servers read it. */
+export type LaravelConfiguration = z.infer<typeof laravelConfigurationShape>
+/** Any version 3 configuration, a `laravel-dev` one included; `adapter` tells them apart. */
+export type OperationsRepositoryConfiguration = VersionThreeConfiguration
 export type RepositoryOperation = z.infer<typeof repositoryOperationSchema>
 export type RepositoryInspection = z.infer<typeof repositoryInspectionSchema>
 export type RepositoryCondition = z.infer<typeof repositoryConditionSchema>

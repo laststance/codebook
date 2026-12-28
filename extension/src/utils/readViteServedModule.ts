@@ -30,7 +30,7 @@ import { viteModuleUrl, type ViteModuleAddress } from './viteModuleUrl'
 const INLINE_MAP =
   /^\/\/# sourceMappingURL=data:application\/json(?:;charset=utf-8)?;base64,([A-Za-z\d+/=]+)$/gm
 
-/** The flat version 3 map a dev server serves, shared by the Vite and react-scripts seals. */
+/** The flat version 3 map a dev server serves, shared by the Vite and react-scripts seals, and widened by {@link placesInBuiltScript} for a build's. */
 export const servedMapSchema = z.object({
   version: z.literal(3),
   file: z.string().optional(),

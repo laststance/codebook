@@ -140,6 +140,13 @@ export type StopNumber = Named<number, 'StopNumber'>
 export type OperationNumber = Named<number, 'OperationNumber'>
 
 /**
+ * The number of a request among those the page sent to its application after one operation and before the next one, counted from 1 in the order it sent them. Each hop of a redirect counts, since the server serves each anew.
+ * Made when the browser reports the request's start ({@link RouteHandlerRequests}); a pause in PHP is saved with it.
+ * @example 2 // the `GET /orders/61` behind the answer of `POST /orders`
+ */
+export type RequestNumber = Named<number, 'RequestNumber'>
+
+/**
  * A thread of a debug session (`DebugProtocol.Thread.id`); it holds for that session only.
  * Made by the debug adapter.
  * @example 1

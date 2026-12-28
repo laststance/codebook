@@ -47,7 +47,7 @@ const valueOf = (
 
 /** The answer that a path has none. */
 const missing = (
-  why: 'not-set' | 'no-such-member' | 'lazy-object',
+  why: 'not-set' | 'answered-by-code' | 'no-such-member' | 'lazy-object',
   walked = 0,
 ): PhpReadAnswer => ({
   kind: 'value',
@@ -120,6 +120,10 @@ test('a path goes to the reader as data, with the bounds of an answer', async ()
         '_REQUEST',
         '_ENV',
       ],
+      secretHolders: [
+        'Illuminate\\Encryption\\Encrypter',
+        'Illuminate\\Session\\Store',
+      ],
     },
   ])
 })
@@ -159,6 +163,33 @@ test('a declared path without a value says why, at the step that has none', asyn
       'could not be read: PHP answered another question',
     ].map((missing) => ({ missing })),
   )
+})
+
+// Value: protects=a chat with a question about a class that answers for its names by code asks at most a few times and never for a path no declaration takes; fails_when=the reader asks for a path of four members, goes on after it found the value, or tells the chat to look at a later line; no_claim=what stands in such an object (phpReaderObjects.test.ts)
+test('a name that a class answers by code leads to the member that holds it, as far as a path may go', async () => {
+  // Arrange
+  const inModel = pauseWith(
+    missing('answered-by-code', 1),
+    missing('not-set', 2),
+    valueOf(tea, [{}, {}]),
+  )
+  const tooDeep = pauseWith(missing('answered-by-code', 3))
+  const pathsOf = ({ questions }: typeof inModel) =>
+    questions.map(({ path }) => (path as unknown[]).length)
+
+  // Act
+  const found = await inModel.reader.at('$order->user')
+  const none = await tooDeep.reader.at('$this->rows[0]->user')
+
+  // Assert
+  const why =
+    'could not be read: the object has no such property, and its class answers for one by code of the program (__get), which Codebook does not run'
+  assert.deepEqual(found, {
+    missing: `${why}; $order->relations['user'] holds what it answers from, so name that path`,
+  })
+  assert.deepEqual(pathsOf(inModel), [2, 3, 3])
+  assert.deepEqual(none, { missing: why })
+  assert.deepEqual(pathsOf(tooDeep), [4])
 })
 
 // Value: protects=the learner from values of an earlier pause; fails_when=a reader whose process went on gives a value or a reason that sounds like one of the program's; no_claim=when the evaluator knows it

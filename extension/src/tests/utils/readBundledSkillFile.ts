@@ -16,6 +16,7 @@ export const SKILL_REFERENCES: readonly `references/${string}.md`[] = [
     (name) => `references/${name.replace(/\.md$/, '')}.md` as const,
   ),
   'references/explainer-recorded.md',
+  'references/laravel-runs.md',
 ]
 
 /** The files of the bundled Codebook skill, by their path inside `skills/codebook`: the entry every chat loads, then the references it routes to. */

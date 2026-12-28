@@ -41,10 +41,10 @@ function beginOf(text: string, at: number, secret: PhpSecretText): number {
 }
 
 /**
- * Finds the secrets of a `php-test` run in a text, however PHP wrote them ({@link readPhpSecretAt}).
+ * Finds the secrets of a run of PHP in a text, however PHP wrote them ({@link readPhpSecretAt}).
  *
  * Why it exists: values, output, errors and the names of data sets hide the same secrets, and the output needs to know besides where one has begun that the next chunk completes ({@link createFoundValueMaskStage}).
- * Made by {@link PhpRunSecrets} from what it read, and again when it read more. A text is gone through once; only a place where a secret can begin costs more, up to the length of the secret.
+ * Made by {@link PhpRunSecrets} from what it read, and again when it read more; what the run itself brings is added. A text is gone through once; only a place where a secret can begin costs more, up to the length of the secret.
  *
  * @example new PhpSecretFinder(['summer&<88']).mask('{"x":"summer&\\u003C88"}') // => '{"x":"[masked]"}'
  */
@@ -61,6 +61,11 @@ export class PhpSecretFinder {
 
   /** @param secrets - The secrets as they are; an empty one is left out. */
   constructor(secrets: Iterable<string>) {
+    this.add(secrets)
+  }
+
+  /** Adds secrets that were not among those before; a request of a web server brings new ones each time. */
+  add(secrets: Iterable<string>): void {
     for (const text of new Set(secrets)) {
       if (text === '') continue
       const secret = new PhpSecretText(text)

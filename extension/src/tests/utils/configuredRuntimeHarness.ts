@@ -7,6 +7,7 @@ import { runInNewContext } from 'node:vm'
 import type { DebugSession, DebugSessionOptions } from 'vscode'
 
 import type { ConfiguredBrowserRun } from '../../configuredBrowserRun'
+import type { LaravelRunParts } from '../../configuredBrowserRun/laravelRunParts'
 import { configuredDefinitionSchema } from '../../configuredStudySchemas'
 import {
   CROSS_RUNTIME_CONFIG_VERSION,
@@ -14,6 +15,7 @@ import {
   SECRET_FRAME_OBSERVER_GLOBAL,
   REPOSITORY_LITERAL_LIMIT_CHARS,
 } from '../../constants'
+import type { DevelopmentServerAdapter } from '../../developmentServerAdapter'
 import { StudyError } from '../../errors'
 import type * as OwnedRepositoryBreakpointModule from '../../ownedRepositoryBreakpoint'
 import type { BundleSource } from '../../repositoryBundle'
@@ -272,7 +274,18 @@ export async function configuredRuntimeHarness(
     /** Makes the mocked port check refuse as a taken declared port does, so a test can prove what happens before it. */
     declaredPortTaken?: boolean
     /** Runs the configuration on the Vite adapter: its stand-in starts the stub server, serves the sealed module at its owned address and loads the entry page once. */
-    adapter?: 'vite-dev' | 'expo-web-dev'
+    adapter?: 'vite-dev' | 'expo-web-dev' | 'laravel-dev'
+    /** Laravel's side of a `laravel-dev` run, made from the stand-in Vite adapter of this harness, and the origin PHP serves the page at; the page's modules stay at the stand-in Vite's. */
+    laravel?: {
+      pageOrigin: string
+      partsOf: (vite: DevelopmentServerAdapter) => LaravelRunParts
+      /** The status with which the application answers the browser's own load of the entry page; 200 by default. */
+      pageStatus?: number
+      /** Where the entry page sends the run's browser, when nobody answers there; the browser then shows its own error page. */
+      pageLeadsTo?: string
+      /** The value of the cookie that the browser sends with that load; none by default. */
+      pageCookie?: string
+    }
     /**
      * A version 3 `expo-web-dev` or `vite-dev` run that declares `apiServer` (Cycle 0099, 0100): the declaration retained in the configuration and the stand-in of the `ownedApiServer` module the run loads, so no API process starts ({@link apiServerRunHarness}). Only with `packageRoot`. The optional `vite` knob serves the Vite stand-in: the dev script's `--port` (`scriptPort`), the port the stand-in server listens on (`port`) and, when `declared` is set, the facts the launcher reports before Vite's own port check.
      */
@@ -427,6 +440,8 @@ export async function configuredRuntimeHarness(
     holdRecordingHistoryEnd?: boolean
     /** Makes the stand-in browser's `recordCapture` ask the run's secret frame gate for its verdict, as the real browser does; a withheld image becomes a recording gap. Without it the stand-in keeps every image ('pass'). */
     consultSecretFrameGate?: boolean
+    /** Says whether the stand-in page leaves the questions of the run's secret frame gate without an answer now, as Chrome does while the main frame waits for its next document; the question then fails as one that ran out of time. */
+    isGateUnanswered?: () => boolean
     /** Makes the stand-in server's readiness check (`ready` and `readyEntry`) reject with this message, as a server that exits before it listens does. */
     launchFailure?: string
     /** Makes the stand-in server's `listening` wait take this long, as a Next start that listens late after the spawn. */
@@ -466,6 +481,8 @@ export async function configuredRuntimeHarness(
      * Moves the cited source `src/mode.ts` (the study's second anchor) to this repository-relative path and makes every additional stop declare that file, so one run can hold a stop in the first file and stops in a second one (such as a library browser stop beside a server stop in the app's own page). Only in a version 3 run with `operations`; by default every additional stop stays in the first file.
      */
     additionalStopFile?: string
+    /** With `additionalStopFile`: that file's text, so stops can lie on lines of their own; the second source's single line by default. */
+    additionalStopFileText?: string
     /** With `additionalStopFile`: the additional stops (0-based) declared in that file; the others stay in the first file. Default: every additional stop. */
     additionalStopFileStops?: number[]
     /** With `additionalStopFile` in a run of the Vite stand-in: the page has not loaded that file, as one that runs on the server only. It is sealed under an address of its own, which no script carries until {@link loadStopFile} is called. */
@@ -508,6 +525,8 @@ export async function configuredRuntimeHarness(
       | 'world-refused'
       | 'world-without-id'
       | 'frame-tree-without-frame'
+    /** The body of every answer the page got (`Network.getResponseBody`); without it the page has none any more. */
+    responseBody?: string
     /** Makes the stand-in page refuse `Network.enable` with this message, as an editor's page channel without the Network domain does; by default the page enables it. */
     networkEnableRefusal?: string
     /** How the stand-in page answers the flush before a pause's `pageRequests` fact (the run's only quiet `Performance.getMetrics`): `timed-out` fails it with the client's timeout error, as an answer later than its bound does; `refused` fails it with an error answer. By default it answers at once. */
@@ -604,6 +623,13 @@ export async function configuredRuntimeHarness(
     const descriptor = reference.descriptor!
     descriptor.anchors[1]!.path = options.additionalStopFile
     descriptor.sources[1]!.path = options.additionalStopFile
+    if (options.additionalStopFileText !== undefined) {
+      const text = options.additionalStopFileText
+      const hash = sha256(text)
+      const lineCount = text.split('\n').length
+      Object.assign(descriptor.sources[1]!, { text, hash, lineCount })
+      Object.assign(descriptor.anchors[1]!, { hash, endLine: lineCount })
+    }
     descriptor.citationContext = citationContext(descriptor.anchors)
   }
   // A nested Next app: the stops keep repository-relative paths, the package-relative path is what Next prints.
@@ -958,7 +984,9 @@ export async function configuredRuntimeHarness(
     assertedWorkspace: { workspace: string; packageRoot?: string }[]
     started: { workspace: string; packageRoot?: string; library?: unknown }[]
     sealed: { workspace: string; packageRoot?: string; sourcePath: string }[]
-  } = { assertedWorkspace: [], started: [], sealed: [] }
+    /** The origin each stop's module was read from. */
+    sealedFrom: string[]
+  } = { assertedWorkspace: [], started: [], sealed: [], sealedFrom: [] }
   const releases: string[] = [],
     mouse: { type?: string; timeout?: number }[] = [],
     keys: { type?: string; key?: string }[] = [],
@@ -1108,11 +1136,13 @@ export async function configuredRuntimeHarness(
     options.serverOrigin ??
     'http://127.0.0.1:4321'
   // The loopback name the browser opens the owned server by; a Vite library stop's server listens on a free port.
-  const localhostOrigin = options.reverseProxy
-    ? options.reverseProxy.declaration.origin
-    : viteLibrary
-      ? `http://localhost:${new URL(serverOrigin).port}`
-      : 'http://localhost:4321'
+  const localhostOrigin = options.laravel
+    ? options.laravel.pageOrigin
+    : options.reverseProxy
+      ? options.reverseProxy.declaration.origin
+      : viteLibrary
+        ? `http://localhost:${new URL(serverOrigin).port}`
+        : 'http://localhost:4321'
   const savedLease: SavedSessionRunLease = {
     profile: '/stand-in/Application Support/sign-in-profiles/0123abcd',
     setupAt: '2026-11-02T00:00:00.000Z',
@@ -1164,6 +1194,7 @@ export async function configuredRuntimeHarness(
     bound = false,
     rejectBinding = false,
     pageOrigin =
+      options.laravel?.pageOrigin ??
       options.reverseProxy?.declaration.origin ??
       viteLibrary?.server.origin ??
       'http://127.0.0.1:4321',
@@ -2055,6 +2086,8 @@ export async function configuredRuntimeHarness(
         method === 'Runtime.evaluate' &&
         parameters?.expression?.includes(SECRET_FRAME_OBSERVER_GLOBAL)
       ) {
+        if (options.isGateUnanswered?.())
+          throw new CdpRequestTimeoutError('Runtime.evaluate')
         const expression = parameters.expression
         if (expression.startsWith('window['))
           return {
@@ -2178,6 +2211,37 @@ export async function configuredRuntimeHarness(
             })
           })
         }
+        // PHP answers the document before the browser commits it.
+        if (options.laravel?.pageLeadsTo) {
+          // Nobody answers there, so the redirect is the last the browser tells of this document.
+          listeners.get('Network.requestWillBeSent')?.({
+            requestId: 'entry-document',
+            type: 'Document',
+            request: { url: options.laravel.pageLeadsTo, method: 'GET' },
+            redirectResponse: { status: 302, url: String(parameters?.url) },
+          })
+        } else if (options.laravel) {
+          const requestId = 'entry-document'
+          const { pageCookie } = options.laravel
+          listeners.get('Network.requestWillBeSentExtraInfo')?.({
+            requestId,
+            headers: {},
+            associatedCookies: pageCookie
+              ? [{ blockedReasons: [], cookie: { value: pageCookie } }]
+              : [],
+          })
+          listeners.get('Network.responseReceived')?.({
+            requestId,
+            loaderId: requestId,
+            type: 'Document',
+            response: {
+              status: options.laravel.pageStatus ?? 200,
+              url: String(parameters?.url),
+              mimeType: 'text/html',
+            },
+          })
+          listeners.get('Network.loadingFinished')?.({ requestId })
+        }
         // The page commits now; the commit event, and with 'answer-and-event' the answer too, reach the run only when the test reports them.
         if (options.lateCommitReport && options.serverRuntime) {
           const url = String(parameters?.url)
@@ -2290,6 +2354,11 @@ export async function configuredRuntimeHarness(
             },
           }
         }
+      }
+      if (method === 'Network.getResponseBody') {
+        if (options.responseBody === undefined)
+          throw new Error('No resource with given identifier found')
+        return { body: options.responseBody, base64Encoded: false }
       }
       if (method === 'Page.captureScreenshot') {
         screenshotCount += 1
@@ -2818,6 +2887,8 @@ export async function configuredRuntimeHarness(
   const breakpointModule = await loadModule<
     typeof OwnedRepositoryBreakpointModule
   >(resolve(__dirname, '../../ownedRepositoryBreakpoint.js'), { vscode })
+  // The stand-in Vite, which a `laravel-dev` run gets through Laravel's side.
+  let viteAdapter: object = {}
   const runtimeModule = await loadBrowserRun(
     withExpoStandIns(options, {
       vscode,
@@ -3069,7 +3140,7 @@ export async function configuredRuntimeHarness(
         },
       },
       './viteDevAdapter': {
-        VITE_DEV_ADAPTER: {
+        VITE_DEV_ADAPTER: (viteAdapter = {
           ...viteDevAdapter.VITE_DEV_ADAPTER,
           assertWorkspace: async (
             workspace: string,
@@ -3077,7 +3148,7 @@ export async function configuredRuntimeHarness(
             _signal: AbortSignal,
             _nextPackage?: unknown,
             vitePackage?: { packageRoot: string },
-          ) => {
+          ): Promise<void> => {
             viteRequests.assertedWorkspace.push({
               workspace,
               packageRoot: vitePackage?.packageRoot,
@@ -3161,7 +3232,10 @@ export async function configuredRuntimeHarness(
               optimizedLibrary: false,
             }
           },
-          waitForServerSettled: async (_app: unknown, timeoutMs: number) => {
+          waitForServerSettled: async (
+            _app: unknown,
+            timeoutMs: number,
+          ): Promise<void> => {
             settledQuestions += 1
             settledTimeoutsMs.push(timeoutMs)
             await Promise.race([
@@ -3187,6 +3261,7 @@ export async function configuredRuntimeHarness(
               packageRoot: request.vitePackage?.packageRoot,
               sourcePath: request.source.path,
             })
+            viteRequests.sealedFrom.push(request.ownedOrigin)
             sealReads += 1
             // A library stop is sealed by the real adapter from the loopback server; the page then announces the module under its sealed address.
             if (request.viteLibrary) {
@@ -3226,7 +3301,7 @@ export async function configuredRuntimeHarness(
               discovery: {},
             }
           },
-        },
+        }),
       },
       './runtimeSupport/utils/waitUntil': {
         waitUntil: async <Value>(
@@ -3348,6 +3423,13 @@ export async function configuredRuntimeHarness(
       signInDeclarations.push(reverseProxy)
     },
     ...(options.reverseProxy ? { reverseProxy: reverseProxyStandIns } : {}),
+    ...(options.laravel
+      ? {
+          laravel: options.laravel.partsOf(
+            viteAdapter as DevelopmentServerAdapter,
+          ),
+        }
+      : {}),
     ...(options.libraryRoute
       ? { viteLibrary: options.libraryRoute.dependencies }
       : {}),

@@ -3,8 +3,8 @@ import { test } from 'node:test'
 
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { PageRequestStamps } from '../utils/pageRequestStamps'
-import { viteServerHitVerdictOf } from '../utils/viteServerHitVerdictOf'
-import { viteServerRequestFactOf } from '../utils/viteServerRequestFactOf'
+import { servedRequestFactOf } from '../utils/servedRequestFactOf'
+import { servedRequestVerdictOf } from '../utils/servedRequestVerdictOf'
 
 const ORIGIN = 'http://localhost:5173'
 
@@ -193,11 +193,14 @@ function recorded(address: string) {
   const url = new URL(address, ORIGIN)
   return {
     id: '1',
+    requestId: '1',
     method: 'GET',
     pathname: url.pathname,
     target: url.pathname + url.search,
     url,
     window: 1,
+    requestNumber: 1,
+    placeAmongAlike: 1,
     startedAtMs: 0,
     wallTimeMs: 0,
   }
@@ -207,12 +210,12 @@ function recorded(address: string) {
 test('a hit before the operation was sent and a second hit of the same request are resumed', () => {
   // Arrange / Act
   const verdicts = [
-    viteServerHitVerdictOf({
+    servedRequestVerdictOf({
       request: undefined,
       operationIndex: 2,
       operationsDispatched: 1,
     }),
-    viteServerHitVerdictOf({
+    servedRequestVerdictOf({
       request: recorded('/api/notes'),
       operationIndex: 1,
       operationsDispatched: 1,
@@ -230,11 +233,12 @@ test('a hit before the operation was sent and a second hit of the same request a
 test('the path of a pause is hidden by a mask of the whole address, and kept as it was sent otherwise', () => {
   // Arrange
   const pathOf = (address: string, hidden: string): string => {
-    const fact = viteServerRequestFactOf(recorded(address), {
+    const fact = servedRequestFactOf(recorded(address), {
       operation: 1,
       title: 'Open',
       maskers: [(text) => text.replaceAll(hidden, '[masked]')],
       learnerSecrets: [],
+      server: 'vite',
     })
     return fact.state === 'attributed' ? fact.path : fact.state
   }

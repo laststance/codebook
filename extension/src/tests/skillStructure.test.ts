@@ -120,6 +120,7 @@ test('the references that SKILL.md and its list of patterns name are exactly the
     'explainer-reading.md',
     'explainer-recorded.md',
     'explainer-structure.md',
+    'laravel-runs.md',
     'test-extension-script-runs.md',
     'wiki-recovery.md',
   ])
@@ -133,6 +134,7 @@ test('the references that SKILL.md and its list of patterns name are exactly the
     'explainer-reading.md',
     'explainer-recorded.md',
     'explainer-structure.md',
+    'laravel-runs.md',
     'test-extension-script-runs.md',
     'wiki-recovery.md',
   ])
@@ -162,13 +164,14 @@ test('the docs tests’ list of skill files is SKILL.md plus every file of the r
     'references/explainer-reading.md',
     'references/explainer-recorded.md',
     'references/explainer-structure.md',
+    'references/laravel-runs.md',
     'references/test-extension-script-runs.md',
     'references/wiki-recovery.md',
   ])
 })
 
-// Value: protects=a chat reads one start page before a run's first codebook_start, not the whole help or a reference: a new run takes its profile from the question and codebook_status and its start page from helpUri; a run already in progress takes the profile its run resource holds, and a saved study that of the run it saved; the chat reads the reference of that kind once the run has started, before inspecting, continuing, saving or replaying it and before answering without a run; a stop needs no reference, so a stop the learner asks for, or of a branch whose reference cannot be read, reaches codebook_stop; a web app or server question reads the browser and server runs; an Example app of a library run on the checked-out library reads both references (its pack-route rules sit in the script runs); a test, extension or script question reads the test, extension and script runs; a question that spans two kinds reads both; fails_when=the Run kinds paragraph loses the start page, what the learner hears first, the address of a section or of an error, the run resource's profile, the saved study's profile, a read trigger, the stop-needs-no-reference sentence or the spans-two-kinds sentence, or changes any other word, or the table loses or gains a row, swaps a question cell, or sends a row to another profile or file; no_claim=that a chat picks the right row, reads at those steps or stops a run (native checks)
-test('the run kinds of SKILL.md send each of nine kinds of question to its profile and reference, take the profile of a run already in progress from its run resource and of a saved study from the run it saved, read its start page before the start and that reference before every later step except a stop', async () => {
+// Value: protects=a chat reads one start page before a run's first codebook_start, not the whole help or a reference: a new run takes its profile from the question and codebook_status and its start page from helpUri; a run already in progress takes the profile its run resource holds, and a saved study that of the run it saved; the chat reads the reference of that kind once the run has started, before inspecting, continuing, saving or replaying it and before answering without a run; a stop needs no reference, so a stop the learner asks for, or of a branch whose reference cannot be read, reaches codebook_stop; a web app or server question reads the browser and server runs; a page of a Laravel application reads them with its own reference beside them; an Example app of a library run on the checked-out library reads both references (its pack-route rules sit in the script runs); a test, extension or script question reads the test, extension and script runs; a question that spans two kinds reads both; fails_when=the Run kinds paragraph loses the start page, what the learner hears first, the address of a section or of an error, the run resource's profile, the saved study's profile, a read trigger, the stop-needs-no-reference sentence or the spans-two-kinds sentence, or changes any other word, or the table loses or gains a row, swaps a question cell, or sends a row to another profile or file; no_claim=that a chat picks the right row, reads at those steps or stops a run (native checks)
+test('the run kinds of SKILL.md send each kind of question to its profile and reference, take the profile of a run already in progress from its run resource and of a saved study from the run it saved, read its start page before the start and that reference before every later step except a stop', async () => {
   // Arrange
   const lines = (await readBundledSkillFile('SKILL.md')).split('\n')
   const runKinds = lines.findIndex((line) => line.startsWith('**Run kinds.**'))
@@ -195,17 +198,22 @@ test('the run kinds of SKILL.md send each of nine kinds of question to its profi
   )
   assert.deepEqual(rows, [
     [
-      "The repository's own web app (a page, a screen, signing in, a form, a button) or what its server does for it, or a Node HTTP server or API route asked on its own",
+      "The repository's own web app (a page, a form, signing in) or what its server does for it, or a Node HTTP server or API route asked on its own",
       '`repository-browser`, or `node-server` for a server with no screen',
       '`references/browser-and-server-runs.md`',
     ],
     [
-      'An Example app in a library repository, run on the checked-out library (an Example of a bundler with `library.packageRoot`)',
+      'A page of a Laravel app, and the PHP behind it',
+      '`repository-browser`',
+      '`references/laravel-runs.md`',
+    ],
+    [
+      'An Example app in a library repository, run on the checked-out library (with a bundler: `library.packageRoot`)',
       '`repository-browser`',
       '`references/browser-and-server-runs.md` and `references/test-extension-script-runs.md`',
     ],
     [
-      'A JavaScript or TypeScript test, or library behavior such a test exercises',
+      'A JavaScript or TypeScript test, or library behavior it exercises',
       '`node-test`',
       '`references/test-extension-script-runs.md`',
     ],
@@ -215,7 +223,7 @@ test('the run kinds of SKILL.md send each of nine kinds of question to its profi
       '`references/test-extension-script-runs.md`',
     ],
     [
-      "What a repository's own Node or Bun script does when it runs",
+      'What a Node or Bun script of the repository does',
       '`node-script`',
       '`references/test-extension-script-runs.md`',
     ],

@@ -1,5 +1,8 @@
 import type { API_SERVER_EXITED_VARIANT } from '../apiServerRefusals'
-import type { SignInRequiredReason } from '../constants'
+import type {
+  EVERY_LARAVEL_SERVER_FAILURE_REASON,
+  SignInRequiredReason,
+} from '../constants'
 import type {
   NextPagesFailureVariant,
   NextSetupDeadlineVariant,
@@ -48,6 +51,11 @@ export function formatRefusalFailure(
   code: 'SERVER_EXITED',
   message: string,
   variant: typeof API_SERVER_EXITED_VARIANT,
+): string
+export function formatRefusalFailure(
+  code: 'LARAVEL_SERVER_FAILED',
+  message: string,
+  variant: (typeof EVERY_LARAVEL_SERVER_FAILURE_REASON)[number],
 ): string
 export function formatRefusalFailure(
   code: 'EXPO_WEB_SEAL_FAILED' | 'VITE_SEAL_FAILED',

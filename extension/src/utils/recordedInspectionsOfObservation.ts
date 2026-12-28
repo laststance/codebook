@@ -5,7 +5,9 @@ import {
   parseInspectionIndexRef,
   type DeclaredInspectionSpec,
 } from './format28Fields'
+import { isPhpObservedSource } from './isPhpObservedSource'
 import { maskSavedFacts } from './maskSavedFacts'
+import { shownFactValue } from './shownFactValue'
 
 /** The inspections already derived for an observation, keyed by the observation's own `values` record so the same stop keeps one array. */
 const inspectionsByValues = new WeakMap<
@@ -25,21 +27,24 @@ function resolveFactKey(
   return { mode: name.slice(0, separator), path: name.slice(separator + 1) }
 }
 
-/** Formats one value-mode fact (scalar, null, or `{ type }` marker) into a replay inspection row. */
+/** Formats one value-mode fact (scalar, null, or `{ type }` marker) into a replay inspection row. A value of PHP names no type of its own: `61` is an int there and `1.5` a float, and only the variables beside it say which. */
 function valueRowOfFact(
   path: string,
   fact: ConfiguredObservation['values'][string],
+  isPhp: boolean,
 ): ReplayRecordedInspection {
   // An object or function marker keeps no members, so only its type was recorded.
   if (typeof fact === 'object' && fact !== null)
     return fact.type === 'undefined'
       ? { path, mode: 'value', display: 'undefined', type: 'undefined' }
       : { path, mode: 'type', display: fact.type }
+  // Strings are quoted, as the node histories display them, so a string is told from a number or a keyword.
+  const display = shownFactValue(fact, isPhp) ?? String(fact)
+  if (isPhp) return { path, mode: 'value', display }
   return {
     path,
     mode: 'value',
-    // Strings are quoted, as the node histories display them, so a string is told from a number or a keyword.
-    display: typeof fact === 'string' ? JSON.stringify(fact) : String(fact),
+    display,
     type: fact === null ? 'null' : typeof fact,
   }
 }
@@ -48,12 +53,14 @@ function valueRowOfFact(
  * Turns one recorded fact of a browser observation into the row native "Recorded inspections" lists.
  * @param name - The fact's key: `value:<path>`, `type:<path>`, or Format 28 `inspection:<index>`.
  * @param fact - The recorded fact, already masked.
+ * @param isPhp - Whether the stop paused in PHP, whose values are written already ({@link shownFactValue}).
  * @param stopInspections - Optional declared inspections of the stop, used to distinguish `type:` from `value:` for `inspection:<index>` keys.
  * @returns The inspection row, or `undefined` for a key that names neither mode.
  */
 function inspectionOfFact(
   name: string,
   fact: ConfiguredObservation['values'][string],
+  isPhp: boolean,
   stopInspections?: readonly DeclaredInspectionSpec[],
 ): ReplayRecordedInspection | undefined {
   const { mode, path } = resolveFactKey(name, stopInspections)
@@ -61,7 +68,7 @@ function inspectionOfFact(
   if (mode === 'type' && typeof fact === 'string')
     return { path, mode: 'type', display: fact }
   if (mode !== 'value') return undefined
-  return valueRowOfFact(path, fact)
+  return valueRowOfFact(path, fact, isPhp)
 }
 
 /**
@@ -75,7 +82,10 @@ function inspectionOfFact(
  * recordedInspectionsOfObservation({ values: { 'value:timeApi.reducerPath': 'timeApi' } }) // => [{ path: 'timeApi.reducerPath', mode: 'value', display: '"timeApi"', type: 'string' }]
  */
 export function recordedInspectionsOfObservation(
-  observation: Pick<ConfiguredObservation, 'values' | 'debugger'> | undefined,
+  observation:
+    | (Pick<ConfiguredObservation, 'values' | 'debugger'> &
+        Partial<Pick<ConfiguredObservation, 'source'>>)
+    | undefined,
   stopInspections?: readonly DeclaredInspectionSpec[],
 ): readonly ReplayRecordedInspection[] | undefined {
   // Without a recorded debugger snapshot the stop shows no native values, so its inspections have no scope to join.
@@ -89,10 +99,13 @@ export function recordedInspectionsOfObservation(
     const known = inspectionsByValues.get(observation.values)
     if (known) return known.length ? known : undefined
   }
+  const { source } = observation
+  const isPhp = source !== undefined && isPhpObservedSource(source)
   const inspections = Object.entries(
     maskSavedFacts(observation.values),
   ).flatMap(
-    ([name, fact]) => inspectionOfFact(name, fact, stopInspections) ?? [],
+    ([name, fact]) =>
+      inspectionOfFact(name, fact, isPhp, stopInspections) ?? [],
   )
   if (useCache) inspectionsByValues.set(observation.values, inspections)
   return inspections.length ? inspections : undefined

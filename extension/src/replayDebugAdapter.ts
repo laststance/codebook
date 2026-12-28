@@ -301,7 +301,7 @@ export class ReplayDebugAdapter {
   }
 
   /**
-   * The one rule for which frame native Call Stack focuses: VS Code takes the first frame whose source is available and not deemphasized. A frame with recorded text qualifies, and so does a caller in the project's own code of a PHP test, which its placeholder source leaves plain among the framework's; every other caller frame is answered deemphasized and never qualifies. The `stackTrace` answer asks this same rule for its normal (not deemphasized) source, so the focus and the hint cannot drift apart.
+   * The one rule for which frame native Call Stack focuses: VS Code takes the first frame whose source is available and not deemphasized. A frame with recorded text qualifies, and so does a caller in the project's own code of a PHP stop, in a test or in a page's request, which its placeholder source leaves plain among the framework's; every other caller frame is answered deemphasized and never qualifies. The `stackTrace` answer asks this same rule for its normal (not deemphasized) source, so the focus and the hint cannot drift apart.
    * @param frame - A recorded frame of the current selection.
    * @returns Whether the frame answers a normal (not deemphasized) source.
    * @example this.isShownNormally({ ...frame, source: undefined, recordedLocation: { name: 'a.ts' } }) // => false
@@ -313,7 +313,7 @@ export class ReplayDebugAdapter {
   }
 
   /**
-   * Tells where a caller of a PHP test's stop ran, so its row stands plain or folds with the framework's; called by {@link isShownNormally} and {@link frameSourceField}.
+   * Tells where a caller of a PHP stop ran, of a test or of a request of a Laravel page, so its row stands plain or folds with the framework's; called by {@link isShownNormally} and {@link frameSourceField}.
    * @param frame - A recorded frame of the current selection.
    * @returns The place ({@link phpCallerPlaceOf}); `undefined` for a frame with recorded text or without a place, and for the stop of another language.
    * @example this.phpCallerPlace(callerBelowVendor) // => 'below vendor/'

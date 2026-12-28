@@ -1,14 +1,20 @@
 import {
   BASH_SCRIPT_SESSION_NAME_PREFIX,
+  LARAVEL_SESSION_NAME_PREFIX,
   PHP_TEST_SESSION_NAME_PREFIX,
   RUST_BIN_LLDB_SESSION_NAME_PREFIX,
   RUST_LLDB_SESSION_NAME_PREFIX,
   SWIFT_TEST_LLDB_SESSION_NAME_PREFIX,
 } from '../constants'
 
-/** Which profile owns one debug session that ends in an adapter of Codebook's: `codebook-lldb`, `codebook-bash` for `bash-script`, or `codebook-php` for `php-test`. */
+/** Which profile owns one debug session that ends in an adapter of Codebook's: `codebook-lldb`, `codebook-bash` for `bash-script`, or `codebook-php` for `php-test` and for the PHP that serves the page of a `laravel-dev` run. */
 export type LldbRunProfile =
-  'rust-test' | 'rust-bin' | 'swift-test' | 'bash-script' | 'php-test'
+  | 'rust-test'
+  | 'rust-bin'
+  | 'swift-test'
+  | 'bash-script'
+  | 'php-test'
+  | 'laravel-dev'
 
 /** The error code of a failed debugger run, one per {@link LldbRunProfile}. */
 export type LldbRunFailureCode =
@@ -17,6 +23,7 @@ export type LldbRunFailureCode =
   | 'SWIFT_TEST_FAILED'
   | 'BASH_SCRIPT_FAILED'
   | 'PHP_TEST_FAILED'
+  | 'LARAVEL_SERVER_FAILED'
 
 /** The words by which the errors, the session name and the output of one profile's `codebook-lldb` run name it. */
 type LldbRunWords = {
@@ -24,9 +31,15 @@ type LldbRunWords = {
   language: 'Rust' | 'Swift' | 'Bash' | 'PHP'
   failureCode: LldbRunFailureCode
   /** What runs: `the test started`. */
-  subject: 'test' | 'binary' | 'script'
+  subject: 'test' | 'binary' | 'script' | 'server'
   /** The file the debugger starts. */
-  program: 'test binary' | 'binary' | 'test program' | 'script' | 'test file'
+  program:
+    | 'test binary'
+    | 'binary'
+    | 'test program'
+    | 'script'
+    | 'test file'
+    | 'server'
   /** The debugger's own process, as a sentence about one that did not end names it. */
   debuggerProcess: 'lldb-dap' | 'bash' | 'php'
   /** Whether that process is the program itself, so that its end is the program's end; `lldb-dap` only reports it. */
@@ -108,6 +121,21 @@ const LLDB_RUN_WORDS: Readonly<Record<LldbRunProfile, LldbRunWords>> = {
     launchHint: '',
     sessionNamePrefix: PHP_TEST_SESSION_NAME_PREFIX,
     unboundSideEffects: 'none',
+  },
+  'laravel-dev': {
+    language: 'PHP',
+    failureCode: 'LARAVEL_SERVER_FAILED',
+    subject: 'server',
+    program: 'server',
+    debuggerProcess: 'php',
+    isProgramItself: true,
+    debuggerName: 'codebook-php',
+    changeHint:
+      'it may have been written, or a link in its path turned, since then',
+    launchHint: '',
+    sessionNamePrefix: LARAVEL_SESSION_NAME_PREFIX,
+    // The project's Vite runs already when PHP is started.
+    unboundSideEffects: 'partial',
   },
 }
 

@@ -1066,7 +1066,7 @@ test('Set Up AI Chat in Devin Desktop with an unusable Node shows a fixed senten
     // Assert
     await assert.rejects(setup, {
       message:
-        'Codebook could not use the Node.js named by codebook.nodeExecutable, so it did not set up Devin Desktop. Check that setting, then run Codebook: Set Up AI Chat again.',
+        'Codebook found no Node.js 24 or later for its connection to Devin Desktop. Install it from nodejs.org and restart Devin Desktop, or enter its path in the setting codebook.nodeExecutable. Then run Codebook: Set Up AI Chat again.',
     })
     assert.deepEqual(window.steps, ['resolve Node'])
     assert.doesNotMatch(

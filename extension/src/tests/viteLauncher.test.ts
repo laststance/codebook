@@ -715,6 +715,44 @@ test('the launcher never reports the mode names NODE_ENV and VITE_USER_NODE_ENV 
   assert.equal(envValues.includes('production'), false)
 })
 
+// Value: protects=the paths in the messages of an application that stands inside a repository whose database is called like it; fails_when=Vite hides a folder's name that the mask of its PHP leaves readable; why_new=the outside check before 0.2.205.0; seam=a direct fork of the compiled launcher; no_claim=what else counts as a secret, which phpSecretSettings.test.ts has
+test('the Vite of a Laravel application leaves the names of its folders readable', async (context) => {
+  // Arrange
+  const repository = await createViteRepository(context)
+  const repositoryRoot = join(repository.root, 'order_desk')
+  const root = join(repositoryRoot, 'apps/backend')
+  await mkdir(root, { recursive: true })
+  await writeFile(
+    join(root, '.env'),
+    'DB_DATABASE=order_desk\nDB_PASSWORD=made-up-password\n',
+  )
+  const launcher = fork(
+    LAUNCHER,
+    [
+      JSON.stringify({
+        viteEntry: join(repository.root, 'node_modules/vite/index.mjs'),
+        root,
+        laravel: true,
+        repositoryRoot,
+      }),
+    ],
+    { cwd: root, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] },
+  )
+  context.after(() => {
+    launcher.kill('SIGKILL')
+  })
+
+  // Act
+  const report = await new Promise<{ type: string; envValues: string[] }>(
+    (resolve) => launcher.once('message', resolve),
+  )
+
+  // Assert
+  assert.equal(report.type, 'vite-env')
+  assert.ok(report.envValues.includes('made-up-password'))
+  assert.equal(report.envValues.includes('order_desk'), false)
+})
+
 // Value: protects=a config that fails before it resolves never prints a value from its custom envDir, whatever file sets it; fails_when=the launcher quotes the error line of a failed config; why_new=Codebook cannot learn envDir without evaluating the failed config, so the line is never quoted (owner decision D7); seam=none; no_claim=a failure after the config resolved
 test('a config that fails before resolving never quotes its error line, so a value of an envDir set in an imported base config never prints', async (context) => {
   // Arrange

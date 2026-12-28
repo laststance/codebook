@@ -104,6 +104,8 @@ export function applicationFieldsOf(
       'readinessRequest',
       // The run's own API block (port, pid, steps, and the masked output tail only after a failure), which the view already sanitized.
       'apiServer',
+      // The application of a run on a Laravel page: its state, versions, addresses and PHP's last lines after a failure, with its secrets hidden by the run.
+      'laravel',
     ),
   }
 }

@@ -41,11 +41,14 @@ import {
   UNMET_DECLARATION_MINIMUM_API,
   UNMET_DECLARATION_STUDY_VERSION,
   VITEST_3_MINIMUM_API,
+  LARAVEL_API,
+  LARAVEL_STUDY_VERSION,
   PACKAGE_TEST_RUNNER_API,
 } from './constants'
 import { devServerHelp } from './devServerHelp'
 import { ERROR_RECOVERY, StudyError } from './errors'
 import { expoWebHelp } from './expoWebHelp'
+import { laravelHelp } from './laravelHelp'
 import { nextHelp, REPOSITORY_BROWSER_START_HERE } from './nextHelp'
 import { nodeScriptHelp } from './nodeScriptHelp'
 import { nodeServerHelp } from './nodeServerHelp'
@@ -64,7 +67,7 @@ import {
 } from './pageRequestsHelp'
 import { phpTestHelp } from './phpTestHelp'
 import { reactScriptsHelp } from './reactScriptsHelp'
-import { liveRepositoryConfigSchema } from './repositoryConfigSchemas'
+import { javaScriptServerConfigSchema } from './repositoryConfigSchemas'
 import type { RepositorySource } from './repositorySchemas'
 import { CAPTURE_TIMEOUT_MS } from './runtimeSupport/constants'
 import { rustBinHelp } from './rustBinHelp'
@@ -170,7 +173,8 @@ function repositoryBrowserHelp() {
     // The page-requests section: the fact each pause of a browser run with operations carries (API 1.48), that a saved study keeps it (API 1.49) and the rules for what the chat says with it.
     ...pageRequestsHelp(),
     profile: CONFIGURED_PROFILE,
-    configurationSchema: z.toJSONSchema(liveRepositoryConfigSchema, {
+    // A laravel-dev configuration has its schema in its own help.
+    configurationSchema: z.toJSONSchema(javaScriptServerConfigSchema, {
       io: 'input',
     }),
     entry: `API ${API_VERSION}, extension ${CONFIGURED_MINIMUM_EXTENSION_VERSION} or later. Read actual workspace source and publish an immutable source-only article first. Use its default repository/<bookId>/<nodeId> identity, exact revision, selected citation, path/hash and one-based source line/column. Leave learningItemId absent to preserve the article identity.`,
@@ -188,7 +192,7 @@ function repositoryBrowserHelp() {
       "Publish a new complete article revision containing the exact saved studyId/observationId/sourceHash link. Copy studyId from the terminal run resource and observationId from that resource's observations[].id; a debugger runtimeRunId is not a saved Study identity. Its default learning identity and full citation context stay the same. Open the linked observation or recording; replay after shutdown through the discovered recordingUri and playbackUri.",
     ],
     recovery: `Source drift, an existing Next lock, ambiguous target or missing source-map binding reject the attempt. Keep its partial evidence. ${OPEN_CITED_SOURCE_HELP} codebook_start leaves a saved replay by itself; if the reader shows saved history or Recording during a run that needs its live app, use codebook_return_current with the current presentation reader revision; saved evidence remains. Correct the prerequisite and explicitly start a new run only when you intend another execution. Cancellation releases owned resources and preserves raw tabs, drafts and user breakpoints. Never rerun application input to repair saved history or recording. Only the learner removes a saved study, in the Study workspace; an agent reports a full library and never deletes files.`,
-    retainedFormats: `Configured Study v3-v32 (a new save of a version 1 or 2 run is v6; of a version 3 run its base format, v7 to v25, ${PAGE_REQUESTS_FORMAT_CLAUSE}; or format 28 when the study stores redacted citations, indexed inspection keys, withheld HTTP methods or redacted capture hashes for a learner secret, which Codebook 0.2.167.0 and older do not open; or format ${DEV_SERVER_STUDY_VERSION} when the configuration declares devServer, which a Codebook older than API ${START_OPTIONS_API} does not open; or format ${VITE_SERVER_STUDY_VERSION} when a server stop lies in code the Vite dev server runs, which a Codebook older than API ${VITE_SERVER_STOP_MINIMUM_API} does not open; or format ${UNMET_DECLARATION_STUDY_VERSION} when the run went on without something it had declared or a proxy reported a value, which a Codebook older than API ${UNMET_DECLARATION_MINIMUM_API} does not open; or format ${TYPED_TEXT_STUDY_VERSION} when an operation declares typing, which a Codebook older than API ${TYPED_TEXT_MINIMUM_API} does not open), books v1/v2, progress v1-v4, recordings v1/v2/v3. Version 2 intent saves recording v3 with per-stop source and participant identity. Corrupt or unsupported preferred formats fail without fallback or deletion. A study saved in a newer format is refused as saved by a newer Codebook and is kept. Direct entry offers Open article; Return to Wiki requires a saved actual origin.`,
+    retainedFormats: `Configured Study v3-v33 (a new save of a version 1 or 2 run is v6; of a version 3 run its base format, v7 to v25, ${PAGE_REQUESTS_FORMAT_CLAUSE}; or format 28 when the study stores redacted citations, indexed inspection keys, withheld HTTP methods or redacted capture hashes for a learner secret, which Codebook 0.2.167.0 and older do not open; or format ${DEV_SERVER_STUDY_VERSION} when the configuration declares devServer, which a Codebook older than API ${START_OPTIONS_API} does not open; or format ${VITE_SERVER_STUDY_VERSION} when a server stop lies in code the Vite dev server runs, which a Codebook older than API ${VITE_SERVER_STOP_MINIMUM_API} does not open; or format ${UNMET_DECLARATION_STUDY_VERSION} when the run went on without something it had declared or a proxy reported a value, which a Codebook older than API ${UNMET_DECLARATION_MINIMUM_API} does not open; or format ${TYPED_TEXT_STUDY_VERSION} when an operation declares typing, which a Codebook older than API ${TYPED_TEXT_MINIMUM_API} does not open; or format ${LARAVEL_STUDY_VERSION}, whatever else it holds, for a laravel-dev run, which a Codebook older than API ${LARAVEL_API} does not open), books v1/v2, progress v1-v4, recordings v1/v2/v3. Version 2 intent saves recording v3 with per-stop source and participant identity. Corrupt or unsupported preferred formats fail without fallback or deletion. A study saved in a newer format is refused as saved by a newer Codebook and is kept. Direct entry offers Open article; Return to Wiki requires a saved actual origin.`,
   }
 }
 
@@ -320,6 +324,7 @@ const WHOLE_HELPS: ReadonlyMap<string, () => unknown> = new Map<
 >([
   ['codebook://help/errors/all', () => ERROR_RECOVERY],
   ['codebook://help/repository-browser/all', repositoryBrowserHelp],
+  ['codebook://help/laravel-dev/all', laravelHelp],
   ['codebook://help/node-test/all', nodeTestHelp],
   ['codebook://help/node-server/all', nodeServerHelp],
   ['codebook://help/node-script/all', nodeScriptHelp],

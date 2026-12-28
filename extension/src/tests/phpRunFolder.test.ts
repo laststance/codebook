@@ -5,9 +5,11 @@ import { test } from 'node:test'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 
 import { PhpRunFolder } from '../phpRunFolder'
+import { phpRunOwnerSchema } from '../phpRunOwnerSchema'
 import type { PhpInstallation } from '../utils/readPhpInstallation'
 import { readProcessStart } from '../utils/readProcessStart'
 
+import { busyProcessStart, hangingProcessStart } from './utils/busyProcessStart'
 import { idleChild } from './utils/idleChild'
 
 const INSTALLATION: PhpInstallation = {
@@ -60,6 +62,29 @@ opcache.preload=
   )
 })
 
+// Value: protects=the settings that only a web server needs stand behind the common ones and never reach a test, and a program without a debugger runs with the learner's own; fails_when=a test loses its OPcache, or a server without Xdebug gets a debugger's settings; no_claim=what PHP does with them
+test('a run adds its own settings, and a PHP without a debugger gets none', async (context) => {
+  // Arrange
+  const server = await PhpRunFolder.create(INSTALLATION, {
+    settings: ['opcache.enable=0'],
+  })
+  context.after(() => server.remove())
+  const plain = await PhpRunFolder.create(undefined)
+  context.after(() => plain.remove())
+
+  // Act
+  await server.writeSettings(52_011)
+  const settings = readFileSync(join(server.path, 'codebook.ini'), 'utf8')
+
+  // Assert
+  assert.match(settings, /\nopcache\.preload=\nopcache\.enable=0\n$/)
+  await assert.rejects(
+    plain.writeSettings(52_011),
+    /This PHP runs with the settings of the learner\./,
+  )
+  assert.equal(existsSync(join(plain.path, 'codebook.ini')), false)
+})
+
 // Value: protects=an Xdebug that PHP loads by itself is not loaded twice, which would be a warning in the test's output, and a PHP without a settings folder gets no empty one; fails_when=the line stands there all the same, or the value begins with a colon; no_claim=none
 test('an Xdebug of the learner’s settings is not loaded a second time', async (context) => {
   // Arrange
@@ -110,6 +135,24 @@ test('the folder says whose it is before anything else, and which process the te
   assert.equal(statSync(folder.path).mode & 0o077, 0)
 })
 
+// Value: protects=a web server whose editor was killed before its process was noted is still known by its port; fails_when=the port is written down only once the server runs, or is lost with the note about its process; no_claim=what the later run does with it
+test('the folder of a web server names its port before the server starts', async (context) => {
+  // Arrange
+  const child = await idleChild(context)
+  const folder = await PhpRunFolder.create(undefined, { port: 52_011 })
+  context.after(() => folder.remove())
+  const portNamed = (): unknown =>
+    JSON.parse(readFileSync(join(folder.path, 'owner.json'), 'utf8')).port
+  const before = portNamed()
+
+  // Act
+  await folder.noteStarted(child.pid!)
+
+  // Assert
+  assert.equal(before, 52_011)
+  assert.equal(portNamed(), 52_011)
+})
+
 // Value: protects=nothing of a run stays in the temporary folder, also when it is stopped while its settings or the note about its process are written; fails_when=a write that is under way or comes late keeps the folder, or settings that were not written pass for written, so PHP would start without its debugger; no_claim=a folder another program holds open
 test('a removed folder stays removed', async (context) => {
   // Arrange
@@ -140,4 +183,59 @@ test('a removed folder stays removed', async (context) => {
     ),
     [],
   )
+})
+
+// Value: protects=a test that a killed editor left behind can still be ended when the Mac was at full load at its start; fails_when=the start is asked for with the 3 s of a look at another window's process, so the note names the test without its start and no later run may end it; no_claim=a system that takes more than 15 s
+test('the folder says when the test was started although a busy system tells it late', async (context) => {
+  // Arrange
+  const folder = await PhpRunFolder.create(INSTALLATION, {
+    readStart: busyProcessStart(5_000),
+  })
+  context.after(() => folder.remove())
+
+  // Act
+  const noted = await folder.noteStarted(4_711)
+
+  // Assert
+  assert.deepEqual(noted, {
+    processId: 4_711,
+    startedAt: 'ps:Mon Dec 28 03:00:00 2026',
+  })
+})
+
+// Value: protects=the next run can read whose a folder is, and at which port its server listens, also when the system never told when PHP was started; fails_when=the note about the process makes the whole record one that nobody reads; no_claim=what the next run does with it
+test('a folder says whose it is although nobody can tell when PHP was started', async (context) => {
+  // Arrange
+  const folder = await PhpRunFolder.create(undefined, {
+    port: 52_011,
+    readStart: async () => undefined,
+  })
+  context.after(() => folder.remove())
+
+  // Act
+  await folder.noteStarted(4_711)
+  const owner = phpRunOwnerSchema.parse(
+    JSON.parse(readFileSync(join(folder.path, 'owner.json'), 'utf8')),
+  )
+
+  // Assert
+  assert.equal(owner.port, 52_011)
+  assert.equal(owner.host.processId, process.pid)
+  assert.deepEqual(owner.test, { processId: 4_711 })
+})
+
+// Value: protects=a test that is over is told as over at once, also while the system still owes the answer about its start; fails_when=the folder's removal waits for the query's 15 s; no_claim=none
+test('a folder goes at once although the system has not told when the test was started', async () => {
+  // Arrange
+  const { readStart, asked } = hangingProcessStart()
+  const folder = await PhpRunFolder.create(INSTALLATION, { readStart })
+  const underWay = folder.noteStarted(4_711)
+  await asked
+
+  // Act
+  await folder.remove()
+
+  // Assert
+  assert.equal(existsSync(folder.path), false)
+  assert.deepEqual(await underWay, { processId: 4_711, startedAt: undefined })
 })

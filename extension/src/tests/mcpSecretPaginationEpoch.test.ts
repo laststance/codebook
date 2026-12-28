@@ -445,7 +445,7 @@ test('unpaged /context attaches maskedEpoch and live snapshots mask source.scrip
   })
   assert.ok(committed.savedContext)
   // Pick a distinct segment from snapshot.source.scriptUrl (e.g. filename) as an active learner secret.
-  const urlParts = run.snapshot.source.scriptUrl.split('/').filter(Boolean)
+  const urlParts = run.snapshot.source.scriptUrl!.split('/').filter(Boolean)
   const urlSecret = urlParts.at(-1)!
   await run.service.registerLearnerSecrets([urlSecret])
 

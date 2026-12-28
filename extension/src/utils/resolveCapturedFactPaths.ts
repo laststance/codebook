@@ -72,8 +72,8 @@ export function resolveCapturedFactPaths(
       rewritten.push({ from: path, to: key })
       return key
     }
-    // A path with a prefix is a key already.
-    if (path.includes(':')) return path
+    // A path with a prefix is a key already; a `:` further on can stand in an array key of PHP.
+    if (/^(?:value|type):/.test(path)) return path
     const key = capturedKeyOfBarePath(path, index, capturedFacts)
     if (!key) return path
     rewritten.push({ from: path, to: key })

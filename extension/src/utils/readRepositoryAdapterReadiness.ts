@@ -92,7 +92,7 @@ export type VitePackageReadiness = {
   ready: boolean
   version?: string
   missing: string[]
-  /** The declaration that starts an app whose only gap is its `dev` script ({@link startableWithOf}). */
+  /** The declaration that starts an app whose only gap is its `dev` script ({@link startableWithOf}), or the adapter that starts a Laravel application ({@link readLaravelReadiness}). */
   startableWith?: string
   /** Sentences to tell the learner that never change `ready`: the part of the `dev` script a start skips. Present when there is one. */
   notes?: string[]
@@ -117,7 +117,7 @@ export type ViteAdapterReadiness = {
   devScript?: ViteDevScriptReadiness
   yarnPnp: boolean
   missing: string[]
-  /** The declaration that starts an app whose only gap is its `dev` script ({@link startableWithOf}). */
+  /** The declaration that starts an app whose only gap is its `dev` script ({@link startableWithOf}), or the adapter that starts a Laravel application ({@link readLaravelReadiness}). */
   startableWith?: string
   /** Sentences to tell the learner that never change `ready`: the part of the `dev` script a start skips. Present when there is one. */
   notes?: string[]
@@ -173,6 +173,41 @@ export type StaticPageAdapterReadiness = StaticPageAppReadiness & {
   packagesTruncatedReason?: NextPackageTruncationReason
 }
 
+/** One Laravel application below the repository root as `codebook_status` lists it (`packages[]`); see {@link readLaravelReadiness}. */
+export type LaravelPackageReadiness = {
+  /** The repository-relative folder that holds `artisan`: the exact value to declare as `packageRoot`. */
+  packageRoot: string
+  /** What the files of the application say; the run itself asks for PHP there. */
+  ready: boolean
+  laravelVersion?: string
+  missing: string[]
+  /** The declaration that starts the Vite of an application whose `dev` script only wraps it ({@link startableWithOf}); its pages run without it too. */
+  startableWith?: string
+  /** Sentences to tell the learner that never change `ready`: a Vite that cannot be started, and a dev server that may be running. Present when there is one. */
+  notes?: string[]
+}
+
+/** The Laravel prerequisite of one workspace: the root's facts when it is an application, and the applications below it. */
+export type LaravelAdapterReadiness = {
+  ready: boolean
+  /** Whether the root itself holds `artisan`. */
+  rootIsApp: boolean
+  laravelVersion?: string
+  phpVersion?: string
+  xdebugVersion?: string
+  missing: string[]
+  /** The declaration that starts the Vite of an application whose `dev` script only wraps it ({@link startableWithOf}); its pages run without it too. */
+  startableWith?: string
+  /** Sentences to tell the learner that never change `ready`: a missing Xdebug, which only a stop in PHP needs, a Vite that cannot be started, and a dev server that may be running. Present when there is one. */
+  notes?: string[]
+  /** Status only: the applications below the root, each found by its tracked `artisan` ({@link discoverLaravelApplications}). */
+  packages: LaravelPackageReadiness[]
+  /** Status only: whether `packages` is incomplete. */
+  packagesTruncated?: boolean
+  /** Status only: why `packages` is incomplete. */
+  packagesTruncatedReason?: NextPackageTruncationReason
+}
+
 /** What `codebook_status` reports per repository-browser adapter for the current workspace. */
 export type RepositoryAdapterReadiness = {
   'next-dev-webpack': NextAdapterReadiness
@@ -180,6 +215,8 @@ export type RepositoryAdapterReadiness = {
   'react-scripts-dev': ReactScriptsAdapterReadiness
   'expo-web-dev': ExpoWebAdapterReadiness
   'static-page': StaticPageAdapterReadiness
+  /** Present only for a repository that holds a Laravel application. */
+  'laravel-dev'?: LaravelAdapterReadiness
 }
 
 const nextPackageSchema = z.object({ version: z.string() })

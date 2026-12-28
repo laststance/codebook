@@ -8,6 +8,7 @@ import {
   OPERATIONS_CONFIG_VERSION,
   ENTRY_BROWSER_STUDY_VERSION,
   HOLD_STUDY_VERSION,
+  LARAVEL_STUDY_VERSION,
   PAGE_NOT_DRAWN_STUDY_VERSION,
   PAGE_REQUESTS_STUDY_VERSION,
   PRESS_STUDY_VERSION,
@@ -17,7 +18,9 @@ import {
 
 import { afterOperationOf } from './afterOperationOf'
 import type { ConfiguredStop } from './configuredStops'
+import { declaresLaravelPage } from './declaresLaravelPage'
 import { declaresViteServerStop } from './declaresViteServerStop'
+import { isPhpObservedSource } from './isPhpObservedSource'
 import { isRepositoryPathInFolder } from './isRepositoryPathInFolder'
 import { mayHoldUnmetDeclarations } from './mayHoldUnmetDeclarations'
 import {
@@ -226,7 +229,7 @@ function assertAttributionFitsGroup(
 }
 
 /**
- * Checks the `apiRequest` fact of a format 19, 20 or 30 study (and its absence everywhere else): every server observation of a format 30 study carries one read inside the server ({@link assertViteServerObservation}); every server observation of a format 19 or 20 study carries one matched by time, whose operation equals its stop's `afterOperation`, and whose source lies inside `apiServer.packageRoot`; a browser observation, and any observation of another format, carries none.
+ * Checks the `apiRequest` fact of a format 19, 20, 30 or 33 study (and its absence everywhere else): every server observation of a format 30 study carries one read inside the server ({@link assertViteServerObservation}), and every one of a format 33 study one read inside PHP ({@link assertLaravelObservation}); every server observation of a format 19 or 20 study carries one matched by time, whose operation equals its stop's `afterOperation`, and whose source lies inside `apiServer.packageRoot`; a browser observation, and any observation of another format, carries none.
  * Called by {@link assertObservationFormatFields} for the studies that follow the format 8 rules.
  * @param study - The saved study, without its images.
  * @param stops - The declared stops as {@link configuredStops} gives them.
@@ -239,9 +242,9 @@ function assertApiRequestFacts(
 ): void {
   // A format 21 study keeps the apiRequest rules of the format its configuration takes without the press.
   const rulesVersion = studyRulesVersionOf(study)
-  const isViteServerStudy = declaresViteServerStop(study.configuration)
+  const assertServed = servedRequestRuleOf(study.configuration)
   const keepsApiRequest =
-    isApiServerStudyFormat(rulesVersion) || isViteServerStudy
+    isApiServerStudyFormat(rulesVersion) || assertServed !== undefined
   const apiServer =
     study.configuration.version === OPERATIONS_CONFIG_VERSION
       ? study.configuration.apiServer
@@ -249,14 +252,36 @@ function assertApiRequestFacts(
   for (const observation of study.observations) {
     if (!keepsApiRequest && observation.apiRequest !== undefined)
       throw new Error(
-        'Only a study of format 19, 20 or 30 keeps an apiRequest.',
+        'Only a study of format 19, 20, 30 or 33 keeps an apiRequest.',
       )
-    if (isViteServerStudy) assertViteServerObservation(observation, stops)
+    assertServed?.(observation, stops)
+    assertRequestNumber(observation, assertServed === assertLaravelObservation)
     if (rulesVersion === EXPO_WEB_API_SERVER_STUDY_VERSION)
       assertFormat19Observation(observation, stops, apiServer)
     if (rulesVersion === VITE_API_SERVER_STUDY_VERSION)
       assertFormat20Observation(observation, stops, apiServer)
   }
+}
+
+/** Refuses a numbered request in a study of an earlier format, and one of PHP without its number: a figure would take two requests for one run of the program. Called by {@link assertApiRequestFacts}. */
+function assertRequestNumber(
+  { apiRequest }: Observation,
+  isServedByPhp: boolean,
+): void {
+  if (apiRequest?.state !== 'attributed') return
+  if ((apiRequest.requestNumber !== undefined) !== isServedByPhp)
+    throw new Error(
+      'An apiRequest says the number of its request in a study of format 33, and in no other one.',
+    )
+}
+
+/** Chooses the rule for a study whose request was read inside the server that paused: the Vite dev server's own process (format 30) or PHP (format 33); `undefined` for every other study. Called by {@link assertApiRequestFacts}. */
+function servedRequestRuleOf(
+  configuration: ConfiguredStudy['configuration'],
+): typeof assertViteServerObservation | undefined {
+  if (declaresLaravelPage(configuration)) return assertLaravelObservation
+  if (declaresViteServerStop(configuration)) return assertViteServerObservation
+  return undefined
 }
 
 /** The request fact of a server observation. */
@@ -321,6 +346,38 @@ function assertViteServerObservation(
   if (!isTold)
     throw new Error(
       "A format 30 server observation needs the page request it served, read in the server after its stop's operation, or says that only the time ties it to that operation.",
+    )
+}
+
+/**
+ * Checks one observation of a format 33 study: a pause in PHP stands in the cited file itself, with no module beside it, and carries the page request that this PHP served, read inside PHP (`basis` `server-request`) and sent after the stop's own operation; a pause of the page has neither.
+ * There is no pause that only the time ties to an operation: PHP that serves no request of the page never stops.
+ * Called by {@link assertApiRequestFacts}.
+ * @param observation - The observation.
+ * @param stops - The declared stops as {@link configuredStops} gives them.
+ * @throws When a server observation holds a module's source or names no request of its stop's operation, or a browser observation holds a PHP source or a request.
+ * @example assertLaravelObservation(observation, configuredStops(study.configuration))
+ */
+function assertLaravelObservation(
+  observation: Observation,
+  stops: ConfiguredStop[],
+): void {
+  const { apiRequest, participant, source } = observation
+  if (isPhpObservedSource(source) !== (participant === 'server'))
+    throw new Error(
+      'In a study of format 33 every server observation pauses in PHP, and no browser observation does.',
+    )
+  if (participant === 'browser') {
+    if (apiRequest !== undefined)
+      throw new Error('A browser observation has no apiRequest.')
+    return
+  }
+  const operation = afterOperationOf(
+    stops[observation.declaredIndex ?? -1] ?? {},
+  )
+  if (apiRequest === undefined || !isServedRequestOf(apiRequest, operation))
+    throw new Error(
+      "A format 33 server observation needs the page request that PHP served, read in PHP and sent after its stop's operation.",
     )
 }
 
@@ -547,7 +604,7 @@ export function assertObservationFormatFields(
  * Says whether a format holds the fields of formats 12 to 14 itself, so the observation fields move it to no other format.
  * Called by {@link assertFormatHoldsItsFields} with the study's base format ({@link baseStudyFormatOf}), so a format 26 study holds those fields exactly as its base format does.
  * @param version - The study's base format: its saved format, or a format 26 study's base format.
- * @returns `true` for formats 18 to 20 and the compatibility formats 21, 22, 24 and 25.
+ * @returns `true` for formats 18 to 20, the compatibility formats 21, 22, 24 and 25, and format 33.
  * @example holdsEveryFieldItself(25) // => true
  */
 function holdsEveryFieldItself(version: number): boolean {
@@ -557,6 +614,7 @@ function holdsEveryFieldItself(version: number): boolean {
     version === REVERSE_PROXY_STUDY_VERSION ||
     version === HOLD_STUDY_VERSION ||
     version === ENTRY_BROWSER_STUDY_VERSION ||
+    version === LARAVEL_STUDY_VERSION ||
     isApiServerStudyFormat(version)
   )
 }

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { TestContext } from 'node:test'
 
 import { REPOSITORY_RUN_TIMEOUT_MS } from '../../constants'
+import { liveRepositoryConfigSchema } from '../../repositoryConfigSchemas'
 import type { StudyEnvironment, StudyRuntime } from '../../runtime'
 import { StudyService, type StudyRecord } from '../../service'
 
@@ -41,7 +42,8 @@ export function retainStoppedRun(
     instanceId: service.instanceId,
     profile: 'repository-browser',
     key: 'retained-stopped-run',
-    configuration: definition.configuration,
+    // A record holds what a start accepted.
+    configuration: liveRepositoryConfigSchema.parse(definition.configuration),
     definition,
     id: randomUUID(),
     signature: 'retained-stopped-run',

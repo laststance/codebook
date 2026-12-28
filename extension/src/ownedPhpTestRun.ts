@@ -1,13 +1,13 @@
-import { randomBytes } from 'node:crypto'
-
 import {
   PHP_CONTACT_TIMEOUT_MS,
   PHP_DEBUG_TYPE,
   PROGRAM_RUNNING_TIMEOUT_MS,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
 } from './constants'
+import { createPhpRunSecrets } from './createPhpRunSecrets'
 import type { OperationSideEffects } from './domainTypes'
 import { StudyError } from './errors'
+import { LivewireClassCopies } from './livewireClassCopies'
 import type { OwnDebugger, SpawnedLldbProcess } from './lldbDebugAdapter'
 import type { LldbRunEndStops } from './lldbRunTypes'
 import { OwnedDebuggedRunBase } from './ownedDebuggedRunBase'
@@ -21,7 +21,7 @@ import type {
   ReadPhpCodeLines,
 } from './phpDebugTypes'
 import { PhpRunFolder } from './phpRunFolder'
-import { PhpRunSecrets } from './phpRunSecrets'
+import type { PhpRunSecrets } from './phpRunSecrets'
 import type {
   PhpPassedStop,
   PhpRunMask,
@@ -36,7 +36,8 @@ import type {
 import { buildPhpEnvironment } from './utils/buildPhpEnvironment'
 import { buildPhpunitArguments } from './utils/buildPhpunitArguments'
 import { describeBashLeftProgram } from './utils/describeBashLeftProgram'
-import { isFileWithHash } from './utils/isFileWithHash'
+import { hiddenRunError } from './utils/hiddenRunError'
+import { phpStopTargetOf } from './utils/phpStopTargetOf'
 import {
   type PhpTestPlan,
   planPhpTestExecution,
@@ -46,7 +47,6 @@ import {
 import type { CheckedRustStop } from './utils/planRustTestExecution'
 import { removeLeftPhpRuns } from './utils/removeLeftPhpRuns'
 import { computeRustEndStops } from './utils/rustRunShared'
-import { createRootHider } from './utils/sanitizeCause'
 import { secondsText } from './utils/secondsText'
 import { verifyPhpForLaunch } from './utils/verifyPhpForLaunch'
 import type { LldbStopReading } from './vscodeRustLldbDebugger'
@@ -71,9 +71,10 @@ type ReadPhpStop = (input: {
 export type PhpTestRunParts = {
   readCodeLines: ReadPhpCodeLines
   createDebugger: (target: PhpDebugTarget) => PhpTestDebugger
+  /** `chosenTest` is the test's name as a running one tells it; the PHP behind a page runs no test. */
   createReader: (
     evaluator: PhpEvaluator,
-    options: { mask: PhpRunMask; chosenTest: string },
+    options: { mask: PhpRunMask; chosenTest?: string },
   ) => PhpStopReader
   readStop: ReadPhpStop
 }
@@ -97,8 +98,6 @@ type PhpTestEndStops = LldbRunEndStops & {
 /** What the Debug Console and hovers are told; the pause stays Codebook's. */
 const NO_EVALUATION =
   "Codebook's PHP debugger runs no expression at a pause. The Variables view lists what the program holds."
-/** Random bytes by which the run's own PHP processes are known. */
-const CONNECTION_TOKEN_BYTES = 16
 
 /**
  * One live `php-test` run: PHP, Xdebug, PHPUnit, the test and its stops are checked, the learner confirms, and PHPUnit runs the one test once under Codebook's PHP debugger, in the editor's native debug session.
@@ -122,7 +121,6 @@ export class OwnedPhpTestRun
   implements PhpTestRuntime
 {
   private readonly environment: Record<string, string>
-  private readonly connectionToken: string
   private readonly secrets: PhpRunSecrets
   private readonly passedCounts = new Map<number, number>()
   private target?: PhpTestTargetFacts
@@ -134,14 +132,8 @@ export class OwnedPhpTestRun
   private isEndUnseen = false
 
   constructor(private readonly deps: OwnedPhpTestRunDependencies) {
-    const connectionToken = randomBytes(CONNECTION_TOKEN_BYTES).toString('hex')
     // Made before anything is said about the run, so no sentence comes before the mask.
-    const secrets = new PhpRunSecrets(
-      deps.privateRoots
-        ? createRootHider(deps.privateRoots)
-        : (text): string => text,
-      connectionToken,
-    )
+    const secrets = createPhpRunSecrets(deps.privateRoots)
     super(
       deps,
       {
@@ -151,7 +143,6 @@ export class OwnedPhpTestRun
       },
       'preparing',
     )
-    this.connectionToken = connectionToken
     this.secrets = secrets
     this.environment = buildPhpEnvironment(deps.env ?? process.env)
   }
@@ -254,7 +245,7 @@ export class OwnedPhpTestRun
         this.runAbort.signal,
       ),
     }
-    const phpunit = await readPhpProjectSettings(
+    const { phpunit, compiledViews } = await readPhpProjectSettings(
       checker,
       { ...plan, configuration: this.deps.configuration },
       this.secrets,
@@ -287,7 +278,7 @@ export class OwnedPhpTestRun
       initCommands: [],
       sanitizeEditorOutput: this.secrets.mask.hide,
       language: {
-        ownDebugger: this.ownDebugger(plan, folder),
+        ownDebugger: this.ownDebugger({ ...plan, compiledViews }, folder),
         readStop: (stop) => this.readStop(plan, stop),
       },
     })
@@ -298,7 +289,7 @@ export class OwnedPhpTestRun
     const { mask } = this.secrets
     const target: PhpDebugTarget = {
       php: plan.installation.php,
-      connectionToken: this.connectionToken,
+      connectionToken: this.secrets.connectionToken,
       writeSettings: folder.writeSettings,
       onStarted: (processId) => {
         this.isPhpRunning = true
@@ -310,16 +301,8 @@ export class OwnedPhpTestRun
           ? reportedName
           : `${testClass.split('\\').at(-1)}::${reportedName}`,
       projectRoot: plan.workspace,
-      stops: plan.stops.map(({ index, realPath, line }) => ({
-        index,
-        realPath,
-        line,
-      })),
-      hasChanged: (loaded) =>
-        plan.stops.some(
-          ({ realPath, hash }) =>
-            realPath === loaded && !isFileWithHash(realPath, hash),
-        ),
+      ...phpStopTargetOf(plan.stops),
+      copies: new LivewireClassCopies(plan.cwd.realPath, plan.compiledViews),
       test: {
         ...(testClass === undefined ? {} : { testClass }),
         testName: methodName,
@@ -342,6 +325,7 @@ export class OwnedPhpTestRun
     }
     return {
       debugType: PHP_DEBUG_TYPE,
+      keepsStopLines: true,
       start: () => (this.phpDebugger = this.deps.createDebugger(target)),
       refusalOf: (command) =>
         command === 'evaluate' ? NO_EVALUATION : undefined,
@@ -396,24 +380,7 @@ export class OwnedPhpTestRun
 
   /** Hides the run's secrets in an error; PHP's own sentences and lines are quoted in some. */
   private hidden(error: unknown): StudyError {
-    const { hide } = this.secrets.mask
-    if (!(error instanceof StudyError))
-      return new StudyError(
-        'PHP_TEST_FAILED',
-        hide(error instanceof Error ? error.message : String(error)),
-        undefined,
-        undefined,
-        undefined,
-        { reason: 'launch-failed' },
-      )
-    return new StudyError(
-      error.code,
-      hide(error.message),
-      hide(error.causeDetail),
-      error.recoveryOverride,
-      undefined,
-      error.details,
-    )
+    return hiddenRunError(error, this.secrets.mask.hide, 'PHP_TEST_FAILED')
   }
 
   protected override handleFailure(error: StudyError): void {

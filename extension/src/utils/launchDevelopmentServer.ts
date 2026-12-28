@@ -1,8 +1,9 @@
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 
 import {
+  EXTENSION_BUILD_TREE_POLL_MS,
   HTTP_REDIRECT_STATUS_END,
   HTTP_REDIRECT_STATUS_MIN,
   HTTP_SUCCESS_STATUS_MIN,
@@ -44,13 +45,14 @@ import {
   type ReadinessObserver,
 } from './readinessEntryRecord'
 import { readNodeInspectorEndpoint } from './readNodeInspectorEndpoint'
-import { signalProcessGroup } from './signalProcessGroup'
+import { sendGroupSignal } from './sendGroupSignal'
 import { verifyCustomHtmlEntry } from './verifyCustomHtmlEntry'
 import { verifyNodeTestInspectorOwnership } from './verifyNodeTestInspectorOwnership'
 import {
   readInspectorThreadIdentity,
   verifyServerInspectorOwnership,
 } from './verifyServerInspectorOwnership'
+import { watchBuildTree } from './watchBuildTree'
 
 /** What differs between the development servers one launch serves: the process to run, and how its messages and output are handled. Next uses none of it; the Vite launcher uses all of it. */
 export type DevelopmentLaunchSpec = {
@@ -70,7 +72,7 @@ export type DevelopmentLaunchSpec = {
   name?: string
   /** Says from the raw output that the server listens, for a server whose origin line is not always printed (react-scripts prints it only after a compile with no warnings). The origin is then the declared port on loopback. */
   isListening?: (rawOutput: string) => boolean
-  /** Runs once the owned process group is gone, for cleanup of files the server leaves behind. */
+  /** Runs once the owned process group is gone, for cleanup of files the server leaves behind. A stop that failed before that runs it too, and the repeated stop runs it again; after a run that succeeded behind the group's end it is never called again. */
   afterClose?: () => Promise<void>
   /** When true (standalone Vite `appType: "custom"`), readiness requires HTTP 200 non-empty `text/html` without redirects at `entryPath`. */
   requireHtmlEntry?: () => boolean
@@ -126,6 +128,28 @@ async function observedReadinessRequest(
   }
 }
 
+/**
+ * Watches the process group of a server from its start on, so that its end is seen whoever caused it.
+ *
+ * Why it exists: the system gives the number of a group that is gone to another program, and a server can end long before it is stopped, or be stopped twice. Once the group was seen gone, nothing asks or signals its number again ({@link watchBuildTree}).
+ * Called by {@link launchDevelopmentServer} right after the spawn.
+ * @param child - The server's process, the leader of its group.
+ * @returns The watch; `undefined` when no process was started.
+ * @example watchServerGroup(child)?.isTreeGone() // => false while the server runs
+ */
+function watchServerGroup(
+  child: ChildProcess,
+): ReturnType<typeof watchBuildTree> | undefined {
+  const processGroup = child.pid
+  if (processGroup === undefined) return undefined
+  return watchBuildTree({
+    hasLeaderExited: () => child.exitCode !== null || child.signalCode !== null,
+    probe: () => isProcessGroupGone(processGroup),
+    deliver: (signal) => sendGroupSignal(processGroup, signal),
+    pollMs: EXTENSION_BUILD_TREE_POLL_MS,
+  })
+}
+
 /** Acquires one owned process group synchronously for {@link ConfiguredBrowserRun}, exposing cancellable readiness and bounded shutdown. @param inspectServer - Whether the server's inspector is waited for: the launch's own arguments open it ({@link NEXT_DEBUG_IMPORT_URL} for Next). @param port - The project's own port ({@link readDeclaredDevelopmentPort}); required, so no caller can skip the lookup and the app is never started on another port. @param nextExecutable - The verified `dist/bin/next` the launch runs ({@link ResolvedNextPackage.nextExecutable}); defaults to the one under `target`'s own `node_modules`, today's launch. @param outputMask - For the Next server only (no `spec`): masks values the shared redactor leaves in the output it journals and quotes, such as cookie and query values ({@link maskNextServerOutput}); a Next run passes it for a workspace with a Pages folder. @param nextOptions - For the Next server only: {@link NextLaunchOptions}, such as the library run's `--require` preload. @example const app = launchDevelopmentServer(target, node, record, false, 3165); await app.ready(signal) */
 export function launchDevelopmentServer(
   target: string,
@@ -160,6 +184,7 @@ export function launchDevelopmentServer(
   const { stdout, stderr } = child
   if (!stdout || !stderr)
     throw new Error('The owned server has no output pipes')
+  const serverGroup = watchServerGroup(child)
   // Messages the process sends over the IPC channel wait here until a caller asks for the next one.
   const messages: unknown[] = []
   // Project code may call `process.send` too: only protocol messages are kept, and no more than the queue limit.
@@ -343,6 +368,54 @@ export function launchDevelopmentServer(
     await response.body?.cancel()
     return response
   }
+  /**
+   * Ends what is left of the server's process group: SIGTERM, then SIGKILL when it stays. A group that was seen gone gets nothing.
+   * @throws When the group outlives both signals, or a signal cannot be delivered.
+   */
+  const endServerGroup = async (): Promise<void> => {
+    if (!serverGroup || serverGroup.isTreeGone()) return
+    // A group whose exited members macOS has not reaped yet still counts as there; the wait goes on instead of failing the release.
+    serverGroup.signalTree('SIGTERM')
+    const waitForExit = async (): Promise<void> => {
+      await awaitResponse(
+        exited,
+        `owned ${serverName} exit`,
+        undefined,
+        REPOSITORY_APPLICATION_EXIT_TIMEOUT_MS,
+      )
+      await waitUntil(
+        () => serverGroup.isTreeGone(),
+        `owned ${serverName} process group exit`,
+        REPOSITORY_APPLICATION_EXIT_TIMEOUT_MS,
+      )
+    }
+    // A leader may exit before its workers; escalation must cover the entire owned group.
+    try {
+      await waitForExit()
+    } catch {
+      serverGroup.signalTree('SIGKILL')
+      await waitForExit()
+    }
+  }
+  // The steps of a stop that are done for good: what they looked after may belong to another program from then on, so a repeated stop leaves them out.
+  const finishedSteps = new Set<'listener' | 'cleanup'>()
+  /** Waits until nothing listens at the server's origin any more; once that was seen, a repeated stop does not ask again. */
+  const awaitListenerExit = async (): Promise<void> => {
+    if (!origin || finishedSteps.has('listener')) return
+    await waitUntil(
+      () => isEndpointClosed(origin!),
+      `owned ${serverName} listener exit`,
+      REPOSITORY_APPLICATION_EXIT_TIMEOUT_MS,
+    )
+    finishedSteps.add('listener')
+  }
+  /** Removes what the server left behind. A removal while the server may still write is repeated by the next stop, one after its end is not. */
+  const cleanUpAfterServer = async (): Promise<void> => {
+    if (finishedSteps.has('cleanup')) return
+    const isServerGone = serverGroup?.isTreeGone() ?? true
+    await spec?.afterClose?.()
+    if (isServerGone) finishedSteps.add('cleanup')
+  }
   record('application.acquired', {
     pid: child.pid,
     node,
@@ -386,10 +459,10 @@ export function launchDevelopmentServer(
         signal,
       ).then((received) => received.message)
     },
-    /** Sends one message to the process over its IPC channel. @example app.send({ type: 'vite-listen' }) */
-    send(message: unknown): void {
+    /** Sends one message to the process over its IPC channel. @param onSent - Hears whether the message left this process, for a caller that waits for it. @example app.send({ type: 'vite-listen' }) */
+    send(message: unknown, onSent?: (error: Error | null) => void): void {
       if (!child.connected) throw new Error('The launcher is not connected')
-      child.send(message as never)
+      child.send(message as never, onSent)
     },
     /** How the process ended, for a refusal that words an exit: both `null` while it runs. @example app.exitStatus() // => { exitCode: 1, signal: null } */
     exitStatus: () => ({ exitCode: child.exitCode, signal: child.signalCode }),
@@ -634,41 +707,12 @@ export function launchDevelopmentServer(
         )
       record('application.ready', { pid: child.pid, origin })
     },
-    /** Stops only the acquired process group and verifies its listener; cleanup calls this even after failed readiness. @example await app.close() */
+    /** Stops only the acquired process group and verifies its listener; cleanup calls this even after failed readiness. After a failure it can be called again and then repeats only the steps that failed: a group seen gone is never signalled again. @example await app.close() */
     async close(): Promise<void> {
       const stopAndRelease = async (): Promise<void> => {
         if (claim) beginReleaseOfOwnedDevelopmentPort(claim)
-        if (child.pid) {
-          const processGroup = child.pid
-          // A group whose exited members macOS has not reaped yet answers EPERM; both utilities wait for it instead of failing the release.
-          signalProcessGroup(processGroup, 'SIGTERM')
-          const waitForExit = async (): Promise<void> => {
-            await awaitResponse(
-              exited,
-              `owned ${serverName} exit`,
-              undefined,
-              REPOSITORY_APPLICATION_EXIT_TIMEOUT_MS,
-            )
-            await waitUntil(
-              () => isProcessGroupGone(processGroup),
-              `owned ${serverName} process group exit`,
-              REPOSITORY_APPLICATION_EXIT_TIMEOUT_MS,
-            )
-          }
-          // A leader may exit before its workers; escalation must cover the entire owned group.
-          try {
-            await waitForExit()
-          } catch {
-            signalProcessGroup(processGroup, 'SIGKILL')
-            await waitForExit()
-          }
-        }
-        if (origin)
-          await waitUntil(
-            () => isEndpointClosed(origin!),
-            `owned ${serverName} listener exit`,
-            REPOSITORY_APPLICATION_EXIT_TIMEOUT_MS,
-          )
+        await endServerGroup()
+        await awaitListenerExit()
         if (claim) releaseOwnedDevelopmentPort(claim)
       }
       const attempt = (closing ??= (async () => {
@@ -680,7 +724,7 @@ export function launchDevelopmentServer(
         }
         // Transient files are removed whether or not the stop succeeded; an earlier failure wins over a cleanup failure.
         try {
-          await spec?.afterClose?.()
+          await cleanUpAfterServer()
         } catch (cause) {
           failure ??= { cause }
         }
@@ -694,7 +738,7 @@ export function launchDevelopmentServer(
           log: publishedTail(),
         })
       })())
-      // Preserve successful release, while allowing a later stop to retry a failed signal or exit check.
+      // Preserve successful release, while allowing a later stop to repeat the steps that failed.
       try {
         await attempt
       } catch (cause) {

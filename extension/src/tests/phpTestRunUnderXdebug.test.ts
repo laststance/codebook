@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, symlinkSync, writeFileSync } from 'node:fs'
 import { test, type TestContext } from 'node:test'
 
 import { StudyError } from '../errors'
@@ -299,4 +299,131 @@ test('a run stopped at its pause leaves nothing behind', async (context) => {
     },
   ])
   assert.deepEqual(runFolders(), [])
+})
+
+/** Waits for the run to stand or to end, whoever a pause belongs to. */
+const standsOrEnds = async (
+  run: Awaited<ReturnType<typeof runOf>>['run'],
+  what: string,
+): Promise<ReturnType<typeof run.view>> => {
+  await waitUntil(
+    () => ['paused', 'learner-paused', 'ended'].includes(run.view().state),
+    what,
+    20_000,
+  )
+  return run.view()
+}
+
+// Value: protects=with the real debugger, a chat gets its stop and its values although the learner has a breakpoint on that very line, and the learner's pauses at the next pass; fails_when=the first pause is the learner's, the second is run over, or their breakpoint goes; no_claim=the real editor
+test('PHP stands for the chat first and for the learner next where both marked one line', async (context) => {
+  // Arrange
+  const here = await phpWithXdebug()
+  if ('skip' in here) {
+    context.skip(here.skip)
+    return
+  }
+  const { run, fake, project, ends } = await runOf(
+    context,
+    here.installation.php,
+  )
+  const cart = project.at('src/Cart.php')
+  fake.keepOneBreakpointPerLine()
+  fake.addLearnerBreakpoint(cart, 6)
+
+  // Act
+  await run.prepare()
+  const first = await standsOrEnds(run, 'the stop')
+  assert.ok(first.pause, `it reads ${first.state}`)
+  await run.continue(first.pause)
+  await waitUntil(() => run.view().state !== 'running', 'the next pass', 20_000)
+  const next = run.view()
+  fake.learnerRequest('continue', { threadId: 1 })
+  await waitUntil(() => run.view().state === 'ended', 'the end', 20_000)
+
+  // Assert
+  assert.equal(first.state, 'paused')
+  assert.equal(first.captures[0]?.facts[0]?.display, '12')
+  assert.equal(next.state, 'learner-paused')
+  assert.deepEqual(ends, [
+    {
+      kind: 'exited',
+      result: { exitCode: 0, expectedExitCode: 0 },
+      stopsReached: [0],
+      stopsNotReached: [],
+    },
+  ])
+  assert.deepEqual(fake.linesShownIn(cart), [6])
+})
+
+// Value: protects=the same where the learner's breakpoint stands under another name of the file, as a linked package has one, which PHP pauses at together with the stop; fails_when=the pause that names both is the learner's, or their breakpoint goes with Codebook's; no_claim=a file that PHP loads by its other name
+test('a breakpoint of the learner’s under another name of the stop’s file leaves the stop to the chat', async (context) => {
+  // Arrange
+  const here = await phpWithXdebug()
+  if ('skip' in here) {
+    context.skip(here.skip)
+    return
+  }
+  const { run, fake, project } = await runOf(context, here.installation.php)
+  symlinkSync('src', project.at('linked'))
+  const otherName = project.at('linked/Cart.php')
+  fake.keepOneBreakpointPerLine()
+  fake.addLearnerBreakpoint(otherName, 6)
+
+  // Act
+  await run.prepare()
+  const first = await standsOrEnds(run, 'the stop')
+  assert.ok(first.pause, `it reads ${first.state}`)
+  await run.continue(first.pause)
+  await waitUntil(() => run.view().state !== 'running', 'the next pass', 20_000)
+
+  // Assert
+  assert.equal(first.captures[0]?.facts[0]?.display, '12')
+  assert.equal(run.view().state, 'learner-paused')
+  assert.deepEqual(fake.linesShownIn(otherName), [6])
+  assert.deepEqual(fake.linesShownIn(project.at('src/Cart.php')), [])
+})
+
+// Value: protects=with the real debugger, a line that the learner clicks away and back during an earlier pause still gives the chat its stop; fails_when=PHP does not get the breakpoint again, or its pause is the learner's; no_claim=the real editor
+test('a stop’s line that the learner marks again during an earlier pause still pauses for the chat', async (context) => {
+  // Arrange
+  const here = await phpWithXdebug()
+  if ('skip' in here) {
+    context.skip(here.skip)
+    return
+  }
+  const tax =
+    '<?php\nfunction tax(int $sum): int\n{\n    $rate = 10;\n    $tax = $sum * $rate;\n    return $tax;\n}\n'
+  const { run, project, fake } = await runOf(context, here.installation.php, {
+    files: {
+      'src/Tax.php': tax,
+      'tests/CartTest.php': SHOP_PROJECT['tests/CartTest.php']!.replace(
+        'echo "opened',
+        "require_once __DIR__.'/../src/Tax.php'; \\tax($sum); echo \"opened",
+      ),
+    },
+    second: { path: 'src/Tax.php', line: 5 },
+  })
+  fake.keepOneBreakpointPerLine()
+  await run.prepare()
+  const earlier = await standsOrEnds(run, 'the stop')
+
+  // Act
+  await fake.clickGutter(project.at('src/Tax.php'), 5)
+  await fake.clickGutter(project.at('src/Tax.php'), 5)
+  await run.continue(earlier.pause!)
+  await waitUntil(
+    () => run.view().state !== 'running',
+    'the later stop',
+    20_000,
+  )
+  const later = run.view()
+
+  // Assert
+  assert.equal(later.state, 'paused')
+  assert.deepEqual(
+    later.captures.map(({ stopIndex }) => stopIndex),
+    [0, 1],
+  )
+  assert.equal(later.captures[1]?.facts[0]?.display, '10')
+  assert.deepEqual(fake.linesShownIn(project.at('src/Tax.php')), [5])
 })

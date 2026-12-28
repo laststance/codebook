@@ -22,6 +22,7 @@ import type {
   OutputChannel,
   RunId,
   StopIndex,
+  RuntimeId,
 } from './domainTypes'
 import { StudyError } from './errors'
 import type {
@@ -45,6 +46,7 @@ import {
 } from './utils/buildRustStopSnapshot'
 import { causeRootsFor } from './utils/causeRootsFor'
 import { inspectRustVariables } from './utils/inspectRustVariables'
+import { isPlainBreakpoint } from './utils/isPlainBreakpoint'
 import { isSameExistingFile } from './utils/isSameExistingFile'
 import {
   type LldbRunFailureCode,
@@ -74,12 +76,13 @@ import {
   rustBinCwdChangedError,
   type DirectoryIdentity,
 } from './utils/verifyRustBinCwd'
+import { whyStopsUnbound } from './utils/whyStopsUnbound'
 
 /** Input starting one owned `codebook-lldb` session for a compiled Rust test or binary executable. */
 export type RustLldbLaunchInput = {
   /** Which run profile owns this launch (`'rust-test'` by default). */
   runProfile?: LldbRunProfile
-  runId: RunId
+  runId: RunId | RuntimeId
   workspace: string
   /** The folder the target starts in: Cargo's (`rust-test`) or verified runtime `cwd` (`rust-bin`). */
   cwd: string
@@ -225,6 +228,11 @@ type OwnedRustStopBinding = {
   readonly isTestEntry: boolean
   consumed: boolean
   removed: boolean
+}
+
+/** Whether a stop still waits for its first pause. Called for the stops a pause names. */
+function isAwaited({ consumed, removed }: OwnedRustStopBinding): boolean {
+  return !consumed && !removed
 }
 
 /** A pause as the adapter numbered it: the only thing Codebook's `continue` names, so the adapter can refuse it once that pause is over. */
@@ -1332,7 +1340,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   }
 
   /**
-   * Fails the run because the adapter refused to start the test: a declared stop was not bound in its own file on its own line when the editor had sent every breakpoint and every answer was in. A line the binary holds no code for (no debug information, a comment, code compiled out) would let the test run to its end with no pause.
+   * Fails the run because the adapter refused to start the test: a declared stop was not bound in its own file on its own line when the editor had sent every breakpoint and every answer was in. A line the binary holds no code for (no debug information, a comment, code compiled out), or one that a breakpoint of the learner's holds, would let the test run to its end with no pause.
    * Called for the adapter's `unbound` notice; the adapter answered the editor's `configurationDone` with an error, so the test never ran.
    * @param unbound - The stops that did not bind, each with the line it bound on in its own file, if any.
    * @example this.refuseUnboundStops([{ index: 0 }]) // the run fails breakpoint-unbound naming stop 0
@@ -1353,12 +1361,15 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
           : `${place} bound on line ${boundLine} instead`
       })
       .join('; ')
-    const { failureCode, subject, program, unboundSideEffects } =
-      lldbRunWordsOf(this.launchInput?.runProfile)
+    const words = lldbRunWordsOf(this.launchInput?.runProfile)
+    const { failureCode, subject, unboundSideEffects } = words
+    const takenPlaces = stops
+      .filter(({ stop }) => this.isLineHeldByLearner(stop))
+      .map(({ stop }) => `${stop.citedPath}:${stop.line}`)
     this.failTerminally(
       new StudyError(
         failureCode,
-        `A declared stop did not bind before the ${subject} started: ${described}. Either the compiled ${program} holds no code on that line, or the stop's breakpoint was removed. The ${subject} did not run. Declare each stop on a line that holds a statement the ${subject} executes.${this.launchInput?.testBundle ? MACRO_LINE_HINT : ''}`,
+        `A declared stop did not bind before the ${subject} started: ${described}. ${whyStopsUnbound(words, takenPlaces)}${this.launchInput?.testBundle ? MACRO_LINE_HINT : ''}`,
         undefined,
         undefined,
         undefined,
@@ -1389,7 +1400,11 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
 
   /** Removes only one reached owned breakpoint and awaits the adapter's word that `lldb-dap` acknowledged its removal (a successful `setBreakpoints` answer without it), so Rust macro expansions never double-stop. */
   private async disarmOwnedStop(binding: OwnedRustStopBinding): Promise<void> {
-    binding.removed = true
+    // The learner's own breakpoint is to pause there from now on, or Codebook's is gone already: no answer would ever tell of a removal.
+    if (this.keepsStopLines && !this.isAloneOnLine(binding)) {
+      this.takeBack(binding)
+      return
+    }
     const key = binding.stop.index
     let resolveAck = (): void => undefined
     const acked = new Promise<void>((resolve) => {
@@ -1398,8 +1413,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       list.push(resolve)
       this.disarmWaiters.set(key, list)
     })
-    this.editor.debug.removeBreakpoints([binding.breakpoint])
-    this.ownedBreakpointSet.delete(binding.breakpoint)
+    this.takeBack(binding)
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       await Promise.race([
@@ -1417,6 +1431,19 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         if (list.length === 0) this.disarmWaiters.delete(key)
       }
     }
+  }
+
+  /** Whether a declared stop keeps the first pause of its line in this run ({@link OwnDebugger}). */
+  private get keepsStopLines(): boolean {
+    return this.launchInput?.ownDebugger?.keepsStopLines ?? false
+  }
+
+  /** Whether taking a stop's breakpoint back leaves its line without one. VS Code keeps one breakpoint for a line, shows the first one, and goes on naming both. */
+  private isAloneOnLine({ stop, breakpoint }: OwnedRustStopBinding): boolean {
+    return (
+      this.editor.debug.breakpoints.includes(breakpoint) &&
+      !this.learnerBreakpointsOn(stop.line).includes(stop.realPath)
+    )
   }
 
   private resolveAllDisarmWaiters(): void {
@@ -1573,9 +1600,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     const isRunsStop =
       pause.reason === 'breakpoint' &&
       !pause.sharedStop &&
-      !pause.hitsOtherBreakpoint &&
       hits.length > 0 &&
-      !hits.some(({ stop }) => this.hasLearnerBreakpointOn(stop))
+      !this.isOnLearnersLine(pause, hits)
     // A leftover is Codebook's to pass, whoever let the program run into it.
     const codebooksCauses: readonly LldbStopCause[] = hits.every(
       ({ consumed }) => consumed,
@@ -1585,6 +1611,18 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     codebookStopLedger.recordStop(
       claimed.sessionId,
       isRunsStop && codebooksCauses.includes(pause.reachedBy),
+    )
+  }
+
+  /** Whether a breakpoint of the learner takes a pause at these stops: it stands there, too, and none of the stops keeps the line for its first pause. */
+  private isOnLearnersLine(
+    { hitsOtherBreakpoint }: PausedNotice,
+    hits: readonly OwnedRustStopBinding[],
+  ): boolean {
+    if (hits.some((binding) => this.keepsItsLine(binding))) return false
+    return (
+      hitsOtherBreakpoint ||
+      hits.some(({ stop }) => this.hasLearnerBreakpointOn(stop))
     )
   }
 
@@ -1645,15 +1683,34 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     return false
   }
 
+  /** Whether the learner has a breakpoint on a stop's line that is not one that always pauses: switched off, with a condition, a hit count or a log message. The editor keeps theirs and drops the stop's. */
+  private isLineHeldByLearner({
+    realPath,
+    line,
+  }: Pick<LldbGateStop, 'realPath' | 'line'>): boolean {
+    return this.breakpointsOfLearnerOn(line).some(
+      (breakpoint) =>
+        breakpoint.location.uri.fsPath === realPath &&
+        !(breakpoint.enabled && isPlainBreakpoint(breakpoint)),
+    )
+  }
+
   /** The files in which the learner has an enabled breakpoint of their own on this line. */
   private learnerBreakpointsOn(line: OneBasedLine): string[] {
-    return this.editor.debug.breakpoints.flatMap((breakpoint) =>
-      breakpoint.enabled &&
-      !this.ownedBreakpointSet.has(breakpoint) &&
-      breakpoint instanceof this.editor.SourceBreakpoint &&
-      breakpoint.location.range.start.line + 1 === line
-        ? [breakpoint.location.uri.fsPath]
-        : [],
+    return this.breakpointsOfLearnerOn(line)
+      .filter(({ enabled }) => enabled)
+      .map(({ location }) => location.uri.fsPath)
+  }
+
+  /** Every breakpoint on this line of any file that is not Codebook's own. */
+  private breakpointsOfLearnerOn(
+    line: OneBasedLine,
+  ): vscode.SourceBreakpoint[] {
+    return this.editor.debug.breakpoints.filter(
+      (breakpoint): breakpoint is vscode.SourceBreakpoint =>
+        !this.ownedBreakpointSet.has(breakpoint) &&
+        breakpoint instanceof this.editor.SourceBreakpoint &&
+        breakpoint.location.range.start.line + 1 === line,
     )
   }
 
@@ -1751,33 +1808,43 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     if (pause.sharedStop) return { kind: 'learner', reason: SHARED_STOP_REASON }
     if (pause.reason !== 'breakpoint')
       return { kind: 'learner', reason: `Paused for ${pause.reason}.` }
-    const hitBindings = this.hitBindingsOf(pause)
-    const declared = hitBindings.find((item) => !item.removed && !item.consumed)
-    const stale = hitBindings.find((item) => item.consumed)
-    const matched = declared ?? stale
-    if (!matched)
+    const hits = this.hitBindingsOf(pause)
+    const binding =
+      hits.find(isAwaited) ?? hits.find(({ consumed }) => consumed)
+    if (!binding)
       return {
         kind: 'learner',
         reason: 'Paused at a breakpoint that is not a stop of this run.',
       }
-    // A hit that also names a breakpoint no stop owns (a learner's the adapter bound on this line) shares the line with the learner, as one on the same editor line does.
-    const competing =
-      pause.hitsOtherBreakpoint ||
-      (await this.hasCompetingLearnerBreakpoint(
-        matched.stop.realPath,
-        matched.stop.line,
-      ))
-    if (competing)
+    if (await this.isTakenByLearner(pause, binding))
       return {
         kind: 'learner',
         reason:
           'Paused on a line that also holds a breakpoint of the learner; the pause is theirs.',
       }
-    if (declared) return { kind: 'declared', binding: declared }
+    if (isAwaited(binding)) return { kind: 'declared', binding }
     // Only a stop the program ran into may be passed: the learner stepped to this one, or their command moved the program here.
     return pause.reachedBy === 'learners-step'
       ? { kind: 'learner', reason: LEARNERS_MOVE_REASON }
-      : { kind: 'stale', binding: matched }
+      : { kind: 'stale', binding }
+  }
+
+  /** Whether a pause at a stop is the learner's: a breakpoint of theirs stands on the line, on the same line of the editor or as one no stop owns that the adapter named with it. */
+  private async isTakenByLearner(
+    { hitsOtherBreakpoint }: PausedNotice,
+    binding: OwnedRustStopBinding,
+  ): Promise<boolean> {
+    if (this.keepsItsLine(binding)) return false
+    const { realPath, line } = binding.stop
+    return (
+      hitsOtherBreakpoint ||
+      (await this.hasCompetingLearnerBreakpoint(realPath, line))
+    )
+  }
+
+  /** Whether a pause at a stop is the stop's whoever else marked its line: its first one, in a run where stops keep their lines. */
+  private keepsItsLine(binding: OwnedRustStopBinding): boolean {
+    return this.keepsStopLines && isAwaited(binding)
   }
 
   /** Inspects the top stack frame and allowlisted Rust locals for an owned stop and publishes the pause and capture ({@link VscodeRustLldbDebugger.publishInspectedStop}); a request that failed while the pause was no longer current fails nothing. */

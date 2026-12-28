@@ -1,4 +1,5 @@
 import type {
+  LARAVEL_ADAPTER,
   OPERATIONS_REPOSITORY_BROWSER_ADAPTERS,
   ViteSetupStep,
 } from './constants'
@@ -34,7 +35,8 @@ import type { ViteLibraryPackedFacts } from './viteLibraryRefusals'
 
 /** The name a repository-browser configuration gives its development server (`adapter`), the one key of {@link DevelopmentServerAdapter}. */
 export type DevelopmentServerAdapterName =
-  (typeof OPERATIONS_REPOSITORY_BROWSER_ADAPTERS)[number]
+  | (typeof OPERATIONS_REPOSITORY_BROWSER_ADAPTERS)[number]
+  | typeof LARAVEL_ADAPTER
 
 /** The owned development server a run started: the handle {@link ConfiguredBrowserRun} waits on, inspects and closes. */
 export type DevelopmentApp = ReturnType<typeof launchDevelopmentServer>
@@ -45,7 +47,7 @@ export type DevelopmentServerStart = {
   workspace: string
   /** The package a Next run resolved ({@link resolveNextPackage}): the launch runs its verified executable with `workspace` as its working folder. Absent for a Vite run. */
   nextPackage?: ResolvedNextPackage
-  /** The Vite app a nested Vite run resolved ({@link resolveVitePackage}): the launcher runs with `workspace` (the app folder) as its root and working folder. Absent for a root Vite run and for a Next run. */
+  /** The Vite app a nested Vite run resolved ({@link resolveVitePackage}), or the application of a `laravel-dev` run ({@link resolveLaravelPackage}): the launcher runs with `workspace` (the app folder) as its root and working folder. Absent for a root Vite run and for a Next run. */
   vitePackage?: ResolvedVitePackage
   /** The react-scripts app a `react-scripts-dev` run resolved ({@link resolveReactScriptsPackage}): the server runs with `workspace` (the app folder) as its working folder. Absent for every other run. */
   reactScriptsPackage?: ResolvedPackage
@@ -123,7 +125,7 @@ export type DevelopmentBundleRequest = {
   workspace: string
   /** The Next app the run resolved: its readers read the package root and match the stop by its package-relative path. Absent for a Vite run and for a caller with only a root app. */
   nextPackage?: ResolvedNextPackage
-  /** The nested Vite app the run resolved: the seal reads the stop in the app folder under the stop's package-relative path. Absent for a root Vite run and for a Next run. */
+  /** The nested Vite app or the Laravel application the run resolved: the seal reads the stop in the app folder under the stop's package-relative path. Absent for a root Vite run and for a Next run. */
   vitePackage?: ResolvedVitePackage
   /** The react-scripts app a `react-scripts-dev` run resolved: the seal reads the stop in the app folder under the stop's package-relative path. Absent for every other run. */
   reactScriptsPackage?: ResolvedPackage
@@ -242,6 +244,8 @@ export interface DevelopmentServerAdapter {
   start(request: DevelopmentServerStart): Promise<{
     app: DevelopmentApp
     port: number
+    /** Where the page is opened when another server than this one serves it: a `laravel-dev` run's PHP, while `port` stays the one its modules come from. Absent when the started server serves both. */
+    page?: { origin: string }
     /** The Vite version the launcher reported from the resolved `vite/package.json` (Vite only). */
     viteVersion?: string
     /** The Expo SDK version the CLI reported from the resolved `expo/package.json` (Expo only). */

@@ -20,6 +20,16 @@ export class PauseGate {
     return this.current
   }
 
+  /** Takes a pause whose debugger numbered it itself, as Codebook's own does for PHP: the run shows and continues it under that very identity. @example gate.adopt({ sessionId: 'php', threadId: 1, generation: 7 }).generation // 7 */
+  // Reached through the run's table of participants, which the check does not follow ({@link ConfiguredBrowserRun.acceptPhpPause}).
+  // fallow-ignore-next-line unused-class-member
+  adopt(identity: PauseIdentity): PauseIdentity {
+    this.generation = identity.generation
+    this.current = { ...identity }
+    this.phase = 'paused'
+    return this.current
+  }
+
   /** Checks identity around every async inspection to reject mixed stops. @example gate.matches(oldPause) // false after resume */
   matches(identity: PauseIdentity): boolean {
     return (

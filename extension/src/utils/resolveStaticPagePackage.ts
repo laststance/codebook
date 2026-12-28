@@ -1,11 +1,8 @@
-import { repositoryPosixPath } from './repositoryPosixPath'
-import {
-  buildPackageMappers,
-  resolveDeclaredFolder,
-  type ResolvedPackage,
-  type ResolveNextPackageOptions,
+import { resolveFolderPackage } from './resolveFolderPackage'
+import type {
+  ResolvedPackage,
+  ResolveNextPackageOptions,
 } from './resolveNextPackage'
-import { rootVitePackage } from './resolveVitePackage'
 
 /**
  * Resolves the folder a `static-page` run serves from its declared `packageRoot`.
@@ -20,27 +17,15 @@ import { rootVitePackage } from './resolveVitePackage'
  * const page = await resolveStaticPagePackage('/repo', 'examples/page')
  * page.toPackageRelative('examples/page/index.html') // => 'index.html'
  */
-export async function resolveStaticPagePackage(
+export function resolveStaticPagePackage(
   repositoryRoot: string,
   packageRoot: string | undefined,
   options: ResolveNextPackageOptions = {},
 ): Promise<ResolvedPackage> {
-  const declared = packageRoot ?? '.'
-  if (declared === '.') return rootVitePackage(repositoryRoot)
-  const folders = await resolveDeclaredFolder(
+  return resolveFolderPackage(
     repositoryRoot,
-    declared,
+    packageRoot,
     options,
     'staticPage',
   )
-  return buildPackageMappers({
-    repositoryRoot: folders.repositoryRoot,
-    packageRoot: folders.packageRoot,
-    packageRootRelative: repositoryPosixPath(
-      folders.repositoryRoot,
-      folders.packageRoot,
-    ),
-    declaredPackageRoot: declared,
-    isRoot: folders.packageRoot === folders.repositoryRoot,
-  })
 }

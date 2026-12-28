@@ -55,3 +55,27 @@ test(
     )
   },
 )
+
+// Value: protects=a query nobody waits for any more leaves neither a wait nor a program behind when the run that asked is stopped; fails_when=the runner drops the options' abort signal, so the query runs to its time bound; no_claim=what the caller makes of the ended query
+test('a bounded query whose signal is aborted is ended before its time bound', async () => {
+  // Arrange: a program that would run for 20 s, and a bound of 30 s.
+  const stop = new AbortController()
+  setTimeout(() => stop.abort(), 200)
+  // Act
+  const failure: unknown = await runBoundedQuery(
+    process.execPath,
+    ['-e', 'setTimeout(() => {}, 20_000)'],
+    {
+      timeout: 30_000,
+      maxBuffer: 1_024,
+      killSignal: 'SIGKILL',
+      windowsHide: true,
+      signal: stop.signal,
+    },
+  ).then(
+    () => 'the program ran to its end',
+    (error: unknown) => (error instanceof Error ? error.name : error),
+  )
+  // Assert
+  assert.equal(failure, 'AbortError')
+})

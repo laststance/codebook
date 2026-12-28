@@ -147,5 +147,6 @@ test('the version 1/2 schema, the version 3 schema and the profile list adapters
     'expo-web-dev',
     'static-page',
   ])
-  assert.deepEqual(profileAdapters, [...versionThreeOptions])
+  // A Laravel page has a version 3 configuration of its own.
+  assert.deepEqual(profileAdapters, [...versionThreeOptions, 'laravel-dev'])
 })

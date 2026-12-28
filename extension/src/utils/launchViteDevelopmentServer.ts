@@ -15,6 +15,7 @@ import type {
 } from '../developmentServerAdapter'
 import { StudyError } from '../errors'
 import type {
+  ViteLauncherCommand,
   ViteLauncherOptions,
   ViteLauncherReport,
 } from '../viteLauncherProtocol'
@@ -30,6 +31,7 @@ import { describeDevServerStart } from './describeDevServerStart'
 import { buildDevelopmentServerEnvironment } from './developmentServerEnvironment'
 import { isPortInUseFailure } from './isPortInUseFailure'
 import { isSemverLikeVersion } from './isSemverLikeVersion'
+import type { LaravelDevFileTimes } from './laravelDevFileTimes'
 import { launchDevelopmentServer } from './launchDevelopmentServer'
 import {
   longestMaskedLength,
@@ -97,6 +99,29 @@ export function buildViteEnvironment(
   for (const name of NEXT_ONLY_ENVIRONMENT) delete environment[name]
   for (const name of COLOR_FORCING_ENVIRONMENT) delete environment[name]
   return environment
+}
+
+/** What is different about a Vite that serves the modules of a page another server answers. */
+export type ViteLaunchVariant = {
+  /** Changes the launcher's environment; gets the one every Vite run has. */
+  environment: (common: NodeJS.ProcessEnv) => NodeJS.ProcessEnv
+  /** What the launcher is told beside the usual options. */
+  launcherOptions: Pick<ViteLauncherOptions, 'laravel' | 'repositoryRoot'>
+  /** What `server.origin` may hold all the same. */
+  allowedOrigins: readonly string[]
+  /** Runs right before Vite is told to listen; a throw ends the start, and nothing listened. Gives the files of dev servers that are gone, as the launcher is told them. */
+  beforeListen: () => Promise<LaravelDevFileTimes | undefined>
+  /** Runs once Vite is gone. */
+  afterClose: () => Promise<void>
+}
+
+/** A Vite that serves its own page. */
+const PLAIN_VITE: ViteLaunchVariant = {
+  environment: (common) => common,
+  launcherOptions: {},
+  allowedOrigins: [],
+  beforeListen: async () => undefined,
+  afterClose: async () => undefined,
 }
 
 /** Where the port was declared, for the busy-port sentence and the run resource. */
@@ -370,12 +395,20 @@ async function buildLibraryBeforeListen(
  * Why it exists: `app.send` throws a raw error on a disconnected channel; a launcher that exited between the build and the listen must read as `VITE_LAUNCHER_FAILED`. Called by {@link launchViteDevelopmentServer} right before it waits for the listening report.
  * @param app - The launcher.
  * @param mask - Masks env values and secret shapes in a sentence.
+ * @param leftFiles - What {@link ViteLaunchVariant.beforeListen} gave.
  * @throws `VITE_LAUNCHER_FAILED` when the message could not be sent.
  * @example sendListen(app, mask)
  */
-function sendListen(app: DevelopmentApp, mask: (text: string) => string): void {
+function sendListen(
+  app: DevelopmentApp,
+  mask: (text: string) => string,
+  leftFiles: LaravelDevFileTimes | undefined,
+): void {
   try {
-    app.send({ type: VITE_LAUNCHER_MESSAGES.listen })
+    app.send({
+      type: VITE_LAUNCHER_MESSAGES.listen,
+      ...(leftFiles ? { leftFiles } : {}),
+    } satisfies ViteLauncherCommand)
   } catch (cause) {
     const detail = cause instanceof Error ? cause.message : String(cause)
     throw viteRefusal(
@@ -464,6 +497,7 @@ function spawnViteLauncher(
   timestampFilesBefore: ReadonlySet<string>,
   isNestedApp: boolean,
   requireHtmlEntry: () => boolean,
+  variant: ViteLaunchVariant,
 ): DevelopmentApp {
   try {
     return launchDevelopmentServer(
@@ -478,23 +512,31 @@ function spawnViteLauncher(
           // A run of page stops only starts with the options it always had: `undefined` leaves no key.
           JSON.stringify({
             ...options,
+            ...variant.launcherOptions,
             inspectServer: request.inspectServer || undefined,
           } satisfies ViteLauncherOptions),
         ],
-        environment: buildViteEnvironment(script.assignments),
+        environment: variant.environment(
+          buildViteEnvironment(script.assignments),
+        ),
         ipc: true,
         mask,
         maskHoldback: () => longestMaskedLength(maskedValues),
         acceptMessage: isViteLauncherMessage,
         name: 'Vite',
         requireHtmlEntry,
-        afterClose: () =>
-          removeNewViteTimestampFiles(
-            request.workspace,
-            timestampFilesBefore,
-            script.configFile,
-            isNestedApp,
-          ),
+        afterClose: async () => {
+          try {
+            await variant.afterClose()
+          } finally {
+            await removeNewViteTimestampFiles(
+              request.workspace,
+              timestampFilesBefore,
+              script.configFile,
+              isNestedApp,
+            )
+          }
+        },
       },
     )
   } catch (cause) {
@@ -517,6 +559,7 @@ function spawnViteLauncher(
  * @param workspaceInfo - The Vite installation and accepted `dev` script ({@link assessViteWorkspace}).
  * @param launcherPath - The absolute path of the compiled launcher module.
  * @param factsTimeoutMs - How long the launcher may take to report its facts; production keeps {@link VITE_LAUNCHER_FACTS_TIMEOUT_MS}, a test passes a short one.
+ * @param variant - What is different for the modules of a page that another server answers ({@link ViteLaunchVariant}).
  * @returns The ready-to-wait server, the port it listens on, the Vite version the launcher reported and the value mask for text the run keeps and the env-values-only mask for a sealed module (its inlined `VITE_` values come from the env files; credential-shaped literals of the project's code stay).
  * @throws `VITE_LAUNCHER_FAILED` (config error, crash, no report in time), `VITE_UNSUPPORTED` (settings), `VITE_PORT_UNAVAILABLE`; each message is masked by value and redacted.
  * @example
@@ -527,6 +570,7 @@ export async function launchViteDevelopmentServer(
   workspaceInfo: ViteWorkspace,
   launcherPath: string,
   factsTimeoutMs: number = VITE_LAUNCHER_FACTS_TIMEOUT_MS,
+  variant: ViteLaunchVariant = PLAIN_VITE,
 ): Promise<{
   app: DevelopmentApp
   port: number
@@ -583,6 +627,7 @@ export async function launchViteDevelopmentServer(
     timestampFilesBefore,
     isNestedApp,
     () => isCustomAppType,
+    variant,
   )
   request.onApp(app)
   const context = `Vite ${installation.version}, mode ${script.mode ?? 'development'}`
@@ -625,6 +670,7 @@ export async function launchViteDevelopmentServer(
     request.workspace,
     // The library route's private cache is the one cacheDir outside the package root a run accepts.
     ownedViteCacheDir(request.viteLibrary),
+    variant.allowedOrigins,
   )
   if (unsupported.length) {
     refuseLaunch(app)
@@ -662,7 +708,12 @@ export async function launchViteDevelopmentServer(
   await buildLibraryBeforeListen(request, app, mask)
   request.alive()
   request.onStep(VITE_SETUP_STEPS.startingVite)
-  sendListen(app, mask)
+  const leftFiles = await variant.beforeListen().catch((error: unknown) => {
+    refuseLaunch(app)
+    throw error
+  })
+  request.alive()
+  sendListen(app, mask, leftFiles)
   const listening = await receive(REPOSITORY_SETUP_TIMEOUT_MS)
   if (listening.type === VITE_LAUNCHER_MESSAGES.failed) {
     addMaskedValues(listening.envValues)

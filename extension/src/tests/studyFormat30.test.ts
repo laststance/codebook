@@ -201,6 +201,13 @@ test('a server pause of format 30 needs the request it served, read in the serve
   const refusals = facts.map((apiRequest) =>
     refusalOf(viteServerStudy({ apiRequest })),
   )
+  const numbered = refusalOf(
+    viteServerStudy({ apiRequest: { ...SERVED, requestNumber: 1 } }),
+  )
   // Assert
   assert.deepEqual(refusals, [sentence, sentence, sentence, sentence])
+  assert.equal(
+    numbered,
+    'An apiRequest says the number of its request in a study of format 33, and in no other one.',
+  )
 })

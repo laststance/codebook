@@ -136,7 +136,7 @@ export type ExpectedLldbLaunch = {
   onProtocolFailure(reason: string): void
 }
 
-/** A debugger of Codebook's own that speaks `lldb-dap`'s framed messages ({@link BashDebugServer}, {@link PhpDebugServer}). */
+/** A debugger of Codebook's own that speaks `lldb-dap`'s framed messages ({@link BashDebugServer}, {@link PhpDebugServer}, {@link PhpRequestDebugServer}). */
 export type OwnDebugger = {
   /** The session's contributed debug type. */
   readonly debugType: typeof BASH_DEBUG_TYPE | typeof PHP_DEBUG_TYPE
@@ -144,6 +144,11 @@ export type OwnDebugger = {
   start(): SpawnedLldbProcess
   /** Gives the sentence a request is answered with instead of reaching the debugger and the gate; a pause then stays whose it was. */
   refusalOf(command: string): string | undefined
+  /**
+   * Set when a declared stop keeps its line: the first pause that names it is the stop's, also where a breakpoint of the learner stands there, too; every later one is theirs.
+   * Without it a line that the learner marked, too, is theirs from the start.
+   */
+  readonly keepsStopLines?: true
 }
 
 /** Handle to one spawned `lldb-dap` process and its OS process tree, injectable for unit tests. */

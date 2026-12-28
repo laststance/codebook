@@ -6,6 +6,7 @@ import type {
   DevelopmentServerAdapter,
   DevelopmentServerStart,
 } from '../developmentServerAdapter'
+import type { LaravelPlan } from '../laravelRunTypes'
 import {
   startSavedSessionServer,
   type SavedSessionServerDependencies,
@@ -31,6 +32,26 @@ type StandInScenario = {
   forwarderHeld?: boolean
   /** The `[::1]` listener's close fails. */
   forwarderCloseFails?: boolean
+  /** The application is Laravel's: PHP serves the page at 52011, and the adapter starts the Vite of its modules. */
+  laravel?: {
+    /** PHP's start refuses with this error. */
+    refusal?: Error
+  }
+}
+
+/** What the setup's plan of a Laravel application hands to the adapter. */
+const LARAVEL_PLAN: LaravelPlan = {
+  workspace: '/repo',
+  packageRoot: '/repo',
+  packageRootRelative: '.',
+  laravelVersion: '13.41.0',
+  serverScript: '/repo/server.php',
+  php: { php: '/usr/bin/php', version: '8.5.13' },
+  stops: [],
+  scripts: { from: 'dev-server', publicStopFiles: [] },
+  compiledViews: [],
+  hotFile: { kind: 'absent' },
+  notes: [],
 }
 
 /** Names a member of the app or the adapter that the setup server never calls, so a call to it fails the test loudly. */
@@ -109,7 +130,7 @@ function setupServerStandIns(scenario: StandInScenario = {}) {
     },
   }
   const adapter: DevelopmentServerAdapter = {
-    name: 'next-dev-webpack',
+    name: scenario.laravel ? 'laravel-dev' : 'next-dev-webpack',
     assertWorkspace: async (workspace: string) => {
       steps.push(`assertWorkspace ${workspace}`)
       if (scenario.workspaceRefusal) throw scenario.workspaceRefusal
@@ -121,7 +142,13 @@ function setupServerStandIns(scenario: StandInScenario = {}) {
       await request.assertPortFree({ port: 3165, source: 'next dev default' })
       request.onApp(app)
       if (scenario.startFailureAfterApp) throw scenario.startFailureAfterApp
-      return { app, port: 3165 }
+      return {
+        app,
+        port: 3165,
+        ...(scenario.laravel
+          ? { page: { origin: 'http://localhost:52011' } }
+          : {}),
+      }
     },
     readOwnedLock: async () => {
       throw unusedBySetup('readOwnedLock')
@@ -155,6 +182,27 @@ function setupServerStandIns(scenario: StandInScenario = {}) {
     // A setup at localhost never builds a reverse-proxy gate.
     createGate: () => {
       throw unusedBySetup('createGate')
+    },
+    planLaravelPage: async ({ signInPath }) => {
+      steps.push('plan PHP')
+      return {
+        plan: LARAVEL_PLAN,
+        adapter: {
+          ...adapter,
+          start: async (request) => {
+            steps.push('what the plan chose')
+            return adapter.start(request)
+          },
+        },
+        serve: async ({ page }) => {
+          steps.push(`serve ${page?.origin}${signInPath}`)
+          if (scenario.laravel?.refusal) throw scenario.laravel.refusal
+          return { origin: 'http://localhost:52011' }
+        },
+        close: async (): Promise<void> => {
+          steps.push('close PHP')
+        },
+      }
     },
   }
   return {
@@ -463,4 +511,61 @@ test('a setup closed while [::1] is being taken still stops the app when [::1] c
   // Assert
   await assert.rejects(starting, { name: 'AbortError' })
   assert.deepEqual(standIns.steps.slice(-2), ['close forwarder', 'close app'])
+})
+
+// Value: protects=the learner signs in to a Laravel application at the address its page has, where the cookie of the session is set, and nothing of it is left afterwards; fails_when=the browser opens Vite's address, [::1] is held at Vite's port, or Vite ends while PHP still serves; no_claim=PHP itself, which laravelLeavesNothing.test.ts starts
+test('a Laravel application is signed in to at the address of its PHP, which ends before its Vite', async () => {
+  // Arrange
+  const standIns = setupServerStandIns({ laravel: {} })
+  // Act
+  const server = await startSavedSessionServer(
+    standIns.adapter,
+    {
+      workspace: '/repo',
+      node: '/usr/bin/node',
+      signInPath: '/login',
+      signal: new AbortController().signal,
+    },
+    standIns.dependencies,
+  )
+  const { origin, port, cookieHost } = server
+  await server.close()
+  // Assert
+  assert.deepEqual(
+    { origin, port, cookieHost },
+    { origin: 'http://localhost:52011', port: 52011, cookieHost: 'localhost' },
+  )
+  assert.deepEqual(standIns.steps, [
+    'assertWorkspace /repo',
+    'plan PHP',
+    'what the plan chose',
+    'start',
+    'assertPortFree 3165',
+    'serve http://localhost:52011/login',
+    'startForwarder 52011',
+    'close forwarder',
+    'close PHP',
+    'close app',
+  ])
+})
+
+// Value: protects=a sign-in that PHP refuses leaves neither PHP nor Vite running; fails_when=only the server that failed is closed; no_claim=none
+test('a Laravel application that does not answer is told as it is, and both its servers are closed', async () => {
+  // Arrange
+  const refusal = new Error('The page /login answered 500.')
+  const standIns = setupServerStandIns({ laravel: { refusal } })
+  // Act
+  const started = startSavedSessionServer(
+    standIns.adapter,
+    {
+      workspace: '/repo',
+      node: '/usr/bin/node',
+      signInPath: '/login',
+      signal: new AbortController().signal,
+    },
+    standIns.dependencies,
+  )
+  // Assert
+  await assert.rejects(started, refusal)
+  assert.deepEqual(standIns.steps.slice(-2), ['close PHP', 'close app'])
 })

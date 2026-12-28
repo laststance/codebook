@@ -363,6 +363,7 @@ export class FakeLldbDap implements SpawnedLldbProcess {
 /** A breakpoint of the fake editor. */
 type FakeSourceBreakpoint = {
   readonly enabled: boolean
+  readonly condition?: string
   readonly location: {
     uri: { fsPath: string }
     range: { start: { line: number; character: number } }
@@ -385,7 +386,11 @@ export async function fakeLldbEditor(
   const editorEvents: DebugProtocol.ProtocolMessage[] = []
   const terminateListeners: Array<(session: vscode.DebugSession) => void> = []
   const stopDebuggingCalls: string[] = []
+  /** What `debug.breakpoints` names. */
   const breakpoints: FakeSourceBreakpoint[] = []
+  /** What the editor shows and sends; fewer than it names once it keeps one for a line. */
+  const shown: FakeSourceBreakpoint[] = []
+  let isOnePerLine = false
   let activeSession:
     { session: vscode.DebugSession; adapter: vscode.DebugAdapter } | undefined
   let requestSequence = 0
@@ -423,6 +428,7 @@ export async function fakeLldbEditor(
     constructor(
       readonly location: Location,
       readonly enabled = true,
+      readonly condition?: string,
     ) {}
   }
   class DebugAdapterInlineImplementation {
@@ -443,6 +449,23 @@ export async function fakeLldbEditor(
     return answered
   }
 
+  /** Takes a breakpoint in; where the editor keeps one for a line, the one that stands there stays. */
+  const addBreakpoint = (added: FakeSourceBreakpoint): void => {
+    breakpoints.push(added)
+    const { uri, range } = added.location
+    if (!isOnePerLine || !shownAt(uri.fsPath, range.start.line + 1))
+      shown.push(added)
+  }
+
+  const shownAt = (
+    path: string,
+    line: number,
+  ): FakeSourceBreakpoint | undefined =>
+    shown.find(
+      ({ location: { uri, range } }) =>
+        uri.fsPath === path && range.start.line + 1 === line,
+    )
+
   /** Sends `setBreakpoints` for one file with the editor's breakpoints in it. */
   const sendBreakpointsOf = (
     adapter: vscode.DebugAdapter,
@@ -450,12 +473,27 @@ export async function fakeLldbEditor(
   ): Promise<DebugProtocol.Response> =>
     request(adapter, 'setBreakpoints', {
       source: { path },
-      breakpoints: breakpoints
-        .filter((breakpoint) => breakpoint.location.uri.fsPath === path)
-        .map((breakpoint) => ({
-          line: breakpoint.location.range.start.line + 1,
+      breakpoints: shown
+        .filter(
+          ({ location, enabled }) => enabled && location.uri.fsPath === path,
+        )
+        .map(({ location, condition }) => ({
+          line: location.range.start.line + 1,
+          ...(condition === undefined ? {} : { condition }),
         })),
     })
+
+  const learnersBreakpoint = (
+    path: string,
+    line: number,
+    enabled = true,
+    condition?: string,
+  ): FakeSourceBreakpoint =>
+    new SourceBreakpoint(
+      new Location({ fsPath: path }, new Position(line - 1, 0)),
+      enabled,
+      condition,
+    )
 
   const editor = {
     EventEmitter,
@@ -484,14 +522,18 @@ export async function fakeLldbEditor(
         return { dispose: () => undefined }
       },
       addBreakpoints(added: FakeSourceBreakpoint[]): void {
-        breakpoints.push(...added)
+        for (const breakpoint of added) addBreakpoint(breakpoint)
       },
       removeBreakpoints(removed: FakeSourceBreakpoint[]): void {
         const paths = new Set<string>()
         for (const breakpoint of removed) {
           const index = breakpoints.indexOf(breakpoint)
           if (index !== -1) breakpoints.splice(index, 1)
-          paths.add(breakpoint.location.uri.fsPath)
+          const place = shown.indexOf(breakpoint)
+          if (place !== -1) shown.splice(place, 1)
+          // One the editor dropped before is gone for the session already.
+          if (place !== -1 || !isOnePerLine)
+            paths.add(breakpoint.location.uri.fsPath)
         }
         // A live session gets each changed file's breakpoints again, as VS Code sends them.
         if (activeSession)
@@ -552,7 +594,7 @@ export async function fakeLldbEditor(
         await request(adapter, 'initialize', { adapterID: 'codebook-lldb' })
         await request(adapter, 'launch', session.configuration)
         const paths = [
-          ...new Set(breakpoints.map((item) => item.location.uri.fsPath)),
+          ...new Set(shown.map((item) => item.location.uri.fsPath)),
         ]
         for (const path of paths) await sendBreakpointsOf(adapter, path)
         void request(adapter, 'configurationDone')
@@ -611,12 +653,33 @@ export async function fakeLldbEditor(
       nowMs += milliseconds
     },
     /** Adds a breakpoint of the learner. */
-    addLearnerBreakpoint: (path: string, line: number): void => {
-      breakpoints.push(
-        new SourceBreakpoint(
-          new Location({ fsPath: path }, new Position(line - 1, 0)),
-        ),
-      )
+    addLearnerBreakpoint: (
+      path: string,
+      line: number,
+      enabled = true,
+      condition?: string,
+    ): void =>
+      addBreakpoint(learnersBreakpoint(path, line, enabled, condition)),
+    /**
+     * Makes the editor keep one breakpoint for a line, as VS Code does: the first one is shown and sent, while `debug.breakpoints` goes on naming all, and taking out one that is not shown sends nothing.
+     * Called before any breakpoint is set, by tests of a line that both the learner and Codebook marked.
+     */
+    keepOneBreakpointPerLine: (): void => {
+      isOnePerLine = true
+    },
+    /** The lines of a file that show a breakpoint. */
+    linesShownIn: (path: string): number[] =>
+      shown
+        .filter(({ location }) => location.uri.fsPath === path)
+        .map(({ location }) => location.range.start.line + 1),
+    /** The learner clicks the gutter: the breakpoint of the line goes, whosever it is, or theirs comes. Settles once the session knows, long before a hand clicks again. */
+    clickGutter: async (path: string, line: number): Promise<void> => {
+      const there = shownAt(path, line)
+      if (there) {
+        shown.splice(shown.indexOf(there), 1)
+        breakpoints.splice(breakpoints.indexOf(there), 1)
+      } else addBreakpoint(learnersBreakpoint(path, line))
+      if (activeSession) await sendBreakpointsOf(activeSession.adapter, path)
     },
     /** Sends a file's breakpoints to the running session, as VS Code does when the learner changed one. */
     sendBreakpointsOf: (path: string): void => {

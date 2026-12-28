@@ -29,6 +29,16 @@ function stepOf(groups: Readonly<Record<string, string | undefined>>) {
 }
 
 /**
+ * Cuts a declared path into the texts of its steps.
+ * Called by {@link PhpValueReader} to name another path to the same value.
+ * @param path - A path that {@link phpPathSteps} takes.
+ * @returns The text of each step; joined they are the path.
+ * @example phpPathTexts("$order->tags['a']") // => ['$order', '->tags', "['a']"]
+ */
+export const phpPathTexts = (path: string): string[] =>
+  Array.from(path.matchAll(new RegExp(STEP, 'gu')), ([text]) => text)
+
+/**
  * Cuts a declared path into the steps the reader walks, so no part of a path is ever PHP code.
  * Called by {@link PhpValueReader} for each path of a declaration.
  * @param path - A path that `phpTestConfigSchema` accepted.

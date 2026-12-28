@@ -63,6 +63,17 @@ export const VITE_SERVER_NOT_REACHED_POSSIBILITIES =
   "For a stop in the Vite dev server's own process these are possibilities, never the established cause: after the operation the page sent no request that reached the line (client-side validation, a cached answer, code that ran in the page); the line sits in a branch that did not run or in code that runs only while its module loads; the line ran only for a request the page sent before that operation, so its hit was resumed (details.resumedHits); or the app ran this code outside the Vite process."
 
 /**
+ * Why a line of PHP that the page's request should run may not run in it, for a stop that was not reached: the two causes that nothing in the page shows.
+ * Served in the error text and in `stopsNotReached`.
+ */
+export const PHP_NOT_REACHED_POSSIBILITIES =
+  'Codebook follows only the requests that the page itself sends: one from a worker of the page, another tab or another program runs the line without a pause. A queued job runs in the request only with phpServer: { env: { QUEUE_CONNECTION: "sync" } }; a line behind a check that failed (validation, sign-in, a policy) does not run at all.'
+
+/** What may be the cause besides when the stop stands in a Blade template. Served behind {@link PHP_NOT_REACHED_POSSIBILITIES}. */
+export const PHP_OF_TEMPLATE_NOT_REACHED =
+  'In a Blade file PHP runs only the component that the file holds (Livewire, Volt) and the settings of a Folio page as they stand there: the PHP of an ordinary template runs from a compiled copy, and a line of it pauses nothing.'
+
+/**
  * Words what the run measured of the API process when an API stop's not-reached deadline ran out (API 1.44), for the failure text that leads its possibilities with it.
  * Called by the run when it words `SERVER_STOP_NOT_REACHED` for a stop in the app's own API; the sentence states the measured state and names no cause the run did not observe.
  *

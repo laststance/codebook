@@ -18,6 +18,7 @@ export type PhpPathStep =
  * What Codebook asks its reader, which runs inside the paused PHP; one question at a time, so each one builds only what it needs.
  * - `calls`: PHP's own list of the calls that led to the pause, which can be longer than Xdebug's ({@link placesInPhpTrace})
  * - `test`: which test the process runs; the stack without its arguments
+ * - `kept-secrets`: what the objects of Laravel keep as secrets of the request, for whoever has to hide them by their value
  * - `variables`: `$this` and the variables of the paused frame (`level` 0), or `$this` and the arguments of a calling one, for which PHP gives nothing else
  * - `value`: what one path names; `offset` is the first member of it to list
  *
@@ -26,6 +27,7 @@ export type PhpPathStep =
 export type PhpReadRequest =
   | { kind: 'calls' }
   | { kind: 'test' }
+  | { kind: 'kept-secrets' }
   | { kind: 'variables'; level: number; depth: number }
   | {
       kind: 'value'
@@ -148,9 +150,10 @@ const phpValueSchema: z.ZodType<PhpValue> = z
     'Listed members come with the texts that can name them a secret.',
   )
 
-/** Why a declared path has no value: PHP holds none there, a step asks an array for a property, or the value lies behind an object that the program has not initialized or whose members are not told. */
+/** Why a declared path has no value: PHP holds none there, the object has no such property and its class answers for one with a `__get`, a step asks an array for a property, or the value lies behind an object that the program has not initialized or whose members are not told. */
 const phpMissingValueSchema = z.enum([
   'not-set',
+  'answered-by-code',
   'no-such-member',
   'lazy-object',
   ...phpUntoldSchema.options,
@@ -188,6 +191,10 @@ export const phpReadAnswerSchema = z.discriminatedUnion('kind', [
     kind: z.literal('test'),
     /** Absent outside of a test: in a bootstrap file, a data provider, another program. */
     test: phpRunningTestSchema.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('kept-secrets'),
+    texts: z.array(phpBytesSchema),
   }),
   z.strictObject({
     kind: z.literal('variables'),

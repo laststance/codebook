@@ -7,11 +7,17 @@ import type { RecordedEvent } from '../runtimeSupport/evidence'
 const PAUSED_INTERVAL_END_EVENT_TYPES: ReadonlySet<string> = new Set([
   'continue.accepted',
   'cdp.resumed',
+  'php.resumed',
   'session.terminated',
   'run.failed',
   'cleanup.started',
 ])
-/** What a `cdp.resumed` entry says about the pause that was resumed; a legacy single-participant entry names no participant. */
+/** The entries that tell of one pause that was resumed: a runtime's own, and the one of PHP, whose debugger is Codebook's. */
+const RESUME_EVENT_TYPES: ReadonlySet<string> = new Set([
+  'cdp.resumed',
+  'php.resumed',
+])
+/** What such an entry says about the pause that was resumed; a legacy single-participant entry names no participant. */
 const resumedDetailSchema = z.object({
   participant: z.string().optional(),
   generation: z.number().int().optional(),
@@ -29,7 +35,7 @@ interface PausedObservation {
 
 /**
  * Finds the journal event that ends a committed stop's paused interval, for the replay context built by {@link buildRecordingContext}.
- * A `cdp.resumed` ends it only when it is the resume of that stop's own pause: a resume of the other participant, or of a pause the run never
+ * A `cdp.resumed` or a `php.resumed` ends it only when it is the resume of that stop's own pause: a resume of the other participant, or of a pause the run never
  * captured (the runtime's instrumentation pause, which names no generation), happens while the learner's stop is still held.
  * A `session.terminated` ends it only when it is the end of the session the stop is paused in: the run journals the end of every session it owns,
  * also of a child session that is not the selected one (a worker, the other participant's parent), and the stop stays held through that.
@@ -58,7 +64,7 @@ export function pausedIntervalBoundary(
  * @param observation - The committed stop.
  * @param event - A journal event of one of the ending kinds.
  * @returns
- * - `false` for a `cdp.resumed` that is no resume of the stop's pause ({@link isResumeOf}) and for a `session.terminated` of another session ({@link isEndOfSessionOf})
+ * - `false` for a resume that is not the one of the stop's pause ({@link isResumeOf}) and for a `session.terminated` of another session ({@link isEndOfSessionOf})
  * - `true` for every other event
  * @example
  * isEndingOfOwnPause(serverStop, { type: 'cdp.resumed', detail: { participant: 'browser' }, ... }) // => false
@@ -69,7 +75,7 @@ function isEndingOfOwnPause(
   event: RecordedEvent,
 ): boolean {
   return (
-    (event.type !== 'cdp.resumed' || isResumeOf(observation, event)) &&
+    (!RESUME_EVENT_TYPES.has(event.type) || isResumeOf(observation, event)) &&
     (event.type !== 'session.terminated' ||
       isEndOfSessionOf(observation, event))
   )
@@ -96,9 +102,9 @@ function isOfParticipant(
 }
 
 /**
- * Tells whether a `cdp.resumed` entry resumes the given stop's own pause; called by {@link isEndingOfOwnPause} for each `cdp.resumed` at or after the commit.
+ * Tells whether a resume entry resumes the given stop's own pause; called by {@link isEndingOfOwnPause} for each one at or after the commit.
  * @param observation - The committed stop.
- * @param event - A `cdp.resumed` journal event.
+ * @param event - A `cdp.resumed` or `php.resumed` journal event.
  * @returns `true` when the entry names the stop's pause generation and no other participant ({@link isOfParticipant}); `false` for a detail that does not parse, a pause the run never captured (no generation) and another participant's resume.
  * @example
  * isResumeOf(serverStop, { type: 'cdp.resumed', detail: { participant: 'browser' } }) // => false

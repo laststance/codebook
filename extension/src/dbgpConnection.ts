@@ -155,7 +155,7 @@ class DbgpFrames {
  * One connection of a PHP process: Codebook's commands one after the other, their answers by number, and what PHP tells by itself.
  *
  * Why it exists: PHP takes no command while it runs, and Xdebug speaks between the answers; here a command that would wait in PHP's queue until the next break is refused, a break is an event however long PHP ran, and what was asked at a pause does not outlive it.
- * Made by {@link PhpDebugServer} for each connection of a run, and by {@link readPhpCodeLines}. What cannot be read ends the connection.
+ * Made by {@link PhpSessionServer} for each connection of a run, and by {@link readPhpCodeLines}. What cannot be read ends the connection.
  *
  * @example
  * const connection = new DbgpConnection(socket, (event) => handle(event))
@@ -275,6 +275,17 @@ export class DbgpConnection implements Pick<PhpEvaluator, 'evaluate'> {
         error ? reject(error) : resolve(),
       )
     })
+  }
+
+  /**
+   * Takes the debugger away from PHP: it runs on to the end of its program, and Xdebug does not connect for that program again, as it does once behind a connection that only closed.
+   * @returns Once PHP took it.
+   * @throws When the connection closed before.
+   */
+  async detach(): Promise<void> {
+    await this.ask('detach')
+    // Xdebug closes the connection as well; whoever hears of that need not wait for it.
+    this.close()
   }
 
   /** Closes the connection; PHP then runs on without a debugger. Every open command rejects. */

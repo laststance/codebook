@@ -1,4 +1,5 @@
 import type { OneBasedLine } from './domainTypes'
+import type { PhpRequestJudge } from './laravelRunTypes'
 import type { PhpPassedStop, PhpRunMask } from './phpTestRuntimeTypes'
 
 /** One call of a stack: the function's name as PHP or Xdebug writes it (`App\Cart->total`, `{main}`), and a line. */
@@ -50,6 +51,8 @@ export type PhpRunningTest = {
 export interface PhpStopReader {
   /** The test on the stack; `undefined` in a bootstrap file, a data provider or another PHP program. */
   runningTest(): Promise<PhpRunningTest | undefined>
+  /** The texts that the program's objects keep as secrets and that no name beside them tells: the token and the id of Laravel's session. Empty for every other program, and where they cannot be read. */
+  keptSecrets(): Promise<string[]>
   /** @param level - The frame, 0 being the paused one. */
   scopes(level: number): Promise<PhpScope[]>
   /** @param path - A declared path, as `$data['title']`. */
@@ -83,7 +86,8 @@ export type PhpProcess = { processId: number; role: PhpProcessRole }
 export type PausedPhp = {
   /** Counts the pauses of the run; an answer that belongs to an earlier one is dropped. */
   generation: number
-  process: PhpProcess
+  /** Which process of a test it is; absent for a request of a web server, whose workers are all alike. */
+  process?: PhpProcess
   frames: readonly PhpFrame[]
   reader: PhpStopReader
   /** The test that process runs; absent for a pause outside of one, which only the learner's own breakpoint or step gives. */
@@ -132,8 +136,19 @@ export type PhpRunOutcome = { leftGroup?: number } & (
   | { kind: 'connection-lost' }
 )
 
-/** What the debugger of a `php-test` run needs of the run; the arguments, the folder and the environment come with the sealed `launch`. */
-export type PhpDebugTarget = {
+/** A line in a file that PHP runs, or that somebody wrote. */
+export type PlaceInFile = { path: string; line: OneBasedLine }
+
+/** Which file PHP runs in place of one that somebody wrote; {@link LivewireClassCopies} knows it for the components of Livewire. */
+export interface PhpRunningCopies {
+  /** The places at which PHP may run a line of a file besides the file itself; most files have none. */
+  copiesOf(path: string, line: OneBasedLine): PlaceInFile[]
+  /** The place somebody wrote for one in a copy; every other place as it is, by identity. */
+  sourceOf(place: PlaceInFile): PlaceInFile
+}
+
+/** What every debugger of PHP needs of its run; the arguments, the folder and the environment come with the sealed `launch`. */
+export type PhpSessionTarget = {
   php: string
   /** The value every PHP of the run gets as `DBGP_COOKIE` and Xdebug repeats when it connects; a connection without it is closed without an answer. */
   connectionToken: string
@@ -144,23 +159,29 @@ export type PhpDebugTarget = {
   writeSettings(port: number): Promise<string>
   /** PHP was started; the run writes down which process it is, so a later run can tell it from another one of the same id. */
   onStarted(processId: number): void
-  /** How the editor names the process: `CartTest::testTotal`, or a test of Pest as Pest does: `it adds two prices`. */
+  /** How the editor names the process: `CartTest::testTotal`, a test of Pest as Pest does (`it adds two prices`), or `Laravel`. */
   shownName: string
   /** The project's real folder, which tells its own frames from the others. */
   projectRoot: string
-  /** The declared stops; a hit of one counts only in the chosen test, and only in the runner or an isolated test. */
+  /** The declared stops. */
   stops: ReadonlyArray<{ index: number; realPath: string; line: OneBasedLine }>
   /**
    * Whether the file of a declared stop holds another text now than the run checked. Asked each time a process has loaded it, because PHP does not tell which text it read.
    * @param realPath - The stop's file.
    */
   hasChanged(realPath: string): boolean
-  /** The chosen test. One of Pest has no class to name: Pest makes one for the file while it runs, and the file alone is loaded. */
-  test: Partial<Pick<PhpRunningTest, 'testClass'>> &
-    Pick<PhpRunningTest, 'testName'>
+  /** Which file PHP runs in place of one that somebody wrote; without it every file runs itself. */
+  copies?: PhpRunningCopies
   /** Makes the reader of one pause. */
   createReader(evaluator: PhpEvaluator): PhpStopReader
   mask: PhpRunMask
+}
+
+/** What the debugger of a `php-test` run needs of the run. A hit of a declared stop counts only in the chosen test, and only in the runner or an isolated test. */
+export type PhpDebugTarget = PhpSessionTarget & {
+  /** The chosen test. One of Pest has no class to name: Pest makes one for the file while it runs, and the file alone is loaded. */
+  test: Partial<Pick<PhpRunningTest, 'testClass'>> &
+    Pick<PhpRunningTest, 'testName'>
   /** Xdebug connected; nothing of the project has run yet. */
   onContact(): void
   /** A declared stop was run over outside the chosen test, and the program went on. @param passed - The stop, and how often so far. */
@@ -168,3 +189,33 @@ export type PhpDebugTarget = {
   /** The run is over; told once, after the process group was cleared and before the editor hears of it. */
   onOutcome(outcome: PhpRunOutcome): void
 }
+
+/**
+ * How PHP's web server ended.
+ * - `ended`: its first process ended by itself, or somebody killed it; its workers went with it
+ * - `stopped`: the learner or Codebook asked for the end; `exitCode` is absent when PHP had not been started
+ * - `not-started`: PHP's settings could not be written, or the system did not start it; `reason` is the system's sentence
+ * - `connection-lost`: the connection of a request that stood at a stop closed without a word while the server lived on
+ */
+export type PhpServerOutcome =
+  | { kind: 'ended'; exitCode: number }
+  | Extract<
+      PhpRunOutcome,
+      { kind: 'stopped' | 'not-started' | 'connection-lost' }
+    >
+
+/** What the debugger of a web server's requests needs of the page's run, and whom it tells. */
+export type PhpRequestDebugTarget = PhpSessionTarget &
+  PhpRequestJudge & {
+    /**
+     * Texts that a request brought and that have to be hidden from now on, in memory only: its stamp, and the values of its cookies as PHP decoded them. Told before the program's first statement runs.
+     */
+    onSecrets(values: readonly string[]): void
+    /** Xdebug follows a request that carries a stamp, whether or not this run gave that stamp: so its connection reaches Codebook. */
+    onFollowed(stamp: string): void
+    /**
+     * The server is over; told once, after its process group was cleared and before the editor hears of it.
+     * @param leftGroup - The process group while something is left in it that outlived `SIGKILL`; the connections of the debugger stay open then.
+     */
+    onOutcome(outcome: PhpServerOutcome, leftGroup?: number): void
+  }

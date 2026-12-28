@@ -259,6 +259,62 @@
       "drawnAt": "2026-12-28",
       "cycle": "226",
       "use": "a Wiki of code about signing in, after the repair of what a figure hides, Cursor with Agent"
+    },
+    {
+      "repository": "thedevdojo/wave",
+      "revision": "82d61a5d56b7c8176cfd86f31261ff6c35292255",
+      "drawnAt": "2026-12-28",
+      "cycle": "224",
+      "use": "a press in a page of a Laravel application, VS Code with Claude Code extension"
+    },
+    {
+      "repository": "cp6/my-idlers",
+      "revision": "07bc328fb4bd6004f82ad968f02ebd727c03a799",
+      "drawnAt": "2026-12-28",
+      "cycle": "224",
+      "use": "a press in a page of a Laravel application, Cursor with Agent"
+    },
+    {
+      "repository": "MGeurts/genealogy",
+      "revision": "346ab69cbfda6049fe335a139931d492c362c07c",
+      "drawnAt": "2026-12-28",
+      "cycle": "224",
+      "use": "a press in a page of a Livewire application, Devin Desktop"
+    },
+    {
+      "repository": "wp-e-commerce/WP-e-Commerce",
+      "revision": "eb5b27d9ac66427d3add9f205a964e4d12f4e1c4",
+      "drawnAt": "2026-12-28",
+      "cycle": "224",
+      "use": "a Wiki of a PHP repository, Devin Desktop"
+    },
+    {
+      "repository": "ipinfo/php",
+      "revision": "c16746668fa5b28be4674b33af370f9d05fb04e4",
+      "drawnAt": "2026-12-28",
+      "cycle": "224",
+      "use": "a Wiki of a PHP repository, VS Code with Copilot Chat"
+    },
+    {
+      "repository": "octobercms/october",
+      "revision": "b68d82a28b1df149190abb2612edf21fb0ac956b",
+      "drawnAt": "2026-12-28",
+      "cycle": "224",
+      "use": "not used: its license is an agreement of its owner's own, so it is no open source; drawn for a Wiki in Devin Desktop"
+    },
+    {
+      "repository": "Ptero-ai/Ptero",
+      "revision": "9f129d54bf612a811191bef02359e079e869e18b",
+      "drawnAt": "2026-12-28",
+      "cycle": "224",
+      "use": "a Wiki in Devin Desktop, after a repair of the Wiki guidance"
+    },
+    {
+      "repository": "picandocodigo/List-Category-Posts",
+      "revision": "519349b1b48c98d0ff31638fa0e02a2e90bd7689",
+      "drawnAt": "2026-12-28",
+      "cycle": "224",
+      "use": "a Wiki in Devin Desktop, after its guidance got a last look at the source"
     }
   ]
 }

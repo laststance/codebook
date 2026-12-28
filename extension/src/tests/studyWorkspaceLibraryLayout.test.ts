@@ -89,11 +89,7 @@ function followKeyboard(harness: Harness): string[] {
 
 for (const host of ['VS Code', 'Cursor'] as const)
   for (const [kind, application, source] of [
-    [
-      'browser replay',
-      'codebook · Recorded application',
-      'Captured-source.mts',
-    ],
+    ['browser replay', 'codebook · Recorded application', 'Captured-source'],
     ['test replay', 'codebook · Application', 'Captured-theme.ts'],
   ] as const)
     // protects=a learner who comes back and presses a row of the Learning Library finds an empty column, the run's file beside the recorded one, or a strip instead of the recording; fails_when=the library's open takes a route that leaves the leftover column, the run's column or the old widths, or a pane asks for the keyboard after the Learning summary.

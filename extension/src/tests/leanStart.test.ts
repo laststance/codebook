@@ -174,6 +174,7 @@ test('every browser adapter’s own start page fits an answer with its configura
     'react-scripts-dev',
     'expo-web-dev',
     'static-page',
+    'laravel-dev',
   ])
   for (const { readAt } of Object.values<{ readAt: string }>(adapters)) {
     const page = await readJson(service, readAt)
@@ -181,9 +182,16 @@ test('every browser adapter’s own start page fits an answer with its configura
       bytesOf(page) <= ANSWER_LIMIT_BYTES,
       `${readAt} takes ${bytesOf(page)} bytes`,
     )
+    // A Laravel page has a help of its own, whose start page holds the whole example as a profile's does.
+    if (readAt === 'codebook://help/laravel-dev') {
+      assert.equal(page.example.configuration.adapter, 'laravel-dev')
+      assert.ok(page.callsToFirstStop.length > 0, readAt)
+      assert.equal(page.rules.length, 15)
+      continue
+    }
     assert.ok(page.configuration ?? page.configurationNested, readAt)
     assert.ok(page.callOrder.length > 0, readAt)
-    assert.equal(page.rules.length, 6)
+    assert.equal(page.rules.length, 7)
   }
 })
 

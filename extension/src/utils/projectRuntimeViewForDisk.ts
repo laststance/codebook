@@ -6,6 +6,7 @@ import { hasUnmaskedLearnerSecret } from './hasNewlyKnownSecretInObservation'
 import { maskJournalDetail } from './maskJournalDetail'
 import { maskLearnerSecretText } from './maskLearnerSecretText'
 import { projectResourceObservationFields } from './projectResourceSecrets'
+import { withScriptUrlMasked } from './withScriptUrlMasked'
 
 /** A single captured stop snapshot on {@link ConfiguredRuntimeView}. */
 type RuntimeSnapshot = ConfiguredRuntimeView['snapshots'][number]
@@ -68,10 +69,9 @@ export function projectSnapshotForDisk(
   })
   return {
     ...snapshot,
-    source: {
-      ...snapshot.source,
-      scriptUrl: maskLearnerSecretText(snapshot.source.scriptUrl, secrets),
-    },
+    source: withScriptUrlMasked(snapshot.source, (scriptUrl) =>
+      maskLearnerSecretText(scriptUrl, secrets),
+    ),
     values: projectedFields.values,
     ...(projectedFields.unavailableValues !== undefined
       ? { unavailableValues: projectedFields.unavailableValues }
