@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { globSync } from 'node:fs'
 import {
   mkdir,
   mkdtemp,
@@ -425,6 +426,31 @@ function testSourcesRunBy(workflow) {
       })
   )
 }
+
+// protects=every script test runs in the gate and in CI, and package.test.mjs, which builds dist anew, runs after the others that read it; fails_when=a new script test matches no pattern of the command, one runs twice, or the command names its files in a way Fallow does not read (its health then takes covered code for untested, or its mutation job runs every test for each change); no_claim=what the tests hold
+test('the command of the package tests names each script test once by plain patterns, and the package test alone at the end', async () => {
+  // Arrange
+  const manifest = JSON.parse(await repositoryText('extension/package.json'))
+  const extension = join(repositoryRoot, 'extension')
+  const [together, alone] = manifest.scripts['test:package'].split(' && ')
+
+  // Act
+  const patterns = together.split(' ').filter((word) => word.endsWith('.mjs'))
+  const named = patterns.flatMap((pattern) =>
+    globSync(pattern, { cwd: extension }),
+  )
+
+  // Assert
+  assert.match(
+    alone,
+    /^node --test --test-timeout=\d+ scripts\/tests\/package\.test\.mjs$/,
+  )
+  assert.doesNotMatch(together, /[$"'!]\(|["'`]/)
+  assert.deepEqual(
+    [...named, join('scripts/tests', 'package.test.mjs')].sort(),
+    globSync('scripts/tests/*.test.mjs', { cwd: extension }).sort(),
+  )
+})
 
 test('the fast build writes the build metadata once: neither the build:fast script nor the Reader DOM job runs build-metadata.mjs after it', async () => {
   // Arrange
