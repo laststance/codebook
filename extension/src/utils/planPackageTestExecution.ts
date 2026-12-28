@@ -20,7 +20,11 @@ import {
   readRunnerFolder,
   type PackageTestFolder,
 } from './findPackageTestFolder'
-import { jestCommandPicks, jestScriptArguments } from './jestScriptArguments'
+import {
+  jestCommandPicks,
+  jestScriptArguments,
+  type JestPick,
+} from './jestScriptArguments'
 import {
   listWithTestRunner,
   RunnerListingDeadlineError,
@@ -350,7 +354,7 @@ async function planMocha(
         command: [started.program, testFile, ...started.options],
         runnerModule: call.runner.packageFolder,
       },
-      runsFile: mochaCommandPicks(started, call.folder, testFile),
+      runsFile: await mochaCommandPicks(started, call.folder, testFile),
     }
   })
 }
@@ -389,6 +393,9 @@ async function declaredNodeOptions(
   )
 }
 
+/** The order in which the scripts of Jest are tried. Read by {@link startsOf}. */
+const JEST_PICKS: readonly JestPick[] = ['yes', 'perhaps', 'no']
+
 /** Whether a command names a configuration file by its options. Called by {@link startsOf}. @example await namesConfig('/repo', command, '/repo/jest.e2e.config.js') // => true for `jest --config jest.e2e.config.js` */
 async function namesConfig(
   folder: string,
@@ -413,7 +420,7 @@ async function namesConfig(
  * @param input - The planned run.
  * @param found - The runner's folder with the scripts that call it.
  * @param config - The real path of the declared configuration file.
- * @returns One start for each script's call, or one by the runner's own name; a script of Jest that was written for other files comes last. For a declared configuration first the scripts that name it, as they are, then every script with it.
+ * @returns One start for each script's call, or one by the runner's own name; a script of Jest comes the later the less it says that it was written for the file. For a declared configuration first the scripts that name it, as they are, then every script with it.
  * @example await startsOf(input, found, '/repo/jest.e2e.config.js') // => first the start of `test:e2e`, whose variables the tests need
  */
 async function startsOf(
@@ -421,12 +428,13 @@ async function startsOf(
   { folder, commands }: PackageTestFolder,
   config: string | undefined,
 ): Promise<RunnerStart[]> {
-  const picks = (command: RunnerCommand): boolean =>
-    adapter === 'mocha' || jestCommandPicks(command, folder, testFile)
-  const calls: RunnerStart['command'][] = [
-    ...commands.filter(picks),
-    ...commands.filter((command) => !picks(command)),
-  ]
+  const placeOf = (command: RunnerCommand): number =>
+    adapter === 'mocha'
+      ? 0
+      : JEST_PICKS.indexOf(jestCommandPicks(command, folder, testFile))
+  const calls: RunnerStart['command'][] = commands.toSorted(
+    (first, second) => placeOf(first) - placeOf(second),
+  )
   // A package whose scripts do not call the runner has it started by its own name, with nothing added.
   if (calls.length === 0)
     calls.push({

@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises'
 import { matchesGlob, posix, resolve } from 'node:path'
 
 import { parseJsonText } from './parseJsonText'
@@ -74,13 +75,13 @@ export function readMochaCommand(text: string): MochaCommand | undefined {
  * @param folder - The folder Mocha runs in.
  * @param testFile - The file's real path.
  * @returns Whether one of its files, folders or patterns takes the file and none leaves it out; without any, Mocha runs the folder `test`.
- * @example mochaCommandPicks({ files: ['test/unit'], extensions: ['js'], ignored: [], options: [], … }, '/repo', '/repo/test/e2e/a.test.js') // => false
+ * @example await mochaCommandPicks({ files: ['test/unit'], extensions: ['js'], ignored: [], options: [], … }, '/repo', '/repo/test/e2e/a.test.js') // => false
  */
-export function mochaCommandPicks(
+export async function mochaCommandPicks(
   { files, extensions, ignored, options }: MochaCommand,
   folder: string,
   testFile: string,
-): boolean {
+): Promise<boolean> {
   // Inside the folder, not from the root of the disk: a folder's own name can hold signs of a pattern (`app/[id]`).
   const insideFolder = (path: string): string =>
     repositoryPosixPath(folder, resolve(folder, path))
@@ -95,15 +96,19 @@ export function mochaCommandPicks(
     posix.dirname(path) === parent ||
     (options.includes('--recursive') &&
       (parent === '.' || path.startsWith(`${parent}/`)))
-  const takes = (file: string): boolean =>
-    matches(file) ||
-    endings.some(
-      // A file can be named without its ending.
-      (ending) =>
-        path === file + ending || (path.endsWith(ending) && isIn(file)),
+  const takes = async (file: string): Promise<boolean> => {
+    if (matches(file)) return true
+    if (endings.some((ending) => path.endsWith(ending) && isIn(file)))
+      return true
+    // A file can be named without its ending, but not beside a folder of that name, which Mocha reads instead.
+    return (
+      endings.some((ending) => path === file + ending) &&
+      (await stat(resolve(folder, file)).catch(() => undefined)) === undefined
     )
-  return (
-    (files.length > 0 ? files : ['test']).map(insideFolder).some(takes) &&
-    !ignored.map(insideFolder).some(matches)
+  }
+  if (ignored.map(insideFolder).some(matches)) return false
+  const taken = await Promise.all(
+    (files.length > 0 ? files : ['test']).map(insideFolder).map(takes),
   )
+  return taken.includes(true)
 }

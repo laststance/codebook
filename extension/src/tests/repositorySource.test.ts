@@ -872,13 +872,14 @@ test('source discovery refuses a repository above the number of names or the siz
   const { directory, track } = await sourceHarness(context)
   await track('src/first.ts')
   await track('src/second.ts')
-  await track('src/third.ts')
+  // Longer than any folder's own path, which Git is asked for as well.
+  await track(`src/${'third'.repeat(40)}.ts`)
   const WithTwoNames = await serviceWith({ REPOSITORY_MAX_TRACKED_FILES: 2 })
-  const WithSmallList = await serviceWith({ REPOSITORY_GIT_LIMIT_BYTES: 40 })
+  const WithSmallList = await serviceWith({ REPOSITORY_GIT_LIMIT_BYTES: 200 })
 
   // Act
   const tooManyNames = await refusalOf(new WithTwoNames(directory).list())
-  const readPastTheList = await new WithTwoNames(directory).read('src/third.ts')
+  const readPastTheList = await new WithTwoNames(directory).read('src/first.ts')
   const tooLongList = await refusalOf(new WithSmallList(directory).list())
 
   // Assert
@@ -886,10 +887,10 @@ test('source discovery refuses a repository above the number of names or the siz
     tooManyNames,
     'LIMIT_EXCEEDED: Repository contains more than 2 tracked files, more than one source list holds, so no part of it was returned. codebook_source still reads each file by its path: find the path with your own search.',
   )
-  assert.equal(readPastTheList.path, 'src/third.ts')
+  assert.equal(readPastTheList.path, 'src/first.ts')
   assert.match(
     tooLongList,
-    /^LIMIT_EXCEEDED: Repository's tracked file listing is larger than 40 bytes,/,
+    /^LIMIT_EXCEEDED: Repository's tracked file listing is larger than 200 bytes,/,
   )
 })
 

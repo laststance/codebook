@@ -1,5 +1,6 @@
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 
+import { isAtOrInsideFolder } from './isAtOrInsideFolder'
 import type { RunnerCommand } from './readRunnerCommands'
 import { repositoryPosixPath } from './repositoryPosixPath'
 
@@ -245,6 +246,9 @@ export function jestScriptArguments(
     )
 }
 
+/** Whether a command picks a file: `perhaps` where only a `rootDir` of Jest's configuration can tell. */
+export type JestPick = 'yes' | 'perhaps' | 'no'
+
 /**
  * Says whether the words by which a `jest` command picks test files pick the cited one.
  * Called by {@link planPackageTestExecution} to ask the scripts written for the file first.
@@ -252,8 +256,8 @@ export function jestScriptArguments(
  * @param command - What the script gives Jest.
  * @param folder - The folder Jest runs in.
  * @param testFile - The cited test's real path.
- * @returns `true` also for a command that picks no files.
- * @example jestCommandPicks({ runnerArguments: ['--runInBand', 'e2e'], trailingFiles: [] }, '/repo', '/repo/test/unit/a.test.js') // => false
+ * @returns `yes` also for a command that picks no files.
+ * @example jestCommandPicks({ runnerArguments: ['--runInBand', 'e2e'], trailingFiles: [] }, '/repo', '/repo/test/unit/a.test.js') // => 'no'
  */
 export function jestCommandPicks(
   {
@@ -262,42 +266,64 @@ export function jestCommandPicks(
   }: Pick<RunnerCommand, 'runnerArguments' | 'trailingFiles'>,
   folder: string,
   testFile: string,
-): boolean {
+): JestPick {
   const { options, patterns } = readJestWords(runnerArguments)
-  const all = [
-    ...patterns,
-    ...trailingFiles,
-    ...options.flatMap(({ name, values }) =>
-      /^testPathPatterns?$/.test(name) ? values : [],
-    ),
-  ]
-  return (
-    all.length === 0 || all.some((one) => isPickedBy(one, folder, testFile))
-  )
+  const valuesOf = (option: RegExp): string[] =>
+    options.flatMap(({ name, values }) => (option.test(name) ? values : []))
+  const words = [...patterns, ...trailingFiles]
+  // There the words are paths as they are: the brackets of `app/[id]/a.test.js` are no regular expression.
+  const isByPath = options.some(({ name }) => name === 'runTestsByPath')
+  const all = isByPath ? words : [...words, ...valuesOf(/^testPathPatterns?$/)]
+  const [rootDir] = valuesOf(/^rootDir$/)
+  const isPickedFrom = (root: string): boolean =>
+    all.some((word) =>
+      isByPath
+        ? resolve(folder, word) === testFile
+        : isPickedBy(word, root, testFile),
+    )
+  if (all.length === 0 || isPickedFrom(resolve(folder, rootDir ?? '')))
+    return 'yes'
+  return rootDir === undefined &&
+    foldersBetween(folder, testFile).some(isPickedFrom)
+    ? 'perhaps'
+    : 'no'
 }
 
 /**
- * Matches a file as Jest does: the word is a regular expression without regard to case, tried on the whole path and on the path inside the folder, whose beginning `./` stands for.
+ * Lists the folders between the one Jest runs in and a file.
+ *
+ * Why it exists: a configuration can name any of them as its `rootDir`, from which Jest reads a pattern that begins with `./` or `^`.
+ * Called by {@link jestCommandPicks} for a command that names no `rootDir`.
+ *
+ * @example foldersBetween('/repo', '/repo/src/unit/a.test.js') // => ['/repo/src/unit', '/repo/src']
+ */
+function foldersBetween(folder: string, testFile: string): string[] {
+  const folders: string[] = []
+  for (
+    let above = dirname(testFile);
+    above !== folder && isAtOrInsideFolder(folder, above);
+    above = dirname(above)
+  )
+    folders.push(above)
+  return folders
+}
+
+/**
+ * Matches a file as Jest does: the word is a regular expression without regard to case, tried on the whole path and on the path inside Jest's `rootDir`, whose beginning `./` stands for.
  * Called by {@link jestCommandPicks}.
  *
  * @param pattern - The word.
- * @param folder - The folder Jest runs in.
+ * @param root - The `rootDir`.
  * @param testFile - The cited test's real path.
  * @returns Whether the word picks the file.
  * @example isPickedBy('^E2E', '/repo', '/repo/e2e/a.test.js') // => true
  */
-function isPickedBy(
-  pattern: string,
-  folder: string,
-  testFile: string,
-): boolean {
-  // `--runTestsByPath` takes a path as it is: in `app/[id]/a.test.js` the brackets are no regular expression.
-  if (resolve(folder, pattern) === testFile) return true
+function isPickedBy(pattern: string, root: string, testFile: string): boolean {
   try {
     const written = new RegExp(pattern.replace(/^\.\//, '^'), 'i')
     return (
       written.test(testFile) ||
-      written.test(repositoryPosixPath(folder, testFile))
+      written.test(repositoryPosixPath(root, testFile))
     )
   } catch {
     // Jest refuses such a word, or an earlier version escapes it.

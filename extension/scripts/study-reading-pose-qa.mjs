@@ -104,6 +104,9 @@ async function check(page, options, collected) {
   const { cases, errors } = collected
   page.on('pageerror', (error) => errors.push(String(error)))
   page.setDefaultTimeout(5_000)
+  /** Whether a part stands where it stood: a browser puts a place between two pixels on one of them, on Linux at times on the other one. */
+  const standsStill = (top, before) =>
+    top === before || Math.abs(top - before) <= 1
   const publish = (message) =>
     page.evaluate(
       (message) =>
@@ -865,9 +868,9 @@ async function check(page, options, collected) {
         actual: { before, played },
         passed: played.every(
           (now) =>
-            now.list === before.list &&
+            standsStill(now.list, before.list) &&
             (!isStepRead ||
-              now.heading === before.heading ||
+              standsStill(now.heading, before.heading) ||
               now.heading === 'none') &&
             // A title is disabled while a recorded page loads its moment and has the keyboard again after it.
             (now.isLoading ||
@@ -1270,7 +1273,7 @@ async function check(page, options, collected) {
             now.linesInView >= 3 &&
             (isAtEnd
               ? before.tops[list] < before.endPx &&
-                now.tops[list] === before.tops[list]
+                standsStill(now.tops[list], before.tops[list])
               : before.tops[list] > before.endPx &&
                 before.tops[heading] < 0 &&
                 isHeadingInView(now)),

@@ -53,7 +53,9 @@ test('Generate LLM Wiki in VS Code confirms the folder and the chat hand-over, t
       detailAsksForApprovals: project.confirmationDetails[0]?.includes(
         'The chat asks you to approve its commands and may ask you to Continue, so keep the Chat view open; it uses your chat plan. Codebook watches until nothing is written for 20 minutes.',
       ),
-      requestStart: project.chatRequests[0]?.query.slice(0, 200),
+      doesTheRequestNameTheFolder: project.chatRequests[0]?.query.startsWith(
+        `/codebook Generate the LLM Wiki for this opened repository into ${JSON.stringify(project.outputDirectory)}, following the installed Codebook skill's DeepWiki generation procedure.`,
+      ),
       requestNamesTheBound:
         project.chatRequests[0]?.query.includes('for 20 minutes'),
       markerRunKind: marker.runKind,
@@ -65,11 +67,7 @@ test('Generate LLM Wiki in VS Code confirms the folder and the chat hand-over, t
       ],
       detailStartsWithFolder: true,
       detailAsksForApprovals: true,
-      requestStart:
-        `/codebook Generate the LLM Wiki for this opened repository into ${JSON.stringify(project.outputDirectory)}, following the installed Codebook skill's DeepWiki generation procedure. Inspect the actual source and publish thro`.slice(
-          0,
-          200,
-        ),
+      doesTheRequestNameTheFolder: true,
       requestNamesTheBound: true,
       markerRunKind: 'generate',
       outputFolderMade: false,

@@ -1,5 +1,5 @@
 import { stat } from 'node:fs/promises'
-import { basename, join, relative, resolve } from 'node:path'
+import { basename, join, matchesGlob, relative, resolve } from 'node:path'
 
 import { z } from 'zod'
 
@@ -13,6 +13,7 @@ import type { PhpProject } from './findPhpProject'
 import { isAtOrInsideFolder } from './isAtOrInsideFolder'
 import { phpTestRefusal, unreadablePhpSettings } from './phpTestRefusal'
 import { type PhpunitCall, readPhpunitCalls } from './readPhpunitCalls'
+import { repositoryPosixPath } from './repositoryPosixPath'
 
 /** One named element of `<php>` in a PHPUnit configuration. */
 export type PhpunitSetting = {
@@ -78,6 +79,22 @@ async function configurationAt(path: string): Promise<string | undefined> {
   return entry.isDirectory() ? (await configurationsIn(path))[0] : path
 }
 
+/**
+ * Says whether a word of a command names the test's file or a folder above it, as it stands or as a pattern that the shell fills in (`tests/*\/PriceTest.php`).
+ * Called by {@link startOf}.
+ * @example isNamedBy('tests/*', '/repo', '/repo/tests/Unit/PriceTest.php') // => true
+ */
+function isNamedBy(word: string, folder: string, testFile: string): boolean {
+  if (word === '') return false
+  const named = resolve(folder, word)
+  if (isAtOrInsideFolder(named, testFile)) return true
+  const pattern = repositoryPosixPath(folder, named)
+  const parts = repositoryPosixPath(folder, testFile).split('/')
+  return parts.some((_, index) =>
+    matchesGlob(parts.slice(0, index + 1).join('/'), pattern),
+  )
+}
+
 /** Says with which configuration and bootstrap file one command of a project starts its tests, and whether the test is among them where it has no configuration. */
 async function startOf(
   { program, folder: start, configuration, bootstrap, given }: PhpunitCall,
@@ -96,10 +113,7 @@ async function startOf(
     runsWithout:
       file === undefined &&
       (basename(program) === 'pest' ||
-        given.some(
-          (word) =>
-            word !== '' && isAtOrInsideFolder(resolve(folder, word), testFile),
-        )),
+        given.some((word) => isNamedBy(word, folder, testFile))),
   }
 }
 

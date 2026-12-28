@@ -187,6 +187,34 @@ test('the discovery lists the pages of any folder with their readiness and skips
   })
 })
 
+// Value: protects=codebook_status answers in its time beside one folder with very many pages, and says that the list of pages is not whole; fails_when=the clock is asked only between folders, so that one folder holds the answer up; no_claim=how long one page takes
+test('one folder with many pages does not outlast the time for the list of plain pages', async (context) => {
+  // Arrange: a clock that goes on by one second whenever it is asked.
+  const { folder: root, dispose } = await folderWith(
+    Object.fromEntries(
+      Array.from({ length: 60 }, (_, page) => [
+        `handbook/page-${page}.html`,
+        '<!doctype html><p>Read on</p>',
+      ]),
+    ),
+  )
+  context.after(() => dispose())
+  let seconds = 0
+  // Act
+  const discovery = await discoverStaticPages(root, {
+    now: () => (seconds += 1) * 1_000,
+    timeoutMs: 30_000,
+  })
+  // Assert
+  assert.deepEqual(discovery, {
+    rootIsApp: false,
+    packages: [],
+    packagesTruncated: true,
+    packagesTruncatedReason: 'deadline',
+  })
+  assert.ok(seconds < 60, `the clock was asked ${seconds} times`)
+})
+
 // Value: protects=the HTML file that an application's build fills is not offered as a page of its own, also with a snippet in it, while a plain page of the same kind of repository is; fails_when=public/index.html or src/index.html of a bundled application is listed, or a start serves it; no_claim=a template that a project keeps in another place
 test('the template of a bundled application is no plain page, whatever tool fills it', async (context) => {
   // Arrange

@@ -40,6 +40,15 @@ type StaticPageDiscovery = {
 const INDEX_PAGE = 'index.html'
 /** What a whole page has and a template or a fragment of one lacks. */
 const WHOLE_PAGE_PATTERN = /<!doctype\s+html|<html[\s>]/i
+/** A page without it holds no script, whatever else stands in it; only a page with it is read as HTML. */
+const SCRIPT_TAG = /<script/i
+
+/** Says that the time for the list is over or the start was cancelled, and remembers that it was asked in time. */
+type StopSign = () => boolean
+
+/** Whether a page has a script; a page without a script tag is not parsed for it, because a folder of documentation can hold thousands. Called by {@link entryPageOf}. @example holdsScript('<!doctype html><script src="a.js"></script>') // => true */
+const holdsScript = (html: string): boolean =>
+  SCRIPT_TAG.test(html) && hasScript(readStaticPageHtml(html))
 
 /**
  * Chooses the page a folder is listed with: its `index.html`, else the first whole page by name; a page without a script only when none has one.
@@ -47,19 +56,23 @@ const WHOLE_PAGE_PATTERN = /<!doctype\s+html|<html[\s>]/i
  * @param root - The repository's real root.
  * @param folder - The repository-relative folder, `.` for the root.
  * @param names - The folder's `.html` files in name order.
- * @returns The file's name; `undefined` for a folder of templates and fragments alone.
- * @example await entryPageOf('/repo', 'demo', ['part.html', 'slider.html']) // => 'slider.html', where part.html is a fragment
+ * @param isOver - Asked before each file, so that one folder with many pages does not outlast the time for all of them.
+ * @returns The file's name; `undefined` for a folder of templates and fragments alone, and when the time was over first.
+ * @example await entryPageOf('/repo', 'demo', ['part.html', 'slider.html'], () => false) // => 'slider.html', where part.html is a fragment
  */
 async function entryPageOf(
   root: string,
   folder: string,
   names: readonly string[],
+  isOver: StopSign,
 ): Promise<string | undefined> {
-  const others = names.filter((name) => name !== INDEX_PAGE)
+  const indexFirst = names.toSorted(
+    (first, second) =>
+      Number(second === INDEX_PAGE) - Number(first === INDEX_PAGE),
+  )
   let withoutScript: string | undefined
-  for (const name of others.length < names.length
-    ? [INDEX_PAGE, ...others]
-    : others) {
+  for (const name of indexFirst) {
+    if (isOver()) return undefined
     // An unreadable or oversized file is no page a run could serve.
     const text = await readRepositoryBuildText(
       root,
@@ -68,7 +81,7 @@ async function entryPageOf(
     ).catch(() => '')
     // The index is the folder's page whatever it holds; another file has to be a whole page.
     if (name !== INDEX_PAGE && !WHOLE_PAGE_PATTERN.test(text)) continue
-    if (hasScript(readStaticPageHtml(text))) return name
+    if (holdsScript(text)) return name
     withoutScript ??= name
   }
   return withoutScript
@@ -99,12 +112,14 @@ function pageFoldersOf(paths: readonly string[]): PageFolder[] {
  * Called by {@link discoverStaticPages} for each folder.
  * @param root - The repository's real root.
  * @param candidate - The folder with its pages.
+ * @param isOver - Whether the time for the list is over.
  * @returns The readiness of the folder's page; `undefined` when the folder belongs to an application (another adapter's, or one whose build fills the page), or when it holds no whole page.
- * @example await readPageFolder('/repo', { folder: 'docs', pages: ['index.html'], hasManifest: false }) // => { packageRoot: 'docs', ready: true, missing: [], entry: 'index.html' }
+ * @example await readPageFolder('/repo', { folder: 'docs', pages: ['index.html'], hasManifest: false }, () => false) // => { packageRoot: 'docs', ready: true, missing: [], entry: 'index.html' }
  */
 async function readPageFolder(
   root: string,
   { folder, pages, hasManifest }: PageFolder,
+  isOver: StopSign,
 ): Promise<StaticPagePackageReadiness | undefined> {
   const absolute = join(root, folder)
   if (hasManifest) {
@@ -112,7 +127,7 @@ async function readPageFolder(
     if ((await otherAdapterOfManifest(manifest, absolute)) !== undefined)
       return undefined
   }
-  const entry = await entryPageOf(root, folder, pages)
+  const entry = await entryPageOf(root, folder, pages, isOver)
   if (entry === undefined) return undefined
   const readiness = await readStaticPageReadiness(
     absolute,
@@ -160,21 +175,23 @@ export async function discoverStaticPages(
   const folders = pageFoldersOf(listed.paths)
   const found: StaticPagePackageReadiness[] = []
   let reason: NextPackageTruncationReason | undefined = listed.cut
+  const isOver: StopSign = () => {
+    if (!signal?.aborted && !isPastDeadline()) return false
+    reason = 'deadline'
+    return true
+  }
   for (
     let start = 0;
     start < folders.length;
     start += NEXT_PACKAGE_DISCOVERY_CONCURRENCY
   ) {
-    if (signal?.aborted || isPastDeadline()) {
-      reason = 'deadline'
-      break
-    }
+    if (isOver()) break
     const chunk = folders.slice(
       start,
       start + NEXT_PACKAGE_DISCOVERY_CONCURRENCY,
     )
     const pages = await Promise.all(
-      chunk.map((folder) => readPageFolder(root, folder)),
+      chunk.map((folder) => readPageFolder(root, folder, isOver)),
     )
     found.push(...pages.filter((page) => page !== undefined))
     if (found.length > NEXT_PACKAGE_DISCOVERY_APP_LIMIT) {

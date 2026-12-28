@@ -3,11 +3,11 @@ export const TEXT = { size: 13, line: 17 };
 /** How wide letters are in parts of the text size, a little more than in the fonts the three systems draw the reader with, because nothing measures a text before the page is open. The first kind that fits a letter counts; any other letter takes `OTHER_LETTER`. Read by {@link widthOf}. */
 const LETTERS = [
   [/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\u30fb\u30fc\uff01-\uff60\uffe0-\uffe6]/u, 1.02],
-  [/\p{Extended_Pictographic}/u, 1.4], [/\p{Mark}/u, 0], [/[iljI.,:;'|!]/, .32], [/[ftr()[\]{}/\\" -]/, .42], [/[mwMW@%—…→]/, .96], [/[\p{Lu}&#+<>=~_]/u, .72],
+  [/\p{Extended_Pictographic}/u, 1.4], [/\p{Mark}/u, 0], [/[iljI.,:;'|]/, .34], [/[ftr()[\]/\\! -]/, .42], [/[mwMW@%—…]/, 1], [/[#+<>=~^→]/, .84], [/[DGHNOQU&]/, .78], [/\p{Lu}/u, .7],
 ];
-const OTHER_LETTER = .6;
+const OTHER_LETTER = .64;
 /** The widest a word may be before it breaks inside, in pixels: twenty letters, more than nearly every word of a language has. Read by {@link linesOf}. */
-const WORD_ROOM = 170;
+const WORD_ROOM = 174;
 /** Scripts that write their words without spaces between them. Read by {@link piecesOf}. */
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 const WORDS = new Intl.Segmenter('ja', { granularity: 'word' });
@@ -441,7 +441,7 @@ function drawnFlow({ layers, routes, parts, portOf, places }, { isSideways }) {
 /** The width in pixels every drawing is laid out for: what an article shows in a window of 1100 px, and in one of 800 px. In a wider window a drawing stays as it is; a narrower one, or a drawing that needs more, scrolls sideways. */
 const ROOM = 546;
 /** Where the texts of a flow break: with room to spare, and close together. */
-const ROOMY = { nodeRoom: 160, labelRoom: 130 }, CLOSE = { nodeRoom: 120, labelRoom: 96 };
+const ROOMY = { nodeRoom: 164, labelRoom: 134 }, CLOSE = { nodeRoom: 120, labelRoom: 96 };
 /** The ways a flow is tried in: from top to bottom, whole or with its rows broken after three or four nodes, and from left to right. Read by {@link flowLayoutOf}. */
 const WAYS = [
   { ...ROOMY, perRow: Infinity }, { ...CLOSE, perRow: Infinity },

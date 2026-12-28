@@ -7,6 +7,7 @@ import { findExecutable } from '../utils/findExecutable'
 import { findPhpProject } from '../utils/findPhpProject'
 import { loadingOptions } from '../utils/findPhpunit'
 import { phpunitProgramsIn } from '../utils/phpunitProgramsIn'
+import { readComposerFolders } from '../utils/readComposerFolders'
 import { readPhpunitCalls } from '../utils/readPhpunitCalls'
 import { readPhpunitSettings } from '../utils/readPhpunitSettings'
 
@@ -262,6 +263,11 @@ test(
         'test:other': 'phpunit --bootstrap ci/start.php ci',
         'test:tea': `phpunit --bootstrap tea/start.php ${tea}`,
       },
+      'a script names the files by a pattern of the shell': {
+        'test:other': 'phpunit --bootstrap ci/start.php ci/*Test.php',
+        'test:tea': `phpunit --bootstrap tea/start.php packages/*/${TEST_FILE.split('/').slice(2).join('/')}`,
+        'test:all': 'phpunit --bootstrap ci/start.php packages',
+      },
       'Pest looks for its tests by itself': {
         test: 'pest',
         'test:tea': 'phpunit -c tea.xml',
@@ -282,6 +288,8 @@ test(
       'Composer is called by its name': own,
       'two scripts call each other': own,
       'a script names the folder and no configuration':
+        '--bootstrap <repo>/tea/start.php',
+      'a script names the files by a pattern of the shell':
         '--bootstrap <repo>/tea/start.php',
       'Pest looks for its tests by itself': '',
     })
@@ -308,6 +316,29 @@ test('scripts of composer.json that multiply without end are refused with the re
     code: 'PHP_TEST_SOURCE_REFUSED',
     message: /over 100,000 command lines/,
   })
+})
+
+// Value: protects=a project whose test script calls a long one often: Composer runs each script when it is called, and the reading counts no more than that; fails_when=the project is refused for a number of command lines that its scripts do not have; no_claim=the number itself
+test('a test script that calls a long script often is read, and counted once', async (context) => {
+  // Arrange: 200 calls of 250 lines, and these 250 once more by themselves.
+  const scripts = {
+    test: Array.from({ length: 200 }, () => '@checks'),
+    checks: [
+      ...Array.from({ length: 249 }, (_, step) => `echo ${step}`),
+      'phpunit',
+    ],
+  }
+  const { folder, dispose } = await folderWith({
+    'composer.json': JSON.stringify({ scripts }),
+  })
+  context.after(() => dispose())
+
+  // Act
+  const { commands } = await readComposerFolders(folder)
+
+  // Assert
+  assert.equal(commands.length, 250)
+  assert.equal(commands.at(-1), 'phpunit')
 })
 
 // Value: protects=the application's database: without the configuration its script names a test could write there; fails_when=the test runs all the same, or the learner reads another reason; no_claim=how the project makes the file

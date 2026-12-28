@@ -100,10 +100,24 @@ const ARROW_GIVES_PATH = /\.(?:php|rb|pl|pm)$/i
 const SHELL_PATH = /\.(?:sh|bash|zsh|fish)$|(?:^|\/)[^./]+$/i
 /** Code between the braces of a template that holds a text of its own. */
 const TEMPLATE_CODE = /\$\{([^{}]*["'][^{}]*)\}/g
+/** A whole number with the sign of its type, if it has one: `4711`, `1_000n`, `123456u128`. */
+const WHOLE_NUMBER = /^[\d_]+(?:n|_?[iu]\d+)?$/
 /** A number of so many digits is a secret where a certain name gives it: `password = 123456`. */
-const SECRET_NUMBER = /^\d(?:[\d_]*\d){5,}$/
+const SECRET_NUMBER_DIGITS = 6
 /** A name longer than this is a list of words. */
 const NAME_MAX_CHARS = 80
+
+/**
+ * Whether a number is long enough to be a secret.
+ * Why the digits are counted one by one: a pattern that asks for so many digits with signs between them tries every way to share a long number out, and a number can have any length.
+ * Called by {@link SecretTextReader}.
+ * @example isSecretNumber('1_234_567n') // => true
+ */
+function isSecretNumber(text: string): boolean {
+  if (!WHOLE_NUMBER.test(text)) return false
+  const [digits = ''] = /^[\d_]+/.exec(text) ?? []
+  return digits.replaceAll('_', '').length >= SECRET_NUMBER_DIGITS
+}
 
 /** Whether what a giver gives is hidden whatever it looks like. */
 const isSure = (giver: Giver | undefined): giver is Giver =>
@@ -479,7 +493,7 @@ class SecretTextReader {
   private readNumber(at: number): void {
     const giver = this.giverIn(this.level)
     const isSecret =
-      giver?.strength === 'certain' && SECRET_NUMBER.test(this.textOf(at))
+      giver?.strength === 'certain' && isSecretNumber(this.textOf(at))
     if (isSecret)
       this.found.push({
         start: this.tokens.starts[at]!,

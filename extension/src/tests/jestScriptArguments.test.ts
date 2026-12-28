@@ -3,6 +3,7 @@ import { test } from 'node:test'
 
 import {
   jestCommandPicks,
+  type JestPick,
   jestScriptArguments,
 } from '../utils/jestScriptArguments'
 
@@ -121,7 +122,7 @@ function picks(
   path: string,
   runnerArguments: string[],
   trailingFiles: string[] = [],
-): boolean {
+): JestPick {
   const command = { runnerArguments, trailingFiles }
   return jestCommandPicks(command, '/repo', `/repo/${path}`)
 }
@@ -131,29 +132,54 @@ test('the words by which a Jest script picks test files tell whether it was writ
   const cited = 'test/e2e/login.test.js'
 
   // Act / Assert
-  assert.equal(picks(cited, ['--runInBand', 'E2E']), true)
-  assert.equal(picks(cited, ['--runInBand', './test/unit']), false)
-  assert.equal(picks(cited, ['--testPathPatterns', 'unit', 'e2e']), true)
-  assert.equal(picks(cited, ['--testPathPattern=unit']), false)
-  assert.equal(picks(cited, ['--config', 'unit.js']), true)
+  assert.equal(picks(cited, ['--runInBand', 'E2E']), 'yes')
+  assert.equal(picks(cited, ['--runInBand', './test/unit']), 'no')
+  assert.equal(picks(cited, ['--testPathPatterns', 'unit', 'e2e']), 'yes')
+  assert.equal(picks(cited, ['--testPathPattern=unit']), 'no')
+  assert.equal(picks(cited, ['--config', 'unit.js']), 'yes')
 })
 
 test('the words behind a double dash pick test files for Jest, whatever they begin with', () => {
   // Act / Assert
-  assert.equal(picks('test/e2e/a.test.js', ['--ci'], ['unit']), false)
-  assert.equal(picks('test/e2e/a.test.js', ['--ci'], ['e2e']), true)
-  assert.equal(picks('test/-odd.test.js', ['unit'], ['-odd']), true)
+  assert.equal(picks('test/e2e/a.test.js', ['--ci'], ['unit']), 'no')
+  assert.equal(picks('test/e2e/a.test.js', ['--ci'], ['e2e']), 'yes')
+  assert.equal(picks('test/-odd.test.js', ['unit'], ['-odd']), 'yes')
 })
 
 test('a Jest script picks a file from the root of the disk, from the beginning of its folder and by its path', () => {
   // Act / Assert
-  assert.equal(picks('test/a.test.js', ['/repo/test']), true)
-  assert.equal(picks('test/a.test.js', ['/repo/lib']), false)
-  assert.equal(picks('test/a.test.js', ['^test/']), true)
-  assert.equal(picks('test/a.test.js', ['./test/']), true)
-  assert.equal(picks('lib/test/a.test.js', ['^test/']), false)
+  assert.equal(picks('test/a.test.js', ['/repo/test']), 'yes')
+  assert.equal(picks('test/a.test.js', ['/repo/lib']), 'no')
+  assert.equal(picks('test/a.test.js', ['^test/']), 'yes')
+  assert.equal(picks('test/a.test.js', ['./test/']), 'yes')
+  assert.equal(picks('lib/test/a.test.js', ['^test/']), 'perhaps')
+  assert.equal(picks('lib/test/a.test.js', ['^unit/']), 'no')
   assert.equal(
     picks('app/[id]/a.test.js', ['--runTestsByPath', 'app/[id]/a.test.js']),
-    true,
+    'yes',
   )
+})
+
+// Protects: the script that names a file from the project's rootDir is asked before one for every test, whose environment is another one.
+test('a Jest script picks a file from the rootDir that it names', () => {
+  // Arrange
+  const cited = 'src/unit/a.test.js'
+
+  // Act / Assert
+  assert.equal(picks(cited, ['--rootDir', 'src', './unit/']), 'yes')
+  assert.equal(picks(cited, ['--rootDir=src', '^unit/']), 'yes')
+  assert.equal(picks(cited, ['--rootDir', 'lib', './unit/']), 'no')
+  // Only a configuration can say here that the root is src.
+  assert.equal(picks(cited, ['--config', 'jest.json', './unit/']), 'perhaps')
+})
+
+// Protects: brackets are a set of letters in a pattern of Jest, and letters of the path only behind --runTestsByPath.
+test('a pattern of a Jest script that looks like the path of a file is still a pattern', () => {
+  // Arrange
+  const cited = 'app/[id]/a.test.js'
+
+  // Act / Assert
+  assert.equal(picks(cited, ['--testPathPatterns=app/[id]/a.test.js']), 'no')
+  assert.equal(picks(cited, ['app/[id]/a.test.js']), 'no')
+  assert.equal(picks(cited, ['--runTestsByPath', 'app/']), 'no')
 })

@@ -62,9 +62,8 @@ function commandsOf(scripts: Readonly<Record<string, unknown>>): string[] {
         : [line]
     })
   }
-  const lines = ['test', ...Object.keys(scripts)].flatMap((name) =>
-    linesOf(name, []),
-  )
+  const others = Object.keys(scripts).filter((name) => name !== 'test')
+  const lines = ['test', ...others].flatMap((name) => linesOf(name, []))
   return [...new Set(lines)]
 }
 
