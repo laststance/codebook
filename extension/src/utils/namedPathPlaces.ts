@@ -1,17 +1,24 @@
+/** The characters that go on a name or a path. A letter with an accent is one; Japanese stands beside a path without a space (`queue.tsは`). */
+const GOES_ON =
+  /[\w/\-\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{M}]/u
+/** Whether a character before a path belongs to it. Called by {@link isNamedPathStart}. @example isJoined('.') // => true */
+const isJoined = (character: string): boolean =>
+  character === '.' || GOES_ON.test(character)
+
 /** Whether the character before `from` allows a standalone path match (non-path boundary or token-leading `./`). Called by {@link namedPathPlaces}. */
 function isNamedPathStart(lowerText: string, from: number): boolean {
   const before = lowerText[from - 1]
-  if (before === undefined || !/[\w/.-]/.test(before)) return true
+  if (before === undefined || !isJoined(before)) return true
   if (before !== '/' || lowerText[from - 2] !== '.') return false
   const beforeDot = lowerText[from - 3]
-  return beforeDot === undefined || !/[\w/.-]/.test(beforeDot)
+  return beforeDot === undefined || !isJoined(beforeDot)
 }
 
 /** Whether the character after `end` ends a standalone path match (allowing sentence-ending periods while rejecting continued path segments or extended filenames such as `.snap`). Called by {@link namedPathPlaces}. */
 function isNamedPathEnd(lowerText: string, end: number): boolean {
   const after = lowerText[end]
   if (after === undefined) return true
-  if (/[\w/-]/.test(after)) return false
+  if (GOES_ON.test(after)) return false
   return after !== '.' || !/\w/.test(lowerText[end + 1] ?? '')
 }
 

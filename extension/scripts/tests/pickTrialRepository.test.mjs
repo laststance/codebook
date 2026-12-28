@@ -24,7 +24,7 @@ const onlyWithScripts = { skip: process.platform === 'win32' }
  * Sets up a picker with a ledger of its own and a stand-in for `gh`.
  * @param context - The test, which removes the folder.
  * @param gh - What the stand-in does with the asked address, as JavaScript that may use `address`.
- * @returns `draw`, which runs the picker for one use, and `ledger`, which reads what it wrote.
+ * @returns `draw`, which runs the picker for one use and further arguments, and `ledger`, which reads what it wrote.
  */
 async function pickerOf(context, gh) {
   const folder = await mkdtemp(join(tmpdir(), 'codebook-pick-'))
@@ -45,13 +45,13 @@ async function pickerOf(context, gh) {
   }
   return {
     folder,
-    draw: (use) =>
+    draw: (use, ...further) =>
       new Promise((resolve) => {
         execFile(
           process.execPath,
           [
             join(folder, 'pick.mjs'),
-            ...['--language', 'Go', '--cycle', '1', '--use', use],
+            ...['--language', 'Go', '--cycle', '1', '--use', use, ...further],
           ],
           { env: environment, timeout: 50_000 },
           (error, stdout, stderr) =>
@@ -79,7 +79,9 @@ test(
     const picker = await pickerOf(context, GITHUB)
 
     // Act
-    const draws = await Promise.all(['one', 'two', 'three'].map(picker.draw))
+    const draws = await Promise.all(
+      ['one', 'two', 'three'].map((use) => picker.draw(use)),
+    )
 
     // Assert
     const { used } = await picker.ledger()
@@ -115,5 +117,37 @@ test(
     assert.match(stderr, /API rate limit exceeded/)
     assert.doesNotMatch(stderr, /finds no repository/)
     assert.deepEqual((await picker.ledger()).used, [])
+  },
+)
+
+// Value: protects=a trial on a large repository: only one with enough files is drawn; fails_when=a small repository passes, or the number is read as 1; no_claim=how many files GitHub lists of a very large one
+test(
+  'a draw that asks for many files passes over a repository with fewer',
+  onlyWithScripts,
+  async (context) => {
+    // Arrange: every repository but one holds two files of code, and a folder with such a name.
+    const picker = await pickerOf(
+      context,
+      `const place = /[?&]page=(\\d+)/.exec(address)?.[1]
+const isLarge = /door-[12]\\//.test(address)
+console.log(JSON.stringify(address.startsWith('search/')
+  ? { total_count: 2, items: [{ full_name: 'shop/' + (place === '1' ? 'small' : 'door-2'), license: { key: 'mit' }, default_branch: 'main', stargazers_count: 200 }] }
+  : address.includes('/git/trees/')
+    ? { tree: [{ path: 'README.md', type: 'blob' }, { path: 'folder.go', type: 'tree' }, ...Array.from({ length: isLarge ? 3 : 2 }, (_, index) => ({ path: index + '.go', type: 'blob' }))] }
+    : { sha: 'a'.repeat(40) }))`,
+    )
+
+    // Act
+    const { code, stdout } = await picker.draw(
+      'large',
+      '--path',
+      '\\.go$',
+      '--files',
+      '3',
+    )
+
+    // Assert
+    assert.equal(code, 0)
+    assert.equal(JSON.parse(stdout).repository, 'shop/door-2')
   },
 )

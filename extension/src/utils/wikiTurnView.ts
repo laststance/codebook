@@ -6,11 +6,13 @@ import {
   describeChangedSources,
   describeWikiReading,
 } from './describeWikiReading'
+import { sectionsNearCitations } from './sectionsNearCitations'
 import type { WikiCitation, WikiTurn } from './storedWikiConversation'
 import { wikiCitationUri } from './wikiCitationUri'
 import type { WikiEditorScheme } from './wikiEditorSchemeOf'
 import { wikiMarkdownBlocks, type WikiBlock } from './wikiMarkdownBlocks'
 import type { WikiCitationLink } from './wikiMarkdownSpans'
+import type { WikiSection } from './wikiSectionsOf'
 
 /** A cited line as the page shows it: its number and the link that opens it. */
 type WikiLineLink = { label: string; uri: string }
@@ -27,6 +29,10 @@ export type WikiTurnView = {
   blocks: WikiBlock[]
   /** The cited files, each with its lines. */
   sources: { path: string; lines: WikiLineLink[] }[]
+  /** The sections of the Wiki that explain the cited lines, best first: those the page names, and one more for the one the reader has open. */
+  explainedIn: Pick<WikiSection, 'address' | 'label'>[]
+  /** The language the names of these sections are written in, where the Wiki declares it. */
+  explainedInLanguage?: string
   /** What the learner has to know before they rely on the answer. */
   notes: string[]
   /** What the answer was written without, which the page shows with the cited files on demand. */
@@ -45,6 +51,9 @@ type WikiTurnViewer = {
   now: number
   /** Whether the turn names a file the Wiki leaves out now. */
   isHidden: boolean
+  /** The sections of the present Wiki, and the language it is written in. */
+  sections: readonly WikiSection[]
+  language: string | undefined
 }
 
 /** Words the cited lines: `21`, or `20–24`. @example lineLabelOf({ path: 'a.ts', line: 20, endLine: 24, sha256 }) // => '20–24' */
@@ -124,7 +133,7 @@ function basisOf(sourceCount: number, gapCount: number): string {
  * @param turn - The turn as the window holds it.
  * @param viewer - Whose links it carries, when it is, and whether the turn may be shown.
  * @returns The view. A turn that read a file the Wiki leaves out by now keeps its question alone, so the page never names that file.
- * @example wikiTurnViewOf(turn, { projectRoot: '/repo', editorScheme: 'vscode', now: Date.now(), isHidden: false }).sources[0]?.path // => 'src/a.ts'
+ * @example wikiTurnViewOf(turn, { projectRoot: '/repo', editorScheme: 'vscode', now: Date.now(), isHidden: false, sections: [], language: 'en' }).sources[0]?.path // => 'src/a.ts'
  */
 export function wikiTurnViewOf(
   turn: WikiTurn,
@@ -138,12 +147,20 @@ export function wikiTurnViewOf(
       ...base,
       blocks: [],
       sources: [],
+      explainedIn: [],
       notes: [],
       gaps: [],
       basis: '',
       note: WIKI_EXCLUDED_TURN_NOTE,
     }
   const sources = citedSourcesOf(citations, viewer)
+  // An answer that was stopped may not have come to its point yet, so it names no section.
+  const explainedIn =
+    state === 'done'
+      ? sectionsNearCitations(citations, viewer.sections).map(
+          ({ address, label }) => ({ address, label }),
+        )
+      : []
   const gaps =
     state === 'done' ? describeWikiReading(turn.readSources, turn.notSeen) : []
   return {
@@ -153,6 +170,10 @@ export function wikiTurnViewOf(
       : {}),
     blocks: wikiMarkdownBlocks(turn.text, citationLinksOf(turn, viewer)),
     sources,
+    explainedIn,
+    ...(explainedIn.length && viewer.language
+      ? { explainedInLanguage: viewer.language }
+      : {}),
     notes: notesOf(turn, citations.length),
     gaps,
     basis: basisOf(sources.length, gaps.length),

@@ -6,7 +6,7 @@
  * Listed in `explainer-families.mjs`.
  */
 import { comparedWith } from './explainer-expressions.mjs';
-import { ANY_NUMBER, checkCitation, checkRange, CITED_FIELDS, CODE_LIMITS, codeOf, drawnEnd, element, elementWith, excerptOf, holdsParts, identifier, INFERRED_FIELD, isCounted, lineNumber, listForm, listOf, markOf, objectOf, optional, pageScriptOf, placeLink, reasoningOf, shownLinesOf, squeezed, TEXT_LIMITS, textOf, toButton, wrappable } from './explainer-kit.mjs';
+import { ANY_NUMBER, checkCitation, checkRange, CITED_FIELDS, CODE_LIMITS, codeOf, cutNote, drawnEnd, element, elementWith, excerptOf, holdsParts, identifier, INFERRED_FIELD, isCounted, lineNumber, listForm, listOf, markOf, objectOf, optional, pageScriptOf, placeLink, reasoningOf, shownLinesOf, squeezed, TEXT_LIMITS, textOf, toButton, wrappable } from './explainer-kit.mjs';
 import { indexedOf, manifestsOf } from './explainer-structure.mjs';
 
 /**
@@ -119,8 +119,8 @@ function drawLinkedHighlighting(record, read) {
     element('p', { class: 'xr-told' }, cutByWords(text, links).map(part => typeof part === 'string' ? part : draw('span', { class: litFirst('xr-word', order[0] === part.index), 'data-press': true, 'data-go': order.indexOf(part.index), 'data-says': `${part.words}: ${saysOf(links[part.index])}.` }, part.words))),
     links.filter(({ inferred }) => inferred !== undefined).map(link => element('p', { class: 'xr-linked-why' }, `${link.words}:`, reasoningOf(link))),
     element('p', { class: 'xp-at' }, placeLink(read, code)),
-    element('pre', { class: 'xp-code' }, element('code', {}, lines.map(({ number, text: line }) => element('span', { class: 'xp-line', 'data-line': number },
-      linkedPartsOf(line, places.filter(place => place.line === number)).map(drawnPart), '\n')))),
+    element('pre', { class: 'xp-code' }, element('code', {}, lines.map(line => element('span', { class: 'xp-line', 'data-line': line.number },
+      linkedPartsOf(line.text, places.filter(place => place.line === line.number)).map(drawnPart), cutNote(line), '\n')))),
     element('ol', { class: 'xp-still' }, order.map(index => element('li', {}, `${links[index].words}: `, element('code', {}, links[index].pieces.map(({ has }) => has).join(' … ')), ` (line ${[...new Set(links[index].pieces.map(({ line }) => line))].join(', ')})`))),
   ];
 }
@@ -254,8 +254,8 @@ function drawVariableLevel({ code, parts }, read) {
       LEVEL_NAMES.map((name, index) => draw('button', { type: 'button', 'data-level': index + 1, 'data-says': `${name}: ${levelWordsOf(levels, index + 1)}.` }, name)),
       element('span', { 'data-count': true }, levelWordsOf(levels, 1))),
     element('p', { class: 'xp-at' }, placeLink(read, code)),
-    element('pre', { class: 'xp-code xr-leveled' }, element('code', {}, gapsBehind(-1), lines.map(({ number, text }, index) => [
-      draw('span', { class: levels[index] === 1 ? 'xp-line xr-named' : 'xp-line', 'data-line': number, 'data-from': levels[index], hidden: levels[index] > 1 || undefined }, text, gapsBehind(index), '\n'),
+    element('pre', { class: 'xp-code xr-leveled' }, element('code', {}, gapsBehind(-1), lines.map(({ number, text, ...line }, index) => [
+      draw('span', { class: levels[index] === 1 ? 'xp-line xr-named' : 'xp-line', 'data-line': number, 'data-from': levels[index], hidden: levels[index] > 1 || undefined }, text, cutNote(line), gapsBehind(index), '\n'),
       sentenceAt(number)]))),
   ];
 }

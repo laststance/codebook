@@ -19,6 +19,7 @@ export const slotsOf = (records: readonly ExplainerRecord[]): string =>
  * @param options.contentHtml - The page's content; one slot for each record when omitted.
  * @param options.version - The version of the field; 1 when omitted.
  * @param options.more - What the page's field holds beside its version and records.
+ * @param options.language - The language the page's author writes in; none is named when omitted.
  * @param options.sources - The files; those of the invented project when omitted.
  * @param options.earlier - The files at earlier commits, by the commit's whole hash; none when omitted. Each was committed on 2026-11-02.
  * @returns The page's content with its figures, or the message of the refusal.
@@ -29,6 +30,7 @@ export async function outcomeOf(
     contentHtml?: string
     more?: Record<string, unknown>
     version?: number
+    language?: string
     sources?: Record<string, string[]>
     earlier?: Record<string, Record<string, string[]>>
   } = {},
@@ -52,6 +54,7 @@ export async function outcomeOf(
     return renderWikiExplainers(
       {
         contentHtml: options.contentHtml ?? slotsOf(records),
+        language: options.language,
         explainers: { ...options.more, version: options.version ?? 1, records },
       },
       {

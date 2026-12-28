@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.2.206.0] - 2026-12-29 (development candidate)
+
+Cycle 0209 ([Issue #515](https://github.com/laststance/codebook/issues/515)), a feature cycle. **Your chat writes the pages of a Wiki, and Codebook makes the Wiki of them: no program of the chat's own, every link on the line it means, and a generation that stopped goes on from its finished pages. The reader shows one chapter at a time, finds a section by the names your project uses, an answer names the section that explains more, and agents that have not written the pages look at them before they are published. MCP API `1.75`, bundled skill `1.1.21`. Every earlier Wiki stays readable and can be updated.**
+
+### Added
+
+- **Pages in, Wiki out.** The chat writes a plan and one file for each page, and names a file with words that stand on the line. Codebook finds the line and fills in links, hashes, sources, headings and quotations. One answer names the problems of all written pages, and a part of the pages can be looked at before the rest is written.
+- **A stopped generation goes on.** Its pages and notes stay. The **LLM Wiki** view says how far it came (`7 of 10 pages written`), and **Generate LLM Wiki** begins with a copy of them. An update that stopped goes on too: the chat hears again what changed in the project and which pages the chat before it has corrected. Work that a chat wrote to less than 10 minutes ago is left alone. In the chat: `/codebook Go on with the LLM Wiki for this project`.
+- **An update begins with the published pages.** Codebook names every file that was added, changed or removed since, with the pages that cite it. What nothing changed about comes out as it was, and a link follows its words to the line on which they stand now.
+- **Chapters open and close,** a path above the title says where you are, and the choice between the light and the dark theme holds on every page.
+- **The search finds a section by the names your project uses:** a file, a folder or a function that the section cites.
+- **An answer leads on.** Below it stands **Explained in**, with a link to the section of the Wiki that explains the same lines.
+- **Index details** names the folders of which no page tells.
+- **Somebody else looks at the pages before you do.** Where your editor can start a second agent, the chat has one read the finished pages as somebody who does not know the project, and others compare them with the source, page by page. It repairs what they find and then publishes. This uses more of your plan.
+
+### Changed
+
+- The guidance asks the chat to show the lines it speaks of, to look up what a name really does, to leave out what it is not sure of, and to lay statements that stand on two pages side by side.
+- The documents of your repository are in the Wiki's index beside the code. A document that is new makes such a Wiki out of date.
+- A page in Japanese says that it is Japanese, so a browser reads and draws it as such.
+- A very long line of code is cut on the page, with its length; the link opens the whole line.
+- A refused diagram names every mistake with its part, its arrow and its field, and a page below a wrong page says what is wrong with it.
+- A question on a very large Wiki reaches the model sooner.
+- A question that names a file without its folder (`queue.ts`) is answered with that file, unless more than three files bear the name.
+- **A diagram hides what a figure hides.** It quotes no line that can hold a secret, nor one that repeats a value which another file of its page hides, whoever wrote the quotation.
+- A first Wiki has to say in which language it is written.
+- A Wiki of a project without Git is made from its folders.
+
+### Fixed
+
+- In VS Code a chat works with a copy of the skill's folder. The publisher now finds its search for secrets there too, so a Wiki with figures is published at once.
+
 ## [0.2.205.0] - 2026-12-28 (development candidate)
 
 Cycle 0224, part two ([Issue #511](https://github.com/laststance/codebook/issues/511)), a feature cycle. **Ask what happens when you press something in a page of your Laravel application, and one run shows both sides: it pauses in the page's own code, then in the PHP that answers this press, with the real values of both. MCP API `1.75`, bundled skill `1.1.20`. Every earlier saved study, history and Wiki stays readable.**

@@ -77,8 +77,11 @@ test('what a server started ends at once with it, also while it is paused', asyn
   // Act: no timer runs, so nothing that waits can have come first.
   endItself()
   await untilTrue(() => isProcessGone(otherProcess), 'the other process')
-  context.mock.timers.reset()
-  const told = await untilTrue(end, 'the end')
+  // The end may be waiting for its next look at what is left; a reset would take that turn of its timer away for good.
+  const told = await untilTrue(() => {
+    context.mock.timers.tick(10)
+    return end()
+  }, 'the end')
 
   // Assert
   assert.deepEqual(told, {

@@ -176,6 +176,23 @@ test('every text colour of the update panel keeps 4.5:1 on the panel background 
   assert.deepEqual(lowestRatios, { light: 5.48, dark: 7.42 })
 })
 
+// Value: protects=a reader without the page's script on a dark system; fails_when=a colour of the dark theme changes in one of its two places, so the page without a script mixes two themes; why_new=Cycle 0209: the theme of the system no longer waits for a script; seam=none; no_claim=what a browser draws (the Wiki reader DOM check opens the page without a script)
+test('the page that no script gave a theme has on a dark system the colours of the dark theme', async () => {
+  // Arrange / Act
+  const shell = await readShell()
+
+  // Assert
+  assert.deepEqual(
+    readThemeTokens(shell, 'html:not([data-theme]){color-scheme:dark;'),
+    readThemeTokens(shell, 'html[data-theme=dark]{'),
+  )
+  assert.equal(readThemeTokens(shell, 'html[data-theme=dark]{').size, 10)
+  assert.match(
+    shell,
+    /@media\(prefers-color-scheme:dark\)\{html:not\(\[data-theme\]\)\{color-scheme:dark;/,
+  )
+})
+
 // Value: protects=the text of the rail entry that opens a page's source, at rest and under the pointer; fails_when=a token changes so that the entry's label or its target falls below 4.5:1 on the page background or on the fill the pointer gives it, in either theme; why_new=Cycle 0046 row 28 (design review DR-9); seam=none
 test('the label and the target of the entry that opens the page’s source keep 4.5:1 at rest and under the pointer in the light and the dark theme', async () => {
   // Arrange
@@ -960,7 +977,7 @@ test('a refresh in a served page loses its effect in any case of its name and va
 // Value: protects=a page that reads alike published today and served by the reader; fails_when=the reader's rule of an accepted address and the publisher's (`isAcceptedAddress` of render-wiki-diagrams.mjs) part, so the reader takes the link from an address the publisher prints or leaves one the publisher refuses; why_new=Cycle 0046 /ship finding AF6 (the reader keeps an address only if the publisher would accept it today); OCR review W18 adds the network paths a browser reads through named references; seam=none (the shipped publisher's check and the compiled reader)
 test('the reader keeps exactly the addresses the shipped publisher accepts in a page’s content', async () => {
   // Arrange: the publisher's check of a page's content, and addresses on both sides of its rule.
-  const { scriptingClauseOf } = (await import(
+  const { scriptingClausesOf } = (await import(
     pathToFileURL(
       join(
         __dirname,
@@ -971,7 +988,7 @@ test('the reader keeps exactly the addresses the shipped publisher accepts in a 
         'render-wiki-diagrams.mjs',
       ),
     ).href
-  )) as { scriptingClauseOf: (html: string) => string | undefined }
+  )) as { scriptingClausesOf: (html: string) => string[] }
   const addresses = [
     'pages/a.html',
     '#start',
@@ -1019,7 +1036,7 @@ test('the reader keeps exactly the addresses the shipped publisher accepts in a 
   const verdicts = addresses.map((address) => ({
     address,
     publisherAccepts:
-      scriptingClauseOf(`<p><a href="${address}">x</a></p>`) === undefined,
+      scriptingClausesOf(`<p><a href="${address}">x</a></p>`).length === 0,
     readerKeeps: rebindDeepWikiEditorLinks(
       `<a href="${address}">x</a>`,
       'vscode',
@@ -1105,7 +1122,7 @@ test('the open control is printed only where the publisher puts a page’s first
   // Assert
   assert.ok(
     shell.includes(
-      '<ul class="outline">{{OUTLINE}}</ul></nav>{{OPEN_SOURCE}}<div class="output">',
+      '<ul class="outline"{{LANGUAGE}}>{{OUTLINE}}</ul></nav>{{OPEN_SOURCE}}<div class="output">',
     ),
   )
   assert.doesNotMatch(shell, /<p class="open-in-editor">/)
@@ -1181,14 +1198,14 @@ test('where the right rail is a row below the article the outline and an open up
 })
 
 // Value: protects=keyboard focus in the chapter list and the right rail of the Wiki reader, which scroll and cut whatever lies outside them; fails_when=the focus ring of a full-width chapter or outline link lies outside its link again, so its sides are cut, or the rail loses the room at its left for the ring of the Change location link, or the room above and below a control the Tab key scrolls back to the rail's edge; why_new=Cycle 0046 row 61 (design review ND-3; the measured cases and the stills are in the Wiki reader DOM check); seam=none
-test('the published page draws the focus ring of a chapter link and of an outline link inside the link, and keeps room in the rail for the ring of its last link', async () => {
+test('the published page draws the focus ring of a chapter, of its links and of an outline link inside them, and keeps room in the rail for the ring of its last link', async () => {
   // Arrange / Act
   const shell = await readShell()
 
   // Assert: the ring of every other control stays 3 px outside it.
   for (const rule of [
     'a:focus-visible,button:focus-visible,summary:focus-visible,textarea:focus-visible{outline:2px solid var(--link);outline-offset:3px}',
-    '.chapters a:focus-visible,.right-rail nav a:focus-visible{outline-offset:-2px}',
+    '.chapters a:focus-visible,.group-label:focus-visible,.right-rail nav a:focus-visible{outline-offset:-2px}',
     '.chapters,.right-rail{min-height:0;overflow:auto;font-size:.875rem}.right-rail{padding-left:5px;margin-left:-5px;scroll-padding-block:6px}',
   ])
     assert.ok(shell.includes(rule), `the shell lacks the rule ${rule}`)

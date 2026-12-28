@@ -53,6 +53,8 @@ async function openWiki(
   exclude(paths: string[]): Promise<void>
   /** Publishes the Wiki with these sources alone and names no exclusion. */
   include(paths: string[]): Promise<void>
+  /** Publishes the Wiki with these pages, in a language when one is named. */
+  publishPages(pages: unknown[], language?: string): Promise<void>
   runs: { question: string; run: WikiTurnRun; paths: string[] }[]
   answerNext(answer: Promise<WikiAnswer> | WikiAnswer): void
   conversation: WikiConversation
@@ -64,13 +66,14 @@ async function openWiki(
   const publish = (
     excludedPaths: string[],
     includedPaths = Object.keys(SOURCE_FILES),
+    written: { pages: unknown[]; language?: string } = { pages: [] },
   ): Promise<void> =>
     writeFile(
       manifestPath,
       JSON.stringify({
         schemaVersion: 1,
         repositoryRoot: root,
-        pages: [],
+        ...written,
         assets: [],
         excludedPaths,
         includedSources: sources.filter(({ path }) =>
@@ -103,6 +106,8 @@ async function openWiki(
     },
     exclude: (paths): Promise<void> => publish(paths),
     include: (paths): Promise<void> => publish([], paths),
+    publishPages: (pages, language): Promise<void> =>
+      publish([], undefined, { pages, language }),
     runs,
     answerNext: (answer) => answers.push(answer),
     conversation,
@@ -290,6 +295,7 @@ test('after a file is excluded, the answer that read it and every later one are 
     state: 'done',
     blocks: [],
     sources: [],
+    explainedIn: [],
     notes: [],
     gaps: [],
     basis: '',
@@ -519,5 +525,73 @@ test('a test that waits for the end of a question that never ends is told so aft
   await assert.rejects(
     reader.settled(),
     /Timed out waiting for the Wiki conversation to have no running question/,
+  )
+})
+
+/** A page of a published Wiki with one section that cites a line of a file. */
+const pageCiting = (path: string, label: string, cited: string): unknown => ({
+  path,
+  title: 'How it works',
+  section: 'Basics',
+  contentHtml: `<h2 id="part">${label}</h2><p><a href="vscode://laststance.codebook/source?path=${encodeURIComponent(cited)}&amp;line=1">here</a></p>`,
+  sources: [{ path: cited, line: 1 }],
+  outline: [{ id: 'part', label }],
+})
+
+// Protects: the way from an answer to the page that explains more, also for an answer that was given before the Wiki was updated. Fails when an answer names a section of the Wiki of before, or an unfinished one names any.
+test('a finished answer names the section of the present Wiki that cites its lines, in the language of the Wiki, and a running or a stopped one names none', async (context) => {
+  // Arrange
+  const wiki = await openWiki(context)
+  await wiki.publishPages(
+    [
+      pageCiting('index.html', 'Der Anfang', 'src/b.ts'),
+      pageCiting('teile/a.html', 'Woher a kommt', 'src/a.ts'),
+    ],
+    'de',
+  )
+  const reader = wikiReaderClient((await wiki.open()).url)
+
+  // Act
+  await reader.post('api/ask', { question: 'What runs?' })
+  const [runningTurn] = (await reader.read()).turns
+  const { run } = wiki.runs[0]!
+  run.onReading({ readSources: [], notSeen: WHOLE_READING.notSeen })
+  run.onText('It is [[S1:1]]', {
+    'S1:1': { path: 'src/a.ts', line: 1, sha256: wiki.hashOf('src/a.ts') },
+  })
+  await reader.post('api/stop', { turn: 1 })
+  wiki.answerNext(answerFrom('src/a.ts', wiki.hashOf('src/a.ts')))
+  const answered = await reader.ask('Where is a?')
+  await wiki.publishPages([pageCiting('neu.html', 'Alles über a', 'src/a.ts')])
+  const [stoppedTurn, afterUpdate] = (await reader.read()).turns
+
+  // Assert
+  assert.deepEqual(
+    [runningTurn, stoppedTurn, answered, afterUpdate].map((turn) => ({
+      state: turn?.state,
+      explainedIn: turn?.explainedIn,
+      language: turn?.explainedInLanguage,
+    })),
+    [
+      { state: 'running', explainedIn: [], language: undefined },
+      { state: 'stopped', explainedIn: [], language: undefined },
+      {
+        state: 'done',
+        explainedIn: [
+          {
+            address: 'teile/a.html#part',
+            label: 'How it works › Woher a kommt',
+          },
+        ],
+        language: 'de',
+      },
+      {
+        state: 'done',
+        explainedIn: [
+          { address: 'neu.html#part', label: 'How it works › Alles über a' },
+        ],
+        language: undefined,
+      },
+    ],
   )
 })

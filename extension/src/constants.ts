@@ -603,7 +603,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When the app the question names is not listed (the list ends at a limit and a depth), declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.205'
+export const EXTENSION_VERSION = '0.2.206'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -1906,6 +1906,8 @@ export const WIKI_WIDER_EXCERPTS_LIMIT_BYTES = 65_536
 export const WIKI_WANTED_EXCERPTS_LIMIT_BYTES = 98_304
 /** The part of the room left, as a divisor, that the block of code around one matching line may take of a file that does not fit whole. The outermost block is often the whole file; with a quarter each, the best match gets the most and some ten others still get a block. */
 export const WIKI_BLOCK_ROOM_SHARE = 4
+/** The part of the whole room, as a divisor, that a file which does not fit whole keeps from the files after it: an eighth of 64 KB is some 200 lines, so a file the reader named never drops out of its own answer. */
+export const WIKI_CUT_FILE_ROOM_SHARE = 8
 /** The most names of the quoted code whose definitions a Wiki question looks for, those nearest to the question first. It bounds time: each name is looked for in every source of the Wiki, and the editor's extensions wait meanwhile. A name behind it is not looked for; the model can ask for it. */
 export const WIKI_QUOTED_NAME_LIMIT = 48
 /** The most UTF-8 bytes of the definitions a Wiki question brings on top of the lines chosen for it: an eighth of the largest request ({@link WIKI_CURSOR_PROMPT_LIMIT_BYTES}), and an eighth of a smaller one, so what the question asks about keeps its room. A definition that does not fit is named to the model and on the page as not read. */
@@ -1983,7 +1985,7 @@ export const WIKI_MANIFEST_FILE = 'codebook-wiki.json'
 export const WIKI_ENTRY_FILE = 'index.html'
 /** How deep the syntax of a script may be nested to be read. The readers of a figure walk it by calls, and a sum of 3,000 names is the first that overflows the stack of Node 24 in one of them; the deepest of 7,443 scripts of ten projects has 77 levels. */
 export const SCRIPT_SYNTAX_MAX_DEPTH = 1_000
-/** The SHA-256 hashes (base64), as a Content-Security-Policy names them, of the inline script the publisher's page shell carries: the Wiki reader lets exactly these inline scripts of a page run, so a script written straight into a page file runs nowhere on the reader's origin. A shell whose script changes adds its hash here, and older ones stay, so the Wikis earlier builds published keep their theme button and their offline note. */
+/** The SHA-256 hashes (base64), as a Content-Security-Policy names them, of the inline scripts the publisher's page shell carries: the Wiki reader lets exactly these inline scripts of a page run, so a script written straight into a page file runs nowhere on the reader's origin. A shell whose script changes adds its hash here, and older ones stay, so the Wikis earlier builds published keep their theme button and their offline note. */
 export const WIKI_SHELL_SCRIPT_HASHES: readonly string[] = [
   // Every shell from the first reader (0.2.12.0) until Cycle 0046 D2.
   'yZ7XQG21AcjN1eDrvBaukNy20JSJCNwWq5GLQSr8J3s=',
@@ -1993,6 +1995,9 @@ export const WIKI_SHELL_SCRIPT_HASHES: readonly string[] = [
   'GoGWOnobpjAQPs0FqLJ0VBDun38ornPsvhcQ6D2WJxI=',
   // The shell since Cycle 0214: a field above the chapter list finds the headings of all pages.
   'rlXOXAU6GL3z297hQbhJwGffqesrVDcthGl7PGPsdKI=',
+  // The two scripts of the shell since Cycle 0209: the one in the head sets the theme before the page is drawn, and the field above the chapter list finds a section by the files it cites too.
+  'Ev9FlG2ow6jTOdDV3N7XfasRFO6nfhkfaugjKDFySu4=',
+  'erzWsfPvWSeYYofg9/xp+qptva4KNuOfv342eXyXpyQ=',
 ]
 /**
  * The SHA-256 hashes (base64) of the inline scripts a published page with figures carries after the shell's own, one for each family of `explainer-families.mjs` that the page needs. The Wiki reader lets exactly these run beside {@link WIKI_SHELL_SCRIPT_HASHES}; each works without the others. A new family adds one line.
@@ -2083,9 +2088,13 @@ export const WIKI_CONVERSATION_STYLE = [
   '.wiki-answer code{font-size:.9em;background:var(--panel-2,#efeeec);border-radius:3px;padding:.05em .25em}.wiki-answer pre{overflow:auto;padding:.5rem .7rem;background:var(--panel-2,#efeeec);border-radius:6px;white-space:pre}.wiki-answer pre code{background:none;padding:0}',
   '.wiki-answer table{border-collapse:collapse;font-size:.95em;display:block;overflow:auto}.wiki-answer th,.wiki-answer td{border-bottom:1px solid var(--border,#d8d5cf);padding:.25rem .8rem .25rem 0;text-align:left;vertical-align:top}',
   '.wiki-chip{font-size:.8em;white-space:nowrap;text-decoration:none;border:1px solid var(--border,#d8d5cf);border-radius:4px;padding:0 .3em;background:var(--panel,#fff)}.wiki-chip:hover{border-color:var(--link,LinkText)}',
+  '.wiki-explained{margin:.4rem 0 0;font-size:.8rem}.wiki-explained:empty{margin:0}',
   '.wiki-sources,.wiki-notes,.wiki-gaps{list-style:none;margin:.4rem 0 0;padding:0;font-size:.8rem}.wiki-sources:empty,.wiki-notes:empty,.wiki-gaps:empty{margin:0}.wiki-notes,.wiki-gaps{color:var(--muted,#625f59)}',
   '.wiki-basis{margin:.4rem 0 0;font-size:.8rem;color:var(--muted,#625f59)}.wiki-basis>summary{width:fit-content;border-radius:4px}.wiki-basis>summary:hover{color:var(--text,CanvasText)}.wiki-basis>summary:focus-visible{outline:2px solid var(--link,LinkText);outline-offset:2px}',
 ].join('')
+/** How many lines a section of the Wiki may cite away from a line an answer cites, in the same file, to be named below the answer, and how many sections the answer names. */
+export const WIKI_EXPLAINED_IN_NEAR_LINES = 20
+export const WIKI_EXPLAINED_IN_LIMIT = 2
 /** How many quotes and lists of an answer may stand in one another; deeper ones are read as paragraphs. */
 export const WIKI_MARKDOWN_DEPTH_LIMIT = 4
 /** What stands in place of an answer that was written from a file the Wiki leaves out by now. */
@@ -2220,6 +2229,10 @@ export const WIKI_RUN_TOTAL_LIMIT_MS = 14_400_000
 export const WIKI_RUN_SLEEP_GAP_MS = 60_000
 /** The folder of a project in which each chat that writes a Wiki gets a scratch folder from the publisher. */
 export const WIKI_SCRATCH_FOLDER = '.codebook/scratch'
+/** What stands between the Wiki folder's name and the id of a scratch folder that the publisher made beside a Wiki outside the project (`wiki.scratch-3f6c…`), where the project's own scratch folder cannot be used. */
+export const WIKI_SCRATCH_SIBLING_INFIX = '.scratch-'
+/** How long an unfinished Wiki draft has to rest before its generation counts as stopped, in the LLM Wiki view and for the next generation ({@link wikiDraftRestLeftMs}): within this time the chat that writes it may still be thinking. 10 minutes, the time after which the publisher lets another chat go on with it. */
+export const WIKI_DRAFT_RESTING_MS = 600_000
 /** Longest the managed Cursor skill's verify and deploy may take while a start holds its marker: 30 seconds, after which the start ends without an agent and leaves the marker (removed, or a taken-over reservation written back) (Cycle 0056 task 13). */
 export const WIKI_SKILL_STEP_TIMEOUT_MS = 30_000
 /** The abort reason of a Cursor skill step the learner ended (Stop LLM Wiki Run) or the closing window ended; {@link describeWikiSkillStepEnd} words it. */
@@ -2413,7 +2426,7 @@ export const LLM_WIKI_STATE_CONTEXT_KEY = 'codebook.llmWiki.state'
 export const CODEBOOK_HOST_CONTEXT_KEY = 'codebook.host'
 /** How long the LLM Wiki view waits after the last event that asks for a read before it reads: events inside this time coalesce into one read, and the last event always reads. */
 export const LLM_WIKI_REFRESH_DEBOUNCE_MS = 1_000
-/** How often the LLM Wiki view reads its state again while a row of a run (this window's, another window's or a stopped watch's reservation) is shown: a marker whose window died leaves no file event. */
+/** How often the LLM Wiki view reads its state again while a row of a run (this window's, another window's or a stopped watch's reservation) or the kept pages of a stopped generation are shown: a marker whose window died leaves no file event, and neither does a chat that goes on with those pages. */
 export const LLM_WIKI_POLL_MS = 30_000
 /** The editor's command that sets a context key (`setContext`, key, value). */
 export const SET_CONTEXT_COMMAND = 'setContext'
@@ -2606,6 +2619,20 @@ export const WIKI_FRESHNESS_MIN_INTERVAL_MS = 5_000
 export const WIKI_UPDATE_STATUS_RETRY_LIMIT = 3
 /** The id of the visually hidden element that names, as written, the file and line the rail's entry of a Wiki page opens. The entry's link refers to it as its description; the target shown beside the link carries no id and is hidden from assistive technology, because Chrome reads its wrap points as spaces. The publisher prints the same id (a page has one entry), and the reader gives it to the description it adds to a site published without one. */
 export const WIKI_OPEN_TARGET_ELEMENT_ID = 'codebook-open-target'
+/** The ids of the reader's own page: those of its shell (`reader-shell.html`) and of its page scripts. The publisher prints an element of an article that carries one with `page-` before it (`contentIdRenames` in `render-wiki.mjs`), so a link to such a heading needs that id. A test holds the shell's ids equal to these. */
+export const WIKI_READER_ELEMENT_IDS: ReadonlySet<string> = new Set([
+  'article-title',
+  'codebook-heading-hits',
+  'codebook-heading-query',
+  'qa-form',
+  'qa-input',
+  'qa-response',
+  'theme-toggle',
+  WIKI_OPEN_TARGET_ELEMENT_ID,
+  'codebook-update-status',
+  'shortcut-title',
+  'shortcut-tooltip',
+])
 /** What the reader's 403 says to a request whose Host is not its own loopback host or a loopback forward of it, which a learner sees in the browser when the editor forwards the reader to another host (a tunnel, a browser-based editor). */
 export const WIKI_READER_FOREIGN_HOST_REFUSAL =
   'The Wiki reader answers only on this computer, at its own loopback address or at the loopback address the editor forwards it to. This address is neither, so the reader shows no page.'

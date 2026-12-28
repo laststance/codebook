@@ -234,6 +234,7 @@ function uncoveredAddedPaths(
  * @param generatedRevision - Git commit captured during generation.
  * @param excludedPaths - Manifest exclusions.
  * @param outputDirectory - Resolved Wiki output folder.
+ * @param indexedKinds - The extensions the manifest says its index was made by.
  * @returns
  * - `checked` with the uncovered added paths, sorted
  * - `no-repository` when the folder is in no Git repository
@@ -247,6 +248,7 @@ async function findAddedSources(
   generatedRevision: string | undefined,
   excludedPaths: string[],
   outputDirectory: string | undefined,
+  indexedKinds: readonly string[] | undefined,
 ): Promise<AdditionCheck> {
   const options = {
     cwd: projectRoot,
@@ -296,6 +298,7 @@ async function findAddedSources(
     ])
     const sourceExtensions = wikiSourceExtensionsOf(
       includedSources.map((source) => source.path),
+      indexedKinds,
     )
     const candidatePaths = uncoveredAddedPaths(
       committed.stdout,
@@ -405,6 +408,7 @@ function noRepositoryNote(
  * @param generatedRevision - Git commit captured during generation.
  * @param excludedPaths - Manifest exclusions for new source detection.
  * @param options.outputDirectory - Resolved Wiki output folder; files under it, under the backups the publisher keeps beside it and under its candidates are not counted as added source.
+ * @param options.indexedKinds - The extensions the manifest says its index was made by ({@link wikiSourceExtensionsOf}), so that a project's first document of an indexed kind counts as added; none for a Wiki of an earlier version.
  * @param options.hashFile - Hashes one indexed source; a test passes its own to observe how many run at once.
  * @returns
  * - `changed`: indexed sources that differ or are gone (`changedPaths`, in the manifest's order) and uncovered added files (`addedPaths`, sorted)
@@ -425,6 +429,7 @@ export async function inspectDeepWikiFreshness(
   excludedPaths: string[],
   options: {
     outputDirectory?: string
+    indexedKinds?: readonly string[]
     hashFile?: (filePath: string) => Promise<string>
   } = {},
 ): Promise<WikiFreshness> {
@@ -464,6 +469,7 @@ export async function inspectDeepWikiFreshness(
       generatedRevision,
       excludedPaths,
       options.outputDirectory,
+      options.indexedKinds,
     ),
   ])
   // The results are in the manifest's order, whatever order the files were read in.

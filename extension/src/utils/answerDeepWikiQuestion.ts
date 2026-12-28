@@ -57,7 +57,11 @@ import { followedImport } from './followedImport'
 import { hiddenWikiTurns } from './hiddenWikiTurns'
 import { importedModuleSources } from './importedModuleSources'
 import { indexedWikiSourceKindOf } from './indexedWikiSourceKindOf'
-import { maskSecretSourceValues } from './maskSecretSourceValues'
+import type { TextRange } from './maskedSource'
+import {
+  maskSecretSourceValues,
+  secretRangesOf,
+} from './maskSecretSourceValues'
 import { moduleBindingsOf, type ModuleBinding } from './moduleBindingsOf'
 import { namedPathPlaces } from './namedPathPlaces'
 import { parseStructuredModelObject } from './parseStructuredModelObject'
@@ -116,8 +120,10 @@ type SourceSearch = {
   requestText: (prompt: string) => Promise<string>
   /** The trimmed reader question. */
   question: string
-  /** The candidates the question names. */
+  /** The candidates the question names; they are taken without asking the editor's model. */
   namedSources: SourceCandidate[]
+  /** The candidates it names by the end of their path alone; they come before those the model chooses. */
+  namedByEnd: SourceCandidate[]
   /** Finds what a candidate imports. */
   importsOf: ImportRules
   /** Hash-verified candidates, best lexical match first. */
@@ -437,12 +443,16 @@ function rustImportTargetsOf(
   return targets
 }
 
-/** Lists indexed candidates directly named in `question` (case-insensitively on path boundaries), shared across routing bypass, local import discovery and excerpt retention. Called by {@link answerDeepWikiQuestionWithPrompt}. @example namedSourcesInQuestion('Explain SRC/LIB.RS', candidates) // => [srcLibCandidate] */
+/** Writes a question as paths are compared with it: in lower case, a Windows separator as `/`. Called by {@link namedSourcesInQuestion} and {@link sourcesNamedByPathEnd}. @example pathTextOf('What is Lib\\queue.ts?') // => 'what is lib/queue.ts?' */
+const pathTextOf = (question: string): string =>
+  question.toLowerCase().replaceAll('\\', '/')
+
+/** Lists indexed candidates directly named in `question` (case-insensitively on path boundaries), shared across routing bypass, local import discovery and excerpt retention. Called by {@link namedFilesOf}. @example namedSourcesInQuestion('Explain SRC/LIB.RS', candidates) // => [srcLibCandidate] */
 function namedSourcesInQuestion<Source extends { path: string }>(
   question: string,
   candidates: readonly Source[],
 ): Source[] {
-  const lowerQuestion = question.toLowerCase()
+  const lowerQuestion = pathTextOf(question)
   return candidates.filter((source) =>
     // A script at the root named like a word (`build`, `test`) is named only when it is written as code or as a path.
     /[./]/.test(source.path)
@@ -453,23 +463,84 @@ function namedSourcesInQuestion<Source extends { path: string }>(
   )
 }
 
-/** Lists the sources a short follow-up names, by path or, as in `And b.ts?`, by the name of the file alone. Called by {@link answerDeepWikiQuestionWithPrompt} for a follow-up without a word to look for. @example sourcesNamedInFollowUp('And b.ts?', [{ path: 'src/b.ts' }]) // => [{ path: 'src/b.ts' }] */
-function sourcesNamedInFollowUp<Source extends { path: string }>(
+/**
+ * Lists the sources a question names by the end of their path, which holds at least the name of the file: `queue.ts` or `lib/queue.ts` for `src/lib/queue.ts`.
+ * Called by {@link namedFilesOf}.
+ * @param question - The question as the reader wrote it.
+ * @param sources - The indexed sources.
+ * @returns The sources it names, in the order of `sources`, each with the end that names it; a name without an extension names none, because it can be any word.
+ * @example
+ * sourcesNamedByPathEnd('Where is queue.ts used?', [{ path: 'src/queue.ts' }]) // => [{ source: { path: 'src/queue.ts' }, end: 'queue.ts' }]
+ */
+function sourcesNamedByPathEnd<Source extends { path: string }>(
   question: string,
   sources: readonly Source[],
-): Source[] {
-  const named = namedSourcesInQuestion(question, sources)
-  if (named.length) return named
-  const lowerQuestion = question.toLowerCase()
-  return sources.filter(({ path }) => {
-    const fileName = path.toLowerCase().split('/').at(-1)!
-    // A name without an extension can be any word.
-    return (
-      fileName.includes('.') &&
-      namedPathPlaces(lowerQuestion, fileName).length > 0
-    )
+): { source: Source; end: string }[] {
+  const lowerQuestion = pathTextOf(question)
+  return sources.flatMap((source) => {
+    const parts = source.path.toLowerCase().split('/')
+    const fileName = parts.at(-1)!
+    // Most files of a large Wiki end here, before their folders are looked at.
+    if (!fileName.includes('.') || !lowerQuestion.includes(fileName)) return []
+    const end = parts
+      .map((_, from) => parts.slice(from).join('/'))
+      .find((path) => namedPathPlaces(lowerQuestion, path).length > 0)
+    return end === undefined ? [] : [{ source, end }]
   })
 }
+
+/** The files a question names. */
+type NamedFiles<Source> = {
+  /** Those it names by their whole path. */
+  whole: Source[]
+  /** Those it names by the end of their path. */
+  byEnd: Source[]
+  /** Whether it names a file at all, one that too many folders hold included. */
+  isAny: boolean
+}
+
+/**
+ * Lists the files a question names, by their whole path or by its end.
+ * Called by {@link answerDeepWikiQuestionWithPrompt}.
+ * @param question - The question as the reader wrote it.
+ * @param sources - The indexed sources.
+ * @returns The files, each once. A name that more than half of {@link WIKI_SOURCE_MATCH_LIMIT} files bear (`index.ts`) says nothing about which one is meant, so none of them is listed.
+ * @example namedFilesOf('Compare src/a.ts and b.ts', [{ path: 'src/a.ts' }, { path: 'src/b.ts' }]) // => { whole: [src/a.ts], byEnd: [src/b.ts], isAny: true }
+ */
+function namedFilesOf<Source extends { path: string }>(
+  question: string,
+  sources: readonly Source[],
+): NamedFiles<Source> {
+  const whole = namedSourcesInQuestion(question, sources)
+  // `queue.ts` names the file at the root where there is one, and not every other file of that name.
+  const wholePaths = new Set(whole.map(({ path }) => path.toLowerCase()))
+  const ends = sourcesNamedByPathEnd(question, sources).filter(
+    ({ source, end }) => !whole.includes(source) && !wholePaths.has(end),
+  )
+  const filesByEnd = new Map<string, number>()
+  for (const { end } of ends)
+    filesByEnd.set(end, (filesByEnd.get(end) ?? 0) + 1)
+  const isClear = (end: string): boolean =>
+    (filesByEnd.get(end) ?? 0) <= WIKI_SOURCE_MATCH_LIMIT / 2
+  return {
+    whole,
+    byEnd: ends.filter(({ end }) => isClear(end)).map(({ source }) => source),
+    isAny: whole.length + ends.length > 0,
+  }
+}
+
+/**
+ * Lists the named files that are taken without asking the editor's model which files answer.
+ * Called by {@link answerDeepWikiQuestionWithPrompt}.
+ * @param files - The files the question names.
+ * @param isShort - Whether the question is a follow-up without a word to look for, as `And b.ts?`.
+ * @returns All of them beside a whole path or in a short follow-up, which has nothing else to look for; else none.
+ * @example takenAsNamed({ whole: [], byEnd: [queueSource], isAny: true }, false) // => []
+ */
+const takenAsNamed = <Source>(
+  { whole, byEnd }: NamedFiles<Source>,
+  isShort: boolean,
+): Source[] => (isShort || whole.length ? [...whole, ...byEnd] : [])
 
 /** Finds the sources another one imports: the one a JavaScript specifier names, or without a specifier all of them, in any language whose imports name a file or a module ({@link importedModuleSources}). */
 type ImportRules = (
@@ -1037,8 +1108,14 @@ function isQuotable({ path, sha256 }: WikiIncludedSource): boolean {
   )
 }
 
+/** What is hidden of each source of the last question, by the hash of its bytes and its path. Read and replaced by {@link readCandidates}. */
+let hiddenRangesOfLastQuestion: ReadonlyMap<string, readonly TextRange[]> =
+  new Map()
+
 /**
  * Reads every source that may be quoted for a question: code or a document by its path, unchanged since the Wiki was made, at its real place, with its secrets masked. No later step opens a file.
+ *
+ * Why what is hidden is kept from one question to the next: the search for secrets took 6 of the 8 seconds before the model was asked on a Wiki of 14,000 files, and the same bytes hide the same parts. Every file is still read and its hash compared for each question, so none is quoted that changed.
  * Called by {@link answerDeepWikiQuestionWithPrompt} first.
  * @param projectRoot - Canonical opened repository.
  * @param sources - The Wiki's sources without those it excludes.
@@ -1058,6 +1135,7 @@ async function readCandidates(
   const candidates: SourceCandidate[] = []
   const changedPaths: string[] = []
   const tooLargePaths: string[] = []
+  const hiddenRanges = new Map<string, readonly TextRange[]>()
   for (const source of sources.filter(isQuotable)) {
     // A path that does not resolve, or leaves the repository, counts as changed.
     const read = await readWikiQuestionSource(projectRoot, source).catch(
@@ -1065,15 +1143,24 @@ async function readCandidates(
     )
     if (read.kind === 'changed') changedPaths.push(source.path)
     else if (read.kind === 'too-large') tooLargePaths.push(source.path)
-    else if (read.kind === 'ok')
+    else if (read.kind === 'ok') {
+      // The bytes have this hash, or the source counted as changed.
+      const key = `${source.sha256}:${source.path}`
+      const ranges =
+        hiddenRangesOfLastQuestion.get(key) ??
+        secretRangesOf(read.lines, source.path)
+      hiddenRanges.set(key, ranges)
       candidates.push(
         candidateOf(
           source,
-          maskSecretSourceValues(read.lines, source.path),
+          maskSecretSourceValues(read.lines, source.path, ranges),
           terms,
         ),
       )
+    }
   }
+  // Only those of this question stay, so the memory holds one Wiki at most.
+  hiddenRangesOfLastQuestion = hiddenRanges
   candidates.sort(
     (first, second) =>
       second.score - first.score || first.path.localeCompare(second.path),
@@ -1137,17 +1224,30 @@ function namedSelection(
   ].slice(0, WIKI_SOURCE_MATCH_LIMIT)
 }
 
-/** Chooses up to {@link WIKI_SOURCE_MATCH_LIMIT} sources: those the question names, else those the editor's model picks from the Wiki's pages, else the best matches. Called by {@link chosenSources}. @example await selectedSources({ requestText, question: 'Where is it saved?', candidates, terms: ['saved'], … }) */
+/** Chooses up to {@link WIKI_SOURCE_MATCH_LIMIT} sources: those the question names, else those the editor's model picks from the Wiki's pages, else the best matches; the last two after the files that the question names by the end of their path. Called by {@link chosenSources}. @example await selectedSources({ requestText, question: 'Where is it saved?', candidates, terms: ['saved'], … }) */
 async function selectedSources(
   search: SourceSearch,
 ): Promise<SourceCandidate[]> {
   const { candidates, namedSources, importsOf } = search
   if (namedSources.length)
     return namedSelection(namedSources, candidates, importsOf)
+  /** Puts the files that the question names by their end first: they are quoted before the room is used up. */
+  const withNamedFirst = (chosen: SourceCandidate[]): SourceCandidate[] => {
+    // One that the editor chose as well keeps the names it gave.
+    const named = search.namedByEnd.map(
+      (source) => chosen.find(({ path }) => path === source.path) ?? source,
+    )
+    return [
+      ...named,
+      ...chosen.filter((source) => !named.includes(source)),
+    ].slice(0, WIKI_SOURCE_MATCH_LIMIT)
+  }
   const ranked = candidates.slice(0, WIKI_SOURCE_MATCH_LIMIT)
-  if (candidates.length <= WIKI_SOURCE_MATCH_LIMIT) return ranked
+  if (candidates.length <= WIKI_SOURCE_MATCH_LIMIT)
+    return withNamedFirst(ranked)
   // Natural questions can match incidental prose, so let the editor choose implementation paths from the Wiki's pages or the verified index.
-  return (await routedSources(search)) ?? ranked
+  // A file the reader names is asked about, also when the editor did not think of it.
+  return withNamedFirst((await routedSources(search)) ?? ranked)
 }
 
 /** Chooses the sources of a question ({@link selectedSources}) and marks in each the declarations of the names the question itself holds. Called by {@link answerDeepWikiQuestionWithPrompt} and {@link followUpSelection}. @example (await chosenSources({ question: 'What does print_usage do?', … }))[0].identifiers // => ['print_usage'] */
@@ -1632,10 +1732,7 @@ export async function answerDeepWikiQuestionWithPrompt(
   const answered = options.earlierTurns?.findLast(hasAnswer)
   // `And b.ts?` holds no word to look for either, but it names a file.
   const isShort = answered !== undefined && isBareFollowUp(ownTerms)
-  const namedSourcesOf = isShort
-    ? sourcesNamedInFollowUp
-    : namedSourcesInQuestion
-  const isBare = isShort && !namedSourcesOf(trimmedQuestion, sources).length
+  const isBare = isShort && !namedFilesOf(trimmedQuestion, sources).isAny
   // `And why?` holds no word to look for, so the words of the question before choose the lines.
   const terms = isBare ? questionTermsOf(answered.question) : ownTerms
   const { candidates, changedPaths, tooLargePaths } = await readCandidates(
@@ -1647,11 +1744,13 @@ export async function answerDeepWikiQuestionWithPrompt(
     throw new Error(noSourceMessage(changedPaths, tooLargePaths))
   const earlierTurns = await toldTurnsOf(projectRoot, sources, options)
   const importsOf = importRulesOf(candidates)
+  const named = namedFilesOf(trimmedQuestion, candidates)
   const search: SourceSearch = {
     // The reply that chooses files is for no one to read.
     requestText: (prompt) => requestInTime(prompt, () => {}),
     question: trimmedQuestion,
-    namedSources: namedSourcesOf(trimmedQuestion, candidates),
+    namedSources: takenAsNamed(named, isShort),
+    namedByEnd: named.byEnd,
     importsOf,
     candidates,
     terms,

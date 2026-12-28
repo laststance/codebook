@@ -32,7 +32,11 @@ type EarlierVersion =
 /** The part of `explainer-patterns.mjs` the tests call. */
 type ExplainerModule = {
   renderWikiExplainers: (
-    page: { contentHtml: string; explainers?: unknown },
+    page: {
+      contentHtml: string
+      explainers?: unknown
+      language?: string | undefined
+    },
     read: ExplainerReader,
   ) => { contentHtml: string; citedPaths: string[] }
 }

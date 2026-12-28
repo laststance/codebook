@@ -1,4 +1,5 @@
 import { describeMinutes } from './describeMinutes'
+import type { OpenWikiDraft } from './readOpenWikiDraft'
 import type { WikiUpdateHost } from './wikiUpdateRun'
 
 /** The confirmation every generation shows before anything starts: its title and its detail. */
@@ -15,6 +16,7 @@ type WikiGenerateConfirmation = { title: string; detail: string }
  * @param options.outputDirectory - The resolved Wiki folder.
  * @param options.chatHandOver - For VS Code: where the request goes ({@link describeWikiChatHandOver} with `generate`); ignored for Cursor.
  * @param options.timeoutMs - How long nothing may be written, named in whole minutes.
+ * @param options.draft - What an earlier generation left unfinished, with which this one goes on; none for a new start.
  * @returns The title and the detail.
  * @example
  * describeWikiGenerateConfirmation({ host: 'cursor', projectName: 'recipes', outputDirectory: '/repo/.codebook/wiki', chatHandOver: '', timeoutMs: 1_200_000 }).title
@@ -26,6 +28,7 @@ export function describeWikiGenerateConfirmation(options: {
   outputDirectory: string
   chatHandOver: string
   timeoutMs: number
+  draft?: OpenWikiDraft
 }): WikiGenerateConfirmation {
   const limit = describeMinutes(options.timeoutMs)
   // Each host says where the request goes and what the learner does while it runs.
@@ -38,8 +41,11 @@ export function describeWikiGenerateConfirmation(options: {
     runner = `${options.chatHandOver} Keep Devin Local open in case it asks for confirmation; it uses your Devin plan. Codebook watches until nothing is written for ${limit}.`
   else if (options.host === 'claude')
     runner = `${options.chatHandOver} Keep Claude Code open: it asks you to approve its commands and uses your Claude plan. Codebook watches until nothing is written for ${limit}.`
+  const earlierWork = options.draft
+    ? ' An earlier generation stopped before it was published; this one goes on with its notes and pages.'
+    : ''
   return {
     title: `Generate the LLM Wiki of ${options.projectName}?`,
-    detail: `It is written to ${options.outputDirectory}.\n\n${runner}`,
+    detail: `It is written to ${options.outputDirectory}.${earlierWork}\n\n${runner}`,
   }
 }

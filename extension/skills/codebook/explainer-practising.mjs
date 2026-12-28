@@ -5,7 +5,7 @@
  * Codebook puts answers and lines into an order of its own, knows the right order of lines from the source, and lays out every picture and every text; the page script only changes, orders and hides what is printed.
  * Listed in `explainer-families.mjs`.
  */
-import { ANY_NUMBER, checkCitation, checkDistinctIds, checkRange, CITED_FIELDS, CODE_LIMITS, codeAround, codeOf, drawnEnd, elementWith, excerptOf, holdsParts, identifier, INFERRED_FIELD, isCounted, isRecord, lineNumber, listForm, listOf, markOf, MOST_LANES, objectOf, optional, pageScriptOf, placeLink, reasoningOf, shownLinesOf, TEXT_LIMITS, textOf, toButton, wrappable } from './explainer-kit.mjs';
+import { ANY_NUMBER, checkCitation, checkDistinctIds, checkRange, CITED_FIELDS, CODE_LIMITS, codeAround, codeOf, cutText, drawnEnd, elementWith, excerptOf, holdsParts, identifier, INFERRED_FIELD, isCounted, isRecord, lineNumber, listForm, listOf, markOf, MOST_LANES, objectOf, optional, pageScriptOf, placeLink, reasoningOf, shownLinesOf, TEXT_LIMITS, textOf, toButton, wrappable } from './explainer-kit.mjs';
 
 /**
  * Bounds of this family.
@@ -129,7 +129,7 @@ function sortedPieces(pieces, shown) {
   // Read as one text, so a nested line keeps its place to the right.
   const lines = sorted.flatMap(piece => shown.slice(piece.line - 1, lastOf(piece)).map((line, index) => ({ line, piece, has: index ? undefined : piece.has })));
   const texts = shownLinesOf(lines.map(({ line }) => line), 1, lines.length, lines.map(({ has }, index) => ({ line: index + 1, has })));
-  return sorted.map(piece => ({ ...piece, words: texts.filter((_text, index) => lines[index].piece === piece).map(({ text }) => text).join('\n') }));
+  return sorted.map(piece => ({ ...piece, words: texts.filter((_text, index) => lines[index].piece === piece).map(cutText).join('\n') }));
 }
 /** The set each piece stands in, by the place of its first piece: pieces that may stand in any order share one. Called by {@link checkAnyOrder} and {@link drawParsonsProblem}. @example setsOf([{ id: 'a' }, { id: 'b' }, {}], [{ pieces: ['a', 'b'] }]) // => [0, 0, 2] */
 const setsOf = (sorted, anyOrder) => sorted.map(({ id }, index) => {

@@ -315,6 +315,104 @@
       "drawnAt": "2026-12-28",
       "cycle": "224",
       "use": "a Wiki in Devin Desktop, after its guidance got a last look at the source"
+    },
+    {
+      "repository": "yunyuyuan/nuxt-blog",
+      "revision": "4ada03f28f788b974a48c3844b1a08e131a7df88",
+      "drawnAt": "2026-12-28",
+      "cycle": "0209",
+      "use": "experiment: a Wiki whose pages the chat writes as a draft, Devin Desktop with Devin Local"
+    },
+    {
+      "repository": "fluhus/godoc-tricks",
+      "revision": "70dd51da0cdcc1e96e4d6a74add8a339cefbe5ca",
+      "drawnAt": "2026-12-28",
+      "cycle": "0209",
+      "use": "experiment: a Wiki whose pages the chat writes as a draft, VS Code with Copilot Chat"
+    },
+    {
+      "repository": "gabrielbuzziv/emissor-nfse-nacional",
+      "revision": "c3f54e87ba9f52e4b28e62a8955149ecb63ee851",
+      "drawnAt": "2026-12-28",
+      "cycle": "0209",
+      "use": "a Wiki of an application, VS Code with Copilot Chat"
+    },
+    {
+      "repository": "babysor/UniversalThroat",
+      "revision": "c6509ff5bcb33241d6a990bbd62908d03da83db8",
+      "drawnAt": "2026-12-28",
+      "cycle": "0209",
+      "use": "a Wiki of a repository in Rust and TypeScript, VS Code with Copilot Chat"
+    },
+    {
+      "repository": "auto-differentiation/xad",
+      "revision": "db314de29d29ba0f643314f061d40c30501133ca",
+      "drawnAt": "2026-12-28",
+      "cycle": "0209",
+      "use": "a Wiki of a library that keeps its documentation in the repository, VS Code with the Claude Code extension"
+    },
+    {
+      "repository": "byCedric/expo-monorepo-example",
+      "revision": "e920baf3a2a66e6eb82c2449afa02968237d0d1e",
+      "drawnAt": "2026-12-28",
+      "cycle": "0209",
+      "use": "a Wiki of a workspace of several packages, stopped half way and continued, then updated, Devin Desktop with Devin Local"
+    },
+    {
+      "repository": "taiga-family/taiga-ui",
+      "revision": "6280e9a2e0a31cc907fe89599b85ac84b157efbd",
+      "drawnAt": "2026-12-28",
+      "cycle": "0209",
+      "use": "a Wiki of a large repository with thousands of code files, Cursor with Agent"
+    },
+    {
+      "repository": "yagobski/agentleak",
+      "revision": "e4971ef11dc40577a118fb7fb235e662015ee238",
+      "drawnAt": "2026-12-28",
+      "cycle": "0209",
+      "use": "Wiki written with the guidance that has the finished pages checked by an agent that has not written them, VS Code, Copilot Chat"
+    },
+    {
+      "repository": "USBridge-Technologies/USBridge-Remote",
+      "revision": "50503998d4cbebde40e94ea96f5ee034e16cbddf",
+      "drawnAt": "2026-12-28",
+      "cycle": "0209",
+      "use": "Wiki written with the guidance that has the finished pages checked by an agent that has not written them, Cursor"
+    },
+    {
+      "repository": "SimformSolutionsPvtLtd/react-native-story-view",
+      "revision": "7bdbf8c9b9f76c2837955a90bab78ac1659b8357",
+      "drawnAt": "2026-12-28",
+      "cycle": "0209",
+      "use": "Wiki written with the guidance that has the finished pages checked by an agent that has not written them, Devin Desktop"
+    },
+    {
+      "repository": "amatsuda/database_rewinder",
+      "revision": "97c7f9dffea037a8f15b17d48c22178ee0c1615b",
+      "drawnAt": "2026-12-28",
+      "cycle": "0209",
+      "use": "Wiki written with the guidance that lets a reader and checkers look before it is published, VS Code, Claude Code extension"
+    },
+    {
+      "repository": "nepsyn/minaplay",
+      "revision": "d52eccb042e99cdbc60b872ca5b02d2408faf490",
+      "drawnAt": "2026-12-28",
+      "cycle": "0209",
+      "use": "Wiki written with the guidance that lets a reader and checkers look before it is published, Cursor"
+    },
+    {
+      "repository": "chenwr727/ShortDeck",
+      "revision": "a07e93d050c18da577771efeaa56cd6b4ed6a33e",
+      "drawnAt": "2026-12-28",
+      "cycle": "0209",
+      "use": "Wiki written by the release candidate 0.2.206.0, Cursor"
+    },
+    {
+      "repository": "zhiqiang21/blog",
+      "revision": "85cc78d5d6c2988b04719c3ef3510e3db07b0b63",
+      "drawnAt": "2026-12-28",
+      "cycle": "0209",
+      "use": "Wiki written by the release candidate 0.2.206.0, VS Code, Copilot Chat"
     }
   ]
 }

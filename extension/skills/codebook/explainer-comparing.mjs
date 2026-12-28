@@ -5,7 +5,7 @@
  * Its style and its script are printed into a page that holds one of its figures, beside those of `explainer-lines.mjs`.
  * Listed in `explainer-families.mjs`.
  */
-import { ANY_NUMBER, checkCitation, checkDistinctIds, checkRange, CITED_FIELDS, CODE_LIMITS, drawnEnd, elementWith, excerptOf, holdsParts, identifier, INFERRED_FIELD, isCounted, lineNumber, listForm, listOf, markOf, MASK, objectOf, optional, pageScriptOf, PIECE_MIN, PLACE_FIELDS, placeLink, reasoningOf, shownLinesOf, TEXT_LIMITS, textOf, toButton, wrappable } from './explainer-kit.mjs';
+import { ANY_NUMBER, checkCitation, checkDistinctIds, checkRange, CITED_FIELDS, CODE_LIMITS, cutNote, drawnEnd, elementWith, excerptOf, holdsParts, identifier, INFERRED_FIELD, isCounted, lineNumber, listForm, listOf, markOf, MASK, objectOf, optional, pageScriptOf, PIECE_MIN, PLACE_FIELDS, placeLink, reasoningOf, shownLinesOf, TEXT_LIMITS, textOf, toButton, wrappable } from './explainer-kit.mjs';
 
 /** Draws an element of this family: the shared ones, a changed line, and the map of sizes. */
 const element = elementWith(['del', 'details', 'ins', 'rect', 'summary', 'svg', 'text', 'ul'], ['aria-label', 'data-all', 'data-back', 'data-flip', 'data-fold', 'data-holder', 'data-pick', 'data-value', 'data-want', 'data-was', 'dx', 'height', 'role', 'width', 'x', 'y']);
@@ -291,7 +291,7 @@ const drawRows = (rows, versions, attributesOf, hasOf = () => undefined) => {
   const texts = rows.map(row => shownTextOf(row, versions));
   const kept = rows.flatMap((row, index) => texts[index].length > CODE_LIMITS.line ? [{ line: index + 1, at: changeStartOf(row, versions), has: hasOf(row) }] : []);
   const lines = shownLinesOf(texts, 1, rows.length, kept);
-  return rows.map((row, index) => element(ROW_TAGS[row.sign], { class: 'xp-line', ...attributesOf(row, index) }, `${lines[index].text}\n`));
+  return rows.map((row, index) => element(ROW_TAGS[row.sign], { class: 'xp-line', ...attributesOf(row, index) }, lines[index].text, cutNote(lines[index]), '\n'));
 };
 
 // ---- Before / After Toggle ----

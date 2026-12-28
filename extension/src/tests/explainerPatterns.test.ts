@@ -813,8 +813,8 @@ test('a text, an id or a line range that does not fit is refused, naming its pla
   ])
 })
 
-// Value: protects=the reader of a page without its script, and of a file with a line of thousands of characters; fails_when=the code of every step stands open at once, or a very long line is printed whole; why_new=Cycle 0198; seam=an invented file with one long line
-test('a tour is printed with the code of its first step open, and a very long line is cut', async () => {
+// Value: protects=the reader of a page without its script, and of a file with a line of thousands of characters; fails_when=the code of every step stands open at once, a very long line is printed whole, or a cut one passes for the whole line; why_new=Cycle 0198, the note since Cycle 0209; seam=an invented file with one long line
+test('a tour is printed with the code of its first step open, and a very long line is cut and says its length', async () => {
   // Arrange
   const lines = [...DOOR_SOURCES['src/bell.ts']!]
   lines[4] = `  greet(name) // ${'x'.repeat(500)}`
@@ -823,7 +823,10 @@ test('a tour is printed with the code of its first step open, and a very long li
   const html = await outcomeOf([DOOR_TOUR], {
     sources: { ...DOOR_SOURCES, 'src/bell.ts': lines },
   })
-  const longLine = /data-line="5" class="xp-line">([^<]*)\n/.exec(html)?.[1]
+  const [, longLine, note] =
+    /data-line="5" class="xp-line">([^<]*)<i class="line-cut" lang="en">([^<]*)<\/i>\n/.exec(
+      html,
+    ) ?? []
 
   // Assert
   assert.deepEqual(html.match(/data-panel="\d+"(?: hidden)?/g), [
@@ -832,8 +835,9 @@ test('a tour is printed with the code of its first step open, and a very long li
     'data-panel="2" hidden',
     'data-panel="3" hidden',
   ])
-  assert.equal(longLine?.length, 240)
+  assert.equal(longLine?.length, 400)
   assert.ok(longLine?.endsWith('x…'))
+  assert.equal(note, ' [cut: this line has 517 characters]')
 })
 
 // Value: protects=the reader's browser on a page of many figures; fails_when=a page may hold any number of characters or elements, a page of many small figures is refused for their number alone, or the refusal does not say what to do; why_new=the budget is the page's and not a number of figures; seam=none
@@ -1720,7 +1724,7 @@ test('every hidden line carries the mask, and citing one names all the lines tha
 test('a very long line is cut around the piece a figure cites of it, in all three patterns', async () => {
   // Arrange
   const lines = [...DOOR_SOURCES['src/door.ts']!]
-  lines[9] = `  await motor.turn(${'1 + '.repeat(100)}90, openSlowly) // ${'x'.repeat(200)}`
+  lines[9] = `  await motor.turn(${'1 + '.repeat(100)}90, openSlowly) // ${'x'.repeat(400)}`
   const cited = 'openSlowly'
   const table = withValueAt(
     withValueAt(DOOR_TABLE, 'rows.2.line', 10),
@@ -1734,12 +1738,18 @@ test('a very long line is cut around the piece a figure cites of it, in all thre
   const html = await outcomeOf([table, tour, callouts], {
     sources: { ...DOOR_SOURCES, 'src/door.ts': lines },
   })
-  const cuts = [...html.matchAll(/…[^<\n]*openSlowly[^<\n]*…/g)].map(
-    ([line]) => line.length,
-  )
+  const cuts = [
+    ...html.matchAll(
+      /(…[^<\n]*openSlowly[^<\n]*…)<i class="line-cut" lang="en">([^<]*)<\/i>/g,
+    ),
+  ].map(([, line, note]) => [line?.length, note])
 
   // Assert: the row, the lit line of the step and the numbered line.
-  assert.deepEqual(cuts, [240, 240, 240])
+  assert.deepEqual(cuts, [
+    [400, ' [cut: this line has 838 characters]'],
+    [400, ' [cut: this line has 838 characters]'],
+    [400, ' [cut: this line has 838 characters]'],
+  ])
 })
 
 /** One record of each kind the publisher draws; together they hold every type of an input and of a part. */
@@ -1962,4 +1972,16 @@ test('a row is not judged by a condition that another function names with the sa
 
   // Assert
   assert.match(outcome, /^<figure class="codebook-explainer"/)
+})
+
+// Protects: a screen reader on a page in another language. Fails when the name a record has inside, which nobody sees, decides whether Codebook's own heading beside it is read as English.
+test('Codebook’s own words are declared English whatever name the record has inside', async () => {
+  // Act
+  const html = await outcomeOf([{ ...DOOR_TABLE, id: 'Source' }], {
+    language: 'ja',
+  })
+
+  // Assert
+  assert.match(html, /<th [^>]*lang="en"[^>]*>Result<\/th>/)
+  assert.match(html, /<th [^>]*lang="en"[^>]*>Source<\/th>/)
 })

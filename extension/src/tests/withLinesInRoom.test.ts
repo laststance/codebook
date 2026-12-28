@@ -47,6 +47,39 @@ test('a file too long to fit gets lines as far as there is room, and a file that
   assert.equal(longFile!.selectedLines.includes(1_500), false)
 })
 
+// Bug: a file that a question named, a little too long to be sent whole, got no line at all because the files after it took the whole room.
+test('a file too long to fit keeps room for its lines when the files after it would fill all of it', () => {
+  // Arrange: whole, the first takes more than three quarters of the room, and the two others all of it.
+  const named = sourceOf(500, [])
+  const second = sourceOf(290, [])
+  const third = sourceOf(290, [])
+
+  // Act
+  const sent = withLinesInRoom([named, second, third], ['absent'], 65_536)
+
+  // Assert
+  assert.equal(sent.length, 3)
+  assert.ok(sent[0]!.selectedLines.length >= 70)
+  assert.equal(sent[1]!.selectedLines.length, 290)
+})
+
+// Bug: two files that a question named filled the room to its last byte, and the third one was not sent at all.
+test('a small file behind two that fill the room is sent, and the second one is cut for it', () => {
+  // Arrange: 295 lines of 111 bytes twice are 65,490 of the 65,536 bytes.
+  const first = sourceOf(295, [])
+  const second = sourceOf(295, [])
+  const third = sourceOf(3, [])
+
+  // Act
+  const sent = withLinesInRoom([first, second, third], ['absent'], 65_536)
+
+  // Assert
+  assert.equal(sent.length, 3)
+  assert.equal(sent[0]!.selectedLines.length, 295)
+  assert.ok(sent[1]!.selectedLines.length > 100)
+  assert.equal(sent[2]!.selectedLines.length, 3)
+})
+
 test('a long file in which nothing matches is shown from its beginning', () => {
   // Act
   const [source] = withLinesInRoom([sourceOf(3_000, [])], ['absent'], 1_110)

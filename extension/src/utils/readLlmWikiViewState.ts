@@ -23,7 +23,9 @@ import {
   type WikiGeneration,
 } from './describeWikiGeneration'
 import { formatClockTime } from './formatClockTime'
+import type { OpenWikiDraft } from './readOpenWikiDraft'
 import { wikiDraftChatOf, type WikiDraftChat } from './wikiDraftChatOf'
+import { wikiOutputLabel } from './wikiOutputLabel'
 import type { WikiRunKind, WikiUpdateHost } from './wikiUpdateRun'
 
 /** The view's wrapping messages of a run whose request Codebook only filled in: while the chat opens, while the publish is watched, and once only a stopped watch's reservation stands. */
@@ -165,6 +167,10 @@ export type LlmWikiViewFacts =
       /** Set while this window's run is over but its marker still stands as the run's, about to be removed or turned into a reservation: the message of that moment is not known, so the view keeps the one it shows. */
       isMarkerSettling?: true
       lastAttempt?: LlmWikiStoppedGeneration
+      /** What an unfinished generation of any window or chat left on the disk, while no Wiki is published and nobody works on one. */
+      draft?: OpenWikiDraft
+      /** How long (ms) a draft that was written to a moment ago still has to rest before its generation counts as stopped; no row names it until then, and the view reads again at that time. */
+      draftRestLeftMs?: number
       /** A start block, or a manifest that cannot be used; `cause` is a conflict cause, `foreign-manifest`, or one a later version adds. */
       attention?: { cause: string; sentence: string }
     }
@@ -585,28 +591,60 @@ function describeStoppedCause(stopped: LlmWikiStoppedGeneration): string {
 }
 
 /**
- * Builds row 3, the generation of this window that ended without a publication.
- * @param stopped - How it ended.
+ * Says how far an unfinished generation came; the row's short text, and the start of its sentence in {@link lastAttemptRow}.
+ * @param draft - The draft on the disk.
+ * @returns
+ * - With a plan: the pages written of those planned
+ * - With a plan that cannot be read: the pages written
+ * - Without a page or a plan that names one: that only notes are written
+ * @example describeDraftProgress({ folder: '…', writtenCount: 7, plannedCount: 10, lastWriteMs: 0 }) // => '7 of 10 pages written'
+ * @example describeDraftProgress({ folder: '…', writtenCount: 3, plannedCount: undefined, lastWriteMs: 0 }) // => '3 pages written'
+ */
+function describeDraftProgress(draft: OpenWikiDraft): string {
+  const { writtenCount, plannedCount } = draft
+  if ((plannedCount ?? writtenCount) === 0) return 'notes written, no page yet'
+  if (plannedCount !== undefined)
+    return `${writtenCount} of ${plannedCount} pages written`
+  return `${writtenCount} ${writtenCount === 1 ? 'page' : 'pages'} written`
+}
+
+/**
+ * Builds row 3, the generation that ended without a publication: one of this window, or one of another window or chat that left its draft.
+ * @param facts - The ready facts, with `lastAttempt`, `draft` or both.
  * @param isTryAgainOffered - Whether Try again is offered: not while a run or an attention row stands.
- * @returns The row; a click shows its full sentence.
- * @example lastAttemptRow({ state: 'failed', host: 'cursor', agentExitCode: 1, sentence: '…' }, true).description // => 'agent exit 1'
+ * @returns The row; a click shows its full sentence, with the place of the written pages.
+ * @example lastAttemptRow({ ...facts, lastAttempt: { state: 'failed', host: 'cursor', agentExitCode: 1, sentence: '…' } }, true).description // => 'agent exit 1'
+ * @example lastAttemptRow({ ...facts, draft: { folder: '…', writtenCount: 7, plannedCount: 10, lastWriteMs: 0 } }, true).description // => '7 of 10 pages written'
  */
 function lastAttemptRow(
-  stopped: LlmWikiStoppedGeneration,
+  facts: Extract<LlmWikiViewFacts, { kind: 'ready' }>,
   isTryAgainOffered: boolean,
 ): LlmWikiRow {
+  const { lastAttempt: stopped, draft } = facts
+  const progress = draft && describeDraftProgress(draft)
+  const sentence = [
+    stopped?.sentence ??
+      'A generation of this LLM Wiki stopped before it was published.',
+    ...(draft
+      ? [
+          `Its work is kept in ${wikiOutputLabel(facts.projectRoot, draft.folder)} (${progress}). Generate LLM Wiki goes on from there.`,
+        ]
+      : []),
+  ].join(' ')
   return {
     id: 'last-attempt',
     label: 'Last generation stopped',
-    description: describeStoppedCause(stopped),
-    tooltip: stopped.sentence,
+    description: [stopped && describeStoppedCause(stopped), progress]
+      .filter(Boolean)
+      .join(' · '),
+    tooltip: sentence,
     icon: 'info',
     command: {
       command: SHOW_LLM_WIKI_ATTENTION_COMMAND,
       arguments: ['last-attempt'],
     },
     actions: isTryAgainOffered ? ['try-again'] : [],
-    detail: stopped.sentence,
+    detail: sentence,
   }
 }
 
@@ -672,8 +710,8 @@ function readyRows(
   if (facts.reservation)
     rows.push(reservationRow(facts, facts.reservation, wording))
   // A publication ends the last attempt: the Wiki row stands instead.
-  if (facts.lastAttempt && !isWikiShown)
-    rows.push(lastAttemptRow(facts.lastAttempt, !hasRunRow && !facts.attention))
+  if ((facts.lastAttempt || facts.draft) && !isWikiShown)
+    rows.push(lastAttemptRow(facts, !hasRunRow && !facts.attention))
   if (facts.attention) rows.push(attentionRow(facts.attention))
   return rows
 }

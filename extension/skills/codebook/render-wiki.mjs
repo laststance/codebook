@@ -2,8 +2,10 @@ import { createHash } from 'node:crypto';
 import { constants, statSync } from 'node:fs';
 import { open, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, posix, relative, sep } from 'node:path';
-import { explainerEarlierOf, explainerPathsOf, renderWikiExplainers } from './explainer-patterns.mjs';
-import { browserText, contentIdsOf, escapeHtml, hasUnreadBrowserReference, renderWikiDiagrams, scriptingClauseOf, unbalancedClauseOf, unreadMarkupOf, wikiAsciiLowerCase, withAttributeValues, withInlineCode, withoutAddressEdgeControls, withoutCodeMarks } from './render-wiki-diagrams.mjs';
+import { excerptOf, MASK, squeezed } from './explainer-kit.mjs';
+import { EXPLAINER_SLOT, explainerEarlierOf, explainerPathsOf, pageGuardOf, renderWikiExplainers } from './explainer-patterns.mjs';
+import { addressFaultOf, browserText, contentIdsOf, DIAGRAM_SLOT, escapeHtml, figureSlotsOf, firstPlacesOf, hasUnreadBrowserReference, MOST_LINE_CHARACTERS, renderWikiDiagrams, scriptingClausesOf, unbalancedClauseOf, unreadMarkupOf, wikiAsciiLowerCase, withAttributeValues, withInlineCode, withoutAddressEdgeControls, withoutCodeMarks, withoutElements } from './render-wiki-diagrams.mjs';
+import { citedInFigures, COMMENT_OR_HEADING, DOCUMENT_EXTENSIONS } from './wiki-draft.mjs';
 
 const READER_VERSION = 2;
 const MAX_PAGES = 256;
@@ -30,11 +32,11 @@ const writtenPart = part => { try { return decodeURIComponent(part); } catch { r
 /** An address that names its own place: one with a scheme, or one that starts at the root of its site. Where the root of a served or an opened Wiki lies is not the publisher's to know, so {@link withRenamedContentIds} leaves such a link alone. */
 const ABSOLUTE_ADDRESS = /^(?:[A-Za-z][A-Za-z0-9+.-]*:|\/)/;
 /** The path of the page or image that the part of a link before its fragment names, read from the page that holds the link; that page for a link without a path. A query is no part of the path. Called by {@link withRenamedContentIds} and {@link innerLinkProblemOf}. @example linkedPathOf('parts/cache.html', '../index.html?from=cache') // => 'index.html' */
-const linkedPathOf = (pagePath, beforeFragment) => {
+export const linkedPathOf = (pagePath, beforeFragment) => {
   const [path] = beforeFragment.split('?');
   return path === '' ? pagePath : posix.normalize(posix.join(posix.dirname(pagePath), writtenPart(path)));
 };
-/** Prints a page's content with every renamed id under its new name: on its element, in the id lists of this page, in a link of this page to it and in a link to a renamed id of another page of the Wiki. A link is read as a browser reads it: the fragment after the first `#`, percent-decoded; the path before a query. Called by {@link renderWikiPages} for each page with the renames of all pages. @example withRenamedContentIds({ path: 'index.html', contentHtml: '<h2 id="qa-form">The form</h2><a href="#qa-form">up</a>' }, new Map([['index.html', new Map([['qa-form', 'page-qa-form']])]])) // => '<h2 id="page-qa-form">The form</h2><a href="#page-qa-form">up</a>' */
+/** Prints a page's content with every renamed id under its new name: on its element, in the id lists of this page, in a link of this page to it and in a link to a renamed id of another page of the Wiki. A link is read as a browser reads it: the fragment after the first `#`, percent-decoded; the path before a query. Called by {@link drawnPageOf} for each page with the renames of all pages. @example withRenamedContentIds({ path: 'index.html', contentHtml: '<h2 id="qa-form">The form</h2><a href="#qa-form">up</a>' }, new Map([['index.html', new Map([['qa-form', 'page-qa-form']])]])) // => '<h2 id="page-qa-form">The form</h2><a href="#page-qa-form">up</a>' */
 const withRenamedContentIds = (page, renamesByPage) => {
   const ownRenames = renamesByPage.get(page.path);
   /** Whether a link can lead to an id of a page of this Wiki: it has a fragment and is written relative to its page. */
@@ -55,13 +57,13 @@ const CODEBOOK_EDITOR_ADDRESS = /^(?:vscode|cursor|devin|antigravity-ide):\/\/la
 /** The start every Codebook editor address has in the published static page. */
 const STATIC_EDITOR_ADDRESS_START = 'vscode://laststance.codebook/';
 /** An address as a browser reads it for the scheme decision: its references and raw NUL as the tokenizer reads them, spaces and control characters nowhere at its ends ({@link withoutAddressEdgeControls}), and tab, line feed and carriage return nowhere. Matches the reader's accepted-address reading in linear time. */
-const browserAddressText = value => withoutAddressEdgeControls(browserText(value)).replace(/[\t\n\r]/g, '');
+export const browserAddressText = value => withoutAddressEdgeControls(browserText(value)).replace(/[\t\n\r]/g, '');
 /** Gives an address attribute the static page's VS Code fallback when a browser reads it as one of Codebook's editor addresses; every other address keeps its text. Called by {@link withStaticEditorAddresses}. @example staticEditorAddress('CURSOR://LastStance.Codebook/source?path=a.ts') // => 'vscode://laststance.codebook/source?path=a.ts' */
 const staticEditorAddress = (written, unchanged) => {
   const read = browserAddressText(written), match = CODEBOOK_EDITOR_ADDRESS.exec(read);
   return match ? `${STATIC_EDITOR_ADDRESS_START}${read.slice(match[0].length)}` : unchanged;
 };
-/** Publishes every Codebook editor address of article markup under the static page's VS Code fallback, leaving relative, web and mail addresses and the text around tags alone. The written value is read once as a browser reads it before this rewrite; a changed value is printed escaped. Called by {@link renderWikiPages} before diagrams replace their slots. @example withStaticEditorAddresses('<a href="devin://laststance.codebook/source?path=a.ts">a</a>') // => '<a href="vscode://laststance.codebook/source?path=a.ts">a</a>' */
+/** Publishes every Codebook editor address of article markup under the static page's VS Code fallback, leaving relative, web and mail addresses and the text around tags alone. The written value is read once as a browser reads it before this rewrite; a changed value is printed escaped. Called by {@link drawnPageOf} before diagrams replace their slots. @example withStaticEditorAddresses('<a href="devin://laststance.codebook/source?path=a.ts">a</a>') // => '<a href="vscode://laststance.codebook/source?path=a.ts">a</a>' */
 const withStaticEditorAddresses = contentHtml => withAttributeValues(contentHtml, (name, value, written) => ['href', 'src', 'cite'].includes(name) ? staticEditorAddress(written, value) : value);
 /** Whether a text is a path below a folder, written with `/`. Called by {@link isPagePath} and {@link unusablePathClauseOf}. @example isPathBelow('../outside') // => false */
 const isPathBelow = value => typeof value === 'string' && value !== '' && !isAbsolute(value) && value.split('/').every(part => part && part !== '.' && part !== '..');
@@ -133,7 +135,7 @@ function valueKindOf(value) {
 }
 /**
  * Refuses a manifest whose `generated.at` is missing or is no real ISO 8601 date ({@link isGeneratedTime}), because every page's header shows that date as "Indexed": a manifest that named the time under another key published each page as "Indexed Unknown".
- * Called by {@link renderWikiPages} after {@link validatePages}, so `--render-only` and publication both refuse before any page is written.
+ * Called by {@link renderWikiPages} after {@link requireWikiForm}, so `--render-only` and publication both refuse before any page is written.
  * @param manifest - The agent-authored `codebook-wiki.json`.
  * @throws A sentence that names the key the publisher reads, an example value, and what the record holds instead ({@link generatedRecordClause}).
  * @example requireGeneratedTime({ generated: { revision: 'abc', at: '2026-11-22T05:00:00Z' } }) // => undefined
@@ -163,81 +165,180 @@ function requireLaterThanPublished(manifest, publishedManifest) {
   if (timeOf(manifest.generated.at) > timeOf(published)) return;
   throw new Error(`The Wiki manifest's generated.at must be the date and time of this generation, later than the published Wiki's ${published}; write the current time there.`);
 }
-/** The elements an article must not hold, matched whole by name, also in a closing tag. Read by {@link requireArticleElements}. */
-const UNWANTED_ELEMENT = /<\/?(html|head|body|main|article|form|script|style|iframe|object|embed|base|meta|link|title|h1|textarea|xmp|noembed|noframes|plaintext|noscript|template|select|frame|frameset)(?![\w-])/i;
-/** Whether a value is text with something in it. Called by the checks of {@link validatePages}. @example isFilledText(' ') // => false */
+/** The elements an article must not hold; authored SVG is refused with a sentence of its own. Read by {@link UNWANTED_TAG} and {@link UNWANTED_NAMES}. */
+const UNWANTED_ELEMENTS = ['html', 'head', 'body', 'main', 'article', 'form', 'script', 'style', 'iframe', 'object', 'embed', 'base', 'meta', 'link', 'title', 'h1', 'textarea', 'xmp', 'noembed', 'noframes', 'plaintext', 'noscript', 'template', 'select', 'frame', 'frameset'];
+/** Those of them whose content a browser reads as text, so that a `<` in it begins no tag. Read by {@link readMarkupOf}. */
+const TEXT_ELEMENTS = ['script', 'style', 'title', 'textarea', 'xmp', 'iframe', 'noembed', 'noframes', 'plaintext', 'noscript'];
+/** What goes when such an element is taken out: its tags ({@link UNWANTED_NAMES}), and of these also all they hold ({@link HELD_NAMES}). Read by {@link readMarkupOf}. */
+const UNWANTED_NAMES = new Set([...UNWANTED_ELEMENTS, 'svg']), HELD_NAMES = new Set([...TEXT_ELEMENTS, 'template', 'select', 'object', 'frameset', 'svg']);
+/** A tag of one of them, matched whole by name, also a closing one. Read by {@link elementNamesIn}. */
+const UNWANTED_TAG = new RegExp(`</?(${UNWANTED_ELEMENTS.join('|')})(?![\\w-])`, 'gi');
+/** Whether a value is text with something in it. Called by the checks of a page ({@link frameProblemOf}, {@link outlineProblemOf}). @example isFilledText(' ') // => false */
 const isFilledText = value => typeof value === 'string' && value.trim() !== '';
-/** Refuses an element that makes a page's content a document, a form, a script or a drawing of its own. Called by {@link validatePage}. */
-function requireArticleElements(page) {
+/** Lists the different elements an article must not hold that a page's content names, in the order it names them. Called by {@link readMarkupOf}. @example elementNamesIn('<h1>A</h1><FORM>') // => ['h1', 'form'] */
+const elementNamesIn = contentHtml => [...new Set([...contentHtml.matchAll(UNWANTED_TAG)].map(([, name]) => name.toLowerCase()))];
+/** Names the elements that make a page's content a document, a form, a script or a drawing of its own. Called by {@link readMarkupOf}. @param names - Those {@link elementNamesIn} found. @example elementProblemsOf({ path: 'index.html', contentHtml: '<h2>A</h2>' }, []) // => [] */
+function elementProblemsOf({ path, contentHtml }, names) {
   // Catch accidental old-page reuse; authored article HTML is not an untrusted-HTML sanitization API.
   // The content is read as raw text on purpose, here and for authored SVG: a comment or an attribute value that only shows one of these tags is refused too (escaped text, `&lt;form&gt;`, is not). Read so, the check can only refuse too much; one that skipped comments would miss an element wherever it took a place for a comment that a browser does not.
   // A name is matched whole: a custom element whose name starts with one of them and a hyphen (`<link-card>`) is another element.
   // With them are refused the elements whose content a browser reads as text (`textarea`, `xmp`, `noembed`, `noframes`, `plaintext`, and `noscript` on a page that runs a script, as the reader's does), keeps out of the document (`template`), parses by rules of its own (`select`) or drops (`frame`, `frameset`): an article needs none of them, the publisher would read tags and ids in their content that a browser does not, and one that is never closed takes the reader's own form, rail and script with it.
-  // The refusal names the first such element it found, so the agent can search a long page for it, also inside a comment or an attribute value.
-  const unwanted = UNWANTED_ELEMENT.exec(page.contentHtml);
-  if (unwanted) throw new Error(`Wiki page ${page.path} must contain article sections, not a document, form or script: it holds <${unwanted[1].toLowerCase()}>.`);
-  if (/<\/?svg(?![\w-])/i.test(page.contentHtml)) throw new Error(`Wiki page ${page.path} must use diagram records and figure slots instead of authored SVG.`);
+  // The refusal names every different one, so the agent can search a long page for it, also inside a comment or an attribute value.
+  return [
+    names.length > 0 && `Wiki page ${path} must contain article sections, not a document, form or script: it holds ${firstPlacesOf(names.map(name => `<${name}>`))}.`,
+    /<\/?svg(?![\w-])/i.test(contentHtml) && `Wiki page ${path} must use diagram records and figure slots instead of authored SVG.`,
+  ].filter(Boolean);
 }
-/** Refuses content that a browser would read otherwise than the publisher, that is not balanced, or that runs something. Called by {@link validatePage}. */
-function requireReadableContent(page) {
+/** Says where a browser would read a page's content otherwise than the publisher. Called by {@link readMarkupOf}. @returns The sentence, or undefined for content that both read alike. @example unreadProblemOf({ path: 'index.html', contentHtml: '<p>a < b</p>' }) // => undefined */
+function unreadProblemOf({ path, contentHtml }) {
   // A page is published only when every `<` of its content begins something the publisher reads exactly as a browser does; otherwise the two would not agree on the page's tags and ids, and markup that never ends would take the reader's own controls with it. The reading is linear in the content's size, so it runs before any check that reads tags by a pattern.
-  const unread = unreadMarkupOf(page.contentHtml);
+  const unread = unreadMarkupOf(contentHtml);
   // A browser reads everything after a comment that never ends as comment: the rest of the article and, after it, the reader's question form, rail and script. Every comment read exactly ends, so the first place not read exactly is such a comment when it starts one.
-  if (unread?.startsWith('<!--')) throw new Error(`Wiki page ${page.path} has a comment that never ends; close it with -->.`);
-  if (unread !== undefined) throw new Error(`Wiki page ${page.path} has markup the publisher cannot read exactly as a browser does; write a < of the text as &lt;, close every tag and every quotation mark, quote an attribute value, name an attribute once and write an id as plain text, with & as &amp;; it starts: ${unread}`);
-  // The content is one balanced piece of the page: what it opens it closes, so nothing of it reaches the reader's own form, rail and layout around it.
-  // The content runs no script of its own, on the reader's origin or opened from disk: no event attribute, and no address of a scheme a browser runs (`javascript:`) or that leads elsewhere than a page, the web, mail or the editor.
-  const clause = unbalancedClauseOf(page.contentHtml) ?? scriptingClauseOf(page.contentHtml);
-  if (clause !== undefined) throw new Error(`Wiki page ${page.path} ${clause}`);
+  if (unread?.startsWith('<!--')) return `Wiki page ${path} has a comment that never ends; close it with -->.`;
+  return unread === undefined ? undefined : `Wiki page ${path} has markup the publisher cannot read exactly as a browser does; write a < of the text as &lt;, close every tag and every quotation mark, quote an attribute value, name an attribute once and write an id as plain text, with & as &amp;; it starts: ${unread}`;
 }
-/** Refuses an outline entry without a label, with an anchor used before, or with one the article does not have. Called by {@link validatePage}. */
-function requireOutlineAnchors(page) {
+/** The form of an id that the list “On this page” leads to. Read by {@link outlineProblemOf}. */
+const HEADING_ID = /^[A-Za-z][\w-]*$/;
+/** Says what is wrong with one entry of an outline: it needs a label and the id of an element the article really has, and no other entry has that id. The author of a draft wrote no outline, only headings, so the sentences speak of these. Called by {@link outlineProblemsOf}. @param page.contentIds - The ids of the page's elements. @param page.idsBefore - Those of the entries before it. @returns The sentence, or undefined. */
+function outlineProblemOf(entry, { path, contentIds, idsBefore }) {
+  if (typeof entry?.id !== 'string' || !isFilledText(entry.label)) return `Wiki page ${path} has an outline entry without an id or a label.`;
+  const named = `Wiki page ${path}: the id “${excerptOf(entry.id)}”`;
+  if (!HEADING_ID.test(entry.id)) return `${named} of a heading has the wrong form; an id begins with a Latin letter and holds only Latin letters, digits, “_” and “-”.`;
+  if (idsBefore.has(entry.id)) return `${named} is that of two headings; give each heading an id of its own.`;
+  return contentIds.has(entry.id) ? undefined : `${named} stands in the outline, but no element of the page carries it.`;
+}
+/** Lists what is wrong with the outline of a page, each once. Called by {@link checkedPageOf}. @example outlineProblemsOf({ path: 'index.html', contentHtml: '<h2 id="flow">Flow</h2>', outline: [{ id: 'flow', label: 'Flow' }] }) // => [] */
+function outlineProblemsOf({ path, contentHtml, outline }) {
   // An outline entry names an anchor of its page: an id an element of the content really carries, not one a code example or a comment only shows.
-  const anchors = new Set(), contentIds = contentIdsOf(page.contentHtml);
-  const isAnchor = id => typeof id === 'string' && /^[A-Za-z][\w-]*$/.test(id) && !anchors.has(id) && contentIds.has(id);
-  for (const entry of page.outline) {
-    if (!isAnchor(entry?.id) || !isFilledText(entry.label)) throw new Error(`Wiki page ${page.path} has an invalid or missing outline anchor.`);
-    anchors.add(entry.id);
+  const contentIds = contentIdsOf(contentHtml), idsBefore = new Set(), problems = new Set();
+  for (const entry of outline) {
+    problems.add(outlineProblemOf(entry, { path, contentIds, idsBefore }));
+    idsBefore.add(entry?.id);
   }
+  return [...problems].filter(problem => problem !== undefined);
 }
-/** Whether a path names a page inside the Wiki folder: the author chooses it, so it holds no sign that an address reads as its own. Called by {@link validatePage}. @example isPagePath('parts/cache.html') // => true */
+/** Whether a path names a page inside the Wiki folder: the author chooses it, so it holds no sign that an address reads as its own. Called by {@link frameProblemOf}. @example isPagePath('parts/cache.html') // => true */
 const isPagePath = path => isPathBelow(path) && !/[\\\x00-\x1f?#:]/.test(path) && path.endsWith('.html');
-/** Checks one page of the reader data. Called by {@link validatePages}. @param paths - The paths of the pages before it, to which its own is added. */
-function validatePage(page, paths) {
-  if (!isPagePath(page?.path) || paths.has(page.path)) throw new Error('Wiki page paths must be distinct relative HTML paths.');
-  paths.add(page.path);
-  if (![page.title, page.section, page.contentHtml].every(isFilledText)) throw new Error(`Wiki page ${page.path} needs title, section and contentHtml.`);
-  requireArticleElements(page);
-  requireReadableContent(page);
-  if (!Array.isArray(page.sources) || !page.sources.length || !Array.isArray(page.outline)) throw new Error(`Wiki page ${page.path} needs source references and an outline.`);
-  requireOutlineAnchors(page);
+/** Says what a page lacks without which nothing else of it can be looked at. Called by {@link framedPagesOf}. @param page - The page as its author wrote it. @param pathsBefore - The paths of the pages before it. @returns The sentence, or undefined. @example frameProblemOf({ path: 'index.html', title: 'A', section: 'B', contentHtml: '<p>C</p>' }, new Set()) // => undefined */
+function frameProblemOf(page, pathsBefore) {
+  if (!isPagePath(page?.path) || pathsBefore.has(page.path)) return 'Wiki page paths must be distinct relative HTML paths.';
+  return [page.title, page.section, page.contentHtml].every(isFilledText) ? undefined : `Wiki page ${page.path} needs title, section and contentHtml.`;
 }
-/** Refuses a page whose `parent` is missing, lies in another section or leads back to the page. Called by {@link validatePages}. */
-function requireParents(page, pages) {
+/** Splits the pages into those that can be looked at and the paths of the others, which are refused; a link or a parent that names one of these is not called wrong. Called by {@link renderWikiPages}. @param refusals - Takes what is wrong ({@link createRefusals}). @throws When the overview is missing, unless a refused page can be it. @example framedPagesOf([{ path: 'a.htm' }], refusals) // => { framed: [], refusedPaths: Set { 'a.htm' } } */
+function framedPagesOf(pages, refusals) {
+  const framed = [], refusedPaths = new Set(), pathsBefore = new Set();
+  for (const page of pages) {
+    const problem = frameProblemOf(page, pathsBefore);
+    if (problem === undefined) framed.push(page);
+    else { refusals.add(problem, page?.path); refusedPaths.add(page?.path); }
+    pathsBefore.add(page?.path);
+  }
+  if (!refusedPaths.size && !pathsBefore.has('index.html')) throw new Error('The Wiki needs an index.html overview.');
+  return { framed, refusedPaths };
+}
+/** Says what is wrong with the `parent` of a page: it is missing, lies in another section or leads back to the page. Called by {@link checkedPageOf}. @param wiki - `framed` and `refusedPaths` of {@link framedPagesOf}. @returns The sentence, or undefined. */
+function parentProblemOf(page, { framed, refusedPaths }) {
   const visited = new Set([page.path]);
-  for (let parent = page.parent; parent !== undefined;) {
-    const ancestor = pages.find(candidate => candidate.path === parent);
-    if (!ancestor || visited.has(parent) || ancestor.section !== page.section) throw new Error(`Wiki page ${page.path} has a missing, cyclic or cross-section parent.`);
+  for (let parent = page.parent; parent !== undefined && !refusedPaths.has(parent);) {
+    const ancestor = framed.find(candidate => candidate.path === parent);
+    if (!ancestor) return `Wiki page ${page.path} stands below “${excerptOf(String(parent))}”, which is no page of this Wiki. Write the path of a page into parent, or take parent out.`;
+    if (visited.has(parent)) return `Wiki page ${page.path} stands below itself: following parent leads back to ${parent}. Take parent out of the first of these pages.`;
+    if (ancestor.section !== page.section) return `Wiki page ${page.path} of the section “${excerptOf(page.section)}” stands below ${parent} of “${excerptOf(ancestor.section)}”. Give both the same section, or take parent out.`;
     visited.add(parent); parent = ancestor.parent;
   }
+  return undefined;
 }
-/** Checks agent-authored reader data before {@link renderWikiPages} creates any page. @example validatePages({ readerVersion: 2, pages }) */
-function validatePages(manifest) {
-  if (manifest.readerVersion !== READER_VERSION) throw new Error('This Wiki stage needs readerVersion: 2 and semantic diagram records. Read the installed Codebook skill before publishing.');
-  if (!Array.isArray(manifest.pages) || !manifest.pages.length || manifest.pages.length > MAX_PAGES) throw new Error('The Wiki needs 1–256 semantic pages.');
-  const paths = new Set();
-  for (const page of manifest.pages) validatePage(page, paths);
-  if (!paths.has('index.html')) throw new Error('The Wiki needs an index.html overview.');
-  for (const page of manifest.pages) requireParents(page, manifest.pages);
+/**
+ * Reads the markup of a page, as far as the publisher and a browser read it alike.
+ * Called by {@link checkedPageOf}.
+ * @param page - The page as its author wrote it.
+ * @returns
+ * - `problems`: a sentence for each thing that is wrong with it
+ * - `contentHtml`: the content for the checks that follow, without the elements that are refused anyway
+ * - `isRead`: whether its tags are read as a browser reads them; else nothing is known of its links and ids, and no pattern may look for them, which would take very long over tags that never end
+ * - `isDrawable`: whether figures can be drawn into it
+ * @example readMarkupOf({ path: 'index.html', contentHtml: '<main><p>a</p></main>' }).contentHtml // => '<p>a</p>'
+ */
+function readMarkupOf({ path, contentHtml: written }) {
+  const names = elementNamesIn(written), elements = elementProblemsOf({ path, contentHtml: written }, names), unread = unreadProblemOf({ path, contentHtml: written });
+  // A `<` in the text of a script is no mistake beside the script.
+  if (unread !== undefined) return { problems: names.some(name => TEXT_ELEMENTS.includes(name)) ? elements : [...elements, unread], contentHtml: written, isRead: false, isDrawable: false };
+  const contentHtml = elements.length ? withoutElements(written, UNWANTED_NAMES, HELD_NAMES) : written;
+  // The content is one balanced piece of the page: what it opens it closes, so nothing of it reaches the reader's own form, rail and layout around it.
+  // The content runs no script of its own, on the reader's origin or opened from disk: no event attribute, and no address of a scheme a browser runs (`javascript:`) or that leads elsewhere than a page, the web, mail or the editor.
+  const unbalanced = unbalancedClauseOf(contentHtml), clauses = [...(unbalanced === undefined ? [] : [unbalanced]), ...scriptingClausesOf(contentHtml)];
+  return { problems: [...elements, ...clauses.map(clause => `Wiki page ${path} ${clause}`)], contentHtml, isRead: true, isDrawable: unbalanced === undefined };
+}
+/**
+ * Looks at one page by itself, before anything of it is drawn, and lists everything that is wrong.
+ *
+ * Why all of it: a page with six mistakes needed six refusals, each after another try of the chat.
+ * Called by {@link renderWikiPages} for each page that has its frame.
+ *
+ * @param written - The page as its author wrote it.
+ * @param wiki - `framed` and `refusedPaths` of {@link framedPagesOf}.
+ * @returns `problems`, a sentence for each; `page`, the page for the checks that follow, with empty lists where it has none; and `isRead` and `isDrawable` of {@link readMarkupOf}.
+ * @example checkedPageOf({ path: 'index.html', contentHtml: '<h1>A</h1>', sources: [{ path: 'a.ts', line: 1 }], outline: [] }, { framed: [], refusedPaths: new Set() }).problems.length // => 1
+ */
+function checkedPageOf(written, wiki) {
+  const { problems, contentHtml, ...reading } = readMarkupOf(written), listOf = value => Array.isArray(value) ? value : [];
+  const page = { ...written, contentHtml, sources: listOf(written.sources), outline: listOf(written.outline) };
+  if (!page.sources.length || !Array.isArray(written.outline)) problems.push(`Wiki page ${page.path} needs source references and an outline.`);
+  if (reading.isRead) problems.push(...outlineProblemsOf(page));
+  const parent = parentProblemOf(page, wiki);
+  return { ...reading, page, problems: parent === undefined ? problems : [...problems, parent] };
+}
+/** How many refusals one answer tells ({@link createRefusals}); a chat repairs these first. */
+const MAX_NAMED_REFUSALS = 40;
+/**
+ * Gathers what is wrong with the pages of a Wiki, so that one answer tells a chat everything it has to correct.
+ * Called by {@link renderWikiPages}, whose checks go on after a refusal.
+ * @returns
+ * - `add(refusal, pagePath)`: notes a sentence or an error, with the page it is about; the same one of a page counts once, because several checks meet one wrong source
+ * - `from(pagePath, step)`: answers what a step answers, or undefined after noting why it refused
+ * - `throwAll()`: refuses the Wiki when something is noted: a single refusal as it is, several as a list
+ * @example
+ * ```js
+ * const refusals = createRefusals()
+ * refusals.add('a.html needs a title.', 'a.html')
+ * refusals.throwAll() // throws 'a.html needs a title.'
+ * ```
+ */
+function createRefusals() {
+  const refusals = new Map();
+  const add = (refusal, pagePath) => {
+    const error = refusal instanceof Error ? refusal : new Error(refusal), { message } = error;
+    const sentence = typeof pagePath !== 'string' || message.includes(pagePath) ? message : `${pagePath}: ${message}`;
+    if (!refusals.has(sentence)) refusals.set(sentence, error);
+  };
+  const from = async (pagePath, step) => {
+    try { return await step(); }
+    catch (error) { add(error, pagePath); return undefined; }
+  };
+  const throwAll = () => {
+    const [[sentence, error] = [], ...others] = refusals;
+    if (error === undefined) return;
+    if (!others.length) throw sentence === error.message ? error : new Error(sentence, { cause: error });
+    // The lines of one refusal stand further in than the refusals.
+    const named = [...refusals.keys()].slice(0, MAX_NAMED_REFUSALS).map(text => `- ${text.replaceAll('\n', '\n  ')}`), left = refusals.size - named.length;
+    throw Object.assign(new Error(['The pages of the Wiki have these problems. Correct them all:', ...named, ...(left > 0 ? [`- and ${left} more`] : [])].join('\n')), { problems: [...refusals.keys()] });
+  };
+  return { add, from, throwAll };
 }
 
-/** Names the shell's one inline script by its hash, as a Content-Security-Policy names a script, for the policy every published page carries in its head: that policy lets the shell's own script run and no script a page's content may carry (an event attribute, a `javascript:` address), also when the page is opened from disk, where no reader sends a policy. Under the reader its header policy holds too, and the two agree: it names the same hash and the page's own origin (`'self'`), where the reader's own script file is the one file served as script. The script holds no template field, so the template's script is the published one; the template comes with LF line endings, as a browser reads the page, so the hash is the one a browser computes and the one the reader knows (`WIKI_SHELL_SCRIPT_HASHES`) on every checkout. Called by {@link renderWikiPages} once. @throws When the shell holds another number of inline scripts, or one with a template field. @example shellScriptHashOf('<script>run()</script>') // => "'sha256-…'" */
-const shellScriptHashOf = template => {
+/** Refuses a manifest of another reader version or without pages, before {@link renderWikiPages} looks at its pages. @example requireWikiForm({ readerVersion: 2, pages: [{ path: 'index.html' }] }) // returns */
+function requireWikiForm(manifest) {
+  if (manifest.readerVersion !== READER_VERSION) throw new Error('This Wiki stage needs readerVersion: 2 and semantic diagram records. Read the installed Codebook skill before publishing.');
+  if (!Array.isArray(manifest.pages) || !manifest.pages.length || manifest.pages.length > MAX_PAGES) throw new Error('The Wiki needs 1–256 semantic pages.');
+}
+
+/** Names the shell's two inline scripts by their hashes, the one in the head that sets the theme before anything is drawn and the one at the end of the body, as a Content-Security-Policy names a script, for the policy every published page carries in its head: that policy lets the shell's own scripts run and no script a page's content may carry (an event attribute, a `javascript:` address), also when the page is opened from disk, where no reader sends a policy. Under the reader its header policy holds too, and the two agree: it names the same hashes and the page's own origin (`'self'`), where the reader's own script file is the one file served as script. The scripts hold no template field, so the template's scripts are the published ones; the template comes with LF line endings, as a browser reads the page, so each hash is the one a browser computes and one the reader knows (`WIKI_SHELL_SCRIPT_HASHES`) on every checkout. Called by {@link readShell} once. @throws When the shell holds another number of inline scripts, or one with a template field. @example shellScriptHashesOf('<script>first()</script><script>last()</script>') // => ["'sha256-…'", "'sha256-…'"] */
+const shellScriptHashesOf = template => {
   const scripts = [...template.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, text]) => text);
-  if (scripts.length !== 1 || scripts[0].includes('{{')) throw new Error('The reader shell must hold one inline script without template fields.');
-  return scriptHashOf(scripts[0]);
+  if (scripts.length !== 2 || scripts.some(script => script.includes('{{'))) throw new Error('The reader shell must hold two inline scripts without template fields.');
+  return scripts.map(scriptHashOf);
 };
-/** Names an inline script by its hash, as a Content-Security-Policy does. Called by {@link shellScriptHashOf} and, for the script of a page with figures, by {@link renderWikiPages}. @example scriptHashOf('run()') // => "'sha256-…'" */
+/** Names an inline script by its hash, as a Content-Security-Policy does. Called by {@link shellScriptHashesOf} and, for the script of a page with figures, by {@link scriptFieldsOf}. @example scriptHashOf('run()') // => "'sha256-…'" */
 const scriptHashOf = script => `'sha256-${createHash('sha256').update(script).digest('base64')}'`;
 
 /** Answers a rendered page the Codebook reader can open, so that a page it would refuse for good is refused here and the agent splits it instead of publishing a page nobody can read; called by {@link renderWikiPages} for each page, before anything is written. The page is counted as it can stand on disk, where the reader looks at its size: its bytes as written (UTF-8) and one byte more for each line end that no CR precedes, as a checkout with CRLF line ends (Git's `core.autocrlf` on Windows) writes each such LF as CRLF, so a committed Wiki cloned there grows by that much. @throws When the page has more than {@link PAGE_FILE_LIMIT_BYTES} bytes so counted. @example requireReadablePage('index.html', '<!doctype html>…') // => '<!doctype html>…' */
@@ -249,8 +350,8 @@ function requireReadablePage(path, pageHtml) {
 
 /** Extensions that are known to be code. A file of any other kind is source where the Wiki reads its kind ({@link sourceExtensionsOf}); the extension's freshness check has the same list (`WIKI_CODE_EXTENSIONS`), which a test compares. */
 const CODE_FILE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte', '.astro', '.py', '.go', '.rs', '.java', '.kt', '.kts', '.rb', '.php', '.cs', '.swift', '.c', '.cc', '.cpp', '.h', '.hpp', '.scala', '.sh']);
-/** Lists the extensions that make a file source of a Wiki: those of the files it reads, in whatever language they are, and those of known code. So the answers need no list of languages, and what the freshness check would call added when it is new (`wikiSourceExtensionsOf` of the extension) is what they name as left out. Called by {@link notCitedOf} with the cited paths and by {@link codeLeftOutOf} with the indexed ones. @example sourceExtensionsOf(['lib/door.ex']).has('.ex') // => true */
-const sourceExtensionsOf = paths => new Set([...CODE_FILE_EXTENSIONS, ...[...paths].map(path => extname(path).toLowerCase())]);
+/** Lists the extensions that make a file source of a Wiki: those of the files it reads, in whatever language they are, and those of known code. So the answers need no list of languages, and what the freshness check would call added when it is new (`wikiSourceExtensionsOf` of the extension) is what they name as left out. Called by {@link notCitedByFolder} with the cited paths and by {@link codeLeftOutOf} with the indexed ones. @param kinds - The extensions the index was made by (`indexedKinds` of the manifest), so that a document counts before a page cites one. @example sourceExtensionsOf(['lib/door.ex']).has('.ex') // => true */
+const sourceExtensionsOf = (paths, kinds = []) => new Set([...CODE_FILE_EXTENSIONS, ...kinds, ...[...paths].map(path => extname(path).toLowerCase())]);
 /** The first line of a script: a `#!` line, or the `# shellcheck shell=` line a sourced shell file carries in its place; the pattern never crosses a line end, so a second line decides nothing. Such a file without an extension (`scripts/build`) is code too. The same pattern as `isScriptFirstLine` of the extension, which a test compares. Read by {@link holdsReadableText}. */
 const SCRIPT_FIRST_LINE = /^#!|^#[ \t]*shellcheck[ \t]+shell=/;
 /** A comment line that says a tool wrote the file: `@generated` as its first word or after "This file is", the line Go's tools write, or the one of .NET. The same pattern as in `generatedMarkLineOf` of the extension, which a test compares. Read by {@link holdsReadableText}. */
@@ -295,7 +396,7 @@ async function isText(file) {
   }
   return true;
 }
-/** Marks each indexed source that is a script without an extension as `isScript`, on a copy, so {@link sourcePathsOf} counts it; one the question box would never read ({@link isIndexablePath}: hidden, an installed package, named for secrets) stays unmarked. Called by {@link renderWikiPages} after the credential check. @example await markScripts(indexedSources, '/repo') */
+/** Marks each indexed source that is a script without an extension as `isScript`, on a copy, so {@link sourcePathsOf} counts it; one the question box would never read ({@link isIndexablePath}: hidden, an installed package, named for secrets) stays unmarked. Called by {@link sourceIndexOf} after the credential check. @example await markScripts(indexedSources, '/repo') */
 async function markScripts(indexedSources, projectRoot) {
   for (const [path, source] of indexedSources) {
     if (isIndexablePath(path) && await isScriptWithoutExtension(path, projectRoot)) indexedSources.set(path, { ...source, isScript: true });
@@ -308,7 +409,7 @@ const CREDENTIAL_FILE_NAME = /^(?:\.env(?:[._-].*)?|.+\.env|\.envrc|\.dev\.vars|
 /** A folder name whose files a Wiki never indexes ({@link isCredentialPath}): an environment folder (`.env/`), compared case-insensitively. */
 const CREDENTIAL_FOLDER_NAME = /^\.env$/i;
 /** Whether a repository-relative path names a file that can hold credentials: its base name matches {@link CREDENTIAL_FILE_NAME} or one of its folders matches {@link CREDENTIAL_FOLDER_NAME}. Called by {@link requireNoCredentialSources} for each indexed path and the file it resolves to, and by {@link requireNoCredentialLinks} for the paths a page's text links to. @example isCredentialPath('config/.env/db.ts') // => true @example isCredentialPath('src/env.ts') // => false */
-const isCredentialPath = path => {
+export const isCredentialPath = path => {
   const segments = path.split(/[\\/]/);
   return CREDENTIAL_FILE_NAME.test(segments.at(-1)) || segments.slice(0, -1).some(segment => CREDENTIAL_FOLDER_NAME.test(segment));
 };
@@ -402,7 +503,7 @@ function credentialSourcePathsOf(page) {
   });
   return paths;
 }
-/** Reads the parameters (`root`, `path`, `line`, `sha256`) of every editor source address ({@link sourceQueryOf}) in an `href` attribute of authored HTML; a comment, escaped text and any other attribute name no link, and character references in the value are read as a browser reads them ({@link withAttributeValues}). Called by {@link requireInlineCitations}. @example inlineSourceLinksOf('<a href="vscode://laststance.codebook/source?path=a.ts&amp;line=1">a</a>') // => [{ root: undefined, path: 'a.ts', line: '1', sha256: undefined }] */
+/** Reads the parameters (`root`, `path`, `line`, `sha256`) of every editor source address ({@link sourceQueryOf}) in an `href` attribute of authored HTML; a comment, escaped text and any other attribute name no link, and character references in the value are read as a browser reads them ({@link withAttributeValues}). Called by {@link inlineCitationsOf}, {@link isLinkList} and {@link searchablePageOf}. @example inlineSourceLinksOf('<a href="vscode://laststance.codebook/source?path=a.ts&amp;line=1">a</a>') // => [{ root: undefined, path: 'a.ts', line: '1', sha256: undefined }] */
 function inlineSourceLinksOf(contentHtml) {
   const links = [];
   withAttributeValues(contentHtml, (name, value, written) => {
@@ -415,11 +516,16 @@ function inlineSourceLinksOf(contentHtml) {
   });
   return links;
 }
+/** Reads the file and the line an editor source link names, for the way back from a published page to a draft. Called by the publisher. @param written - The link's address as the page holds it. @returns Undefined for another address, or one that names no whole line. @example sourceOfLink('vscode://laststance.codebook/source?root=%2Frepo&amp;path=a.ts&amp;line=3&amp;sha256=…') // => { path: 'a.ts', line: 3 } */
+export function sourceOfLink(written) {
+  const query = sourceQueryOf(written), parameters = new URLSearchParams(query ?? ''), path = parameters.get('path') ?? '', line = parameters.get('line') ?? '';
+  return path !== '' && hasWholeLine({ line }) ? { path, line: Number(line) } : undefined;
+}
 /** Whether an inline link's `line` is a whole number from 1, written as digits, as the editor's URI handler needs it. Called by {@link inlineLinkProblemsOf}. @example hasWholeLine({ line: '12' }) // => true */
 const hasWholeLine = link => /^[1-9]\d{0,15}$/.test(link.line ?? '');
 /**
  * Says what keeps an inline source link from opening the line it cites: the editor opens a link only with the project's root, the file's hash and a whole line, and a line past the end shows another place than the article speaks of.
- * Called by {@link requireInlineCitations} for each link.
+ * Called by {@link inlineCitationsOf} for each link.
  * @param link - The link's parameters ({@link inlineSourceLinksOf}).
  * @param source - The indexed source of its path, or undefined.
  * @param options.projectRoot - The project root the link must name.
@@ -435,17 +541,17 @@ async function inlineLinkProblemsOf(link, source, { projectRoot, lineCountOf }) 
   const lineCount = await lineCountOf(source);
   return Number(link.line) > lineCount ? [...problems, `the file has ${lineCount} lines`] : problems;
 }
-/** Names the place a link cites, on one line: a path or a line may decode to a line end, which would read as a line of the refusal. Called by {@link requireInlineCitations}. @example citedPlaceOf({ path: 'a.ts', line: '9' }) // => 'a.ts:9' */
+/** Names the place a link cites, on one line: a path or a line may decode to a line end, which would read as a line of the refusal. Called by {@link inlineCitationsOf}. @example citedPlaceOf({ path: 'a.ts', line: '9' }) // => 'a.ts:9' */
 const citedPlaceOf = ({ path = '(no path)', line = '(no line)' }) => `${path}:${line}`.replace(/[\x00-\x1f\x7f]/g, '\ufffd');
 /** How many wrong links a refusal names ({@link refusalOf}). */
 const MAX_NAMED_LINKS = 10;
-/** Words the refusal of wrong links: what they are, then the first {@link MAX_NAMED_LINKS} of them and the number of the others. Called by {@link requireInlineCitations} and {@link requireInnerLinks}. @example refusalOf('2 links …', ['a', 'b']) // => '2 links …\n- a\n- b' */
+/** Words the refusal of wrong links: what they are, then the first {@link MAX_NAMED_LINKS} of them and the number of the others. Called by {@link inlineCitationsOf} and {@link innerLinksProblemOf}. @example refusalOf('2 links …', ['a', 'b']) // => '2 links …\n- a\n- b' */
 const refusalOf = (sentence, wrong) => [sentence, ...wrong.slice(0, MAX_NAMED_LINKS).map(link => `- ${link}`), ...(wrong.length > MAX_NAMED_LINKS ? [`- and ${wrong.length - MAX_NAMED_LINKS} more`] : [])].join('\n');
-/** The addresses of an article that lead to a place inside the Wiki, as a browser reads them: its links and images without a scheme, each with whether it is shown as an image. Called by {@link requireInnerLinks}. @example innerAddressesOf('<a href="#flow">Flow</a><a href="https://example.org">Web</a>') // => [{ address: '#flow', isImage: false }] */
+/** The addresses of an article that lead to a place inside the Wiki, as a browser reads them: its links and images without a scheme, each with whether it is shown as an image. One that {@link scriptingClausesOf} refuses is none: that is told once. Called by {@link innerLinksProblemOf}. @example innerAddressesOf('<a href="#flow">Flow</a><a href="https://example.org">Web</a>') // => [{ address: '#flow', isImage: false }] */
 function innerAddressesOf(contentHtml) {
   const addresses = [];
   withAttributeValues(contentHtml, (name, value, written) => {
-    const address = ['href', 'src'].includes(name) ? browserAddressText(written) : undefined;
+    const address = ['href', 'src'].includes(name) && addressFaultOf('a', name, written) === undefined ? browserAddressText(written) : undefined;
     if (address !== undefined && (address.startsWith('/') || !ABSOLUTE_ADDRESS.test(address))) addresses.push({ address, isImage: name === 'src' });
     return value;
   });
@@ -458,10 +564,10 @@ const leadsToAPlace = (fragment, ids) => {
 };
 /**
  * Says why an address of an article leads nowhere inside the Wiki.
- * Called by {@link requireInnerLinks} for each one.
+ * Called by {@link innerLinksProblemOf} for each one.
  * @param pagePath - The page that holds it.
  * @param written - The address, and whether it is shown as an image ({@link innerAddressesOf}).
- * @param idsByPath - The ids of each page by its path; an image has none, so its entry is undefined.
+ * @param idsByPath - The ids of each page by its path, as {@link linkableIdsOf} answers them; an image has none, so its entry is undefined.
  * @returns The clause, or undefined for an address that leads to a page, a place of one or an image.
  * @example innerLinkProblemOf('index.html', { address: 'parts/gone.html', isImage: false }, new Map([['index.html', new Set()]])) // => 'the Wiki has no page or image parts/gone.html'
  */
@@ -473,46 +579,53 @@ function innerLinkProblemOf(pagePath, { address, isImage }, idsByPath) {
   const isPlace = ids === undefined || leadsToAPlace(address.slice(beforeFragment.length + 1), ids);
   return isPlace ? undefined : `${path === pagePath ? 'the page' : path} has no element with this id`;
 }
+/** Stands for the ids of a page that is refused before they can be read: a link to a place on it is not called wrong. Read by {@link innerLinksProblemOf}. */
+const ANY_ID = { has: () => true };
+/** The start of an id inside a drawn figure. Read by {@link linkableIdsOf}. */
+const FIGURE_ID = /^codebook-(?:diagram|explainer)-/;
+/** The ids a link can lead to on a page: those of its elements and those of the reader, and any id of a figure where the page's figures are refused. Called by {@link renderWikiPages} for {@link innerLinksProblemOf}. @param drawn - The page's `article` with its figures or, without them, its `renamedHtml`. @returns An object whose `has` tells of an id. @example linkableIdsOf({ article: '<h2 id="flow">Flow</h2>' }, new Set()).has('flow') // => true */
+function linkableIdsOf({ article, renamedHtml }, readerIds) {
+  const ids = new Set([...contentIdsOf(article ?? renamedHtml), ...readerIds]);
+  return article === undefined ? { has: id => ids.has(id) || FIGURE_ID.test(id) } : ids;
+}
 /**
- * Refuses articles with a link or an image that leads nowhere inside the Wiki, because its reader would press a link and stay where they are. Links to the web are not looked at.
+ * Names the links and images of articles that lead nowhere inside the Wiki, because its reader would press a link and stay where they are. Links to the web are not looked at.
  * Called by {@link renderWikiPages} once every page is drawn, so the ids of its figures count too.
- * @param articles - Each page's `path`, its `contentHtml` as written, with the ids it is published with, and all `ids` of the drawn page.
- * @param assets - The images of the manifest.
- * @throws Naming the first {@link MAX_NAMED_LINKS} wrong links, each with its page, its address and what is wrong.
- * @example requireInnerLinks([{ path: 'index.html', contentHtml: '<a href="#flow">Flow</a>', ids: new Set(['flow']) }], []) // => undefined
+ * @param articles - Each page's `path`, its `contentHtml` as written, with the ids it is published with, and the `ids` a link can lead to ({@link linkableIdsOf}).
+ * @param places - `assets`, the images of the manifest, and `refusedPaths`, the pages that are refused before they are drawn.
+ * @returns The refusal with the first {@link MAX_NAMED_LINKS} wrong links, each with its page, its address and what is wrong; undefined when every link leads somewhere.
+ * @example innerLinksProblemOf([{ path: 'index.html', contentHtml: '<a href="#flow">Flow</a>', ids: new Set(['flow']) }], { assets: [], refusedPaths: new Set() }) // => undefined
  */
-function requireInnerLinks(articles, assets) {
-  const idsByPath = new Map([...assets.map(path => [path, undefined]), ...articles.map(({ path, ids }) => [path, ids])]), wrong = new Set();
+function innerLinksProblemOf(articles, { assets, refusedPaths }) {
+  const idsByPath = new Map([...assets.map(path => [path, undefined]), ...articles.map(({ path, ids }) => [path, ids]), ...[...refusedPaths].map(path => [path, ANY_ID])]), wrong = new Set();
   for (const { path, contentHtml } of articles) {
     for (const written of innerAddressesOf(contentHtml)) {
       const problem = innerLinkProblemOf(path, written, idsByPath);
       if (problem !== undefined) wrong.add(`${path} → ${written.address.replace(/[\x00-\x1f\x7f]/g, '\ufffd')}: ${problem}`);
     }
   }
-  if (wrong.size) throw new Error(refusalOf(`${wrong.size} ${wrong.size === 1 ? 'link or image of an article leads' : 'links or images of articles lead'} nowhere inside the Wiki. Correct the address, or remove the link and keep its words:`, [...wrong]));
+  return wrong.size ? refusalOf(`${wrong.size} ${wrong.size === 1 ? 'link or image of an article leads' : 'links or images of articles lead'} nowhere inside the Wiki. Correct the address, or remove the link and keep its words:`, [...wrong]) : undefined;
 }
 /**
- * Refuses articles with a source link that does not open the line it cites ({@link inlineLinkProblemsOf}), and answers the files the links cite: a reader trusts a link beside a sentence as its proof.
- * Called by {@link renderWikiPages} once every other citation has resolved, so a refusal comes before anything is written.
- * @param manifest - The manifest's pages.
+ * Looks at every source link of the articles: a reader trusts a link beside a sentence as its proof, so one that does not open the line it cites ({@link inlineLinkProblemsOf}) is refused.
+ * Called by {@link renderWikiPages} for the pages whose tags can be read.
+ * @param pages - The pages with the content their author wrote.
  * @param indexedSources - The included sources by path.
- * @param options - What {@link inlineLinkProblemsOf} reads with.
- * @returns The paths the links cite.
- * @throws Naming the first {@link MAX_NAMED_LINKS} wrong links, each with its page, its path, its line and what is wrong.
- * @example await requireInlineCitations(manifest, indexedSources, { projectRoot: '/repo', lineCountOf: async () => 10 }) // => Set { 'a.ts' }
+ * @param options - What {@link inlineLinkProblemsOf} reads with, and `refusals`, which takes a source that changed.
+ * @returns `paths`, the files the links cite, and `problem`, the refusal with the first {@link MAX_NAMED_LINKS} wrong links, each with its page, its path, its line and what is wrong; undefined when every link opens its line.
+ * @example await inlineCitationsOf(pages, indexedSources, { projectRoot: '/repo', lineCountOf: async () => 10, refusals }) // => { paths: Set { 'a.ts' }, problem: undefined }
  */
-async function requireInlineCitations(manifest, indexedSources, options) {
+async function inlineCitationsOf(pages, indexedSources, { refusals, ...options }) {
   const paths = new Set(), wrong = new Set();
-  const links = manifest.pages.flatMap(page => inlineSourceLinksOf(page.contentHtml).map(link => ({ page, link })));
+  const links = pages.flatMap(page => inlineSourceLinksOf(page.contentHtml).map(link => ({ page, link })));
   for (const { page, link } of links) {
-    const problems = await inlineLinkProblemsOf(link, indexedSources.get(link.path), options);
-    if (problems.length) wrong.add(`${page.path} → ${citedPlaceOf(link)}: ${problems.join('; ')}`);
+    const problems = await refusals.from(page.path, () => inlineLinkProblemsOf(link, indexedSources.get(link.path), options));
+    if (problems?.length) wrong.add(`${page.path} → ${citedPlaceOf(link)}: ${problems.join('; ')}`);
     else paths.add(link.path);
   }
-  if (!wrong.size) return paths;
-  throw new Error(refusalOf(`${wrong.size} source ${wrong.size === 1 ? 'link of an article does' : 'links of articles do'} not open the cited line. Read the source again and correct:`, [...wrong]));
+  return { paths, problem: wrong.size ? refusalOf(`${wrong.size} source ${wrong.size === 1 ? 'link of an article does' : 'links of articles do'} not open the cited line. Read the source again and correct:`, [...wrong]) : undefined };
 }
-/** Collects every source path a Wiki cites: page source lists, diagram node and edge sources, and the paths the caller has verified itself: those of the drawn figures and of the inline links. Called by {@link renderWikiPages} for {@link notCitedOf}. @example citedPathsOf(manifest, new Set(['b.ts'])) // => Set { 'src/a.ts', 'b.ts' } */
+/** Collects every source path a Wiki cites: page source lists, diagram node and edge sources, and the paths the caller has verified itself: those of the drawn figures and of the inline links. Called by {@link renderWikiPages} for {@link notCitedByFolder}. @example citedPathsOf(manifest, new Set(['b.ts'])) // => Set { 'src/a.ts', 'b.ts' } */
 function citedPathsOf(manifest, otherPaths) {
   const references = manifest.pages.flatMap(page => [
     ...page.sources,
@@ -520,38 +633,58 @@ function citedPathsOf(manifest, otherPaths) {
   ]);
   return new Set([...references.map(reference => reference.path), ...otherPaths]);
 }
-/** Lists the included sources of the given extensions, and the scripts without one ({@link markScripts}). Called by {@link notCitedOf}. @example sourcePathsOf(new Map([['a.ts', {}], ['b.json', {}]]), new Set(['.ts'])) // => ['a.ts'] */
+/** Lists the included sources of the given extensions, and the scripts without one ({@link markScripts}). Called by {@link notCitedByFolder}. @example sourcePathsOf(new Map([['a.ts', {}], ['b.json', {}]]), new Set(['.ts'])) // => ['a.ts'] */
 const sourcePathsOf = (indexedSources, extensions) => [...indexedSources].filter(([path, source]) => source.isScript || extname(path) !== '' && extensions.has(extname(path).toLowerCase())).map(([path]) => path);
-/** The name an answer gives the root of the repository, for a file that lies in no folder. Read by {@link notCitedOf} and by the publisher's chapter tree. */
+/** The name an answer gives the root of the repository, for a file that lies in no folder. Read by {@link notCitedByFolder} and by the publisher's chapter tree. */
 export const ROOT_FOLDER = '(root)';
-/** The folders above a path, the nearest last. Called by {@link notCitedOf} and by the publisher, for a path of an earlier commit. @example foldersAbove('src/a/b.ts') // => ['src', 'src/a'] */
+/** The folders above a path, the nearest last. Called by {@link notCitedByFolder} and by the publisher, for a path of an earlier commit. @example foldersAbove('src/a/b.ts') // => ['src', 'src/a'] */
 export const foldersAbove = path => path.split('/').slice(0, -1).map((_name, index, names) => names.slice(0, index + 1).join('/'));
-/** How many folders {@link notCitedOf} names. */
+/** How many folders {@link notCitedOf} and {@link untoldSentenceOf} name. */
 const MAX_NAMED_FOLDERS = 20;
 /**
- * Says which indexed files no page cites, of known code and of the kinds the pages cite ({@link sourceExtensionsOf}), so the agent and the learner see what the Wiki does not explain. It refuses nothing: whether that matters is theirs to judge.
- * Each file counts once: in the highest folder above it that holds no cited file, or in its own folder where every folder above it holds one.
- * Called by {@link renderWikiPages} once every citation has resolved.
+ * Counts the indexed files that no page cites, of known code, of the kinds the pages cite and of those the index was made by ({@link sourceExtensionsOf}): each in the highest folder above it that holds no cited file, or in its own folder where every folder above it holds one.
+ * Called by {@link renderWikiPages} once every citation has resolved, for {@link notCitedOf} and {@link untoldSentenceOf}.
  * @param indexedSources - The included sources by path, scripts marked ({@link markScripts}).
  * @param cited - Every path the Wiki cites ({@link citedPathsOf}).
- * @returns `count`, the number of such files, and `folders`, up to {@link MAX_NAMED_FOLDERS} of the folders with their numbers, the largest first; undefined when every such file is cited.
- * @example notCitedOf(new Map([['src/a.ts', {}], ['src/gen/b.ts', {}], ['src/gen/c.ts', {}]]), new Set(['src/a.ts'])) // => { count: 2, folders: [{ folder: 'src/gen', count: 2 }] }
+ * @param kinds - `indexedKinds` of the manifest, which one of an earlier release has not.
+ * @returns Each folder with its `count` and whether no page cites any file of it (`isUntold`), the largest first.
+ * @example notCitedByFolder(new Map([['src/a.ts', {}], ['docs/b.md', {}]]), new Set(['src/a.ts']), ['.md']) // => [{ folder: 'docs', count: 1, isUntold: true }]
  */
-function notCitedOf(indexedSources, cited) {
-  const files = sourcePathsOf(indexedSources, sourceExtensionsOf(cited)).filter(path => !cited.has(path));
-  if (!files.length) return undefined;
+function notCitedByFolder(indexedSources, cited, kinds) {
   const foldersWithCited = new Set([...cited].flatMap(foldersAbove)), counts = new Map();
-  for (const path of files) {
+  for (const path of sourcePathsOf(indexedSources, sourceExtensionsOf(cited, Array.isArray(kinds) ? kinds : []))) {
+    if (cited.has(path)) continue;
     const above = foldersAbove(path), folder = above.find(name => !foldersWithCited.has(name)) ?? above.at(-1) ?? ROOT_FOLDER;
     counts.set(folder, (counts.get(folder) ?? 0) + 1);
   }
-  const folders = [...counts].map(([folder, count]) => ({ folder, count })).sort((first, second) => second.count - first.count || first.folder.localeCompare(second.folder));
-  return { count: files.length, folders: folders.slice(0, MAX_NAMED_FOLDERS) };
+  return [...counts].map(([folder, count]) => ({ folder, count, isUntold: folder !== ROOT_FOLDER && !foldersWithCited.has(folder) })).sort((first, second) => second.count - first.count || first.folder.localeCompare(second.folder));
+}
+/**
+ * Says which indexed files no page cites, so the agent and the learner see what the Wiki does not explain. It refuses nothing: whether that matters is theirs to judge.
+ * Called by {@link renderWikiPages}.
+ * @param folders - What {@link notCitedByFolder} counted.
+ * @returns `count`, the number of such files, and `folders`, up to {@link MAX_NAMED_FOLDERS} of the folders with their numbers, the largest first; undefined when every such file is cited.
+ * @example notCitedOf([{ folder: 'src/gen', count: 2, isUntold: true }]) // => { count: 2, folders: [{ folder: 'src/gen', count: 2 }] }
+ */
+function notCitedOf(folders) {
+  return folders.length ? { count: folders.reduce((sum, { count }) => sum + count, 0), folders: folders.slice(0, MAX_NAMED_FOLDERS).map(({ folder, count }) => ({ folder, count })) } : undefined;
+}
+/**
+ * Tells a reader, in the page's Index details, which folders with indexed files no page cites, so that they know what the Wiki leaves out and do not take its silence for an absence.
+ * Called by {@link renderWikiPages}.
+ * @param folders - What {@link notCitedByFolder} counted.
+ * @returns The sentence as HTML with up to {@link MAX_NAMED_FOLDERS} folders, the largest first; an empty text when every folder is cited.
+ * @example untoldSentenceOf([{ folder: 'src/gen', count: 1, isUntold: true }]) // => '<p>No page cites a file of this folder: <code>src/gen</code> (1 file).</p>'
+ */
+function untoldSentenceOf(folders) {
+  const untold = folders.filter(({ isUntold }) => isUntold), others = untold.length - MAX_NAMED_FOLDERS;
+  const named = untold.slice(0, MAX_NAMED_FOLDERS).map(({ folder, count }) => `<code>${escapeHtml(folder)}</code> (${count} ${count === 1 ? 'file' : 'files'})`);
+  return untold.length ? `<p>No page cites a file of ${untold.length === 1 ? 'this folder' : 'these folders'}: ${named.join(', ')}${others > 0 ? ` and ${others} more` : ''}.</p>` : '';
 }
 /** The tags of inline elements, which a reader sees joined to the text beside them: `<code>OrderCache</code>.` reads `OrderCache.`. A tag ends at the first `>` outside its quoted attribute values. */
 const INLINE_TAG = /<\/?(?:a|abbr|b|bdi|bdo|cite|code|data|dfn|em|i|kbd|mark|q|s|samp|small|span|strong|sub|sup|time|u|var)\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
-/** Reads a page's article as plain text: comments removed, inline tags ({@link INLINE_TAG}) removed with nothing in their place and other tags replaced by a space (a tag ends at the first `>` outside its quoted attribute values, as {@link validatePages} guarantees every quotation mark is closed), the common entities and numeric character references decoded (each to one character), whitespace runs collapsed. Called by {@link articleSentencesOf}, {@link sectionsOf} and {@link isLinkList}. @example articleTextOf('<p>a &amp; <code>b</code>.</p>') // => 'a & b.' */
-const articleTextOf = contentHtml => contentHtml.replace(/<!--[\s\S]*?-->/g, ' ').replace(INLINE_TAG, '').replace(/<(?:[^>"']|"[^"]*"|'[^']*')*>/g, ' ').replace(/&#(x[0-9a-f]+|\d+);/gi, (match, code) => { const point = code[0].toLowerCase() === 'x' ? parseInt(code.slice(1), 16) : Number(code); return point <= 0x10ffff ? String.fromCodePoint(point) : match; }).replaceAll('&nbsp;', '\u00a0').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&amp;', '&').replace(/\s+/g, ' ').trim();
+/** Reads a page's article as plain text: comments removed, inline tags ({@link INLINE_TAG}) removed with nothing in their place and other tags replaced by a space (a tag ends at the first `>` outside its quoted attribute values, as {@link unreadProblemOf} guarantees every quotation mark is closed), the common entities and numeric character references decoded (each to one character), whitespace runs collapsed. Called by {@link articleSentencesOf}, {@link sectionsOf} and {@link isLinkList}. @example articleTextOf('<p>a &amp; <code>b</code>.</p>') // => 'a & b.' */
+export const articleTextOf = contentHtml => contentHtml.replace(/<!--[\s\S]*?-->/g, ' ').replace(INLINE_TAG, '').replace(/<(?:[^>"']|"[^"]*"|'[^']*')*>/g, ' ').replace(/&#(x[0-9a-f]+|\d+);/gi, (match, code) => { const point = code[0].toLowerCase() === 'x' ? parseInt(code.slice(1), 16) : Number(code); return point <= 0x10ffff ? String.fromCodePoint(point) : match; }).replaceAll('&nbsp;', '\u00a0').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&amp;', '&').replace(/\s+/g, ' ').trim();
 /** Matches the characters that carry about twice the content of a Latin one: Han ideographs, Hiragana, Katakana (halfwidth U+FF66–U+FF9F excluded), Hangul, the content-carrying Japanese marks of the Common script (U+30FC, U+30FB, U+3001, U+3002) and the fullwidth forms U+FF01–U+FF60. */
 const DOUBLE_WEIGHT_CHARACTER = /(?![\uFF66-\uFF9F])[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u30FC\u30FB\u3001\u3002\uFF01-\uFF60]/u;
 /** Matches the invisible format characters (Unicode category Cf, such as the zero-width space U+200B), which a reader never sees. Called by {@link characterWeightOf}. */
@@ -568,18 +701,17 @@ const BLOCK_END = /<\/(?:p|li|ul|ol|dl|h[1-6]|td|th|tr|table|dt|dd|caption|figca
 const SENTENCE_END = new RegExp(`\\s*${BLOCK_END_MARK}\\s*|(?<=[.!?])\\s+|(?<=。)`);
 /** Splits a page's article into the sentences a reader sees: a block end ({@link BLOCK_END}) or sentence punctuation (`.`, `!`, `?` before a space, or `。`) ends a sentence; comments, tags and character references are read as {@link articleTextOf} reads them. Called by {@link searchableHeadingsOf}. @example articleSentencesOf('<p>One. Two</p><li>Three</li>') // => ['One.', 'Two', 'Three'] */
 const articleSentencesOf = contentHtml => articleTextOf(contentHtml.replace(/<!--[\s\S]*?-->/g, ' ').replace(BLOCK_END, ` ${BLOCK_END_MARK} `)).split(SENTENCE_END).map(sentence => sentence.trim()).filter(Boolean);
-/** A heading of the two levels a reader sees as the parts of a page, with its text. Read by {@link sectionsOf}. */
-const SECTION_HEADING = /<h([23])(?=[\s>])(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/h\1\s*>/gi;
 /** A link with its text. Read by {@link isLinkList}. */
 const LINK_WITH_TEXT = /<a(?=[\s>])(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/a\s*>/gi;
 /** The sections of an article: each heading's text, level and id, and the HTML from it to the next heading. Called by {@link searchableHeadingsOf}. @example sectionsOf('<h2 id="a">One</h2><p>Text</p>') // => [{ heading: 'One', level: 2, id: 'a', body: '<p>Text</p>' }] */
 const sectionsOf = contentHtml => {
-  const html = contentHtml.replace(/<!--[\s\S]*?-->/g, ' '), starts = [...html.matchAll(SECTION_HEADING)];
-  return starts.map((start, index) => ({ heading: articleTextOf(start[2]), level: Number(start[1]), id: [...contentIdsOf(start[0])][0], body: html.slice(start.index + start[0].length, starts[index + 1]?.index) }));
+  const html = contentHtml.replace(/<!--[\s\S]*?-->/g, ' '), starts = [...html.matchAll(COMMENT_OR_HEADING)].filter(([, level]) => level !== undefined);
+  return starts.map((start, index) => ({ heading: articleTextOf(start[3]), level: Number(start[1]), id: [...contentIdsOf(start[0])][0], body: html.slice(start.index + start[0].length, starts[index + 1]?.index) }));
 };
-/** Whether a section only leads elsewhere: links make up at least half of its text and it holds no figure. Its heading names a list, as “Related chapters” does in any language, and not something the page tells. Called by {@link searchableHeadingsOf}. @example isLinkList('<p>See also <a href="b.html">How the cache forgets</a>.</p>') // => true */
+/** Whether a section only leads elsewhere: links to pages or the web make up at least half of its text and it holds no figure. Its heading names a list, as “Related chapters” does in any language, and not something the page tells. A link into the source stands on the words it proves, so it counts as text. Called by {@link searchableHeadingsOf}. @example isLinkList('<p>See also <a href="b.html">How the cache forgets</a>.</p>') // => true */
 const isLinkList = body => {
-  const linked = [...body.matchAll(LINK_WITH_TEXT)].reduce((sum, [, text]) => sum + textWeightOf(articleTextOf(text)), 0);
+  const leading = [...body.matchAll(LINK_WITH_TEXT)].filter(([link]) => !inlineSourceLinksOf(link).length);
+  const linked = leading.reduce((sum, [, text]) => sum + textWeightOf(articleTextOf(text)), 0);
   return linked > 0 && linked * 2 >= textWeightOf(articleTextOf(body)) && !/<figure[\s>]/i.test(body);
 };
 /**
@@ -620,7 +752,7 @@ function globPatternOf(glob) {
   }
 }
 /** Answers whether the Wiki manifest's `excludedPaths` covers a path ({@link isExcludedEntry}); a missing or malformed list covers nothing. Called by {@link codeLeftOutOf} and {@link closedEarlierPath}. @example isExcludedPath('dist/sw.js', ['dist']) // => true */
-const isExcludedPath = (path, excludedPaths) => Array.isArray(excludedPaths) && excludedPaths.some(entry => typeof entry === 'string' && isExcludedEntry(path, entry));
+export const isExcludedPath = (path, excludedPaths) => Array.isArray(excludedPaths) && excludedPaths.some(entry => typeof entry === 'string' && isExcludedEntry(path, entry));
 /** A path segment that names secrets, as the extension's source rules read it. Read by {@link isIndexablePath}. */
 const SECRET_NAME = /(?:^|[-_.])(?:credentials?|secrets?|private[-_]?key)(?:[-_.]|$)/i;
 /** The code whose names only {@link SECRET_NAME} judges, as the extension does for the languages it also explains live: `src/appSecrets.ts` is read. Read by {@link isIndexablePath}. */
@@ -662,9 +794,9 @@ async function isComposerPackage(path, projectRoot) {
  * @returns The paths of existing files that people wrote ({@link holdsReadableText}, {@link isComposerPackage}), each once, in the order given.
  * @example await codeLeftOutOf(manifest, ['app/Bar.swift', 'LICENSE'], '/repo') // => ['app/Bar.swift']
  */
-export async function codeLeftOutOf(manifest, repositoryPaths, projectRoot) {
+export async function codeLeftOutOf(manifest, repositoryPaths, projectRoot, kinds = []) {
   const indexed = new Set(manifest.includedSources.map(source => source.path)), leftOut = [];
-  const extensions = sourceExtensionsOf(indexed);
+  const extensions = sourceExtensionsOf(indexed, kinds);
   /** Whether a path may be such a file; one without an extension is told by its first line below. */
   const mayBeSource = path => (extname(path) === '' || extensions.has(extname(path).toLowerCase())) && isIndexablePath(path) && !isExcludedPath(path, manifest.excludedPaths);
   for (const path of new Set(repositoryPaths)) {
@@ -677,7 +809,7 @@ export async function codeLeftOutOf(manifest, repositoryPaths, projectRoot) {
   return leftOut;
 }
 /** Gives the real place of a repository path, relative to the project with `/` separators; `undefined` for a missing entry and a link that leaves the project. Called by {@link isScriptWithoutExtension}, {@link codeLeftOutOf} and {@link isOpenedAt}. @example await realPlaceOf('tools/env', '/repo') // => '.envrc' for a link to it */
-async function realPlaceOf(path, projectRoot) {
+export async function realPlaceOf(path, projectRoot) {
   const file = await realpath(join(projectRoot, path)).catch(() => undefined);
   if (file === undefined) return undefined;
   const withinRoot = relative(projectRoot, file);
@@ -700,7 +832,7 @@ async function isOpenedAt(file, place, projectRoot) {
 /**
  * Refuses a Wiki whose source index holds a file that can hold credentials ({@link CREDENTIAL_FILE_NAME}), by its own name or by the file it resolves to, so a published Wiki never indexes, hashes or cites one and its answers never read one.
  * Why: an agent that excludes `.env` may still index a tracked `.env.e2e` or `.env.test`; an indexed link such as `config/runtime.json` pointing at `.env.test` reaches the Wiki's answers even when no page cites it.
- * Called by {@link renderWikiPages} once the index is read and before any source is read, so a refusal comes before anything is written.
+ * Called by {@link sourceIndexOf} once the index is read and before any source is read, so a refusal comes before anything is written.
  * @param includedSources - The manifest's source index, already checked for valid relative paths.
  * @param projectRoot - The repository root those paths are relative to.
  * @throws When an included source's path, or the path it resolves to ({@link resolvedPathOf}), is credential-shaped ({@link isCredentialPath}); the message names the files, sorted, up to {@link MAX_NAMED_CREDENTIAL_FILES}.
@@ -754,7 +886,7 @@ async function credentialLinkTargetOf(root, path) {
 const credentialLinkLabel = (link, target) => target === link.path ? `${link.page} → ${link.path}` : `${link.page} → ${link.path} (it resolves to ${target})`;
 /**
  * Refuses a page whose text links to a file that can hold credentials, indexed or not, by the link's own name or the file it opens in the editor ({@link credentialLinkTargetOf}), so an update that moves such a file to `excludedPaths` cannot keep an old inline citation of it, with its path and hash, and no spelling or link opens one in the editor.
- * Called by {@link renderWikiPages} after {@link requireNoCredentialSources} and before any source is read.
+ * Called by {@link sourceIndexOf} after {@link requireNoCredentialSources} and before any source is read.
  * @param manifest - The manifest's pages.
  * @param projectRoot - The repository root the links are opened in.
  * @throws When an editor source link in a page's text ({@link credentialSourcePathsOf}) reaches a credential-shaped path or holds an unsupported HTML character reference; the message names each page and path, and the file it reaches when that differs, up to {@link MAX_NAMED_CREDENTIAL_FILES}.
@@ -769,7 +901,7 @@ async function requireNoCredentialLinks(manifest, projectRoot) {
   const more = links.length > MAX_NAMED_CREDENTIAL_FILES ? `, and ${links.length - MAX_NAMED_CREDENTIAL_FILES} more` : '';
   throw new Error(`A page links to ${links.length} file${links.length === 1 ? '' : 's'} that can hold credentials: ${links.slice(0, MAX_NAMED_CREDENTIAL_FILES).join(', ')}${more}. Remove each link; a Wiki never cites environment files, private keys or password files.`);
 }
-/** Refuses an entry of the source index that names no readable path, no whole hash or a path it holds already. Called by {@link renderWikiPages} for each entry. @throws Naming the path and what is wrong with it. @example requireSourceEntry({ path: 'C#/Door.cs', sha256 }, new Map()) // returns */
+/** Refuses an entry of the source index that names no readable path, no whole hash or a path it holds already. Called by {@link sourceIndexOf} for each entry. @throws Naming the path and what is wrong with it. @example requireSourceEntry({ path: 'C#/Door.cs', sha256 }, new Map()) // returns */
 function requireSourceEntry(source, indexedSources) {
   const clause = unusablePathClauseOf(source?.path);
   // Written as JSON, a line end in a name does not break the refusal's line.
@@ -780,38 +912,38 @@ function requireSourceEntry(source, indexedSources) {
 }
 /** Whether a citation's `line` is a whole number from 1 and its optional `label` is text. Called by {@link citedSourceOf}. @example isCitableReference({ path: 'a.ts', line: 3 }) // => true */
 const isCitableReference = reference => Number.isSafeInteger(reference.line) && reference.line >= 1 && (reference.label === undefined || typeof reference.label === 'string');
-/** The indexed source a page or diagram citation names, refusing an unindexed path, a line below 1 or a label that is not text. Called by the citation resolver of {@link renderWikiPages}. @throws 'Wiki references an unindexed source or invalid line.' @example citedSourceOf({ path: 'src/a.ts', line: 1 }, indexedSources) // => { path: 'src/a.ts', sha256 } */
+/** The indexed source a page or diagram citation names, refusing an unindexed path, a line below 1 or a label that is not text. Called by {@link createSourceReader} for each citation. @throws 'Wiki references an unindexed source or invalid line.' @example citedSourceOf({ path: 'src/a.ts', line: 1 }, indexedSources) // => { path: 'src/a.ts', sha256 } */
 function citedSourceOf(reference, indexedSources) {
   const source = reference && indexedSources.get(reference.path);
   if (!source || !isCitableReference(reference)) throw new Error('Wiki references an unindexed source or invalid line.');
   return source;
 }
-/** Refuses a citation whose last line is not a whole number from its first line to the file's last. Called by the citation resolver of {@link renderWikiPages}. @throws Naming the file and the cited line. @example requireLineRange(source, { line: 2 }, 2, ['a', 'b']) // returns */
+/** Refuses a citation whose last line is not a whole number from its first line to the file's last. Called by {@link createSourceReader} for each citation. @throws Naming the file and the cited line. @example requireLineRange(source, { line: 2 }, 2, ['a', 'b']) // returns */
 function requireLineRange(source, reference, endLine, lines) {
   const isInRange = Number.isSafeInteger(endLine) && endLine >= reference.line && endLine <= lines.length;
   if (!isInRange) throw new Error(`Wiki source line is out of range: ${source.path}:${reference.line}.`);
 }
 /** Whether a diagram citation's quote is the text of its cited lines, line ends and surrounding space aside. Called by {@link requireExactQuote}. @example quotesCitedLines({ line: 1, quote: 'a' }, 1, ['a']) // => true */
 const quotesCitedLines = (reference, endLine, lines) => lines.slice(reference.line - 1, endLine).join('\n').trim() === reference.quote.replace(/\r\n/g, '\n').trim();
-/** Refuses a diagram citation that quotes more than {@link MAX_SOURCE_QUOTE_LINES} lines, no text or other text than its lines: a matching file hash cannot rescue a quote attached to the wrong line range. Called by the citation resolver of {@link renderWikiPages}. @throws Naming the file and the line range. @example requireExactQuote(source, { line: 1, quote: 'a' }, 1, ['a']) // returns */
+/** Refuses a diagram citation that quotes more than {@link MAX_SOURCE_QUOTE_LINES} lines, no text or other text than its lines: a matching file hash cannot rescue a quote attached to the wrong line range. Called by {@link createSourceReader} for each citation. @throws Naming the file and the line range. @example requireExactQuote(source, { line: 1, quote: 'a' }, 1, ['a']) // returns */
 function requireExactQuote(source, reference, endLine, lines) {
   const hasQuote = typeof reference.quote === 'string' && Boolean(reference.quote.trim());
   if (endLine - reference.line >= MAX_SOURCE_QUOTE_LINES || !hasQuote || !quotesCitedLines(reference, endLine, lines)) throw new Error(`Diagram source quote does not match ${source.path}:${reference.line}-${endLine}. Cite at most ${MAX_SOURCE_QUOTE_LINES} exact lines.`);
 }
-/** The shown location of a citation: the file and its line, or its line range for a quote of several lines. Called by the citation resolver of {@link renderWikiPages}. @example citedLocationOf({ path: 'a.ts' }, { line: 2 }, 4) // => 'a.ts:2–4' */
+/** The shown location of a citation: the file and its line, or its line range for a quote of several lines. Called by {@link createSourceReader} for each citation. @example citedLocationOf({ path: 'a.ts' }, { line: 2 }, 4) // => 'a.ts:2–4' */
 const citedLocationOf = (source, reference, endLine) => `${source.path}:${reference.line}${endLine === reference.line ? '' : `–${endLine}`}`;
-/** Where the extension keeps the reading of a source for figures (`src/wikiFigureSource.ts`), with the search that hides possible secrets before a Wiki question reads a source: the same compiled file, beside this skill in a checkout that was built and in every installed VSIX. So a figure hides all that an answer hides, and no second copy of the search can fall behind. The setup of every editor refuses an installation without it. */
-const FIGURE_SOURCE_FILE = '../../dist/wikiFigureSource.js';
+/** Where the extension keeps the reading of a source for figures (`src/wikiFigureSource.ts`), with the search that hides possible secrets before a Wiki question reads a source: the same compiled file, beside this skill in a checkout that was built and in every installed VSIX, and in the skill's own folder of a VSIX, because VS Code hands a chat a copy of that folder alone. So a figure hides all that an answer hides, and no second copy of the search can fall behind. The setup of every editor refuses an installation without it. */
+const FIGURE_SOURCE_FILES = ['../../dist/wikiFigureSource.js', './wiki-figure-source.cjs'];
 /**
  * Loads the extension's reading of a source for figures.
- * Called by {@link createExplainerReader} for a page with figures only, so a Wiki without figures needs no built extension.
+ * Called by {@link createExplainerReader} for a page with figures, whose refusal it is when the file cannot be loaded, by {@link createNameReader}, which then answers no name, and by the publisher.
  * @returns `readFigureSource(lines, path)`, which answers the lines as they may be shown, whether a text repeats something hidden, and how the lines run.
  * @throws When the file cannot be loaded: a figure is never drawn from a line that was not searched.
  * @example (await loadFigureReader())(["const apiKey = 'x1'"], 'src/a.ts').shown // => ['const apiKey = [masked]']
  */
-async function loadFigureReader() {
-  try {
-    const { readFigureSource } = await import(new URL(FIGURE_SOURCE_FILE, import.meta.url));
+export async function loadFigureReader() {
+  for (const file of FIGURE_SOURCE_FILES) try {
+    const { readFigureSource } = await import(new URL(file, import.meta.url));
     if (typeof readFigureSource === 'function') return readFigureSource;
   } catch { /* Answered below: a search that is missing or broken refuses the figures either way. */ }
   throw new Error('Codebook could not load its search for secrets, so it draws no figure from source. Install the verified Codebook VSIX again, or build the extension in a checkout of Codebook.');
@@ -819,42 +951,85 @@ async function loadFigureReader() {
 /**
  * Reads the files a page's figures cite and answers how to read them: each file's lines as they are, and as they may be shown, and the earlier versions a figure compares with, searched for secrets as today's files are, because one that was taken out of the code still stands there.
  * The search for secrets reads the whole file before any line is cut out, because a secret's name can stand on another line than its value.
- * Called by {@link renderWikiPages} for each page.
+ * Called by {@link drawnPageOf} for each page.
  * @param page - A page of the manifest.
- * @param sources.linesOf - Reads the lines of an indexed source once, refusing a changed one.
- * @param sources.addressOf - The editor address of a line.
- * @param sources.earlierTextOf - Reads a file of an earlier commit ({@link renderWikiPages}).
+ * @param sources - `linesOf`, `addressOf` and `earlierTextOf` of {@link createSourceReader}, and the included sources by path as `indexedSources`.
  * @returns What `renderWikiExplainers` reads with.
  * @example (await createExplainerReader(page, sources)).sourceOf('src/a.ts').shown // => ['const apiKey = [masked]']
  */
 async function createExplainerReader(page, { indexedSources, linesOf, addressOf, earlierTextOf }) {
-  const indexed = [...indexedSources.keys()], asked = explainerEarlierOf(page), sources = new Map(), waiting = explainerPathsOf(page, indexed);
-  const readFigureSource = waiting.length || asked.length ? await loadFigureReader() : undefined;
+  const indexed = [...indexedSources.keys()], asked = explainerEarlierOf(page), sources = new Map(), waiting = explainerPathsOf(page, indexed), further = furtherPathsOf(page, indexedSources);
+  const readFigureSource = waiting.length || asked.length || further.length ? await loadFigureReader() : undefined, sourceAt = async path => readFigureSource(withoutLastEnd(await linesOf(indexedSources.get(path))), path);
   // A figure that follows a name through files asks for the next one when it has read the last; the list ends, because each file is read once.
   while (waiting.length) {
-    for (const path of waiting.splice(0)) sources.set(path, readFigureSource(withoutLastEnd(await linesOf(indexedSources.get(path))), path));
+    for (const path of waiting.splice(0)) sources.set(path, await sourceAt(path));
     waiting.push(...explainerPathsOf(page, indexed, path => sources.get(path)).filter(path => !sources.has(path)));
   }
-  const earlier = new Map(), nameOf = (commit, path) => `${path} at ${commit}`;
-  for (const { commit, path } of asked) {
-    const { text, ...found } = await earlierTextOf(commit, path);
-    earlier.set(nameOf(commit, path), text === undefined ? found : { ...found, source: readFigureSource(withoutLastEnd(sourceLinesOf(text)), path) });
-  }
+  // A value that one file of the page hides is hidden in all of them, so the figures hear of the others too.
+  const furtherSources = await Promise.all(further.filter(path => !sources.has(path)).map(async path => [path, await sourceAt(path)]));
+  const earlier = await earlierSourcesOf(asked, { earlierTextOf, readFigureSource });
   return {
     paths: indexed, sourceOf: path => sources.get(path), hrefOf: (path, line) => addressOf(indexedSources.get(path), line),
-    earlierOf: (commit, path) => earlier.get(nameOf(commit, path)), earlierSources: [...earlier].flatMap(([name, { source }]) => source ? [[name, source]] : []),
+    earlierOf: (commit, path) => earlier.get(earlierNameOf(commit, path)), earlierSources: [...earlier].flatMap(([name, { source }]) => source ? [[name, source]] : []), furtherSources,
   };
+}
+/** Reads the earlier versions that a page's figures show. Called by {@link createExplainerReader}. @returns Each by its name, with its source or the sentence that says why there is none. */
+async function earlierSourcesOf(asked, { earlierTextOf, readFigureSource }) {
+  const earlier = new Map();
+  for (const { commit, path } of asked) {
+    const { text, ...found } = await earlierTextOf(commit, path);
+    earlier.set(earlierNameOf(commit, path), text === undefined ? found : { ...found, source: readFigureSource(withoutLastEnd(sourceLinesOf(text)), path) });
+  }
+  return earlier;
+}
+/** The name of an earlier version, as a refusal says it. @example earlierNameOf('3f2a91c', 'a.ts') // => 'a.ts at 3f2a91c' */
+const earlierNameOf = (commit, path) => `${path} at ${commit}`;
+/** The indexed files that a page with figures cites outside its Explainer Patterns: in its text, its diagrams and its list of sources. Called by {@link createExplainerReader}. @returns None for a page without a figure, which shows no line of a source. */
+function furtherPathsOf(page, indexedSources) {
+  if (!hasFigures(page)) return [];
+  const paths = [...page.sources, ...diagramsIn(page).flatMap(diagram => diagramItemsOf(diagram).flatMap(sourcesOf)), ...inlineSourceLinksOf(page.contentHtml)].map(source => source?.path);
+  return [...new Set(paths)].filter(path => indexedSources.has(path));
+}
+const hasFigures = page => diagramsIn(page).length > 0 || page.explainers !== undefined;
+/** The diagrams of a page as far as they have the form of some; what is wrong with them is told by `render-wiki-diagrams.mjs`. */
+const diagramsIn = ({ diagrams }) => Array.isArray(diagrams) ? diagrams.filter(diagram => diagram !== null && typeof diagram === 'object') : [];
+const diagramItemsOf = ({ nodes, edges }) => [nodes, edges].flatMap(items => Array.isArray(items) ? items : []);
+const sourcesOf = item => Array.isArray(item?.sources) ? item.sources : [];
+/**
+ * Refuses a page whose diagrams or links would show what Codebook hides, because it can be a secret: a quoted line, a word of a diagram, and the words a link was found by, which stand in the manifest.
+ * Called by {@link renderWikiPages} for each page with a figure. Explainer Patterns are checked where they are drawn, behind the same gate.
+ * @param guard - What the page may show ({@link pageGuardOf}).
+ * @throws Naming each place and never the value.
+ * @example requireNothingHidden({ path: 'index.html', diagrams: [] }, guard) // => undefined
+ */
+function requireNothingHidden(page, guard) {
+  const links = Array.isArray(page.cited) ? page.cited.filter(({ has }) => typeof has === 'string' && guard.isHidden(has)) : [];
+  const problems = new Set([
+    ...diagramsIn(page).flatMap(diagram => hiddenPlacesOf(diagram, guard)),
+    ...links.map(({ path, line }) => `the words of the link to ${path}:${line} repeat a value that Codebook hides, because it can be a secret. Cite other words.`),
+  ]);
+  if (problems.size) throw new Error(`Wiki page ${page.path}: ${[...problems].join('\n  ')}`);
+}
+/** Names the places of a diagram that would show something hidden. Called by {@link requireNothingHidden}. */
+function hiddenPlacesOf(diagram, guard) {
+  const name = `diagram ${diagram.id}`, items = diagramItemsOf(diagram);
+  const lines = items.flatMap(sourcesOf).map(({ path, line, endLine = line }) => ({ path, hidden: guard.hiddenLineOf(path, line, endLine) })).filter(({ hidden }) => hidden !== undefined);
+  const words = [diagram, ...items].flatMap(item => ['title', 'caption', 'label', 'condition'].map(field => item?.[field])).filter(text => typeof text === 'string');
+  return [
+    ...lines.map(({ path, hidden }) => `${name} quotes ${path}:${hidden}, which can hold a secret. Cite another line.`),
+    ...(words.some(guard.isHidden) ? [`a text of ${name} repeats a value that Codebook hides, because it can be a secret. Say it in other words.`] : []),
+  ];
 }
 /** The lines of a text, each line end of Windows read as one of the others. Called for an indexed source and for an earlier version of one, so that the two compare. @example sourceLinesOf('a\r\nb') // => ['a', 'b'] */
 const sourceLinesOf = text => text.replace(/\r\n/g, '\n').split('\n');
 /** The lines of a file as a figure counts them: a file that ends with a line end has no line after it. Called by {@link createExplainerReader}. @example withoutLastEnd(['a', '']) // => ['a'] */
 const withoutLastEnd = lines => lines.at(-1) === '' ? lines.slice(0, -1) : lines;
-/** Whether no file stands at a path of the project today. On a disk that takes `Door.ts` for `door.ts`, a file under the other spelling is another one. Called by {@link renderWikiPages} for the earlier path of a figure. @param root - The repository root, already resolved. @example await isGoneFrom('/repo', 'src/old.ts') // => true */
+/** Whether no file stands at a path of the project today. On a disk that takes `Door.ts` for `door.ts`, a file under the other spelling is another one. Called by {@link createSourceReader} for the earlier path of a figure. @param root - The repository root, already resolved. @example await isGoneFrom('/repo', 'src/old.ts') // => true */
 async function isGoneFrom(root, path) {
   const [found, asked] = [await resolvedPathOf(root, path), path].map(place => place?.normalize('NFC'));
   return found === undefined || (found !== asked && found.toLowerCase() === asked.toLowerCase());
 }
-/** Says why no earlier version of a path may be shown, before Git is asked for it: it is no path below the project, or the Wiki leaves it out. Called by {@link renderWikiPages}. @returns The sentence, or undefined. @example closedEarlierPath('.env', []) // => '“.env” is left out of this Wiki …' */
+/** Says why no earlier version of a path may be shown, before Git is asked for it: it is no path below the project, or the Wiki leaves it out. Called by {@link createSourceReader}. @returns The sentence, or undefined. @example closedEarlierPath('.env', []) // => '“.env” is left out of this Wiki …' */
 function closedEarlierPath(path, excludedPaths) {
   const clause = unusablePathClauseOf(path);
   if (clause !== undefined) return `the earlier path cannot be read: ${clause}.`;
@@ -864,60 +1039,185 @@ function closedEarlierPath(path, excludedPaths) {
 }
 /**
  * The shell's fields that let a page run its scripts: the hashes its policy names and, for a page with figures, the style and the script of each family of its figures. Each script works without the others. A page without figures gets empty fields, so it is printed as if there were none.
- * Called by {@link renderWikiPages} for each page.
- * @param shellScriptHash - The hash of the shell's own script ({@link shellScriptHashOf}).
+ * Called by {@link printedPagesOf} for each page.
+ * @param shellScriptHashes - The hashes of the shell's own scripts ({@link shellScriptHashesOf}).
  * @param families - The families of `explainer-families.mjs` the page needs.
- * @returns The values of `SHELL_SCRIPT_HASH`, `FIGURE_STYLE` and `FIGURE_SCRIPT`.
- * @example scriptFieldsOf("'sha256-…'", []) // => { SHELL_SCRIPT_HASH: "'sha256-…'", FIGURE_STYLE: '', FIGURE_SCRIPT: '' }
+ * @returns The values of `SHELL_SCRIPT_HASHES`, `FIGURE_STYLE` and `FIGURE_SCRIPT`.
+ * @example scriptFieldsOf(["'sha256-…'"], []) // => { SHELL_SCRIPT_HASHES: "'sha256-…'", FIGURE_STYLE: '', FIGURE_SCRIPT: '' }
  */
-function scriptFieldsOf(shellScriptHash, families) {
+function scriptFieldsOf(shellScriptHashes, families) {
   const scripts = families.map(({ script }) => script());
   return {
-    SHELL_SCRIPT_HASH: [shellScriptHash, ...scripts.map(scriptHashOf)].join(' '),
+    SHELL_SCRIPT_HASHES: [...shellScriptHashes, ...scripts.map(scriptHashOf)].join(' '),
     FIGURE_STYLE: families.map(({ styles }) => `\n<style>\n${styles}\n</style>`).join(''), FIGURE_SCRIPT: scripts.map(script => `\n<script>${script}</script>`).join(''),
   };
 }
-/** Draws a page's figures, naming the page in a refusal. Called by {@link renderWikiPages}. @throws What `renderWikiExplainers` refuses. @example explainersOf({ path: 'index.html', contentHtml: '<p>Text</p>' }, read) // => { contentHtml: '<p>Text</p>', families: [] } */
+/** Draws a page's figures, naming the page in a refusal. Called by {@link drawnPageOf}. @throws What `renderWikiExplainers` refuses. @example explainersOf({ path: 'index.html', contentHtml: '<p>Text</p>' }, read) // => { contentHtml: '<p>Text</p>', families: [] } */
 function explainersOf(page, read) {
   try { return renderWikiExplainers(page, read); }
   catch (error) { throw new Error(`Wiki page ${page.path}: ${error.message}`); }
 }
-/** A title, a section's name or an entry of an outline as a page shows it: escaped, without Markdown's backticks around code. Called by {@link renderWikiPages}. @example titleText('How `save` ends') // => 'How save ends' */
+/** A title, a section's name or an entry of an outline as a page shows it: escaped, without Markdown's backticks around code. Called by {@link printedPagesOf}. @example titleText('How `save` ends') // => 'How save ends' */
 const titleText = text => escapeHtml(withoutCodeMarks(text));
+/** A language as HTML names it, such as `ja` or `pt-BR`. Read by {@link languageOf}. */
+export const LANGUAGE_TAG = /^[a-z]{2,3}(?:-[a-z\d]{1,8})*$/i;
+/** The language a Wiki is written in, as its manifest names it, so that its pages can declare it. Called by {@link renderWikiPages}. @returns Undefined for a manifest without the field and for one whose field is no {@link LANGUAGE_TAG}; its pages declare what they always did. @example languageOf({ language: 'ja' }) // => 'ja' */
+const languageOf = ({ language }) => typeof language === 'string' && LANGUAGE_TAG.test(language) ? language : undefined;
+/** The attribute that declares a language, or nothing without one. Called by {@link renderWikiPages} and {@link headingListOf}. @example langAttributeOf('ja') // => ' lang="ja"' */
+const langAttributeOf = language => language === undefined ? '' : ` lang="${language}"`;
+/** What a Wiki leaves out, for its Index details. Called by {@link wikiValuesOf}. @example exclusionsOf({ excludedPaths: [] }) // => 'Nothing' */
+const exclusionsOf = ({ excludedPaths }) => Array.isArray(excludedPaths) ? excludedPaths.join(', ') || 'Nothing' : 'Not recorded';
+/**
+ * The template fields that are the same on every page of a Wiki: its repository, its language, its index and where it was written.
+ * Called by {@link renderWikiPages} once.
+ * @param manifest - The Wiki's manifest.
+ * @param options - The project's root, the Wiki's folder, the number of indexed files and what no page cites ({@link untoldSentenceOf}).
+ * @returns The values by the name of their field.
+ * @example wikiValuesOf({ language: 'ja' }, { projectRoot: '/shop', outputDirectory: '/shop/.codebook/wiki', sourceCount: 3, untold: '' }).OUTPUT_LABEL // => 'Project folder'
+ */
+function wikiValuesOf(manifest, { projectRoot, outputDirectory, sourceCount, untold }) {
+  const revision = manifest.generated?.revision ?? 'Unknown', at = manifest.generated?.at ?? 'Unknown', language = languageOf(manifest);
+  const addressOf = action => escapeHtml(`vscode://laststance.codebook/${action}?${new URLSearchParams({ root: projectRoot })}`);
+  return {
+    REPOSITORY: escapeHtml(basename(projectRoot)), LANGUAGE: langAttributeOf(language), ENGLISH: langAttributeOf(language && 'en'),
+    REVISION: escapeHtml(String(revision).slice(0, 8)), DATE: escapeHtml(String(at).slice(0, 10)), INDEX_TIME: escapeHtml(at), SOURCE_COUNT: String(sourceCount),
+    EXCLUSIONS: escapeHtml(exclusionsOf(manifest)), NOT_CITED: untold,
+    ROOT: escapeHtml(projectRoot), OUTPUT: escapeHtml(outputDirectory), FULL_REVISION: escapeHtml(revision),
+    OUTPUT_LABEL: outputDirectory === join(projectRoot, '.codebook/wiki') ? 'Project folder' : 'Configured folder',
+    UPDATE: addressOf('update'), SETTINGS: addressOf('settings'),
+  };
+}
+/** The most pages of a Wiki whose chapters all stand open in the list. A longer list opens the chapter of the open page alone, so that a reader sees the chapters before the pages. Read by {@link navigationOf}. */
+const MOST_PAGES_WITH_OPEN_CHAPTERS = 12;
+/**
+ * The chapter list of a page: each section of the Wiki as a chapter that opens and closes, also without a script, with its pages, and below a page the pages that name it as their parent.
+ * Called by {@link printedPagesOf} for each page.
+ * @param pages - The pages of the manifest.
+ * @param page - The page that shows the list; its chapter stands open.
+ * @param hrefOf - Answers the address of a page from this one.
+ * @returns The chapters.
+ * @example navigationOf([{ path: 'index.html', section: 'Guide', title: 'Overview' }], { path: 'index.html', section: 'Guide' }, path => path) // => '<details class="chapter-group" open><summary class="group-label">Guide</summary><ul><li><a href="index.html" aria-current="page">Overview</a></li></ul></details>'
+ */
+function navigationOf(pages, page, hrefOf) {
+  const listOf = (section, parent) => {
+    const rows = pages.filter(candidate => candidate.section === section && candidate.parent === parent);
+    return rows.length ? `<ul>${rows.map(({ path, title }) => `<li><a href="${hrefOf(path)}"${path === page.path ? ' aria-current="page"' : ''}>${titleText(title)}</a>${listOf(section, path)}</li>`).join('')}</ul>` : '';
+  };
+  const isOpen = section => section === page.section || pages.length <= MOST_PAGES_WITH_OPEN_CHAPTERS;
+  return [...new Set(pages.map(({ section }) => section))].map(section => `<details class="chapter-group"${isOpen(section) ? ' open' : ''}><summary class="group-label">${titleText(section)}</summary>${listOf(section, undefined)}</details>`).join('');
+}
+/** The way to a page, which stands above its title: its section, the pages above it as links, and the page itself. A page that is named like its section stands there once. Called by {@link printedPagesOf}, which has found every parent. @example pathOf([], { section: 'Guide', title: 'Overview' }, path => path) // => '<li>Guide</li><li aria-current="page">Overview</li>' */
+function pathOf(pages, { section, title, parent }, hrefOf) {
+  const above = [];
+  for (let at = pages.find(({ path }) => path === parent); at !== undefined; at = pages.find(({ path }) => path === at.parent)) above.unshift(`<li><a href="${hrefOf(at.path)}">${titleText(at.title)}</a></li>`);
+  return `${section === title ? '' : `<li>${titleText(section)}</li>`}${above.join('')}<li aria-current="page">${titleText(title)}</li>`;
+}
+/** The names on a cited line: its words of three signs or more, as code writes them. Read by {@link createNameReader}. */
+const CITED_NAME = /[\p{L}_$][\p{L}\p{N}_$]{2,}/gu;
+/** The part of a line that a page shows of it, without a name that the cut would leave half. Read by {@link createNameReader}. */
+const SHOWN_LINE = new RegExp(`^[^]{0,${MOST_LINE_CHARACTERS}}(?![\\p{L}\\p{N}_$])`, 'u');
 /** The most bytes the list of all headings takes in each page, and the longest sentence it holds, in characters. Every page carries the whole list, so a page opened from disk searches without a server. Read by {@link fittingHeadingListOf} and {@link searchableHeadingsOf}. */
 const HEADING_LIST_LIMIT_BYTES = 65_536, HEADING_SENTENCE_LIMIT = 160;
-/** What the list holds beside the page titles, the most telling first: each heading with the first sentence below it, the headings, those of the first level, nothing. Read by {@link fittingHeadingListOf}. */
-const HEADING_LISTS = [{ deepestLevel: 3, hasSentences: true }, { deepestLevel: 3, hasSentences: false }, { deepestLevel: 2, hasSentences: false }, { deepestLevel: 0, hasSentences: false }];
-/** The entries of a page's outline with the ids its elements are published with. Called by {@link renderWikiPages} for the outline and for the list of headings. @param renames - The ids of the page that the reader has too, each with its new one. @example publishedOutlineOf({ outline: [{ id: 'qa-form', label: 'Ask' }] }, new Map([['qa-form', 'page-qa-form']])) // => [{ id: 'page-qa-form', label: 'Ask' }] */
+/** What the list holds beside the page titles, the most telling first: each heading with the first sentence below it, the files it cites and the names on the cited lines; then without the names, with them and without the sentences, without both, the headings alone, those of the first level, nothing. Read by {@link fittingHeadingListOf}. */
+const HEADING_LISTS = [{ deepestLevel: 3, hasSentences: true, hasFiles: true, hasNames: true }, { deepestLevel: 3, hasSentences: true, hasFiles: true }, { deepestLevel: 3, hasFiles: true, hasNames: true }, { deepestLevel: 3, hasFiles: true }, { deepestLevel: 3 }, { deepestLevel: 2 }, { deepestLevel: 0 }];
+/** The entries of a page's outline with the ids its elements are published with. Called by {@link printedPagesOf} for the outline and for the list of headings. @param renames - The ids of the page that the reader has too, each with its new one. @example publishedOutlineOf({ outline: [{ id: 'qa-form', label: 'Ask' }] }, new Map([['qa-form', 'page-qa-form']])) // => [{ id: 'page-qa-form', label: 'Ask' }] */
 const publishedOutlineOf = ({ outline }, renames) => outline.map(({ id, label }) => ({ id: renames.get(id) ?? id, label }));
-/** The headings of a page that a reader may look for, each with its level, its anchor and the first sentence below it; a heading above a list of links leads elsewhere and is none. Called by {@link renderWikiPages}. @param page - The page as it is published: its content and its outline with the published ids. @returns `{ heading, level, id, sentence }` for each; `id` is undefined where neither the heading nor the outline names one. */
+/** The headings of a page that a reader may look for, each with its level, its anchor, the first sentence below it and its text as HTML; a heading above a list of links leads elsewhere and is none. Called by {@link searchablePageOf}. @param page - The page as it is published: its content and its outline with the published ids. @returns `{ heading, level, id, sentence, body }` for each; `id` is undefined where neither the heading nor the outline names one. */
 function searchableHeadingsOf({ contentHtml, outline }) {
   const idByLabel = new Map(outline.map(({ id, label }) => [withoutCodeMarks(label), id]).reverse());
   return sectionsOf(contentHtml).filter(({ body }) => !isLinkList(body)).map(({ heading, level, id, body }) => {
     const sentence = articleSentencesOf(body)[0] ?? '';
-    return { heading, level, id: id ?? idByLabel.get(withoutCodeMarks(heading)), sentence: sentence.length > HEADING_SENTENCE_LIMIT ? `${sentence.slice(0, HEADING_SENTENCE_LIMIT - 1)}…` : sentence };
+    return { heading, level, id: id ?? idByLabel.get(withoutCodeMarks(heading)), sentence: sentence.length > HEADING_SENTENCE_LIMIT ? `${sentence.slice(0, HEADING_SENTENCE_LIMIT - 1)}…` : sentence, body };
   });
 }
 /**
- * The list the field above the chapter list searches: every page with a link and the headings of its article, each a link to its section. It is hidden until the shell's script shows what a reader's words find.
- * Called by {@link renderWikiPages} for each page, whose links are relative to it.
- * @param pages - Each page with its `path`, `title` and `headings` ({@link searchableHeadingsOf}).
- * @param options.hrefOf - Answers the address of a page from the page that shows the list.
- * @param options.deepestLevel - The last level of headings it holds, 0 for none, and `hasSentences`, whether their first sentences stand with them ({@link HEADING_LISTS}).
- * @returns The list items.
- * @example headingListOf([{ path: 'a.html', title: 'A', headings: [{ heading: 'It ends', level: 2, id: 'end', sentence: '' }] }], { hrefOf: path => path, deepestLevel: 3, hasSentences: false }) // => '<li hidden><a class="hit-page" href="a.html">A</a><ul><li hidden><a href="a.html#end">It ends</a></li></ul></li>'
+ * Reads the names that stand on cited lines, as a page may show these lines.
+ *
+ * Why not the words beside a citation: a chat copies a piece of the line, often without the name a reader remembers, and nobody compared them in a manifest that a chat wrote itself. A line of a document gives none, because its words are prose.
+ * Called by {@link printedPagesOf} once, with every citation of the Wiki.
+ *
+ * @param citations - The citations, whose files are read.
+ * @param sources - The included sources by path as `indexedSources`, and `linesOf` ({@link createSourceReader}).
+ * @returns A function that answers the names on the line of a citation; none for a hidden part, for a line that does not hold the citation's `has`, as one that a figure shows of an earlier version, for a file that changed, and where the search for secrets cannot be loaded.
+ * @example (await createNameReader(citations, sources))({ path: 'src/a.ts', line: 2 }) // => ['export', 'const', 'flushQueue']
  */
-const headingListOf = (pages, { hrefOf, deepestLevel, hasSentences }) => pages.map(({ path, title, headings }) => {
-  const rows = headings.filter(({ level }) => level <= deepestLevel).map(({ heading, id, sentence }) => `<li hidden><a href="${hrefOf(path)}${id ? `#${escapeHtml(id)}` : ''}">${titleText(heading)}</a>${hasSentences && sentence ? `<span class="hit-sentence">${titleText(sentence)}</span>` : ''}</li>`);
-  return `<li hidden><a class="hit-page" href="${hrefOf(path)}">${titleText(title)}</a><ul>${rows.join('')}</ul></li>`;
-}).join('');
-/** The first of {@link HEADING_LISTS} that stays below {@link HEADING_LIST_LIMIT_BYTES}, measured in a page of the Wiki's own folder; the last one where none does. Called by {@link renderWikiPages}. @example fittingHeadingListOf([]) // => { deepestLevel: 3, hasSentences: true } */
-const fittingHeadingListOf = pages => HEADING_LISTS.find(kind => Buffer.byteLength(headingListOf(pages, { hrefOf: escapeHtml, ...kind })) <= HEADING_LIST_LIMIT_BYTES) ?? HEADING_LISTS.at(-1);
-/** Renders shared offline pages for {@link publishWiki}; the agent still authors every article, diagram and figure record. @throws When the reader data are invalid ({@link validatePages}), the manifest names no ISO 8601 `generated.at` ({@link requireGeneratedTime}) or no time later than the published Wiki's ({@link requireLaterThanPublished}), the source index holds a file that can hold credentials or a page links to one ({@link requireNoCredentialSources}, {@link requireNoCredentialLinks}), a citation does not match its source, a link or an image of an article leads nowhere inside the Wiki ({@link requireInnerLinks}), a source link of one does not open its line ({@link requireInlineCitations}), or a rendered page is larger than the reader opens ({@link PAGE_FILE_LIMIT_BYTES}). @param options.readEarlier - Reads a file of an earlier commit for a figure that compares two versions: `(commit, path) => { commit, date, isAside, isUnplaced, text }`, or `{ problem, isAboutCommit, isMissing }` with the sentence that says why not; without it no figure shows one. @returns `pages`, the text of each page by its path, and `notCited`, the indexed code files no page cites ({@link notCitedOf}). @example await renderWikiPages(manifest, { projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki' }) */
-export async function renderWikiPages(manifest, { projectRoot, outputDirectory, readEarlier = () => ({ problem: 'the project’s Git history cannot be read here.', isAboutCommit: true }) }) {
-  validatePages(manifest);
-  requireGeneratedTime(manifest);
-  requireLaterThanPublished(manifest, await publishedManifestIn(outputDirectory));
+async function createNameReader(citations, { indexedSources, linesOf }) {
+  const paths = [...new Set(citations.map(({ path }) => path))].filter(path => indexedSources.has(path) && !DOCUMENT_EXTENSIONS.includes(extname(path).toLowerCase()));
+  const readFigureSource = paths.length ? await loadFigureReader().catch(() => undefined) : undefined, read = [];
+  for (const path of readFigureSource ? paths : []) {
+    // What cannot be read is refused by the checks of the page, where it matters.
+    const lines = await linesOf(indexedSources.get(path)).catch(() => undefined);
+    if (lines) read.push([path, readFigureSource(withoutLastEnd(lines), path)]);
+  }
+  // The names stand on every page, so one gate holds for all of these files: a value that one hides is no name of another.
+  const [first, ...others] = read.map(([, source]) => source), gate = first?.gateWith(others), shownByPath = new Map(read.map(([path, source]) => [path, source.behind(gate).shown]));
+  return ({ path, line, has = '' }) => {
+    const text = shownByPath.get(path)?.[Number(line) - 1] ?? '', isCitedLine = squeezed(text).includes(squeezed(has));
+    return isCitedLine ? SHOWN_LINE.exec(text.replaceAll(MASK, ' '))?.[0].match(CITED_NAME) ?? [] : [];
+  };
+}
+/** Gathers citations by their file, each file once with the names on its cited lines ({@link createNameReader}). Called by {@link searchablePageOf}. @example namesByFileOf([{ path: 'a.ts', line: 2 }], () => ['async', 'flush']) // => Map { 'a.ts' => Set { 'async', 'flush' } } */
+function namesByFileOf(citations, namesOn) {
+  const files = new Map();
+  for (const citation of citations) files.set(citation.path, new Set([...files.get(citation.path) ?? [], ...namesOn(citation)]));
+  return files;
+}
+/** Gives the figures that are drawn in a piece of an article. Called by {@link searchablePageOf}. @example figuresIn('<figure data-codebook-diagram="way"></figure>', { diagrams: [{ id: 'way' }, { id: 'end' }] }) // => [{ id: 'way' }] */
+function figuresIn(html, { diagrams = [], explainers }) {
+  const drawn = (figures, attribute) => { const ids = new Set(figureSlotsOf(html, attribute).ids); return figures.filter(({ id }) => ids.has(id)); };
+  return [...drawn(diagrams, DIAGRAM_SLOT), ...drawn(explainers?.records ?? [], EXPLAINER_SLOT)];
+}
+/** The lines a piece of an article cites, in its links and in the figures drawn there. Called by {@link searchablePageOf} and, for a whole page, by {@link printedPagesOf}. @example citationsIn('<a href="vscode://laststance.codebook/source?path=a.ts&amp;line=1">a</a>', {})[0].path // => 'a.ts' */
+const citationsIn = (html, page) => [...inlineSourceLinksOf(html), ...citedInFigures(figuresIn(html, page))];
+/**
+ * What the field above the chapter list finds of a page: its title, its headings, and the files each section cites in its text and its figures. What stands in no section, in a list of links or in the list of sources belongs to the page itself.
+ * Called by {@link printedPagesOf} for each page.
+ * @param page - The page as it is published.
+ * @param options.isIndexed - Whether the Wiki indexes a file.
+ * @param options.namesOn - Answers the names on a cited line ({@link createNameReader}).
+ * @returns `path`, `title`, `headings` ({@link searchableHeadingsOf}) and `cited`, the files of the page and of each heading with their names ({@link namesByFileOf}); a file of a section stands with the page only for names that no section has.
+ * @example searchablePageOf({ path: 'a.html', title: 'A', contentHtml: '<h2 id="end">It ends</h2>', outline: [], sources: [{ path: 'a.ts', line: 1 }] }, { isIndexed: () => true, namesOn: () => [] }).cited // => Map { 'a.ts' => Set {} }
+ */
+function searchablePageOf(page, { isIndexed, namesOn }) {
+  const { path, title, contentHtml, sources } = page;
+  const filesOf = citations => namesByFileOf(citations.filter(citation => isIndexed(citation.path)), namesOn);
+  const headings = searchableHeadingsOf(page).map(({ body, ...heading }) => ({ ...heading, cited: filesOf(citationsIn(body, page)) }));
+  // The list of sources names a file, and one of its lines only to open it there.
+  const cited = filesOf([...citationsIn(contentHtml, page), ...sources.map(source => ({ path: source.path }))]);
+  for (const [file, names] of cited) {
+    const inSections = headings.flatMap(heading => heading.cited.has(file) ? [heading.cited.get(file)] : []);
+    for (const name of names) if (inSections.some(held => held.has(name))) names.delete(name);
+    if (inSections.length && !names.size) cited.delete(file);
+  }
+  return { path, title, headings, cited };
+}
+/**
+ * The list the field above the chapter list searches: every page with a link and the headings of its article, each a link to its section. It is hidden until the shell's script shows what a reader's words find.
+ * Called by {@link printedPagesOf} for each page, whose links are relative to it.
+ * Files and names stand once, in two lists of the whole; a page or a heading names its files by their numbers there, each with the numbers of its names, as in `3:0,7 5`.
+ * @param pages - Each page as {@link searchablePageOf} answers it.
+ * @param options.hrefOf - Answers the address of a page from the page that shows the list.
+ * @param options.language - The Wiki's language, if it names one.
+ * @param options.deepestLevel - The last level of headings it holds, 0 for none; `hasSentences`, `hasFiles` and `hasNames` say what stands with them ({@link HEADING_LISTS}).
+ * @returns `HEADINGS`, the list items, and `CITED`, the attributes with the files and the names.
+ * @example headingListOf([{ path: 'a.html', title: 'A', cited: new Map(), headings: [{ heading: 'It ends', level: 2, id: 'end', sentence: '', cited: new Map([['a.ts', new Set(['stop'])]]) }] }], { hrefOf: path => path, deepestLevel: 3, hasFiles: true, hasNames: true }) // => { HEADINGS: '<li hidden><a class="hit-page" href="a.html">A</a><ul><li hidden data-cited="0:0"><a href="a.html#end">It ends</a></li></ul></li>', CITED: ' data-files="a.ts" data-names="stop"' }
+ */
+function headingListOf(pages, { hrefOf, language, deepestLevel, hasSentences, hasFiles, hasNames }) {
+  const files = new Map(), names = new Map();
+  const numberIn = (list, text) => { if (!list.has(text)) list.set(text, list.size); return list.get(text); };
+  const numbersOf = ([path, held]) => `${numberIn(files, path)}${hasNames && held.size ? `:${[...held].map(name => numberIn(names, name)).join()}` : ''}`;
+  const citedAttribute = cited => hasFiles && cited.size ? ` data-cited="${[...cited].map(numbersOf).join(' ')}"` : '';
+  const listAttribute = (name, list, mark) => list.size ? ` ${name}="${escapeHtml([...list.keys()].join(mark))}"` : '';
+  const items = pages.map(({ path, title, headings, cited }) => {
+    const rows = headings.filter(({ level }) => level <= deepestLevel).map(({ heading, id, sentence, cited: own }) => `<li hidden${citedAttribute(own)}><a href="${hrefOf(path)}${id ? `#${escapeHtml(id)}` : ''}">${titleText(heading)}</a>${hasSentences && sentence ? `<span class="hit-sentence">${titleText(sentence)}</span>` : ''}</li>`);
+    return `<li hidden${langAttributeOf(language)}${citedAttribute(cited)}><a class="hit-page" href="${hrefOf(path)}">${titleText(title)}</a><ul>${rows.join('')}</ul></li>`;
+  });
+  return { HEADINGS: items.join(''), CITED: `${listAttribute('data-files', files, '\n')}${listAttribute('data-names', names, ' ')}` };
+}
+/** The first of {@link HEADING_LISTS} that stays below {@link HEADING_LIST_LIMIT_BYTES}, measured in a page of the Wiki's own folder; the last one where none does. Called by {@link printedPagesOf}. @example fittingHeadingListOf([]) // => { deepestLevel: 3, hasSentences: true, hasFiles: true, hasNames: true } */
+const fittingHeadingListOf = pages => HEADING_LISTS.find(kind => Buffer.byteLength(Object.values(headingListOf(pages, { hrefOf: escapeHtml, ...kind })).join('')) <= HEADING_LIST_LIMIT_BYTES) ?? HEADING_LISTS.at(-1);
+/** Reads the source index of a manifest: each entry has a path that can be read, a hash and one place, and none of them, and no link of a page, leads to a file that can hold credentials. Called by {@link renderWikiPages} before any source is read. @returns The included sources by path, scripts marked ({@link markScripts}). @throws What {@link requireSourceEntry}, {@link requireNoCredentialSources} and {@link requireNoCredentialLinks} refuse. */
+async function sourceIndexOf(manifest, pages, projectRoot) {
   if (!Array.isArray(manifest.includedSources)) throw new Error('The Wiki needs an included-source index.');
   const indexedSources = new Map();
   for (const source of manifest.includedSources) {
@@ -925,19 +1225,32 @@ export async function renderWikiPages(manifest, { projectRoot, outputDirectory, 
     indexedSources.set(source.path, source);
   }
   await requireNoCredentialSources(manifest.includedSources, projectRoot);
-  await requireNoCredentialLinks(manifest, projectRoot);
+  await requireNoCredentialLinks({ pages }, projectRoot);
   await markScripts(indexedSources, projectRoot);
-  // A Windows checkout with core.autocrlf (and a VSIX packaged from one) holds the shell with CRLF line endings; a browser reads every CRLF and lone CR as LF before it hashes an inline script, so the pages are written, and their script hashed, with LF line endings.
-  const template = (await readFile(new URL('./reader-shell.html', import.meta.url), 'utf8')).replace(/\r\n?/g, '\n'), shellScriptHash = shellScriptHashOf(template);
-  const sourceLines = new Map(), pages = new Map(), figurePaths = [], articles = [];
+  return indexedSources;
+}
+/** Reads the shell of a page. Called by {@link renderWikiPages} once. @returns `template`, its text; `scriptHashes`, the hashes of its scripts; and `readerIds`, every id the reader itself uses in a served page. */
+async function readShell() {
+  // A Windows checkout with core.autocrlf (and a VSIX packaged from one) holds the shell with CRLF line endings; a browser reads every CRLF and lone CR as LF before it hashes an inline script, so the pages are written, and their scripts hashed, with LF line endings.
+  const template = (await readFile(new URL('./reader-shell.html', import.meta.url), 'utf8')).replace(/\r\n?/g, '\n');
   // The reader finds its own elements by id (the form, the question field, the answer, the theme button, the description of the entry's link, the status region), so an id of the shell or of its page scripts on an element of a page's content would stand twice in the served page. Such a content id is renamed on its page and in every link to it; nothing changes in the agent's page data.
-  const readerIds = new Set([...[...template.matchAll(/\sid="([^"]+)"/g)].map(match => match[1]), ...READER_ELEMENT_IDS]);
-  const renamesByPage = new Map(manifest.pages.map(page => [page.path, contentIdRenames(page.contentHtml, readerIds)]));
-  /** The editor address of one cited line; {@link sourceLink} wraps it in a citation's anchor, and the rail's entry ({@link openSourceEntry}) opens a page's first one. @example sourceAddress({ path: 'src/a.ts', sha256 }, 1) // => 'vscode://laststance.codebook/source?root=%2Frepo&path=src%2Fa.ts&line=1&sha256=…' */
-  const sourceAddress = (source, line) => `vscode://laststance.codebook/source?${String(new URLSearchParams({ root: projectRoot, path: source.path, line: String(line), sha256: source.sha256 })).replaceAll('+', '%20')}`;
-  /** The rail's entry that opens a page's first cited source: a link that holds the approved label alone, exactly as 0.2.29.0 published it, so every reader since can name its own editor in it, and beside the link the file and line it opens. The shown target has a `<wbr>` after each slash and before the colon, so a long path wraps there and the line number stays whole; Chrome reads each `<wbr>` as a space, so the shown target is hidden from assistive technology (`aria-hidden`) and the link is described (`aria-describedby`) by a visually hidden copy of the file and line as written (`sr-only`). A page has one entry, so the description's id is fixed. @example openSourceEntry({ path: 'src/utils/a.ts', sha256 }, 12) // => '<p class="open-in-editor"><a href="vscode://…" aria-describedby="codebook-open-target">Open in VS Code</a> <span class="open-target" aria-hidden="true">src/<wbr>utils/<wbr>a.ts<wbr>:12</span><span class="sr-only" id="codebook-open-target">src/utils/a.ts:12</span></p>' */
-  const openSourceEntry = (source, line) => `<p class="open-in-editor"><a href="${escapeHtml(sourceAddress(source, line))}" aria-describedby="codebook-open-target">Open in VS Code</a> <span class="open-target" aria-hidden="true">${escapeHtml(source.path).replaceAll('/', '/<wbr>')}<wbr>:${line}</span><span class="sr-only" id="codebook-open-target">${escapeHtml(source.path)}:${line}</span></p>`;
-  /** Reads an indexed source's lines once, refusing a file that resolves outside the repository or whose hash changed; shared by {@link sourceLink} and the inline-link check. @example await linesOf({ path: 'src/a.ts', sha256 }) // => ['export const a = 1;', ''] */
+  return { template, scriptHashes: shellScriptHashesOf(template), readerIds: new Set([...[...template.matchAll(/\sid="([^"]+)"/g)].map(match => match[1]), ...READER_ELEMENT_IDS]) };
+}
+/**
+ * Reads the project's sources for the pages of a Wiki, each file once, and writes the links that open them.
+ * Called by {@link renderWikiPages} once.
+ * @param manifest - The Wiki's manifest, for what it leaves out.
+ * @param options - The project's root, the included sources by path and `readEarlier` of {@link renderWikiPages}.
+ * @returns
+ * - `linesOf(source)`: the lines of an indexed source; refuses a file that resolves outside the repository or whose hash changed
+ * - `addressOf(source, line)`: the editor address of one line
+ * - `linkOf(reference, isQuoted)`: the link of a citation, compared with the source, and with its quotation where a diagram gives one
+ * - `earlierTextOf(commit, path)`: an earlier version of a file for a figure, unless this Wiki leaves the path out, and whether the file is gone today
+ * @example createSourceReader(manifest, options).addressOf({ path: 'src/a.ts', sha256 }, 1) // => 'vscode://laststance.codebook/source?root=%2Frepo&path=src%2Fa.ts&line=1&sha256=…'
+ */
+function createSourceReader(manifest, { projectRoot, indexedSources, readEarlier }) {
+  const sourceLines = new Map();
+  const addressOf = (source, line) => `vscode://laststance.codebook/source?${String(new URLSearchParams({ root: projectRoot, path: source.path, line: String(line), sha256: source.sha256 })).replaceAll('+', '%20')}`;
   const linesOf = async source => {
     if (!sourceLines.has(source.path)) {
       const file = await realpath(join(projectRoot, source.path)), withinRoot = relative(projectRoot, file);
@@ -948,59 +1261,120 @@ export async function renderWikiPages(manifest, { projectRoot, outputDirectory, 
     }
     return sourceLines.get(source.path);
   };
-  /** Reads an earlier version of a file for a figure, unless this Wiki leaves the path out, and says whether the file is gone today. @example await earlierTextOf('3f2a91c', 'src/a.ts') // => { commit: '3f2a91c0…', date: '2026-11-02', text: '…', isGone: false } */
+  const linkOf = async (reference, isQuoted = false) => {
+    const source = citedSourceOf(reference, indexedSources);
+    const lines = await linesOf(source), endLine = isQuoted ? reference.endLine : reference.line;
+    requireLineRange(source, reference, endLine, lines);
+    if (isQuoted) requireExactQuote(source, reference, endLine, lines);
+    return `<a href="${escapeHtml(addressOf(source, reference.line))}">${escapeHtml(reference.label ?? citedLocationOf(source, reference, endLine))}</a>`;
+  };
   const earlierTextOf = async (commit, path) => {
     const problem = closedEarlierPath(path, manifest.excludedPaths);
     if (problem !== undefined) return { problem };
     return { ...await readEarlier(commit, path), isGone: !indexedSources.has(path) && await isGoneFrom(await realpath(projectRoot), path) };
   };
-  /** Resolves page and graph citations through the same current-source boundary. @example await sourceLink({ path: 'src/a.ts', line: 1 }) */
-  const sourceLink = async (reference, exactQuote = false) => {
-    const source = citedSourceOf(reference, indexedSources);
-    const lines = await linesOf(source), endLine = exactQuote ? reference.endLine : reference.line;
-    requireLineRange(source, reference, endLine, lines);
-    if (exactQuote) requireExactQuote(source, reference, endLine, lines);
-    return `<a href="${escapeHtml(sourceAddress(source, reference.line))}">${escapeHtml(reference.label ?? citedLocationOf(source, reference, endLine))}</a>`;
-  };
-  const outlineOf = page => publishedOutlineOf(page, renamesByPage.get(page.path));
-  const searchable = manifest.pages.map(page => ({ path: page.path, title: page.title, headings: searchableHeadingsOf({ contentHtml: withRenamedContentIds(page, renamesByPage), outline: outlineOf(page) }) }));
-  const listKind = fittingHeadingListOf(searchable);
-  for (const page of manifest.pages) {
-    const sourceLinks = [], renamedHtml = withRenamedContentIds(page, renamesByPage);
-    for (const reference of page.sources) sourceLinks.push(`<li>${await sourceLink(reference)}</li>`);
-    const { contentHtml, families, citedPaths } = explainersOf({ ...page, contentHtml: withInlineCode(withStaticEditorAddresses(renamedHtml)) }, await createExplainerReader(page, { indexedSources, linesOf, addressOf: sourceAddress, earlierTextOf }));
-    figurePaths.push(...citedPaths);
-    const article = await renderWikiDiagrams({ ...page, contentHtml }, sourceLink);
-    articles.push({ path: page.path, contentHtml: renamedHtml, ids: new Set([...contentIdsOf(article), ...readerIds]) });
-    // The rail opens the page's first cited source through that citation's own address; every page has one, and the links above have checked it.
-    const firstSource = page.sources[0];
-    const pageHref = target => escapeHtml(posix.relative(posix.dirname(page.path), target));
-    const navigationList = (section, parent) => `<ul>${manifest.pages.filter(candidate => candidate.section === section && candidate.parent === parent).map(candidate => `<li><a href="${pageHref(candidate.path)}"${candidate.path === page.path ? ' aria-current="page"' : ''}>${titleText(candidate.title)}</a>${manifest.pages.some(child => child.parent === candidate.path) ? navigationList(section, candidate.path) : ''}</li>`).join('')}</ul>`;
-    const navigation = [...new Set(manifest.pages.map(candidate => candidate.section))].map(section => `<div class="chapter-group"><p class="group-label">${titleText(section)}</p>${navigationList(section, undefined)}</div>`).join('');
-    const revision = manifest.generated?.revision ?? 'Unknown';
-    const values = {
-      TITLE: titleText(page.title), REPOSITORY: escapeHtml(basename(projectRoot)), NAVIGATION: navigation, HEADINGS: headingListOf(searchable, { hrefOf: pageHref, ...listKind }),
-      ARTICLE: article, SOURCES: sourceLinks.join(''),
-      OUTLINE: outlineOf(page).map(({ id, label }) => `<li><a href="#${escapeHtml(id)}">${titleText(label)}</a></li>`).join(''),
-      REVISION: escapeHtml(String(revision).slice(0, 8)), DATE: escapeHtml(String(manifest.generated?.at ?? 'Unknown').slice(0, 10)),
-      INDEX_TIME: escapeHtml(manifest.generated?.at ?? 'Unknown'), SOURCE_COUNT: String(indexedSources.size),
-      EXCLUSIONS: escapeHtml(Array.isArray(manifest.excludedPaths) ? manifest.excludedPaths.join(', ') : 'Not recorded'),
-      ROOT: escapeHtml(projectRoot), OUTPUT: escapeHtml(outputDirectory), FULL_REVISION: escapeHtml(revision),
-      OUTPUT_LABEL: outputDirectory === join(projectRoot, '.codebook/wiki') ? 'Project folder' : 'Configured folder',
-      UPDATE: escapeHtml(`vscode://laststance.codebook/update?${new URLSearchParams({ root: projectRoot })}`),
-      SETTINGS: escapeHtml(`vscode://laststance.codebook/settings?${new URLSearchParams({ root: projectRoot })}`),
-      OPEN_SOURCE: openSourceEntry(indexedSources.get(firstSource.path), firstSource.line),
-      ...scriptFieldsOf(shellScriptHash, families),
-    };
-    const pageHtml = template.replace(/\{\{([A-Z_]+)\}\}/g, (match, key) => {
-      if (!Object.hasOwn(values, key)) throw new Error(`Unknown reader template field: ${key}`);
-      return values[key];
+  return { linesOf, addressOf, linkOf, earlierTextOf };
+}
+/** The rail's entry that opens a page's first cited source: a link that holds the approved label alone, exactly as 0.2.29.0 published it, so every reader since can name its own editor in it, and beside the link the file and line it opens. The shown target has a `<wbr>` after each slash and before the colon, so a long path wraps there and the line number stays whole; Chrome reads each `<wbr>` as a space, so the shown target is hidden from assistive technology (`aria-hidden`) and the link is described (`aria-describedby`) by a visually hidden copy of the file and line as written (`sr-only`). A page has one entry, so the description's id is fixed. Called by {@link printedPagesOf} for each page. @param address - The editor address of the line. @example openSourceEntry('vscode://…', { path: 'src/utils/a.ts', line: 12 }) // => '<p class="open-in-editor"><a href="vscode://…" aria-describedby="codebook-open-target">Open in VS Code</a> <span class="open-target" aria-hidden="true">src/<wbr>utils/<wbr>a.ts<wbr>:12</span><span class="sr-only" id="codebook-open-target">src/utils/a.ts:12</span></p>' */
+const openSourceEntry = (address, { path, line }) => `<p class="open-in-editor"><a href="${escapeHtml(address)}" aria-describedby="codebook-open-target">Open in VS Code</a> <span class="open-target" aria-hidden="true">${escapeHtml(path).replaceAll('/', '/<wbr>')}<wbr>:${line}</span><span class="sr-only" id="codebook-open-target">${escapeHtml(path)}:${line}</span></p>`;
+/**
+ * Draws what a page's author wrote into the parts of a page: its article with the figures, and the list of its sources. A step that is refused is noted, and the others go on, so that one answer names everything.
+ * Called by {@link renderWikiPages} for each page that {@link checkedPageOf} looked at.
+ * @param checked - What {@link checkedPageOf} answered.
+ * @param wiki - `renamesByPage`, the ids that get another name; `language`; the included sources by path as `indexedSources`; `sources`, the reader of {@link createSourceReader}; and `refusals` ({@link createRefusals}).
+ * @returns The page with `sourceLinks`; where its tags can be read, `renamedHtml`, its content with its published ids; and where figures can be drawn into it, `article`, `families` and `citedPaths`.
+ */
+async function drawnPageOf({ page, isRead, isDrawable }, { renamesByPage, language, indexedSources, sources, refusals }) {
+  const renamedHtml = isRead ? withRenamedContentIds(page, renamesByPage) : undefined, sourceLinks = [];
+  for (const reference of page.sources) sourceLinks.push(await refusals.from(page.path, () => sources.linkOf(reference)));
+  const drawn = { page, renamedHtml, sourceLinks };
+  if (!isDrawable) return drawn;
+  const authored = { ...page, language, contentHtml: withInlineCode(withStaticEditorAddresses(renamedHtml)) };
+  const read = await refusals.from(page.path, () => createExplainerReader(page, { indexedSources, ...sources }));
+  // Without its sources nobody can say what a figure would show; what kept them from being read is noted, and the page is refused.
+  if (read !== undefined && hasFigures(page)) await refusals.from(page.path, async () => requireNothingHidden(page, pageGuardOf(page, read)));
+  const figures = read && await refusals.from(page.path, async () => explainersOf(authored, read));
+  // Where a figure is refused its place stays empty, and the diagrams are looked at all the same.
+  const article = await refusals.from(page.path, () => renderWikiDiagrams({ ...authored, ...figures }, sources.linkOf));
+  return figures === undefined ? drawn : { ...drawn, ...figures, article };
+}
+/** Fills the shell of a page. Called by {@link printedPagesOf} for each page once nothing is refused. @throws For a field of the template that has no value. @example filledShellOf('<h1>{{TITLE}}</h1>', { TITLE: 'Overview' }) // => '<h1>Overview</h1>' */
+function filledShellOf(template, values) {
+  const pageHtml = template.replace(/\{\{([A-Z_]+)\}\}/g, (_match, key) => {
+    if (!Object.hasOwn(values, key)) throw new Error(`Unknown reader template field: ${key}`);
+    return values[key];
+  });
+  // Every page is written with LF only: its text may hold CRLF or a lone CR (an editor on Windows writes them), and a browser reads each as LF anyway. So the CRLF the publisher's refusal (lineEndRefusalOf in publish-wiki.mjs) looks for is only one that Git added at a checkout, never one the page's own text brought, and that refusal does not fire for a page that merely held CRLF.
+  return pageHtml.replace(/\r\n?/g, '\n');
+}
+/**
+ * Prints the pages of a Wiki once everything in them is accepted. The size of a page is known only here, with what the whole Wiki gives it: the chapters, the headings of all pages and what no page cites.
+ * Called by {@link renderWikiPages}.
+ * @param drawn - What {@link drawnPageOf} answered for each page.
+ * @param wiki - The `manifest`; the `shell` ({@link readShell}); `values`, the fields that are the same on every page ({@link wikiValuesOf}); the included sources by path as `indexedSources`, their reader as `sources`; `renamesByPage` and `language`.
+ * @returns The text of each page by its path.
+ * @throws Naming every page that is larger than the reader opens ({@link requireReadablePage}).
+ */
+async function printedPagesOf(drawn, { manifest, shell, values, indexedSources, sources, renamesByPage, language }) {
+  const refusals = createRefusals(), printed = new Map();
+  const published = drawn.map(({ page, renamedHtml }) => ({ ...page, contentHtml: renamedHtml, outline: publishedOutlineOf(page, renamesByPage.get(page.path)) }));
+  const namesOn = await createNameReader(published.flatMap(page => citationsIn(page.contentHtml, page)), { indexedSources, linesOf: sources.linesOf });
+  const searchable = published.map(page => searchablePageOf(page, { isIndexed: path => indexedSources.has(path), namesOn })), listKind = fittingHeadingListOf(searchable);
+  for (const [index, { path, title, outline }] of published.entries()) {
+    // The rail opens the page's first cited source through that citation's own address; every page has one, and its links are checked.
+    const { page, article, families, sourceLinks } = drawn[index], [firstSource] = page.sources, pageHref = target => escapeHtml(posix.relative(posix.dirname(path), target));
+    const pageHtml = filledShellOf(shell.template, {
+      ...values, TITLE: titleText(title),
+      NAVIGATION: navigationOf(manifest.pages, page, pageHref), PATH: pathOf(manifest.pages, page, pageHref), ...headingListOf(searchable, { hrefOf: pageHref, language, ...listKind }),
+      ARTICLE: article, SOURCES: sourceLinks.map(link => `<li>${link}</li>`).join(''),
+      OUTLINE: outline.map(({ id, label }) => `<li><a href="#${escapeHtml(id)}">${titleText(label)}</a></li>`).join(''),
+      OPEN_SOURCE: openSourceEntry(sources.addressOf(indexedSources.get(firstSource.path), firstSource.line), firstSource),
+      ...scriptFieldsOf(shell.scriptHashes, families),
     });
-    // Every page is written with LF only: its text may hold CRLF or a lone CR (an editor on Windows writes them), and a browser reads each as LF anyway. So the CRLF the publisher's refusal (lineEndRefusalOf in publish-wiki.mjs) looks for is only one that Git added at a checkout, never one the page's own text brought, and that refusal does not fire for a page that merely held CRLF.
-    pages.set(page.path, requireReadablePage(page.path, pageHtml.replace(/\r\n?/g, '\n')));
+    printed.set(path, await refusals.from(path, () => requireReadablePage(path, pageHtml)));
   }
-  requireInnerLinks(articles, manifest.assets ?? []);
-  // The other citations have resolved; the source links in the articles are looked at last, and then what no page cites can be told.
-  const inlinePaths = await requireInlineCitations(manifest, indexedSources, { projectRoot, lineCountOf: async source => (await linesOf(source)).length });
-  return { pages, notCited: notCitedOf(indexedSources, citedPathsOf(manifest, [...inlinePaths, ...figurePaths])) };
+  refusals.throwAll();
+  return printed;
+}
+/**
+ * Renders shared offline pages for {@link publishWiki}; the agent still authors every article, diagram and figure record.
+ *
+ * What is wrong with the pages is told in one answer: every check of every page goes on after a refusal, and only then the Wiki is refused. A manifest that is wrong itself ends it at once.
+ * Called by the publisher for a preview and for a publish, which write the pages.
+ *
+ * @param manifest - The Wiki's manifest.
+ * @param options.projectRoot - The project's folder.
+ * @param options.outputDirectory - The Wiki's folder.
+ * @param options.readEarlier - Reads a file of an earlier commit for a figure that compares two versions: `(commit, path) => { commit, date, isAside, isUnplaced, text }`, or `{ problem, isAboutCommit, isMissing }` with the sentence that says why not; without it no figure shows one.
+ * @returns `pages`, the text of each page by its path, and `notCited`, the indexed files no page cites ({@link notCitedOf}).
+ * @throws
+ * - At once: a manifest of another version or without pages ({@link requireWikiForm}) or without an overview ({@link framedPagesOf}), without an ISO 8601 `generated.at` ({@link requireGeneratedTime}) or with one that is not later than the published Wiki's ({@link requireLaterThanPublished}), and a source index that cannot be read or leads to a file that can hold credentials ({@link sourceIndexOf}).
+ * - Together, by page: what {@link checkedPageOf} finds, a figure, a diagram or a citation that does not match its source ({@link drawnPageOf}), a link or an image that leads nowhere inside the Wiki ({@link innerLinksProblemOf}) and a source link that does not open its line ({@link inlineCitationsOf}).
+ * - Last: pages larger than the reader opens ({@link PAGE_FILE_LIMIT_BYTES}).
+ * @example await renderWikiPages(manifest, { projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki' })
+ */
+export async function renderWikiPages(manifest, { projectRoot, outputDirectory, readEarlier = () => ({ problem: 'the project’s Git history cannot be read here.', isAboutCommit: true }) }) {
+  requireWikiForm(manifest);
+  requireGeneratedTime(manifest);
+  requireLaterThanPublished(manifest, await publishedManifestIn(outputDirectory));
+  const refusals = createRefusals(), wiki = framedPagesOf(manifest.pages, refusals);
+  const checked = wiki.framed.map(page => checkedPageOf(page, wiki)), readPages = checked.filter(({ isRead }) => isRead).map(({ page }) => page);
+  const indexedSources = await sourceIndexOf(manifest, readPages, projectRoot), shell = await readShell(), language = languageOf(manifest);
+  const renamesByPage = new Map(readPages.map(page => [page.path, contentIdRenames(page.contentHtml, shell.readerIds)]));
+  const sources = createSourceReader(manifest, { projectRoot, indexedSources, readEarlier }), drawn = [];
+  for (const page of checked) {
+    for (const problem of page.problems) refusals.add(problem, page.page.path);
+    drawn.push(await drawnPageOf(page, { renamesByPage, language, indexedSources, sources, refusals }));
+  }
+  // A page whose tags cannot be read is still a page that others may link to.
+  const linked = drawn.filter(({ renamedHtml }) => renamedHtml !== undefined), refusedPaths = new Set([...wiki.refusedPaths, ...drawn.filter(page => !linked.includes(page)).map(({ page }) => page.path)]);
+  const innerLinks = innerLinksProblemOf(linked.map(({ page, ...parts }) => ({ path: page.path, contentHtml: parts.renamedHtml, ids: linkableIdsOf(parts, shell.readerIds) })), { assets: manifest.assets ?? [], refusedPaths });
+  if (innerLinks !== undefined) refusals.add(innerLinks);
+  const inline = await inlineCitationsOf(readPages, indexedSources, { projectRoot, lineCountOf: async source => (await sources.linesOf(source)).length, refusals });
+  if (inline.problem !== undefined) refusals.add(inline.problem);
+  refusals.throwAll();
+  // Every citation has resolved, so what no page cites can be told.
+  const folders = notCitedByFolder(indexedSources, citedPathsOf(manifest, [...inline.paths, ...drawn.flatMap(({ citedPaths }) => citedPaths)]), manifest.indexedKinds);
+  const values = wikiValuesOf(manifest, { projectRoot, outputDirectory, sourceCount: indexedSources.size, untold: untoldSentenceOf(folders) });
+  return { pages: await printedPagesOf(drawn, { manifest, shell, values, indexedSources, sources, renamesByPage, language }), notCited: notCitedOf(folders) };
 }

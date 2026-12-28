@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 
 import { renderWikiDiagrams } from '../../skills/codebook/render-wiki-diagrams.mjs'
+import { pageOf } from '../../skills/codebook/wiki-draft.mjs'
 
 import { CITED_LINE, flowRecord } from './utils/smallWiki.mjs'
 
@@ -629,10 +630,41 @@ test('the sequence example of the pattern reference is a record the publisher dr
     /## A sequence diagram[\s\S]*?```json\n([\s\S]*?)```/.exec(reference)[1],
   )
 
-  // Act
-  const html = await figureOf(example)
+  // An invented source that holds the words of each citation, on the line that it names or on the next one.
+  const linesByPath = new Map()
+  for (const { path, line, has } of [
+    ...example.nodes,
+    ...example.edges,
+  ].flatMap((item) => item.sources)) {
+    const lines = linesByPath.get(path) ?? []
+    lines[(line ?? lines.length + 1) - 1] = has
+    linesByPath.set(path, lines)
+  }
+  const sourceOf = (path) => {
+    const raw = Array.from(linesByPath.get(path), (text) => text ?? '')
+    return { raw, shown: raw }
+  }
+  const problems = []
+
+  // Act: Codebook quotes the lines, then draws.
+  const { diagrams } = pageOf(
+    {
+      path: 'index.html',
+      contentHtml: '<h2>One</h2>',
+      figures: { diagrams: [example] },
+    },
+    {
+      has: (path) => linesByPath.has(path),
+      sourceOf,
+      addressOf: () => '',
+      textOf: (html) => html,
+      problems,
+    },
+  )
+  const html = await figureOf(diagrams[0])
 
   // Assert
+  assert.deepEqual(problems, [])
   assert.match(html, />asks for the weather<\/tspan>/)
   assert.match(html, />\[no answer within/)
 })

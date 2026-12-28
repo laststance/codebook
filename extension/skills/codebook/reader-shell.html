@@ -2,16 +2,40 @@
 <html lang="en" data-codebook-reader="2">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data: file:; media-src 'self' file:; style-src 'self' 'unsafe-inline' file:; font-src 'self' file:; connect-src 'self'; frame-src 'none'; form-action 'self'; script-src 'self' {{SHELL_SCRIPT_HASH}}; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data: file:; media-src 'self' file:; style-src 'self' 'unsafe-inline' file:; font-src 'self' file:; connect-src 'self'; frame-src 'none'; form-action 'self'; script-src 'self' {{SHELL_SCRIPT_HASHES}}; object-src 'none'; base-uri 'none'">
 <title>{{TITLE}} · {{REPOSITORY}} DeepWiki</title>
+<script>
+(function () {
+  // The theme is set before anything is drawn, so no page shows the other one first: the reader's choice, which holds on every page of the Wiki, or else the system's.
+  const keptAs = 'codebook-wiki-theme', root = document.documentElement, systemIsDark = matchMedia('(prefers-color-scheme: dark)');
+  // A browser that keeps nothing for a file throws here; a choice then holds for the page that is open.
+  const keptTheme = () => { try { return localStorage.getItem(keptAs); } catch { return null; } };
+  let chosen = keptTheme();
+  const showTheme = () => { root.dataset.theme = ['dark', 'light'].includes(chosen) ? chosen : systemIsDark.matches ? 'dark' : 'light'; };
+  // Chosen meanwhile in another tab, or on the page the reader comes back from.
+  const readAgain = () => { chosen = keptTheme() ?? chosen; showTheme(); };
+  showTheme();
+  systemIsDark.addEventListener('change', showTheme);
+  addEventListener('storage', readAgain);
+  addEventListener('pageshow', event => { if (event.persisted) readAgain(); });
+  document.addEventListener('click', event => {
+    if (!event.target.closest('#theme-toggle')) return;
+    chosen = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem(keptAs, chosen); } catch { /* The page shows it all the same. */ }
+    showTheme();
+  });
+})();
+</script>
 <style>
 :root{color-scheme:light;--bg:#f8f7f6;--panel:#fff;--panel-2:#efeeec;--text:#333;--muted:#625f59;--border:#d8d5cf;--link:#185b93;--current:#236b55;--changed:#8a3a1c;--unknown:#6b4d00;font:16px/1.5 system-ui,sans-serif}
 html[data-theme=dark]{color-scheme:dark;--bg:#17191c;--panel:#202328;--panel-2:#292d33;--text:#e8e8e8;--muted:#b9bec7;--border:#444b56;--link:#98cafa;--current:#8bd4b8;--changed:#ffad8f;--unknown:#f0c070}
+@media(prefers-color-scheme:dark){html:not([data-theme]){color-scheme:dark;--bg:#17191c;--panel:#202328;--panel-2:#292d33;--text:#e8e8e8;--muted:#b9bec7;--border:#444b56;--link:#98cafa;--current:#8bd4b8;--changed:#ffad8f;--unknown:#f0c070}}
+html:not([data-theme]) #theme-toggle,html[data-theme=dark] .to-dark,html[data-theme=light] .to-light{display:none}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);height:100dvh;display:flex;flex-direction:column}a{color:var(--link);text-underline-offset:3px}button,textarea,input{font:inherit;color:inherit}button,summary{cursor:pointer}button{border:1px solid var(--border);background:var(--panel);border-radius:6px;padding:.3rem .6rem}a:focus-visible,button:focus-visible,summary:focus-visible,textarea:focus-visible{outline:2px solid var(--link);outline-offset:3px}
-.site-header{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.7rem 1.5rem;border-bottom:1px solid var(--border);flex:none;flex-wrap:wrap}.site-header strong{font-size:1.05rem}.repo-meta{display:flex;align-items:center;gap:.7rem;font-size:.8rem;color:var(--muted)}.index-details{position:relative}.index-details>div{position:absolute;right:0;top:2rem;z-index:3;width:min(34rem,75vw);max-height:50vh;overflow:auto;background:var(--panel);border:1px solid var(--border);padding:1rem;overflow-wrap:anywhere}.index-details p{margin:.25rem 0}
-.reader-layout{width:100%;max-width:1600px;margin:auto;flex:1;min-height:0;display:grid;grid-template-columns:minmax(180px,220px) minmax(0,1fr) minmax(170px,210px);gap:1.7rem;padding:1.2rem 1.5rem}.chapters,.right-rail{min-height:0;overflow:auto;font-size:.875rem}.right-rail{padding-left:5px;margin-left:-5px;scroll-padding-block:6px}.chapters{border-right:1px solid var(--border);padding-right:1rem}.chapters ul,.outline{list-style:none;padding:0;margin:.35rem 0 1rem}.chapters ul ul{padding-left:1rem}.chapters a{display:block;text-decoration:none;padding:.35rem .5rem;border-radius:4px;color:var(--muted);overflow-wrap:anywhere}.chapters a[aria-current=page]{background:var(--panel-2);color:var(--link);font-weight:650}.chapters a:focus-visible,.right-rail nav a:focus-visible{outline-offset:-2px}.group-label{font-size:.7rem;letter-spacing:.08em;text-transform:uppercase;margin:1.2rem 0 .25rem;color:var(--muted)}.chapter-group:first-child .group-label{margin-top:0}
-.chapters{scroll-padding-top:5rem}.heading-search{position:sticky;top:0;z-index:1;background:var(--bg);padding:2px 2px .5rem;margin:0 0 .6rem;border-bottom:1px solid var(--border)}.heading-search input{width:100%;border:1px solid var(--border);border-radius:6px;background:var(--panel);padding:.4rem .5rem;font-size:.875rem;line-height:1.3}.heading-search input:focus-visible{outline:2px solid var(--link);outline-offset:0}.heading-key{display:none;position:absolute;z-index:1;top:calc(2px + 2.4rem);left:2px;padding:.3rem .6rem;border:1px solid var(--border);border-radius:6px;background:var(--panel-2);color:var(--text);font-size:.75rem}.heading-search input:placeholder-shown:is(:hover,:focus-visible)+.heading-key{display:block}.heading-key kbd{display:inline-block;min-width:1.25rem;margin-left:.25rem;border:1px solid var(--muted);border-radius:4px;font:inherit;text-align:center}.heading-status{font-size:.75rem;color:var(--muted);margin:.35rem 0 0}.heading-status:empty{margin:0}.chapters .heading-hits{margin:0}.chapters .heading-hits ul{padding:0;margin:0 0 .5rem}.chapters .heading-hits .hit-page{color:var(--text);font-weight:650;padding:.25rem .5rem}.chapters .heading-hits ul a{padding-block:.25rem}.hit-sentence{display:block;font-size:.75rem;color:var(--muted);padding:0 .5rem .25rem;overflow-wrap:anywhere}
-.reading-column{min-height:0;display:flex;flex-direction:column;gap:.8rem}.wiki-article{flex:1;min-height:0;overflow:auto;padding:0 1rem 2rem 5px;margin-left:-5px;scroll-padding:1rem 0 6px}.wiki-article h1{font-size:1.6rem;line-height:1.3;margin:0 0 .9rem}.wiki-article h2{font-size:1.375rem;line-height:1.4;margin:1.5rem 0 .65rem}.wiki-article h3{font-size:1.1rem}.wiki-article p{margin:.65rem 0}.wiki-article img,.wiki-article svg{max-width:100%;height:auto}.wiki-article svg{max-height:22rem}.wiki-article pre{overflow:auto;padding:.8rem;background:var(--panel-2);border-radius:6px}.wiki-article code{font-size:.85em}.wiki-article table{border-collapse:collapse;width:100%;font-size:.9rem}.wiki-article td,.wiki-article th{padding:.6rem;border-bottom:1px solid var(--border);text-align:left}.source-files{border-block:1px solid var(--border);padding:.5rem 0;margin-bottom:1.2rem;font-size:.85rem}.source-files ul{padding-left:1.2rem}.outline a{display:block;padding:.3rem 0;text-decoration:none;overflow-wrap:anywhere}.outline a{padding-inline:5px;margin-left:-5px}.rail-title{font-size:.8rem;font-weight:650;margin:1rem 0 .4rem}.open-in-editor{position:relative;margin:0 0 1rem;border:1px solid var(--border);border-radius:6px;padding:.5rem .7rem;font-size:.8rem;overflow-wrap:anywhere}.open-in-editor a{display:block;white-space:nowrap;text-decoration:none}.open-in-editor a::after{content:"";position:absolute;inset:-1px;border-radius:6px}.open-in-editor:hover{background:var(--panel-2);border-color:var(--link)}.open-in-editor:active{background:var(--panel-2);border-color:var(--link);filter:brightness(.9)}.open-in-editor a:focus-visible{outline:none}.open-in-editor a:focus-visible::after{outline:2px solid var(--link);outline-offset:-2px}.open-target{display:block;margin-top:.15rem;font-size:.75rem;line-height:1.45;color:var(--muted);overflow-wrap:anywhere}.output{border-top:1px solid var(--border);padding-top:.75rem;font-size:.75rem;color:var(--muted);overflow-wrap:anywhere}.wiki-update{display:inline-block;border:1px solid var(--link);padding:.4rem .6rem;border-radius:5px;text-decoration:none;background:var(--link);color:var(--bg);font-weight:600}[data-codebook-reload]{border-color:var(--link);background:var(--link);color:var(--bg);font-weight:600}[data-codebook-reload-offered] .wiki-update:not([aria-disabled=true]){background:var(--panel);color:var(--link)}.wiki-update:not([aria-disabled=true]):hover,[data-codebook-reload]:hover{filter:brightness(.9)}.wiki-update:not([aria-disabled=true]):active,[data-codebook-reload]:active{filter:brightness(.8)}[data-codebook-update-group]{background:var(--panel-2);border:1px solid var(--border);border-radius:6px;padding:.6rem}[data-codebook-freshness]{font-size:.75rem;color:var(--unknown);margin:0 0 .5rem}[data-codebook-update-status]{font-size:.75rem;line-height:1.45;margin:.5rem 0 0;color:var(--muted);overflow-wrap:anywhere}[data-status=current]{color:var(--current)}[data-status=changed]{color:var(--changed)}
+.site-header{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.7rem 1.5rem;border-bottom:1px solid var(--border);flex:none;flex-wrap:wrap}.site-header strong{font-size:1.05rem}.repo-meta{display:flex;align-items:center;gap:.7rem;font-size:.8rem;color:var(--muted)}.site-header{position:relative}.index-details>div{position:absolute;right:1.5rem;top:100%;z-index:3;width:min(34rem,100% - 3rem);max-height:50vh;overflow:auto;background:var(--panel);border:1px solid var(--border);padding:1rem;overflow-wrap:anywhere}.index-details p{margin:.25rem 0}
+.reader-layout{width:100%;max-width:1600px;margin:auto;flex:1;min-height:0;display:grid;grid-template-columns:minmax(180px,220px) minmax(0,1fr) minmax(170px,210px);gap:1.7rem;padding:1.2rem 1.5rem}.chapters,.right-rail{min-height:0;overflow:auto;font-size:.875rem}.right-rail{padding-left:5px;margin-left:-5px;scroll-padding-block:6px}.chapters{border-right:1px solid var(--border);padding-right:1rem}.chapters ul,.outline{list-style:none;padding:0;margin:.35rem 0 1rem}.chapters ul ul{padding-left:1rem}.chapters a{display:block;text-decoration:none;padding:.35rem .5rem;border-radius:4px;color:var(--muted);overflow-wrap:anywhere}.chapters a[aria-current=page]{background:var(--panel-2);box-shadow:inset 3px 0 var(--link);color:var(--link);font-weight:650}.chapters a:focus-visible,.group-label:focus-visible,.right-rail nav a:focus-visible{outline-offset:-2px}.chapter-group{margin-bottom:.3rem}.chapter-group>ul{margin:.1rem 0 .7rem}.chapters .chapter-group ul ul{margin:0;padding-left:.7rem}.chapters .chapter-group a{padding-left:.9rem}.group-label{display:flex;align-items:center;justify-content:space-between;gap:.6rem;padding:.4rem .5rem;border-radius:4px;list-style:none;font-weight:650;color:var(--text);overflow-wrap:anywhere}.group-label::-webkit-details-marker{display:none}.group-label::after{content:"";flex:none;width:.5rem;height:.5rem;margin-right:.2rem;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)}.chapter-group[open]>.group-label::after{transform:translateY(-2px) rotate(45deg)}.group-label:hover{background:var(--panel-2)}
+.chapters{scroll-padding-top:5rem}.heading-search{position:sticky;top:0;z-index:1;background:var(--bg);padding:2px 2px .5rem;margin:0 0 .6rem;border-bottom:1px solid var(--border)}.heading-search input{width:100%;border:1px solid var(--border);border-radius:6px;background:var(--panel);padding:.4rem .5rem;font-size:.875rem;line-height:1.3}.heading-search input:focus-visible{outline:2px solid var(--link);outline-offset:0}.heading-key{display:none;position:absolute;z-index:1;top:calc(2px + 2.4rem);left:2px;padding:.3rem .6rem;border:1px solid var(--border);border-radius:6px;background:var(--panel-2);color:var(--text);font-size:.75rem}.heading-search input:placeholder-shown:is(:hover,:focus-visible)+.heading-key{display:block}.heading-key kbd{display:inline-block;min-width:1.25rem;margin-left:.25rem;border:1px solid var(--muted);border-radius:4px;font:inherit;text-align:center}.heading-status{font-size:.75rem;color:var(--muted);margin:.35rem 0 0}.heading-status:empty{margin:0}.chapters .heading-hits{margin:0}.chapters .heading-hits ul{padding:0;margin:0 0 .5rem}.chapters .heading-hits .hit-page{color:var(--text);font-weight:650;padding:.25rem .5rem}.chapters .heading-hits ul a{padding-block:.25rem}.hit-sentence,.hit-file{display:block;font-size:.75rem;color:var(--muted);padding:0 .5rem .25rem;overflow-wrap:anywhere}.hit-file code{font-size:inherit}.heading-search input:placeholder-shown{text-overflow:ellipsis}
+.reading-column{min-height:0;display:flex;flex-direction:column;gap:.8rem}.wiki-article{flex:1;min-height:0;overflow:auto;padding:0 1rem 2rem 5px;margin-left:-5px;scroll-padding:1rem 0 6px}.page-path{margin:0 0 .3rem;font-size:.8rem;color:var(--muted)}.page-path ol{display:flex;flex-wrap:wrap;list-style:none;margin:0;padding:0}.page-path li{min-width:0;overflow-wrap:anywhere}.page-path li+li::before{content:"/";content:"/" / "";margin:0 .45rem}.page-path a{text-decoration:none}.page-path a:hover{text-decoration:underline}.wiki-article h1{font-size:1.6rem;line-height:1.3;margin:0 0 .9rem}.wiki-article h2{font-size:1.375rem;line-height:1.4;margin:1.5rem 0 .65rem}.wiki-article h3{font-size:1.1rem}.wiki-article p{margin:.65rem 0}.wiki-article img,.wiki-article svg{max-width:100%;height:auto}.wiki-article svg{max-height:22rem}.wiki-article pre{overflow:auto;padding:.8rem;background:var(--panel-2);border-radius:6px}.wiki-article code{font-size:.85em}.wiki-article .line-cut{font:.75rem/1 system-ui,sans-serif;color:var(--muted)}.wiki-article pre:has(.line-cut){white-space:pre-wrap;overflow-wrap:anywhere}.wiki-article table{border-collapse:collapse;width:100%;font-size:.9rem}.wiki-article td,.wiki-article th{padding:.6rem;border-bottom:1px solid var(--border);text-align:left}.source-files{border-block:1px solid var(--border);padding:.5rem 0;margin-bottom:1.2rem;font-size:.85rem}.source-files ul{padding-left:1.2rem}.outline a{display:block;padding:.3rem 0;text-decoration:none;overflow-wrap:anywhere}.outline a{padding-inline:5px;margin-left:-5px}.rail-title{font-size:.8rem;font-weight:650;margin:1rem 0 .4rem}.open-in-editor{position:relative;margin:0 0 1rem;border:1px solid var(--border);border-radius:6px;padding:.5rem .7rem;font-size:.8rem;overflow-wrap:anywhere}.open-in-editor a{display:block;white-space:nowrap;text-decoration:none}.open-in-editor a::after{content:"";position:absolute;inset:-1px;border-radius:6px}.open-in-editor:hover{background:var(--panel-2);border-color:var(--link)}.open-in-editor:active{background:var(--panel-2);border-color:var(--link);filter:brightness(.9)}.open-in-editor a:focus-visible{outline:none}.open-in-editor a:focus-visible::after{outline:2px solid var(--link);outline-offset:-2px}.open-target{display:block;margin-top:.15rem;font-size:.75rem;line-height:1.45;color:var(--muted);overflow-wrap:anywhere}.output{border-top:1px solid var(--border);padding-top:.75rem;font-size:.75rem;color:var(--muted);overflow-wrap:anywhere}.wiki-update{display:inline-block;border:1px solid var(--link);padding:.4rem .6rem;border-radius:5px;text-decoration:none;background:var(--link);color:var(--bg);font-weight:600}[data-codebook-reload]{border-color:var(--link);background:var(--link);color:var(--bg);font-weight:600}[data-codebook-reload-offered] .wiki-update:not([aria-disabled=true]){background:var(--panel);color:var(--link)}.wiki-update:not([aria-disabled=true]):hover,[data-codebook-reload]:hover{filter:brightness(.9)}.wiki-update:not([aria-disabled=true]):active,[data-codebook-reload]:active{filter:brightness(.8)}[data-codebook-update-group]{background:var(--panel-2);border:1px solid var(--border);border-radius:6px;padding:.6rem}[data-codebook-freshness]{font-size:.75rem;color:var(--unknown);margin:0 0 .5rem}[data-codebook-update-status]{font-size:.75rem;line-height:1.45;margin:.5rem 0 0;color:var(--muted);overflow-wrap:anywhere}[data-status=current]{color:var(--current)}[data-status=changed]{color:var(--changed)}
 .composer{flex:none;max-height:calc(34% + 5px);min-height:0;border-top:1px solid var(--border);border-image:linear-gradient(to right,transparent 5px,var(--border) 5px calc(100% - 5px),transparent calc(100% - 5px)) 1 0 0;padding:.6rem 5px 5px;margin:0 -5px -5px;overflow:auto;scroll-padding-block:6px}.question-row{display:flex;align-items:end;gap:.5rem}.question-row textarea{resize:vertical;min-height:2.5rem;max-height:5rem;flex:1;width:100%;border:1px solid var(--border);border-radius:6px;background:var(--panel);padding:.5rem .65rem;line-height:1.3}.question-row button{background:var(--link);color:var(--bg);font-size:.85rem;padding:.5rem .7rem}.qa-status{font-size:.85rem;margin:.4rem 0 0;overflow-wrap:anywhere}.qa-status:empty{margin:0}.qa-answer{font-size:.9rem;white-space:pre-wrap;overflow-wrap:anywhere;max-height:18vh;overflow:auto;padding:.5rem 0;scroll-padding-block:.5rem}.qa-answer:focus-visible{outline:2px solid var(--link);outline-offset:3px}.qa-answer ul{white-space:normal;margin:.5rem 0;padding-left:1.2rem}.answer-disclosure>summary{font-size:.8rem;margin-top:.4rem}.connection{font-size:.7rem;color:var(--muted);margin-top:.3rem}.connection p{margin:.3rem 0}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}[hidden]{display:none!important}
 .codebook-diagram{margin:1.25rem 0}.diagram-canvas{max-width:100%;overflow:auto;background:linear-gradient(to right,var(--bg) 40%,transparent) 0/2.5rem 100% local,linear-gradient(to left,var(--bg) 40%,transparent) 100%/2.5rem 100% local,linear-gradient(to right,var(--border),transparent) 0/.9rem 100%,linear-gradient(to left,var(--border),transparent) 100%/.9rem 100%;background-repeat:no-repeat}.diagram-canvas::-webkit-scrollbar{height:9px}.diagram-canvas::-webkit-scrollbar-thumb{background:var(--muted);border-radius:5px}.codebook-diagram svg{display:block;margin-inline:auto;max-width:none;max-height:none;height:auto}.codebook-diagram figcaption{font-size:.85rem;color:var(--muted);margin:.5rem 0}.codebook-diagram details{font-size:.8rem}.diagram-canvas:focus-visible{outline:2px solid var(--link);outline-offset:2px}
 @media(forced-colors:active){.codebook-diagram svg{--bg:Canvas;--panel:Canvas;--text:CanvasText;--border:CanvasText;--link:CanvasText}.diagram-canvas::-webkit-scrollbar-thumb{background:CanvasText}}
@@ -21,24 +45,17 @@ html[data-theme=dark]{color-scheme:dark;--bg:#17191c;--panel:#202328;--panel-2:#
 </style>{{FIGURE_STYLE}}
 </head>
 <body>
-<header class="site-header"><strong>{{REPOSITORY}} <span aria-hidden="true">·</span> DeepWiki</strong><div class="repo-meta"><span>Local · Codebook</span><span class="indexed-date">Indexed {{DATE}} · {{REVISION}}</span><button type="button" id="theme-toggle" aria-label="Switch to dark theme">Dark theme</button><details class="index-details"><summary>Index details</summary><div><p>Repository: {{ROOT}}</p><p>Revision: {{FULL_REVISION}}</p><p>Indexed: {{INDEX_TIME}} · {{SOURCE_COUNT}} source files</p><p>Excluded: {{EXCLUSIONS}}</p><p>Output: {{OUTPUT}}</p><p>Source-derived documentation generated by the editor agent.</p></div></details></div></header>
+<header class="site-header"><strong>{{REPOSITORY}} <span aria-hidden="true">·</span> DeepWiki</strong><div class="repo-meta"><span>Local · Codebook</span><span class="indexed-date">Indexed {{DATE}} · {{REVISION}}</span><button type="button" id="theme-toggle"><span class="sr-only">Switch to </span><span class="to-dark">Dark theme</span><span class="to-light">Light theme</span></button><details class="index-details"><summary>Index details</summary><div><p>Repository: {{ROOT}}</p><p>Revision: {{FULL_REVISION}}</p><p>Indexed: {{INDEX_TIME}} · {{SOURCE_COUNT}} source files</p><p>Excluded: {{EXCLUSIONS}}</p>{{NOT_CITED}}<p>Output: {{OUTPUT}}</p><p>Source-derived documentation generated by the editor agent.</p></div></details></div></header>
 <div class="reader-layout">
-<nav class="chapters" aria-label="Chapters"><div class="heading-search" hidden><label class="sr-only" for="codebook-heading-query">Find a heading in this Wiki</label><input type="search" id="codebook-heading-query" placeholder="Find a heading…" autocomplete="off" spellcheck="false" aria-keyshortcuts="/" aria-controls="codebook-heading-hits"><span class="heading-key" aria-hidden="true">Find a heading <kbd>/</kbd></span><p class="heading-status" role="status"></p></div><div class="chapter-list">{{NAVIGATION}}</div><ul class="heading-hits" id="codebook-heading-hits" aria-label="Headings found" hidden>{{HEADINGS}}</ul></nav>
+<nav class="chapters" aria-label="Chapters"><div class="heading-search" hidden><label class="sr-only" for="codebook-heading-query">Find a heading in this Wiki</label><input type="search" id="codebook-heading-query" placeholder="Heading or file…" autocomplete="off" spellcheck="false" aria-keyshortcuts="/" aria-controls="codebook-heading-hits"><span class="heading-key" aria-hidden="true">Find a heading <kbd>/</kbd></span><p class="heading-status" role="status"></p></div><div class="chapter-list"{{LANGUAGE}}>{{NAVIGATION}}</div><ul class="heading-hits" id="codebook-heading-hits" aria-label="Headings found"{{CITED}} hidden>{{HEADINGS}}</ul></nav>
 <main class="reading-column">
-<article class="wiki-article" aria-labelledby="article-title"><h1 id="article-title">{{TITLE}}</h1><details class="source-files"><summary>Relevant source files</summary><ul>{{SOURCES}}</ul></details>{{ARTICLE}}</article>
+<article class="wiki-article"{{LANGUAGE}} aria-labelledby="article-title"><nav class="page-path"{{ENGLISH}} aria-label="Path of this page"><ol{{LANGUAGE}}>{{PATH}}</ol></nav><h1 id="article-title">{{TITLE}}</h1><details class="source-files"><summary{{ENGLISH}}>Relevant source files</summary><ul>{{SOURCES}}</ul></details>{{ARTICLE}}</article>
 <section class="composer" aria-label="Repository questions"><form id="qa-form"><label for="qa-input" class="sr-only">Ask about this repository</label><div class="question-row"><textarea id="qa-input" name="question" rows="1" required placeholder="Ask about this repository…"></textarea><button type="submit">Ask Codebook</button></div><p class="qa-status" role="status" aria-live="polite" data-codebook-question-status></p><details id="qa-response" class="answer-disclosure" hidden><summary>Answer and source citations</summary><div class="qa-answer" role="status" aria-live="polite" tabindex="0"></div></details></form><details class="connection"><summary><span class="unavailable" data-codebook-status>Offline reader · connection help</span></summary><p>Read these pages offline. Open this Wiki through Codebook: Open LLM Wiki in Browser to ask the editor model. No app or debugger is needed.</p></details></section>
 </main>
-<aside class="right-rail" aria-label="Article outline and Wiki status"><div data-codebook-update-group><p data-codebook-freshness data-status="unknown">Open from Codebook to check freshness</p><a class="wiki-update" href="{{UPDATE}}">Update LLM Wiki</a><p data-codebook-update-status>Offline copy. Update progress shows in the editor, or here when this Wiki is opened from Codebook.</p></div><nav aria-label="On this page"><p class="rail-title">On this page</p><ul class="outline">{{OUTLINE}}</ul></nav>{{OPEN_SOURCE}}<div class="output"><strong>Output</strong><p title="{{OUTPUT}}">{{OUTPUT_LABEL}}</p><p><a href="{{SETTINGS}}">Change location</a></p></div></aside>
+<aside class="right-rail" aria-label="Article outline and Wiki status"><div data-codebook-update-group><p data-codebook-freshness data-status="unknown">Open from Codebook to check freshness</p><a class="wiki-update" href="{{UPDATE}}">Update LLM Wiki</a><p data-codebook-update-status>Offline copy. Update progress shows in the editor, or here when this Wiki is opened from Codebook.</p></div><nav aria-label="On this page"><p class="rail-title">On this page</p><ul class="outline"{{LANGUAGE}}>{{OUTLINE}}</ul></nav>{{OPEN_SOURCE}}<div class="output"><strong>Output</strong><p title="{{OUTPUT}}">{{OUTPUT_LABEL}}</p><p><a href="{{SETTINGS}}">Change location</a></p></div></aside>
 </div>
 <script>
 (function () {
-  const themeButton = document.getElementById('theme-toggle');
-  themeButton.addEventListener('click', () => {
-    const isDark = document.documentElement.dataset.theme !== 'dark';
-    document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
-    themeButton.textContent = isDark ? 'Light theme' : 'Dark theme';
-    themeButton.setAttribute('aria-label', isDark ? 'Switch to light theme' : 'Switch to dark theme');
-  });
   // The headings of all pages stand behind the chapter list as a hidden list of links; without this script the chapter list is all there is.
   const searchHeadings = search => {
     const query = document.getElementById('codebook-heading-query');
@@ -48,35 +65,69 @@ html[data-theme=dark]{color-scheme:dark;--bg:#17191c;--panel:#202328;--panel-2:#
     const plain = text => text.normalize('NFKC').toLowerCase();
     // The Enter that ends the input of a Japanese or Chinese word is no Enter of the reader; Safari marks it by its key code alone.
     const isComposed = event => event.isComposing || event.keyCode === 229;
+    // The files a section cites, each with the names on its cited lines, stand as numbers of two lists that all pages of the list share.
+    const [files, names] = [[hits.dataset.files, '\n'], [hits.dataset.names, ' ']].map(([list, mark]) => (list || '').split(mark));
+    // A name is found by the beginning of one of its words: “queue” finds flushQueue, and “port” does not find export.
+    const readNames = names.map(name => ({ name, starts: name.replace(/([\p{Ll}\p{N}])(?=\p{Lu})|(\p{Lu})(?=\p{Lu}\p{Ll})|([_$])(?=[^_$])/gu, '$1$2$3 ').split(' ').map((_word, at, words) => plain(words.slice(at).join(''))) }));
+    const readCited = element => (element.dataset.cited || '').split(' ').filter(Boolean).map(entry => entry.split(':')).map(([file, held]) => ({ path: files[file], searched: plain(files[file]), names: held ? held.split(',').map(number => readNames[number]) : [] }));
     // Each page of the list with its own link and its headings, read once; a heading's first sentence is searched too.
     const pages = Array.from(hits.children, (item, order) => ({
-      item, order, link: item.querySelector('.hit-page'), title: plain(item.querySelector('.hit-page').textContent),
-      headings: Array.from(item.querySelectorAll('li'), row => ({ row, heading: plain(row.querySelector('a').textContent), sentence: row.querySelector('.hit-sentence'), text: plain(row.textContent) })),
+      item, order, link: item.querySelector('.hit-page'), title: plain(item.querySelector('.hit-page').textContent), cited: readCited(item),
+      headings: Array.from(item.querySelectorAll('li'), row => ({ row, link: row.querySelector('a'), heading: plain(row.querySelector('a').textContent), sentence: row.querySelector('.hit-sentence'), text: plain(row.textContent), cited: readCited(row) })),
     }));
+    // The pieces of a word between signs that no name holds, as in “queue.flush()”. The list holds names of three signs or more, so a shorter piece counts only where a word has no longer one.
+    const piecesOf = word => { const pieces = word.split(/[^\p{L}\p{N}_$]+/u).filter(Boolean), long = pieces.filter(piece => piece.length > 2); return long.length ? long : pieces; };
+    // The cited files that hold every word a section does not say itself, whole in their path or in pieces, and the first name that holds one.
+    const citedBy = (cited, words) => cited.flatMap(({ path, searched, names: held }) => {
+      const nameOf = piece => held.find(({ starts }) => starts.some(start => start.startsWith(piece)));
+      const left = words.filter(word => !searched.includes(word)).map(piecesOf);
+      const named = left.flat().filter(piece => !searched.includes(piece)).map(nameOf);
+      return left.every(pieces => pieces.length) && named.every(Boolean) ? [{ path, name: named.length ? named[0].name : undefined }] : [];
+    });
+    // Says below a hit by which file it was found; without one the line goes.
+    const showFile = (link, [first, ...others] = []) => {
+      let line = link.parentNode.querySelector(':scope > .hit-file');
+      if (line) line.remove();
+      if (!first) return;
+      line = document.createElement('span');
+      line.className = 'hit-file';
+      line.lang = 'en';
+      // A long path breaks behind a folder, not inside a name.
+      const code = text => { const part = document.createElement('code'); part.append(...text.split('/').flatMap((piece, at) => at ? ['/', document.createElement('wbr'), piece] : [piece])); return part; };
+      line.append('Cites ', ...(first.name ? [code(first.name), ' in '] : []), code(first.path), others.length ? ` and ${others.length} more ${others.length === 1 ? 'file' : 'files'}` : '');
+      link.after(line);
+    };
     const find = () => {
       const words = plain(query.value).split(/\s+/).filter(Boolean);
       const holds = text => words.every(word => text.includes(word));
       let found = 0;
+      // The files are asked only where the words of a section, with its page's title, do not hold what is looked for.
+      const filesFor = (cited, said) => words.length > 0 && !holds(said) ? citedBy(cited, words.filter(word => !said.includes(word))) : [];
       for (const page of pages) {
-        page.isBest = false;
-        let shown = 0;
-        for (const { row, heading, sentence, text } of page.headings) {
-          const isHeading = holds(heading), isHit = words.length > 0 && holds(page.title + ' ' + text) && (isHeading || !holds(page.title));
-          row.hidden = !isHit;
-          // The sentence is shown where it is the reason for the hit.
-          if (sentence) sentence.hidden = isHeading;
-          if (isHit) shown += 1;
-          page.isBest = page.isBest || (isHit && isHeading);
-        }
         const isTitle = words.length > 0 && holds(page.title);
-        page.item.hidden = !shown && !isTitle;
-        // A page's link above its headings only says where they stand, unless its title holds the words.
-        page.link.dataset.isHit = String(isTitle);
-        page.isBest = page.isBest || isTitle;
-        found += shown + (isTitle ? 1 : 0);
+        // The best reason of a page: its title or a heading (3), a sentence (2), a file it cites (1).
+        page.reason = isTitle ? 3 : 0;
+        let shown = 0;
+        for (const { row, link, heading, sentence, text, cited } of page.headings) {
+          const isHeading = holds(heading), isSaid = words.length > 0 && holds(page.title + ' ' + text) && (isHeading || !isTitle), byFile = filesFor(cited, page.title + ' ' + text);
+          row.hidden = !isSaid && !byFile.length;
+          // The sentence is shown where it is the reason for the hit.
+          if (sentence) sentence.hidden = isHeading || !isSaid;
+          showFile(link, byFile);
+          if (row.hidden) continue;
+          shown += 1;
+          page.reason = Math.max(page.reason, !isSaid ? 1 : isHeading ? 3 : 2);
+        }
+        const byFile = filesFor(page.cited, page.title), isHit = isTitle || byFile.length > 0;
+        showFile(page.link, byFile);
+        page.item.hidden = !shown && !isHit;
+        // A page's link above its headings only says where they stand, unless the page itself is found.
+        page.link.dataset.isHit = String(isHit);
+        if (isHit) { page.reason = Math.max(page.reason, 1); found += 1; }
+        found += shown;
       }
-      // Pages whose title or heading holds the words come before those that only say them in a sentence.
-      hits.append(...pages.slice().sort((one, other) => Number(other.isBest) - Number(one.isBest) || one.order - other.order).map(({ item }) => item));
+      // Pages whose title or heading holds the words come first, then those that say them in a sentence, then those that cite a file with them.
+      hits.append(...pages.slice().sort((one, other) => other.reason - one.reason || one.order - other.order).map(({ item }) => item));
       hits.hidden = !found;
       chapters.hidden = found > 0;
       const sentence = !words.length ? '' : found ? found + (found === 1 ? ' match' : ' matches') : 'No heading matches.';
@@ -114,6 +165,12 @@ html[data-theme=dark]{color-scheme:dark;--bg:#17191c;--panel:#202328;--panel-2:#
   const headingSearch = document.querySelector('.heading-search');
   // A page whose list was taken out by hand keeps its other controls.
   if (headingSearch) searchHeadings(headingSearch);
+  // The page that is open stands in view in a list that is longer than its column.
+  const chapterColumn = document.querySelector('.chapters'), openPage = chapterColumn && chapterColumn.querySelector('.chapter-list [aria-current=page]');
+  if (openPage) {
+    const row = openPage.getBoundingClientRect(), column = chapterColumn.getBoundingClientRect(), upperEdge = headingSearch ? headingSearch.getBoundingClientRect().bottom : column.top;
+    if (row.top < upperEdge || row.bottom > column.bottom) chapterColumn.scrollTop += (row.top + row.bottom - upperEdge - column.bottom) / 2;
+  }
   const form = document.getElementById('qa-form');
   const response = document.getElementById('qa-response');
   // Register before the connected reader; reopening on a new submit never clears a saved answer on collapse.

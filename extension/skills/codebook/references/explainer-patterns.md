@@ -53,7 +53,7 @@ These are all patterns this version draws in a Wiki page. A figure of recorded v
 
 A flowchart and a sequence diagram go into the page's `diagrams`, as `references/deepwiki.md` says; the last example below is one. Every other pattern is a record.
 
-The page's entry in `codebook-wiki.json` gets `"explainers": { "version": 1, "records": [ … ] }` beside its `diagrams`, and its `contentHtml` gets one empty `<figure data-codebook-explainer="ID"></figure>` for each record, where the reader needs the answer. ID is the record's `id`.
+The page's figures file (`index.figures.json` for `index.html`) gets `"explainers": { "version": 1, "records": [ … ] }` beside its `diagrams`, and the page gets one empty `<figure data-codebook-explainer="ID"></figure>` for each record, where the reader needs the answer. ID is the record's `id`.
 
 Version 1 has the three patterns described below. Another reference file names the version its patterns need, and a field that came later says so here (**version 4**). Write the highest one a figure of the page needs.
 
@@ -68,7 +68,7 @@ Version 1 has the three patterns described below. Another reference file names t
 
 **Room for the reason.** A text that explains (`point`, `text`, `result`, `why`, `inferred` and their like) may have 2,000 characters. Write the whole reason with its condition and its exception, in as few words as that needs. A label inside a drawing is short because its place is; its field names the limit.
 
-**Cite a line** with `path`, `line` and `has`. `path` is the file from the project's root and stands in `includedSources`. `line` counts from 1. `has` is a piece copied from that line, 3 to 200 characters. Read the file with its line numbers first: Codebook compares the piece with the line, refuses the record when they differ and names the line where the piece stands.
+**Cite a line** with `path` and `has`. `path` is the file from the project's root. `has` is a piece copied from the line, 3 to 200 characters; Codebook finds the line. Give `line` too (it counts from 1) where the piece stands on several lines, where a record asks for `endLine`, for an item that has no `path` of its own (a callout, a step), and for lines of an earlier commit: Codebook compares the piece with that line, refuses the record when they differ and names the line where the piece stands.
 
 **Say only what the line shows.** When a row, a step or a callout also says what a framework or a library does with the line, or why somebody wrote it, add `inferred` with that reason. Codebook labels it as reasoning, and often it is what explains most. Check each item against this rule before you publish: does the cited line itself show what the words say?
 
@@ -154,19 +154,19 @@ One piece of code with a number at each line that matters, and the same numbers 
 
 ## A sequence diagram
 
-It stands in `diagrams`, not in `explainers`, and quotes the whole text of each cited line. `nodes` are the parts from left to right, `edges` the messages in their order.
+It stands in `diagrams`, not in `explainers`, and Codebook quotes each cited line below it. `nodes` are the parts from left to right, `edges` the messages in their order.
 
 ```json
 { "id": "no-answer", "kind": "sequence", "title": "What the command says when the station is silent",
   "caption": "The command still answers, with the last report it kept. That is why each report carries its hour.",
   "nodes": [
-    { "id": "main", "label": "main", "sources": [{ "path": "main.go", "line": 12, "endLine": 12, "quote": "func main() {" }] },
-    { "id": "station", "label": "station.Ask", "sources": [{ "path": "station/ask.go", "line": 20, "endLine": 20, "quote": "func Ask(place string) (Report, error) {" }] },
-    { "id": "kept", "label": "kept.Last", "sources": [{ "path": "kept/last.go", "line": 9, "endLine": 9, "quote": "func Last(place string) Report {" }] }],
+    { "id": "main", "label": "main", "sources": [{ "path": "main.go", "has": "func main()" }] },
+    { "id": "station", "label": "station.Ask", "sources": [{ "path": "station/ask.go", "has": "func Ask(place string)" }] },
+    { "id": "kept", "label": "kept.Last", "sources": [{ "path": "kept/last.go", "has": "func Last(place string)" }] }],
   "edges": [
-    { "id": "ask", "from": "main", "to": "station", "label": "asks for the weather", "kind": "call", "sources": [{ "path": "main.go", "line": 18, "endLine": 18, "quote": "\treport, err := station.Ask(place)" }] },
-    { "id": "fail", "from": "station", "to": "main", "label": "gives up", "kind": "return", "condition": "no answer within two seconds", "sources": [{ "path": "station/ask.go", "line": 27, "endLine": 27, "quote": "\t\treturn Report{}, err" }] },
-    { "id": "last", "from": "main", "to": "kept", "label": "takes the last report", "kind": "call", "sources": [{ "path": "main.go", "line": 20, "endLine": 20, "quote": "\t\treport = kept.Last(place)" }] }] }
+    { "id": "ask", "from": "main", "to": "station", "label": "asks for the weather", "kind": "call", "sources": [{ "path": "main.go", "has": "report, err := station.Ask(place)" }] },
+    { "id": "fail", "from": "station", "to": "main", "label": "gives up", "kind": "return", "condition": "no answer within two seconds", "sources": [{ "path": "station/ask.go", "line": 27, "has": "return Report{}, err" }] },
+    { "id": "last", "from": "main", "to": "kept", "label": "takes the last report", "kind": "call", "sources": [{ "path": "main.go", "has": "report = kept.Last(place)" }] }] }
 ```
 
 ## Before you publish

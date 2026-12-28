@@ -11,6 +11,7 @@ export const SKILL_REFERENCES: readonly `references/${string}.md`[] = [
   'references/browser-and-server-runs.md',
   'references/test-extension-script-runs.md',
   'references/deepwiki.md',
+  'references/wiki-check.md',
   'references/wiki-recovery.md',
   ...WIKI_FIGURE_REFERENCES.map(
     (name) => `references/${name.replace(/\.md$/, '')}.md` as const,

@@ -48,6 +48,7 @@ export const REQUIRED_PACKAGE_FILES = [
   'skills/codebook/references/browser-and-server-runs.md',
   'skills/codebook/references/test-extension-script-runs.md',
   'skills/codebook/references/deepwiki.md',
+  'skills/codebook/references/wiki-check.md',
   'skills/codebook/references/wiki-recovery.md',
   ...EXPLAINER_REFERENCES.map((name) => `skills/codebook/references/${name}`),
   'skills/codebook/references/explainer-recorded.md',
@@ -56,7 +57,10 @@ export const REQUIRED_PACKAGE_FILES = [
   'skills/codebook/render-wiki.mjs',
   'skills/codebook/render-wiki-diagrams.mjs',
   'skills/codebook/diagram-layout.mjs',
+  'skills/codebook/wiki-draft.mjs',
   ...EXPLAINER_MODULES.map((name) => `skills/codebook/${name}`),
+  // The same bundle as dist/wikiFigureSource.js, for an editor that copies the skill's folder alone and runs the publisher there.
+  'skills/codebook/wiki-figure-source.cjs',
   'skills/codebook/reader-shell.html',
   'THIRD_PARTY_NOTICES.md',
 ]

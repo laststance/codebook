@@ -8,13 +8,13 @@
  * Called by `render-wiki.mjs` for each page of a Wiki that has an `explainers` field.
  */
 import { EXPLAINER_FAMILIES, EXPLAINER_KINDS } from './explainer-families.mjs';
-import { behindGate, checkFields, createReport, element, elementCountOf, excerptOf, IDENTIFIER, isRecord, MASK, printed, TEXT_LIMITS, textOf } from './explainer-kit.mjs';
-import { contentIdsOf, figureSlotsOf, isFigureIdTaken, slotAncestorsOf, withFilledSlots } from './render-wiki-diagrams.mjs';
+import { behindGate, checkFields, createReport, element, elementCountOf, excerptOf, IDENTIFIER, isRecord, MASK, printed, TEXT_LIMITS, textOf, withOwnWordsDeclared } from './explainer-kit.mjs';
+import { contentIdsOf, figureSlotsOf, isEnglish, isFigureIdTaken, slotAncestorsOf, withFilledSlots } from './render-wiki-diagrams.mjs';
 
 /** The version of the `explainers` field this module knows. A family (`since`) or a field (`newerField` of `explainer-kit.mjs`) that is added later raises it, so an older Codebook tells a record it cannot know from a mistake ({@link isFromNewerCodebook}). */
 export const EXPLAINER_VERSION = 4;
 /** The attribute of the empty figure an agent writes where a figure belongs. */
-const EXPLAINER_SLOT = 'data-codebook-explainer';
+export const EXPLAINER_SLOT = 'data-codebook-explainer';
 /** Bounds of one page: the characters of all its records as JSON, and the elements Codebook draws for them. They protect the browser that opens the page and the size of its file; how many figures there are makes no difference to either, so nothing counts them. A page above them is refused with its number and the bound. */
 const PAGE_LIMITS = { characters: 100_000, elements: 6_000 };
 /** The characters, as JSON, that the records of a page may hold which only a newer Codebook knows: nobody can check them here, so the page keeps a few and not as much as its own figures. */
@@ -92,6 +92,37 @@ function pathsReadBy(explainers, read) {
 }
 /** Whether a hidden text is a part of the path of an indexed file: every page of a Wiki lists those. Called by {@link readBehindGate}. @example isPartOfPath('src/door', ['src/door.ts']) // => true */
 const isPartOfPath = (text, paths) => paths.some(path => [path, path.replace(/\.[^/.]+$/, '')].some(name => `/${name}/`.includes(`/${text.replace(/^[./]+|\/+$/g, '')}/`)));
+/** The gate of each page that is drawn, by what it reads with, and the field of figures it was made for. Read by {@link gatedOnPage}. */
+const gates = new WeakMap();
+/** Collects every source of a page and makes their one gate: the files its figures read, also those they reach by themselves, the earlier versions they show, and what else the page cites. Called by {@link readBehindGate} and {@link pageGuardOf}, so that figures, diagrams and links of a page hide the same. */
+function gatedOnPage(explainers, read) {
+  if (gates.get(read)?.explainers !== explainers || !gates.has(read)) {
+    const own = pathsReadBy(explainers, read).map(path => [path, read.sourceOf(path)]), earlier = read.earlierSources ?? [], all = [...own, ...earlier, ...read.furtherSources ?? []];
+    const [first, ...others] = all.map(([, source]) => source);
+    gates.set(read, { explainers, own, earlier, all, gate: first?.gateWith(others) });
+  }
+  return gates.get(read);
+}
+/**
+ * Tells what the parts of a page may show that no Explainer Pattern draws: the quotations and words of its diagrams, and the words its links were found by.
+ * Called by `render-wiki.mjs` for a page with figures.
+ * @param page - The page with its `explainers`.
+ * @param read - How the page's figures read its sources ({@link renderWikiExplainers}), with `furtherSources`, what else the page cites.
+ * @returns `hiddenLineOf(path, line, endLine)`: the first line of a range that may not be shown, undefined also for a file outside the index, which is refused where it is cited; `isHidden(text)`: whether a text repeats a hidden value.
+ * @example pageGuardOf(page, read).hiddenLineOf('src/env.ts', 1, 3) // => 2
+ */
+export function pageGuardOf({ explainers }, read) {
+  const { all, gate } = gatedOnPage(explainers, read), sources = new Map(all);
+  return {
+    hiddenLineOf: (path, line, endLine) => {
+      const source = sources.get(path);
+      if (source === undefined) return undefined;
+      const { shown } = source.behind(gate), at = source.raw.findIndex((text, index) => index >= line - 1 && index < endLine && shown[index] !== text);
+      return at === -1 ? undefined : at + 1;
+    },
+    isHidden: text => gate?.repeatIn(text, written => isPartOfPath(written, read.paths)) !== undefined,
+  };
+}
 /**
  * Puts the sources of a page behind one gate (`createFigureGate` of the extension): the values every source and every earlier version hides are worked out once, for all of them, and no kind reads a source another way.
  *
@@ -106,8 +137,7 @@ const isPartOfPath = (text, paths) => paths.some(path => [path, path.replace(/\.
  * - `isHidden(text)`: whether a text, whoever wrote it, repeats a hidden value
  */
 function readBehindGate(explainers, read) {
-  const earlier = read.earlierSources ?? [], own = pathsReadBy(explainers, read).map(path => [path, read.sourceOf(path)]);
-  const all = [...own, ...earlier], [first, ...others] = all.map(([, source]) => source), gate = first?.gateWith(others);
+  const { own, earlier, all, gate } = gatedOnPage(explainers, read);
   const shown = new Map(all.map(([, source]) => [source, source.behind(gate)])), nameOf = new Map(all.map(([name, source]) => [source.guarded(), name]));
   const viewsOf = entries => entries.map(([name, source]) => [name, shown.get(source)]), byPath = new Map(viewsOf(own));
   const namedBy = value => { const paths = new Set(filesNamedIn(value, path => byPath.has(path))); return own.filter(([path]) => paths.has(path)); };
@@ -279,13 +309,19 @@ function countedOf(record) {
   const { family, form } = EXPLAINER_KINDS.get(record.kind);
   return { citedPaths: citedPathsIn(record, form), family };
 }
+/** Makes the question whether a drawn text holds words of its record: it is a piece of one of the record's texts, as a wrapped name is, or it has one of them inside. Called by {@link renderWikiExplainers} for a page in another language than English. @example authoredBy({ title: '満潮の見張り' })('満潮') // => true */
+function authoredBy(record) {
+  // A name inside the record is drawn nowhere, so it says nothing about a drawn word.
+  const texts = textsIn(record, '', () => false).filter(({ place }) => !/(?:^|\.)id$/.test(place)).map(({ text }) => text);
+  return drawn => { const words = drawn.trim(); return texts.some(text => text.includes(words) || text.length > 2 && words.includes(text)); };
+}
 /**
  * Draws the Explainer Patterns of a page into their slots.
  *
  * The sources are first put behind one gate ({@link readBehindGate}). Every word is then checked against what they hide ({@link hiddenRepeatsIn}), whatever its version, before anything is drawn, kept or said about it. Then every record is checked and every cited line read, and one refusal names every place to correct. A record this version cannot know ({@link isFromNewerCodebook}) keeps its place with a notice and counts for nothing.
  * Called by `render-wiki.mjs` for each page, before its diagrams are drawn.
  *
- * @param page - The page's `contentHtml` with its slots, and its `explainers` field, if any.
+ * @param page - The page's `contentHtml` with its slots, its `explainers` field, if any, and the `language` its author writes in, if the Wiki names one.
  * @param sources - How to read a cited file: `sourceOf(path)` answers a file as `readFigureSource` of the extension reads it, or undefined for a file outside the index; `hrefOf(path, line)` answers the address of a line; `paths` lists every indexed file; `earlierOf(commit, path)` and `earlierSources` answer what {@link explainerEarlierOf} asked for.
  * @returns
  * - `contentHtml`: the content with its figures
@@ -295,7 +331,7 @@ function countedOf(record) {
  * @example
  * renderWikiExplainers({ contentHtml: '<p>Text</p>' }, read) // => { contentHtml: '<p>Text</p>', families: [], citedPaths: [] }
  */
-export function renderWikiExplainers({ contentHtml, explainers }, sources) {
+export function renderWikiExplainers({ contentHtml, explainers, language }, sources) {
   const { version, records, rest } = recordsOf(explainers), read = readBehindGate(explainers, sources);
   requireNone([...records.flatMap((record, index) => hiddenRepeatsIn(record, `records[${index}]`, read)), ...hiddenRepeatsIn(rest, 'explainers', read)], read.isHidden);
   const problems = slotProblemsOf(contentHtml, records.map(({ id }) => id)), figures = new Map(), counted = [];
@@ -305,7 +341,8 @@ export function renderWikiExplainers({ contentHtml, explainers }, sources) {
     problems.push(...found.map(sentence => `“${record.id}” ${sentence}`));
     if (!figure) continue;
     elements += elementCountOf(figure);
-    figures.set(record.id, printed(behindGate(figure, read.isHidden)));
+    const shown = behindGate(figure, read.isHidden);
+    figures.set(record.id, printed(isEnglish(language) ? shown : withOwnWordsDeclared(shown, authoredBy(record))));
     if (isNotice) newerCharacters += JSON.stringify(record).length;
     else counted.push(countedOf(record));
   }

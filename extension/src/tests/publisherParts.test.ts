@@ -16,9 +16,9 @@ import { writeSkillReferences } from './utils/writeSkillReferences'
 
 /** The extension root of this checkout, laid out as an installed VSIX; tests run from `dist/tests`. */
 const EXTENSION_ROOT = join(__dirname, '..', '..')
-/** What a module of the publisher loads: another module it imports, or a file it names by its place beside itself. */
+/** What a module of the publisher loads: another module it imports, or a file it names by its place beside itself (the first of several, which an installation has). */
 const LOADED_FILE =
-  /(?:from |new URL\()'(\.[^']+)'|^const \w+_FILE = '(\.[^']+)';$/gm
+  /(?:from |new URL\()'(\.[^']+)'|^const \w+_FILES? = \[?'(\.[^']+)'/gm
 
 /** Lists the files a module of the publisher loads, and those they load, by their path inside the installation. */
 async function filesLoadedBy(

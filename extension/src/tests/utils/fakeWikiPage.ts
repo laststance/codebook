@@ -74,6 +74,8 @@ class PageElement {
   scrollHeight = 0
   clientHeight = 0
   offsetTop = 0
+  /** Where the element's upper edge stands in the window, as a test places it. */
+  top = 0
 
   constructor(
     readonly tagName: string,
@@ -176,6 +178,9 @@ class PageElement {
   }
   getClientRects(): unknown[] {
     return [{}]
+  }
+  getBoundingClientRect(): { top: number } {
+    return { top: this.top }
   }
 
   append(...nodes: PageNode[]): void {
@@ -341,6 +346,8 @@ export type FakeWikiPageLoad = {
   isLoadedBeforeTheScript?: boolean
   /** The ids of headings the article's own content carries, in their order; none when omitted. A page published before the publisher kept such ids apart from the reader's may carry an id of the reader there. */
   articleHeadingIds?: string[]
+  /** Those of them that the list "On this page" does not name; it names every one when omitted. */
+  headingIdsOutsideTheOutline?: string[]
   /** The question form below the article, with the shell's theme button in the header; neither when omitted. */
   composer?: FakeWikiPageComposer
   /** The address of a started reader that answers the page's requests about the conversation; without one the conversation is empty. */
@@ -453,7 +460,10 @@ function buildComposer(composer: FakeWikiPageComposer): PageElement {
 }
 
 /** Builds the right rail of one layout. */
-function buildRail(layout: FakeWikiPageLayout): PageElement[] {
+function buildRail(
+  layout: FakeWikiPageLayout,
+  outlineIds: string[],
+): PageElement[] {
   const link = new PageElement(
     'a',
     {
@@ -467,7 +477,18 @@ function buildRail(layout: FakeWikiPageLayout): PageElement[] {
     { 'data-codebook-freshness': '', 'data-status': 'unknown' },
     ['Open from Codebook to check freshness'],
   )
-  const outline = new PageElement('nav', { 'aria-label': 'On this page' })
+  const outline = new PageElement('nav', { 'aria-label': 'On this page' }, [
+    new PageElement(
+      'ul',
+      { class: 'outline' },
+      outlineIds.map(
+        (id) =>
+          new PageElement('li', {}, [
+            new PageElement('a', { href: `#${id}` }, [`Section ${id}`]),
+          ]),
+      ),
+    ),
+  ])
   if (layout === 'no-rail') return []
   if (layout === 'link-without-freshness-label')
     return [new PageElement('aside', { class: 'right-rail' }, [link, outline])]
@@ -582,7 +603,12 @@ export async function openFakeWikiPage(
       ]),
       ...(load.composer ? [buildComposer(load.composer)] : []),
     ]),
-    ...buildRail(layout),
+    ...buildRail(
+      layout,
+      (load.articleHeadingIds ?? []).filter(
+        (id) => !load.headingIdsOutsideTheOutline?.includes(id),
+      ),
+    ),
   ])
   const root = new PageElement('html', {}, [head, body])
   const documentListeners = new Map<string, PageListener[]>()
@@ -743,6 +769,7 @@ export async function openFakeWikiPage(
         },
       },
       location,
+      innerHeight: 800,
       setTimeout: (callback: () => void, delayMs: number): number => {
         const id = clock.setTimeout(() => {
           pendingTimers.delete(id)

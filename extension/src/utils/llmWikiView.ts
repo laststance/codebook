@@ -68,7 +68,7 @@ export type LlmWikiViewOptions = {
   recordFailure: (message: string, cause: unknown) => void
   /** The trailing debounce of event-driven refreshes (ms). */
   debounceMs?: number
-  /** The poll interval while a run row is shown (ms). */
+  /** The poll interval while a run row or a stopped generation's kept pages are shown (ms). */
   pollMs?: number
 }
 
@@ -98,6 +98,14 @@ type LateWatch = {
   manifestWrittenAtMs: number | undefined
 }
 
+/** What a good read asks the view to look at again without a file event ({@link laterLookOf}). */
+type LaterLook = {
+  /** Whether a row is shown that can become untrue in silence, so the view polls. */
+  isPolled: boolean
+  /** When a draft that may still be written has rested, from the read on (ms). */
+  draftRestLeftMs: number | undefined
+}
+
 /** The editor's file watcher as the view holds it. */
 type HeldWatcher = {
   folder: string
@@ -116,7 +124,30 @@ function freshnessKeyOf(facts: ReadyFacts): string {
 }
 
 /**
- * Creates the LLM Wiki tree view: its data provider, its context keys, and the triggers that read its state again (this window's run, the Wiki files, the setting, trust, visibility and a poll while a run row is shown).
+ * Says what has to be looked at again although the watched Wiki files do not change: the marker of a window that died leaves no file event, and neither does a chat that goes on with a stopped generation's pages, or one that stops writing.
+ *
+ * Called for every good read; the view keeps its timers by the answer.
+ *
+ * @param facts - What the read found.
+ * @param next - The rows made of it.
+ * @returns Whether to poll, and how long a fresh draft still has to rest.
+ * @example laterLookOf({ kind: 'untrusted' }, { state: 'other', rows: [] }) // => { isPolled: false, draftRestLeftMs: undefined }
+ */
+function laterLookOf(
+  facts: LlmWikiViewFacts,
+  next: LlmWikiViewModel,
+): LaterLook {
+  if (facts.kind !== 'ready')
+    return { isPolled: false, draftRestLeftMs: undefined }
+  const isRunShown = next.rows.some((row) => LLM_WIKI_RUN_ROW_IDS.has(row.id))
+  return {
+    isPolled: isRunShown || facts.draft !== undefined,
+    draftRestLeftMs: facts.draftRestLeftMs,
+  }
+}
+
+/**
+ * Creates the LLM Wiki tree view: its data provider, its context keys, and the triggers that read its state again (this window's run, the Wiki files, the setting, trust, visibility, a poll while a run row or a stopped generation's kept pages are shown, and the time at which a draft that may still be written has rested).
  *
  * Why: the Activity Bar needs one place that shows the generated site's state and its next step; the rows are one pure function of one record of facts ({@link readLlmWikiViewState}), and this module only reads, compares and shows.
  * Trigger: `activate()` in `extension.ts` creates it once per window when the editor offers tree views.
@@ -154,8 +185,8 @@ export function createLlmWikiView(options: LlmWikiViewOptions): LlmWikiView {
     { promise: Promise<void>; settle: () => void } | undefined
   /** Whether the tree is shown; a hidden view runs no poll and no freshness check. */
   let isViewVisible = true
-  /** Whether the last good read showed a run row, so the poll goes on across a failed read's error row. */
-  let wasRunShownBeforeError = false
+  /** What the last good read asks to be looked at again; it outlasts a failed read, so the poll goes on across the error row. */
+  let laterLook: LaterLook = { isPolled: false, draftRestLeftMs: undefined }
   /** The key ({@link failureKeyOf}) of the last failure recorded in Output, per kind: `read` is cleared when a good model is shown, `freshness` when a freshness check succeeds, so a failure that persists across poll ticks is recorded once and a different one is recorded too. */
   const recordedFailureKeys: Record<'read' | 'freshness', string | undefined> =
     { read: undefined, freshness: undefined }
@@ -164,6 +195,8 @@ export function createLlmWikiView(options: LlmWikiViewOptions): LlmWikiView {
   /** The message the tree view shows now; the model's next one is written when the tree reads its root children ({@link show}). */
   let appliedMessage: string | undefined
   let pollTimer: NodeJS.Timeout | undefined
+  /** Fires once, when a draft that may still be written has rested. */
+  let draftRestTimer: NodeJS.Timeout | undefined
   let isDisposed = false
   let isWatcherBroken = false
   let watcher: HeldWatcher | undefined
@@ -230,17 +263,15 @@ export function createLlmWikiView(options: LlmWikiViewOptions): LlmWikiView {
     treeChanges.fire()
   }
 
-  /** Keeps the poll timer running exactly while the view is shown and a run row is shown, or the error row follows a read that showed one. */
+  /** Keeps the poll timer running exactly while the view is shown and the last good read asks for it, or a read failed that a resting draft waited for. */
   const keepPoll = (): void => {
-    if (isDisposed) return
-    const isRunShown = model.rows.some((row) =>
-      LLM_WIKI_RUN_ROW_IDS.has(row.id),
-    )
+    const { isPolled, draftRestLeftMs } = laterLook
     const isErrorShown = model.rows.some(
       (row) => row.id === LLM_WIKI_ERROR_ROW.id,
     )
     const isPollWanted =
-      isViewVisible && (isRunShown || (isErrorShown && wasRunShownBeforeError))
+      isViewVisible &&
+      (isPolled || (isErrorShown && draftRestLeftMs !== undefined))
     if (!isPollWanted) {
       clearInterval(pollTimer)
       pollTimer = undefined
@@ -249,6 +280,24 @@ export function createLlmWikiView(options: LlmWikiViewOptions): LlmWikiView {
     pollTimer ??= setInterval(() => {
       void refresh()
     }, pollMs).unref()
+  }
+
+  /** Sets the one look at the end of a fresh draft's rest, counted from the read just shown; without such a draft and while the view is hidden no timer waits. */
+  const keepDraftRestTimer = (): void => {
+    clearTimeout(draftRestTimer)
+    draftRestTimer = undefined
+    const draftRestLeftMs = shownReadyFacts?.draftRestLeftMs
+    if (!isViewVisible || draftRestLeftMs === undefined) return
+    draftRestTimer = setTimeout(() => {
+      void refresh()
+    }, draftRestLeftMs).unref()
+  }
+
+  /** Keeps both timers by what is shown now; called after each read and when the view is hidden. */
+  const keepTimers = (): void => {
+    if (isDisposed) return
+    keepPoll()
+    keepDraftRestTimer()
   }
 
   /** Asks for a refresh after the debounce; the last call always reads. */
@@ -582,7 +631,7 @@ export function createLlmWikiView(options: LlmWikiViewOptions): LlmWikiView {
     // lateWatch stays: a publication after one failed read is still a late publication.
     shownReadyFacts = undefined
     show({ state: 'other', rows: [LLM_WIKI_ERROR_ROW] })
-    keepPoll()
+    keepTimers()
   }
 
   /** Shows one read: the rows with the cached or `checking` freshness, then asks for the freshness check apart. */
@@ -595,10 +644,8 @@ export function createLlmWikiView(options: LlmWikiViewOptions): LlmWikiView {
     show(next)
     // A good model is shown: the read failure that stood is over, so the next one is recorded again.
     recordedFailureKeys.read = undefined
-    wasRunShownBeforeError = next.rows.some((row) =>
-      LLM_WIKI_RUN_ROW_IDS.has(row.id),
-    )
-    keepPoll()
+    laterLook = laterLookOf(nextFacts, next)
+    keepTimers()
     // No Wiki row shown (an attention cause hides it) means no freshness to read; a hidden view reads it when it is shown again.
     if (
       isViewVisible &&
@@ -647,7 +694,7 @@ export function createLlmWikiView(options: LlmWikiViewOptions): LlmWikiView {
       if (event.visible) void refresh()
       else {
         freshnessRequest = undefined
-        keepPoll()
+        keepTimers()
       }
     }),
     editor.workspace.onDidChangeConfiguration((event) => {
@@ -679,6 +726,7 @@ export function createLlmWikiView(options: LlmWikiViewOptions): LlmWikiView {
       debounceSettled?.settle()
       debounceSettled = undefined
       clearInterval(pollTimer)
+      clearTimeout(draftRestTimer)
       watcher?.dispose()
       for (const subscription of subscriptions) subscription.dispose()
     },

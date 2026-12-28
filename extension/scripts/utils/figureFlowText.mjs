@@ -52,8 +52,8 @@ function figureTools(page, options, { cases, errors }) {
  * Writes the text of the file the browser CLI loads to run the flow of one family of figures, as {@link readerDomFlowText} does for the main flow.
  *
  * Why a flow of its own: each family brings its cases in a file of its own (`scripts/wiki-figures/`), so two people who add a family change no common script, and each flow has the time limit of one.
- * Called by `wiki-reader-dom-qa.mjs` once for each family, after its main flow.
- * @param check - The family's cases, `(page, options, tools) => …`, with the tools of {@link figureTools}.
+ * Called by `wiki-reader-dom-qa.mjs` once for each family and once for the cases on finding the way (`scripts/wiki-way/`), after its main flow.
+ * @param check - The cases, `(page, options, tools) => …`, with the tools of {@link figureTools}.
  * @param options - What the cases need; it must survive `JSON.stringify`.
  * @returns The file's text.
  * @example

@@ -224,6 +224,11 @@ export async function buildPackage(
         if (!output) throw new Error(`Missing bundled entry: ${name}`)
         files.set(`dist/${name}.js`, Buffer.from(output.contents))
       }
+      // VS Code hands a chat a copy of the skill's folder, without the extension around it, and the chat runs the publisher there.
+      files.set(
+        'skills/codebook/wiki-figure-source.cjs',
+        files.get('dist/wikiFigureSource.js'),
+      )
       const bunScriptOutput = esmResult.outputFiles.find(
         (file) => file.path === join(stage, 'dist', 'bunScriptBootstrap.mjs'),
       )

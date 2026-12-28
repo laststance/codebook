@@ -172,6 +172,7 @@ test('generated Wiki reader serves published pages and answers an explicit same-
           ],
         },
       ],
+      explainedIn: [],
       notes: [],
       gaps: [],
       basis: '1 source',
@@ -512,6 +513,7 @@ test('a question whose editor model fails ends as a failed turn that keeps the q
       state: 'failed',
       blocks: [],
       sources: [],
+      explainedIn: [],
       notes: [],
       gaps: [],
       basis: '',
@@ -1580,11 +1582,13 @@ for (const code of ['EACCES', 'EINVAL'] as const)
 
 /** The scripts a page of the reader may run, by their hashes: a changed or a new one adds its line, and the older ones stay. */
 const SERVED_SCRIPT_HASHES = [
-  // The shell of four times.
+  // The shell of five times; since Cycle 0209 it has two scripts, the first of them in the head.
   'yZ7XQG21AcjN1eDrvBaukNy20JSJCNwWq5GLQSr8J3s=',
   'IQM/39cvrMJGhTu7L3jOcv4X2HfR2w4pg1fpcbs7+lE=',
   'GoGWOnobpjAQPs0FqLJ0VBDun38ornPsvhcQ6D2WJxI=',
   'rlXOXAU6GL3z297hQbhJwGffqesrVDcthGl7PGPsdKI=',
+  'Ev9FlG2ow6jTOdDV3N7XfasRFO6nfhkfaugjKDFySu4=',
+  'erzWsfPvWSeYYofg9/xp+qptva4KNuOfv342eXyXpyQ=',
   // One script for each family of figures, and the released one before it.
   'GGDgTJ/JBLbBX0GV8Cg8pUlsxnB7ebrcy2xa+L96gzw=',
   'bT4ApEK/4K5s53410Vw5UPbq382zMkK1zLk1g7ncxOY=',
@@ -5680,7 +5684,7 @@ test('a script file of the Wiki folder is served as plain text, a page that poin
 })
 
 // Value: protects=the shell's own script (the theme button, the offline note of the question form) on every page the reader serves, of this build and of the Wikis earlier builds published; fails_when=the reader's policy no longer names the hash of the script the bundled shell or the shell of 0.2.29.0 carries, so that script is refused and the page's theme button stops working, or a shell's script changes without its hash in the reader's list; why_new=Cycle 0046 /ship repeat review SC1: the shell's script runs by its hash instead of the nonce (D2 changed the bundled shell's script, so the two shells carry two scripts now); seam=none
-test('the reader’s policy names the hash of the one script the shell of this build carries and of the one the shell of 0.2.29.0 and every shell before it carries', async (context) => {
+test('the reader’s policy names the hashes of the two scripts the shell of this build carries and of the one the shell of 0.2.29.0 and every shell before it carries', async (context) => {
   // Arrange: the bundled shell, the shell of 0.2.29.0 kept beside the DOM check, and a reader of a one-page Wiki.
   const shells = await Promise.all(
     [
@@ -5730,7 +5734,10 @@ test('the reader’s policy names the hash of the one script the shell of this b
     },
     {
       scriptHashes: [
-        ['rlXOXAU6GL3z297hQbhJwGffqesrVDcthGl7PGPsdKI='],
+        [
+          'Ev9FlG2ow6jTOdDV3N7XfasRFO6nfhkfaugjKDFySu4=',
+          'erzWsfPvWSeYYofg9/xp+qptva4KNuOfv342eXyXpyQ=',
+        ],
         ['yZ7XQG21AcjN1eDrvBaukNy20JSJCNwWq5GLQSr8J3s='],
       ],
       policy: SERVED_PAGE_POLICY,

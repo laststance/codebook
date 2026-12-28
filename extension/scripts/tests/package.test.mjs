@@ -111,9 +111,9 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.equal(receipt.isolatedNodeNativeTestBootstrap, true)
   assert.equal(receipt.isolatedNodeNativeTestReporter, true)
   assert.equal(receipt.isolatedWikiFigure, true)
-  assert.equal(checked.extension.version, '0.2.205')
+  assert.equal(checked.extension.version, '0.2.206')
   assert.equal(checked.extension.apiVersion, '1.75')
-  assert.equal(checked.entries, 78)
+  assert.equal(checked.entries, 81)
   // The bundled extension resolves the Bun bootstrap beside dist/extension.js; a path with '..' (computed for dist/utils) would leave dist once bundled.
   assert.match(
     original.get('extension/dist/extension.js').toString('utf8'),
@@ -171,6 +171,7 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
     'browser-and-server-runs.md',
     'test-extension-script-runs.md',
     'deepwiki.md',
+    'wiki-check.md',
     ...EXPLAINER_REFERENCES,
     'explainer-recorded.md',
   ])
@@ -474,6 +475,25 @@ test('a VSIX whose search for secrets hides nothing fails the isolated load, nam
   assert.equal(
     failure?.actual.stdout,
     '["const token = &#39;low-entropy-sample&#39;"]',
+  )
+})
+
+// Value: protects=a Wiki written in VS Code's Copilot Chat, which runs the publisher from a copy of the skill's folder; fails_when=the folder lacks its own search for secrets, so every draft is refused there; why_new=Cycle 0209, seen in the first draft written by that chat; seam=loadBuiltExtension on the real archive's entries; no_claim=that VS Code copies the folder whole
+test('a VSIX whose skill folder cannot draw a figure on its own fails the isolated load', async () => {
+  // Arrange
+  const entries = new Map(original)
+  entries.delete('extension/skills/codebook/wiki-figure-source.cjs')
+
+  // Act
+  const failure = await loadBuiltExtension(entries).then(
+    () => undefined,
+    (error) => error,
+  )
+
+  // Assert
+  assert.equal(
+    failure?.message.split('\n')[0],
+    'The packaged Wiki publisher did not draw a figure from a copy of the skill folder alone.',
   )
 })
 

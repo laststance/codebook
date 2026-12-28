@@ -1,24 +1,26 @@
 import { flowLayoutOf, sequenceLayoutOf, TEXT } from './diagram-layout.mjs';
 
-/** Bounds of the diagram records, and `markupExcerpt`: how many characters of a page's content a refusal quotes from the place it names ({@link unreadMarkupOf}) or from the attribute value it names ({@link attributeScriptingClauseOf}). */
-const LIMITS = { diagrams: 24, nodes: 24, edges: 64, nodeLabel: 80, edgeLabel: 80, condition: 120, references: 8, markupExcerpt: 40 };
+/** Bounds of the diagram records; `markupExcerpt`: how many characters of a page's content a refusal quotes from the place it names ({@link unreadMarkupOf}) or from the attribute value it names ({@link addressFaultOf}); and `namedPlaces`: how many places of one kind it names ({@link firstPlacesOf}). */
+const LIMITS = { diagrams: 24, nodes: 24, edges: 64, nodeLabel: 80, edgeLabel: 80, condition: 120, references: 8, markupExcerpt: 40, namedPlaces: 20 };
 const EDGE_KINDS = new Set(['call', 'return', 'data', 'containment', 'branch', 'pending']);
 const IDENTIFIER = /^[A-Za-z][\w-]{0,63}$/;
 
 /** Escapes metadata shared by the page and diagram renderers. @example escapeHtml('<name>') // '&lt;name&gt;' */
 export const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 
-/** Rejects misspelled graph fields before rendering can silently ignore them. @example record({ id: 'a' }, ['id'], 'node') */
+/** Rejects misspelled graph fields before rendering can silently ignore them, and names them. @example record({ id: 'a' }, ['id'], 'A node') */
 function record(value, keys, context) {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw new Error(`Invalid ${context} fields.`);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${context} has to be an object with ${keys.join(', ')}.`);
+  const unknown = Object.keys(value).filter(key => !keys.includes(key));
+  if (unknown.length) throw new Error(`${context} has no field ${unknown.map(key => `“${key.slice(0, LIMITS.markupExcerpt)}”`).join(', ')}; its fields are ${keys.join(', ')}.`);
 }
 
-/** Bounds readable labels rather than truncating source meaning. @example text('Call service', 80, 'edge label') */
+/** Bounds readable labels rather than truncating source meaning. @example text('Call service', 80, 'The label of edge call') */
 function text(value, maximum, context) {
-  if (typeof value !== 'string' || !value.trim() || value.length > maximum || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value)) throw new Error(`Invalid ${context}; use 1–${maximum} characters.`);
+  if (typeof value !== 'string' || !value.trim() || value.length > maximum || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value)) throw new Error(`${context} needs 1–${maximum} characters${typeof value === 'string' && value.length > maximum ? `; it has ${value.length}` : ''}.`);
 }
 
-/** Whether a value is a list that holds something, and at most `maximum` entries. Called by {@link references} and {@link validateDiagram}. @example isFilledList([1], 2) // => true */
+/** Whether a value is a list that holds something, and at most `maximum` entries. Called by {@link references} and {@link validateFrame}. @example isFilledList([1], 2) // => true */
 const isFilledList = (value, maximum) => Array.isArray(value) && value.length > 0 && value.length <= maximum;
 /** Whether a citation names whole lines from 1 on, the last one not before the first. Called by {@link references}. @example hasLineRange({ line: 2, endLine: 4 }) // => true */
 const hasLineRange = ({ line, endLine }) => Number.isSafeInteger(line) && Number.isSafeInteger(endLine) && line >= 1 && endLine >= line;
@@ -26,9 +28,9 @@ const hasLineRange = ({ line, endLine }) => Number.isSafeInteger(line) && Number
 function references(values, context) {
   if (!isFilledList(values, LIMITS.references)) throw new Error(`${context} needs 1–${LIMITS.references} source references.`);
   for (const reference of values) {
-    record(reference, ['path', 'line', 'endLine', 'quote'], `${context} source`);
+    record(reference, ['path', 'line', 'endLine', 'quote'], `A source of ${context}`);
     if (!hasLineRange(reference)) throw new Error(`${context} needs an explicit source line range.`);
-    text(reference.quote, 8000, `${context} source quote`);
+    text(reference.quote, 8000, `The quotation of ${context}`);
   }
 }
 
@@ -36,34 +38,54 @@ function references(values, context) {
 const isNewId = (id, used) => typeof id === 'string' && IDENTIFIER.test(id) && !used.has(id);
 /** Whether a flow node names a place among the others, which is a hint and may be missing, as a number. Called by {@link validateNode}. @example isPlaceHint(undefined) // => true; isPlaceHint('2') // => false */
 const isPlaceHint = value => value === undefined || Number.isFinite(value);
-/** Refuses a node with other fields than its kind of diagram has, an id used before, or no evidence. Called by {@link validateDiagram}. @param nodeIds - The ids of the nodes before it, to which its own is added. */
+/** The form of an id, as a refusal tells it. */
+const ID_RULE = 'an id begins with a letter and holds letters, digits, “_” and “-”, at most 64.';
+/** The id by which a refusal names a node or an edge, also one that is no id. Called by {@link validateNode} and {@link validateEdge}. @example idOf({}) // => '(without id)' */
+const idOf = part => typeof part?.id === 'string' && part.id !== '' ? part.id.slice(0, LIMITS.nodeLabel) : '(without id)';
+/** Refuses a node with other fields than its kind of diagram has, an id used before, or no evidence. Called by {@link diagramProblemsOf}. @param nodeIds - The ids of the nodes before it, to which its own is added. */
 function validateNode(node, isFlow, nodeIds) {
-  record(node, isFlow ? ['id', 'label', 'row', 'column', 'sources'] : ['id', 'label', 'sources'], 'diagram node');
-  if (!isNewId(node.id, nodeIds)) throw new Error('Diagram node IDs must be safe and distinct.');
-  text(node.label, LIMITS.nodeLabel, 'node label'); references(node.sources, `Node ${node.id}`);
+  record(node, isFlow ? ['id', 'label', 'row', 'column', 'sources'] : ['id', 'label', 'sources'], `Node ${idOf(node)}`);
+  if (!isNewId(node.id, nodeIds)) throw new Error(`Node ${idOf(node)}: node ids have to be distinct; ${ID_RULE}`);
+  text(node.label, LIMITS.nodeLabel, `The label of node ${node.id}`); references(node.sources, `Node ${node.id}`);
   if (![node.row, node.column].every(isPlaceHint)) throw new Error(`Node ${node.id}: row and column are numbers, or left out; Codebook lays the flow out from its arrows.`);
   nodeIds.add(node.id);
 }
-/** Refuses an edge that joins an unknown node, has an id used before, no known kind, no evidence, or no condition where its kind needs one. Called by {@link validateDiagram}. */
+/** Refuses an edge that joins an unknown node, has an id used before, no known kind, no evidence, or no condition where its kind needs one. Called by {@link diagramProblemsOf}. */
 function validateEdge(edge, nodeIds, edgeIds) {
-  record(edge, ['id', 'from', 'to', 'label', 'kind', 'condition', 'sources'], 'diagram edge');
-  if (!isNewId(edge.id, edgeIds)) throw new Error('Diagram edge IDs must be safe and distinct.');
-  if (![edge.from, edge.to].every(id => nodeIds.has(id))) throw new Error(`Edge ${edge.id} references an unknown node.`);
-  if (!EDGE_KINDS.has(edge.kind)) throw new Error(`Edge ${edge.id} needs a supported relationship kind.`);
-  text(edge.label, LIMITS.edgeLabel, 'edge label'); references(edge.sources, `Edge ${edge.id}`);
-  if (edge.condition !== undefined || ['branch', 'pending'].includes(edge.kind)) text(edge.condition, LIMITS.condition, 'edge condition');
+  record(edge, ['id', 'from', 'to', 'label', 'kind', 'condition', 'sources'], `Edge ${idOf(edge)}`);
+  if (!isNewId(edge.id, edgeIds)) throw new Error(`Edge ${idOf(edge)}: edge ids have to be distinct; ${ID_RULE}`);
+  if (![edge.from, edge.to].every(id => nodeIds.has(id))) throw new Error(`Edge ${edge.id} references an unknown node: “from” and “to” name the ids of nodes of this diagram.`);
+  if (!EDGE_KINDS.has(edge.kind)) throw new Error(`Edge ${edge.id} needs a supported relationship kind: ${[...EDGE_KINDS].join(', ')}.`);
+  text(edge.label, LIMITS.edgeLabel, `The label of edge ${edge.id}`); references(edge.sources, `Edge ${edge.id}`);
+  if (edge.condition !== undefined || ['branch', 'pending'].includes(edge.kind)) text(edge.condition, LIMITS.condition, `The condition of edge ${edge.id}, which its kind “${edge.kind}” ${['branch', 'pending'].includes(edge.kind) ? 'has to have' : 'may have'},`);
   edgeIds.add(edge.id);
 }
-/** Validates explicit edge identity; node order never creates a relationship. @example validateDiagram({ id, title, caption, kind, nodes, edges }) */
-function validateDiagram(diagram) {
-  record(diagram, ['id', 'title', 'caption', 'kind', 'nodes', 'edges'], 'diagram');
-  if (!isNewId(diagram.id, new Set())) throw new Error('A diagram needs a safe unique id.');
-  text(diagram.title, 140, 'diagram title'); text(diagram.caption, 1000, 'diagram caption');
-  if (!['flow', 'sequence'].includes(diagram.kind)) throw new Error('Diagram kind must be flow or sequence.');
-  if (!isFilledList(diagram.nodes, LIMITS.nodes) || !Array.isArray(diagram.edges) || diagram.edges.length > LIMITS.edges) throw new Error('Split diagrams into at most 24 nodes and 64 edges.');
+/** Checks what a diagram says about itself, before its parts. Called by {@link diagramProblemsOf}. */
+function validateFrame(diagram) {
+  record(diagram, ['id', 'title', 'caption', 'kind', 'nodes', 'edges'], 'A diagram');
+  if (!isNewId(diagram.id, new Set())) throw new Error(`A diagram needs an id of its own; ${ID_RULE}`);
+  text(diagram.title, 140, 'Its title'); text(diagram.caption, 1000, 'Its caption');
+  if (!['flow', 'sequence'].includes(diagram.kind)) throw new Error('Its kind has to be flow or sequence.');
+  if (!isFilledList(diagram.nodes, LIMITS.nodes) || !Array.isArray(diagram.edges) || diagram.edges.length > LIMITS.edges) throw new Error(`It needs “nodes”, 1–${LIMITS.nodes}, and “edges”, at most ${LIMITS.edges}. Split a larger one by its meaning.`);
+}
+/** The sentence of a check that refuses, or undefined. Called by {@link diagramProblemsOf}. */
+const problemOf = check => { try { check(); } catch (error) { return error.message; } };
+/**
+ * Lists what is wrong with a diagram, so that a chat repairs all of it at once.
+ *
+ * Node order never creates a relationship: each edge names its own nodes, evidence and kind. Where a node is refused its edges are not looked at, since they would be refused for that node alone.
+ * Called by {@link renderWikiDiagrams} for each record.
+ *
+ * @param diagram - The record as its author wrote it.
+ * @returns A sentence for each problem; none for a diagram that can be drawn.
+ * @example diagramProblemsOf({ id: 'way', kind: 'tree', … }) // => ['Its kind has to be flow or sequence.']
+ */
+function diagramProblemsOf(diagram) {
+  const frame = problemOf(() => validateFrame(diagram));
+  if (frame !== undefined) return [frame];
   const nodeIds = new Set(), edgeIds = new Set();
-  for (const node of diagram.nodes) validateNode(node, diagram.kind === 'flow', nodeIds);
-  for (const edge of diagram.edges) validateEdge(edge, nodeIds, edgeIds);
+  const nodes = diagram.nodes.map(node => problemOf(() => validateNode(node, diagram.kind === 'flow', nodeIds))).filter(Boolean);
+  return nodes.length ? nodes : diagram.edges.map(edge => problemOf(() => validateEdge(edge, nodeIds, edgeIds))).filter(Boolean);
 }
 
 /** Emits escaped, visible SVG text, its lines around the middle of a box. Called by {@link nodeSvg} and {@link edgeSvg}. @example svgText(['Call'], { x: 0, y: 0, width: 60, height: 36 }) */
@@ -84,7 +106,7 @@ function edgeSvg({ edge, path, label }, prefix) {
   // The label interrupts its own arrow: the box behind it has the colour of the page.
   return `<g data-edge-id="${edge.id}" data-from="${edge.from}" data-to="${edge.to}" data-kind="${edge.kind}" role="group" aria-label="${escapeHtml(meaningOf(edge))}"><path d="${path}" fill="none" stroke="var(--link)" stroke-width="1.5"${dashed} marker-end="url(#${prefix}-arrow)"/>${svgBox(label.box, 'fill="var(--bg)"')}${svgText(label.lines, label.box)}</g>`;
 }
-/** Draws a laid out diagram: the lifelines of a sequence below everything, then the arrows, then the nodes. Called by {@link renderWikiDiagrams}. @returns The SVG's content with its width and height. */
+/** Draws a laid out diagram: the lifelines of a sequence below everything, then the arrows, then the nodes. Called by {@link figureOf}. @returns The SVG's content with its width and height. */
 function drawingSvg(diagram, prefix) {
   const { boxes, arrows, lifelines = [], width, height } = diagram.kind === 'flow' ? flowLayoutOf(diagram) : sequenceLayoutOf(diagram);
   const lines = lifelines.map(({ x, from, to }) => `<path d="M${x} ${from} V${to}" stroke="var(--border)" stroke-dasharray="4 4"/>`);
@@ -95,7 +117,7 @@ function drawingSvg(diagram, prefix) {
 const COMMENT = /<!--(?:-?>|[\s\S]*?(?:--!?>|$))/;
 /** A start tag of authored HTML, read up to the `>` that ends it as a browser reads it: a quoted attribute value may hold a `>`, and a `<` inside the tag is a character of it (a bare attribute value `<!--` starts no comment). Text and an escaped code example hold no `<` before a letter, so they are never read as a tag. */
 const START_TAG = /<[A-Za-z][^>"']*(?:(?:"[^"]*"|'[^']*')[^>"']*)*>/;
-/** A comment or a start tag of authored HTML, the two things {@link withAttributeValues} and {@link scriptingClauseOf} tell apart from text. A comment is passed over whole, so an element inside it is no element of the page. */
+/** A comment or a start tag of authored HTML, the two things {@link withAttributeValues} and {@link scriptingClausesOf} tell apart from text. A comment is passed over whole, so an element inside it is no element of the page. */
 const COMMENT_OR_START_TAG = new RegExp(`${COMMENT.source}|${START_TAG.source}`, 'g');
 /** White space inside a tag is what a browser separates at there: tab, line feed, form feed, carriage return and space. Another space character (a no-break space) is a character of a name or of a bare value, so the patterns below name these five and never JavaScript's wider class. */
 /** One attribute of a start tag, read in the order a browser reads them: what stands before its name (spaces, a slash, or nothing after a closing quote), its name, and, when it has a value, its equals sign and the value in double quotes, in single quotes or bare. */
@@ -105,13 +127,13 @@ const CHARACTER_REFERENCE = /&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|(amp|lt|gt|quot|apos
 const NAMED_CHARACTERS = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 /** The character a numeric reference names; the replacement character for a number that names none. Called by {@link attributeText}. @example referencedCharacter('45', 10) // => '-' */
 const referencedCharacter = (digits, radix) => { const codePoint = Number.parseInt(digits, radix); return codePoint > 0 && codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : '�'; };
-/** Reads an attribute value as a browser does: every character reference becomes its character, so an id or an address written with an entity compares as the text it means. Called by {@link withAttributeValues} and {@link attributeScriptingClauseOf}. @example attributeText('a&amp;b.html#qa&#45;form') // => 'a&b.html#qa-form' */
+/** Reads an attribute value as a browser does: every character reference becomes its character, so an id or an address written with an entity compares as the text it means. Called by {@link withAttributeValues} and {@link addressFaultOf}. @example attributeText('a&amp;b.html#qa&#45;form') // => 'a&b.html#qa-form' */
 const attributeText = value => value.replace(CHARACTER_REFERENCE, (_reference, decimal, hexadecimal, name) => NAMED_CHARACTERS[name] ?? referencedCharacter(decimal ?? hexadecimal, decimal === undefined ? 16 : 10));
 /** An attribute's value as written, in whichever of the three forms {@link ATTRIBUTE} matched it. Called by {@link withAttributeValues} and {@link attributesOf}. @example writtenValue(undefined, 'a', undefined) // => 'a' */
 const writtenValue = (double, single, bare) => double ?? single ?? bare;
 /** What the publisher reads exactly as a browser does at a `<` of authored HTML, tried at that `<` alone: a comment that ends; an end tag; a start tag (the first group; the slash that closes it at once, if it has one, is the second) whose attributes are separated by spaces or follow a closing quote and whose values are quoted, or bare without a character a browser takes for an error there (a quotation mark, `<`, `=` or a backtick); or a `<` before a character that starts no tag, which is text. Anything else at a `<` (`<?`, `<!` without `--`, a CDATA section, a quote that is no attribute's value, a tag or a quoted value that never ends, an end tag with an attribute) a browser reads by rules this publisher does not follow. */
 const READ_EXACTLY = /<!--(?:-?>|[\s\S]*?--!?>)|<\/[A-Za-z][A-Za-z0-9:._-]*[\t\n\f\r ]*>|(<[A-Za-z][A-Za-z0-9:._-]*(?:(?:[\t\n\f\r ]+|(?<=["']))[^\t\n\f\r "'<>/=]+(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r "'<>=`]+))?)*[\t\n\f\r ]*(\/?)>)|<(?![A-Za-z!/?])/y;
-/** The attributes of a start tag as {@link ATTRIBUTE} reads them: for each its name in lower case and its value as written (an empty text without one). Called by {@link isTagReadExactly} and {@link tagScriptingClauseOf}. @example attributesOf('<h2 id="a" hidden>') // => [['id', 'a'], ['hidden', '']] */
+/** The attributes of a start tag as {@link ATTRIBUTE} reads them: for each its name in lower case and its value as written (an empty text without one). Called by {@link isTagReadExactly} and {@link tagFaultsOf}. @example attributesOf('<h2 id="a" hidden>') // => [['id', 'a'], ['hidden', '']] */
 const attributesOf = tag => [...tag.slice(tag.search(/[\t\n\f\r />]/)).matchAll(ATTRIBUTE)].map(([, , name, , double, single, bare]) => [name.toLowerCase(), writtenValue(double, single, bare) ?? '']);
 /** Whether an id is written so that the publisher reads the text a browser reads: plain, or with the character references {@link attributeText} reads. Another reference (`&lowbar;`, or `&#45` without its semicolon) a browser turns into a character the publisher would not see. An ampersand that can begin no reference is text for both: before a digit of `&#` or `&#x` a browser reads a number, and a name of its table of references has two characters at least and begins with a letter, so `&` before one letter or digit and then something else (`q&a`, `R&D`), before a digit, or before any other character begins none. Whether two or more letters and digits after `&` begin a name only the table can tell, which this publisher does not carry: such an id is refused, and the refusal says to write `&` as `&amp;`. Called by {@link isTagReadExactly}. @example isIdReadExactly('qa&#45;form') // => true; isIdReadExactly('q&a') // => true; isIdReadExactly('qa&#45form') // => false; isIdReadExactly('a&lowbar;b') // => false */
 const isIdReadExactly = id => !/&(?:#[0-9]|#[xX][0-9a-fA-F]|[A-Za-z][A-Za-z0-9])/.test(id.replace(CHARACTER_REFERENCE, ''));
@@ -318,9 +340,40 @@ export const withInlineCode = html => {
   }
   return written + textBefore(html.length);
 };
+/**
+ * Takes elements out of authored HTML: their tags, and of some of them all they hold.
+ * Why: a page is refused for these elements, and what goes with them (an attribute, a tag that never closes, the text of a script) is no second mistake of its author.
+ * Called by the page renderer before its other checks of such a page. Each `<` is read once, as in {@link unbalancedClauseOf}.
+ * @param html - Content that {@link unreadMarkupOf} let through.
+ * @param names - The elements, in lower case.
+ * @param heldNames - Those of them whose content goes too; one that is never closed loses its tag alone.
+ * @returns The content without them.
+ * @example withoutElements('<main><p>a</p></main><style>p{}</style>', new Set(['main', 'style']), new Set(['style'])) // => '<p>a</p>'
+ */
+export const withoutElements = (html, names, heldNames) => {
+  let kept = '', from = 0, inside;
+  for (const { name, isStart, index, end } of tagsNamed(html, names)) {
+    // Inside such an element only its own end counts.
+    if (inside !== undefined && (isStart || name !== inside)) continue;
+    if (inside === undefined) kept += html.slice(from, index);
+    from = end;
+    inside = inside === undefined && isStart && heldNames.has(name) ? name : undefined;
+  }
+  return kept + html.slice(from);
+};
+/** Lists the tags of some elements in authored HTML, in their order. Called by {@link withoutElements}. @example tagsNamed('<p>a</p><i>b</i>', new Set(['p'])) // => [{ name: 'p', isStart: true, index: 0, end: 3 }, { name: 'p', isStart: false, index: 4, end: 8 }] */
+function tagsNamed(html, names) {
+  const tags = [];
+  for (let index = html.indexOf('<'), end; index !== -1; index = html.indexOf('<', end)) {
+    const [markup, startTag] = readAt(html, index), name = /^<\/?[A-Za-z]/.test(markup) ? nameOf(markup) : undefined;
+    end = index + markup.length;
+    if (names.has(name)) tags.push({ name, isStart: startTag !== undefined, index, end });
+  }
+  return tags;
+}
 /** Takes Markdown's backticks around code out of a text that shows no markup: a title, an entry of an outline or the words in a drawing. Called by `renderWikiPages` and {@link withPlainLabels}. @example withoutCodeMarks('How `save` ends') // => 'How save ends' */
 export const withoutCodeMarks = text => text.replace(CODE_SPAN, '$1');
-/** The schemes an address in a page's content may name for any place: the web's and mail's. Any other (`javascript:`, `data:`, `file:` …) is refused by {@link scriptingClauseOf}, except Codebook's own editor addresses ({@link CODEBOOK_ADDRESS_STARTS}). */
+/** The schemes an address in a page's content may name for any place: the web's and mail's. Any other (`javascript:`, `data:`, `file:` …) is refused by {@link scriptingClausesOf}, except Codebook's own editor addresses ({@link CODEBOOK_ADDRESS_STARTS}). */
 const ADDRESS_SCHEMES = new Set(['http', 'https', 'mailto']);
 /** How Codebook's own addresses start in the four editors, which the reader binds to the editor that serves the page: an address of the editors' schemes is accepted only under Codebook's authority, never another extension's URI handler or the editor's file handler (`vscode://file/…`). */
 const CODEBOOK_ADDRESS_STARTS = ['vscode://laststance.codebook/', 'cursor://laststance.codebook/', 'devin://laststance.codebook/', 'antigravity-ide://laststance.codebook/'];
@@ -337,21 +390,11 @@ const ADDRESS_ATTRIBUTES = new Set(['href', 'src', 'action', 'formaction', 'xlin
 const CONTENT_ATTRIBUTES = new Set(['id', 'class', 'href', 'alt', 'title', 'width', 'height', 'colspan', 'rowspan', 'scope', 'headers', 'lang', 'dir', 'role', 'open', 'start', 'reversed', 'datetime', 'cite', 'data-codebook-diagram', 'data-codebook-explainer']);
 /** The attributes {@link CONTENT_ATTRIBUTES} allows, as the refusal of another one names them. */
 const CONTENT_ATTRIBUTE_LIST = 'id, class, href, alt, title, width, height, colspan, rowspan, scope, headers, lang, dir, role, aria-*, open, start, reversed, datetime, cite, data-codebook-diagram and data-codebook-explainer, and src on an image';
-/** Whether a page's content may give an element an attribute: one of {@link CONTENT_ATTRIBUTES}, an `aria-` attribute, or `src` on an image (`<img>`, or `<image>`, which a browser reads as `<img>`). Called by {@link allowlistClauseOf}. @example isAllowedAttribute('img', 'src') // => true; isAllowedAttribute('p', 'style') // => false */
+/** Whether a page's content may give an element an attribute: one of {@link CONTENT_ATTRIBUTES}, an `aria-` attribute, or `src` on an image (`<img>`, or `<image>`, which a browser reads as `<img>`). Called by {@link attributeFaultOf}. @example isAllowedAttribute('img', 'src') // => true; isAllowedAttribute('p', 'style') // => false */
 const isAllowedAttribute = (tag, name) => CONTENT_ATTRIBUTES.has(name) || name.startsWith('aria-') || (name === 'src' && ['img', 'image'].includes(tag));
-/** The clause a refusal of an attribute an article does not need ends with ({@link isAllowedAttribute}); called by {@link tagScriptingClauseOf}. @returns The clause, or undefined for an attribute a page may carry. @example allowlistClauseOf('p', ['style', 'color:red']) // => 'must give its elements only the attributes an article needs (…): its <p> holds style.' */
-const allowlistClauseOf = (tag, [name]) => isAllowedAttribute(tag, name) ? undefined : `must give its elements only the attributes an article needs (${CONTENT_ATTRIBUTE_LIST}): its <${tag}> holds ${name}.`;
-/** The first clause `clauseOf` gives an attribute of a tag, in the order the tag writes them; called by {@link tagScriptingClauseOf}. @example firstClauseOf([['style', '']], ([name]) => name) // => 'style' */
-const firstClauseOf = (attributes, clauseOf) => {
-  for (const attribute of attributes) {
-    const clause = clauseOf(attribute);
-    if (clause !== undefined) return clause;
-  }
-  return undefined;
-};
 /** What no address may hold, whatever it names: a number reference after the publisher read the ones it reads (`&#58` without its semicolon, which a browser reads as a colon wherever it stands), or two slashes or backslashes in any mix at its start (`//host/x`, `\\\\host\\share\\x`, `/\\host/x`), which a page opened from disk on Windows reads as a network path (`file://host/…`): an image there fetches it over SMB without a click and may send the learner's NTLM credentials. Called by {@link isAcceptedAddress}. */
 const REFUSED_IN_ANY_ADDRESS = /&#|^[/\\]{2}/;
-/** Whether {@link attributeScriptingClauseOf} accepts one address, its character references read by {@link attributeText}, as a browser reads it: without the spaces and control characters at its ends and without any tab or line break in it. Without a colon before its first slash, question mark or number sign it is a relative path or a fragment, unless a reference this publisher does not read stands there, which a browser may read as a colon or a tab: a named one with its semicolon (`&colon;`, `&Tab;`). A number without its semicolon (`&#58`) a browser reads too, wherever it stands, and its `#` would end the part the colon is looked for in, so an address that holds `&#` after its references were read is refused. A name without a semicolon a browser reads only from its short table of old names, none of which is a colon, a letter or a space, so `a&b.html` is a path. @example isAcceptedAddress('pages/flow.html#start') // => true; isAcceptedAddress('a&b.html') // => true; isAcceptedAddress('java\tscript:run()') // => false; isAcceptedAddress('javascript&colon;run()') // => false; isAcceptedAddress('javascript&#58run()') // => false; isAcceptedAddress('\\\\host\\share\\x.png') // => false */
+/** Whether {@link addressFaultOf} accepts one address, its character references read by {@link attributeText}, as a browser reads it: without the spaces and control characters at its ends and without any tab or line break in it. Without a colon before its first slash, question mark or number sign it is a relative path or a fragment, unless a reference this publisher does not read stands there, which a browser may read as a colon or a tab: a named one with its semicolon (`&colon;`, `&Tab;`). A number without its semicolon (`&#58`) a browser reads too, wherever it stands, and its `#` would end the part the colon is looked for in, so an address that holds `&#` after its references were read is refused. A name without a semicolon a browser reads only from its short table of old names, none of which is a colon, a letter or a space, so `a&b.html` is a path. @example isAcceptedAddress('pages/flow.html#start') // => true; isAcceptedAddress('a&b.html') // => true; isAcceptedAddress('java\tscript:run()') // => false; isAcceptedAddress('javascript&colon;run()') // => false; isAcceptedAddress('javascript&#58run()') // => false; isAcceptedAddress('\\\\host\\share\\x.png') // => false */
 const isAcceptedAddress = address => {
   const read = withoutAddressEdgeControls(address).replace(/[\t\n\r]/g, '');
   const [head] = read.split(/[/?#]/), schemeEnd = head.indexOf(':');
@@ -366,7 +409,7 @@ export const withoutAddressEdgeControls = address => {
   while (end > start && /[\x00-\x20]/.test(address[end - 1])) end--;
   return address.slice(start, end);
 };
-/** The addresses one attribute value holds: for `srcset` the address of each candidate, split at every comma, so a comma inside an address can only add a refusal; the whole value otherwise. Called by {@link attributeScriptingClauseOf}. @example addressesOf('srcset', 'small.png 1x, large.png 2x') // => ['small.png', 'large.png'] */
+/** The addresses one attribute value holds: for `srcset` the address of each candidate, split at every comma, so a comma inside an address can only add a refusal; the whole value otherwise. Called by {@link addressFaultOf}. @example addressesOf('srcset', 'small.png 1x, large.png 2x') // => ['small.png', 'large.png'] */
 const addressesOf = (name, text) => name === 'srcset' ? text.split(',').map(candidate => candidate.trim().split(/[\t\n\f\r ]/)[0]) : [text];
 /** The named references a browser reads in an attribute value whose character is ASCII, with their semicolon; every other name it knows stands for a character outside ASCII, which can be no letter, digit, colon, slash or white space of an address, so such a reference is left as written, which judges alike. The reader decodes a value with `decodeHTMLAttribute` of the `entities` package (`browserAttributeText.ts`), by the HTML standard's whole table; this skill keeps to Node's built-ins, so it holds the part of that table an address can need. The two read every reference whose character is ASCII alike, and ASCII is all an address, a scheme or a keyword can hold: the standard's 2,125 names hold 46 that stand for ASCII characters, these, and a number below 128 names the same character in both. They part only outside ASCII: a number of the C1 range is its Windows-1252 character for the reader and the replacement character here. */
 const ASCII_NAMED_REFERENCES = { 'Tab;': '\t', 'NewLine;': '\n', 'excl;': '!', 'quot;': '"', 'QUOT;': '"', 'num;': '#', 'dollar;': '$', 'percnt;': '%', 'amp;': '&', 'AMP;': '&', 'apos;': "'", 'lpar;': '(', 'rpar;': ')', 'ast;': '*', 'midast;': '*', 'plus;': '+', 'comma;': ',', 'period;': '.', 'sol;': '/', 'colon;': ':', 'semi;': ';', 'lt;': '<', 'LT;': '<', 'equals;': '=', 'gt;': '>', 'GT;': '>', 'quest;': '?', 'commat;': '@', 'lsqb;': '[', 'lbrack;': '[', 'bsol;': '\\', 'rsqb;': ']', 'rbrack;': ']', 'Hat;': '^', 'lowbar;': '_', 'UnderBar;': '_', 'grave;': '`', 'DiacriticalGrave;': '`', 'lcub;': '{', 'lbrace;': '{', 'verbar;': '|', 'vert;': '|', 'VerticalLine;': '|', 'rcub;': '}', 'rbrace;': '}', 'fjlig;': 'fj' };
@@ -398,7 +441,7 @@ const legacyCharacters = (run, next) => {
 };
 /** The characters of a named reference as a browser reads it in an attribute value: one of {@link ASCII_NAMED_REFERENCES}, or a name a browser reads without its semicolon ({@link legacyCharacters}); `undefined` to leave it as written. Called by {@link browserText}. @example browserName('sol;', 'h') // => '/' */
 const browserName = (run, next) => Object.hasOwn(ASCII_NAMED_REFERENCES, run) ? ASCII_NAMED_REFERENCES[run] : legacyCharacters(run, next);
-/** Reads an attribute value as a browser's tokenizer reads it ({@link browserNumber}, {@link browserName}), a raw NUL as the replacement character, where {@link attributeText} reads only the references the publisher writes: `/&sol;host/x` is `//host/x` for a browser. Called by {@link addressClauseOf}. @example browserText('/&sol;host/x') // => '//host/x' */
+/** Reads an attribute value as a browser's tokenizer reads it ({@link browserNumber}, {@link browserName}), a raw NUL as the replacement character, where {@link attributeText} reads only the references the publisher writes: `/&sol;host/x` is `//host/x` for a browser. Called by {@link addressFaultOf}. @example browserText('/&sol;host/x') // => '//host/x' */
 export const browserText = written => written.replace(/\0/g, '\uFFFD').replace(BROWSER_REFERENCE, (reference, digits, run, offset) => digits === undefined ? browserName(run, written[offset + reference.length]) ?? reference : browserNumber(digits));
 /** Whether a numeric reference falls in the C1 range (0x80–0x9F), which browsers decode via Windows-1252 while {@link browserText} maps to U+FFFD. */
 const isC1NumericReference = digits => {
@@ -422,29 +465,33 @@ const isUnreadReferenceMatch = (written, match) => {
 export const hasUnreadBrowserReference = written =>
   [...written.matchAll(BROWSER_REFERENCE)].some(match => isUnreadReferenceMatch(written, match));
 
-/** The clause a refusal of an address attribute ends with when one of its addresses names another scheme than {@link ADDRESS_SCHEMES}, is no Codebook address ({@link CODEBOOK_ADDRESS_STARTS}) or is a network path, read as the publisher reads it ({@link attributeText}) or as a browser does ({@link browserText}); called by {@link attributeScriptingClauseOf}. @returns The clause, or undefined for an attribute that is no address or leads nowhere else. @example addressClauseOf('a', 'href', 'javascript:run()') // => 'must link only to … its <a> holds href="javascript:run()".' */
-const addressClauseOf = (tag, name, written) => ADDRESS_ATTRIBUTES.has(name) && [attributeText(written), browserText(written)].some(text => !addressesOf(name, text).every(isAcceptedAddress))
-  ? `must link only to a relative path, a #fragment, an http, https or mailto address, or Codebook’s own vscode://laststance.codebook/, cursor://laststance.codebook/, devin://laststance.codebook/ or antigravity-ide://laststance.codebook/ address: its <${tag}> holds ${name}="${written.slice(0, LIMITS.markupExcerpt).replace(/[\t\n\f\r ]+/g, ' ')}".`
+/** What is wrong with an address attribute when one of its addresses names another scheme than {@link ADDRESS_SCHEMES}, is no Codebook address ({@link CODEBOOK_ADDRESS_STARTS}) or is a network path, read as the publisher reads it ({@link attributeText}) or as a browser does ({@link browserText}). Called by {@link attributeFaultOf} and by the page renderer, which tells no second fault of such an address. @returns The rule and the place, or undefined for an attribute that is no address or leads nowhere else. @example addressFaultOf('a', 'href', 'javascript:run()').place // => 'its <a> holds href="javascript:run()"' */
+export const addressFaultOf = (tag, name, written) => ADDRESS_ATTRIBUTES.has(name) && [attributeText(written), browserText(written)].some(text => !addressesOf(name, text).every(isAcceptedAddress))
+  ? { rule: 'must link only to a relative path, a #fragment, an http, https or mailto address, or Codebook’s own vscode://laststance.codebook/, cursor://laststance.codebook/, devin://laststance.codebook/ or antigravity-ide://laststance.codebook/ address', place: `its <${tag}> holds ${name}="${written.slice(0, LIMITS.markupExcerpt).replace(/[\t\n\f\r ]+/g, ' ')}"` }
   : undefined;
-/** The clause a refusal of one attribute of a start tag ends with: an event attribute, or an address of another scheme ({@link addressClauseOf}); called by {@link tagScriptingClauseOf}. @returns The clause, or undefined for an attribute that runs no script and leads nowhere else. @example attributeScriptingClauseOf('a', 'href', 'javascript:run()') // => 'must link only to … its <a> holds href="javascript:run()".' */
-const attributeScriptingClauseOf = (tag, name, written) => {
-  if (name.startsWith('on')) return `must contain article sections, not a document, form or script: its <${tag}> holds the event attribute ${name}.`;
-  return addressClauseOf(tag, name, written);
+/** What is wrong with one attribute of a start tag: it is an event attribute, it holds an address of another scheme ({@link addressFaultOf}), or an article does not need it ({@link isAllowedAttribute}). Called by {@link tagFaultsOf}. @returns The rule it breaks and its place, or undefined for an attribute a page may carry. @example attributeFaultOf('p', ['style', 'color:red']).place // => 'its <p> holds style' */
+const attributeFaultOf = (tag, [name, written]) => {
+  if (name.startsWith('on')) return { rule: 'must contain article sections, not a document, form or script', place: `its <${tag}> holds the event attribute ${name}` };
+  const address = addressFaultOf(tag, name, written);
+  if (address !== undefined || isAllowedAttribute(tag, name)) return address;
+  return { rule: `must give its elements only the attributes an article needs (${CONTENT_ATTRIBUTE_LIST})`, place: `its <${tag}> holds ${name}` };
 };
-/** The clause a refusal of one start tag ends with, for its first attribute that {@link attributeScriptingClauseOf} refuses; called by {@link scriptingClauseOf}. @example tagScriptingClauseOf('<img src="flow.png" onerror="run()">') // => 'must contain article sections, not a document, form or script: its <img> holds the event attribute onerror.' */
-const tagScriptingClauseOf = markup => {
-  const tag = markup.slice(1, markup.search(/[\t\n\f\r />]/)).toLowerCase(), attributes = attributesOf(markup);
-  // A script or a foreign address of any attribute is named first; an attribute an article does not need after.
-  return firstClauseOf(attributes, ([name, written]) => attributeScriptingClauseOf(tag, name, written)) ?? firstClauseOf(attributes, attribute => allowlistClauseOf(tag, attribute));
+/** What is wrong with the attributes of one start tag. Called by {@link scriptingClausesOf}. @example tagFaultsOf('<img src="flow.png" onerror="run()">').length // => 1 */
+const tagFaultsOf = markup => {
+  const tag = markup.slice(1, markup.search(/[\t\n\f\r />]/)).toLowerCase();
+  return attributesOf(markup).map(attribute => attributeFaultOf(tag, attribute)).filter(Boolean);
 };
-/** Says where a page's content would run script of its own or lead elsewhere than a page, the web, mail or Codebook in the editor: an attribute whose name starts with `on` (an event attribute, with or without a value), and an address in {@link ADDRESS_ATTRIBUTES} that names another scheme than {@link ADDRESS_SCHEMES} and is no Codebook address ({@link CODEBOOK_ADDRESS_STARTS}). Without this, markup an agent writes when a repository's text steers it would run script on the reader's origin, which may ask the editor's model. Start tags alone are read, with their character references, as {@link withAttributeValues} reads them; a comment and the text, an escaped code example included, are passed over. Called by the page renderer after {@link unbalancedClauseOf} let the content through. @returns The clause the refusal ends with, naming the element and its attribute, or undefined for content that runs no script. @example scriptingClauseOf('<img src="flow.png" onerror="run()">') // => 'must contain article sections, not a document, form or script: its <img> holds the event attribute onerror.' */
-export const scriptingClauseOf = html => {
+/** Names the first {@link LIMITS}.namedPlaces of the places a refusal is about, and the number of the others. Called by {@link scriptingClausesOf} and, for the elements an article must not hold, by the page renderer. @example firstPlacesOf(['it holds <form>', '<main>']) // => 'it holds <form>, <main>' */
+export const firstPlacesOf = places => `${places.slice(0, LIMITS.namedPlaces).join(', ')}${places.length > LIMITS.namedPlaces ? ` and ${places.length - LIMITS.namedPlaces} more` : ''}`;
+/** Says where a page's content would run script of its own, lead elsewhere than a page, the web, mail or Codebook in the editor, or give an element an attribute an article does not need: an attribute whose name starts with `on` (an event attribute, with or without a value), an address in {@link ADDRESS_ATTRIBUTES} that names another scheme than {@link ADDRESS_SCHEMES} and is no Codebook address ({@link CODEBOOK_ADDRESS_STARTS}), and one outside {@link CONTENT_ATTRIBUTES}. Without this, markup an agent writes when a repository's text steers it would run script on the reader's origin, which may ask the editor's model. Start tags alone are read, with their character references, as {@link withAttributeValues} reads them; a comment and the text, an escaped code example included, are passed over. Called by the page renderer after {@link unreadMarkupOf} let the content through. @returns For each rule that is broken the clause its refusal ends with, naming every different element with its attribute, so that the author corrects them together; none for content that runs no script. @example scriptingClausesOf('<img src="flow.png" onerror="run()">') // => ['must contain article sections, not a document, form or script: its <img> holds the event attribute onerror.'] */
+export const scriptingClausesOf = html => {
+  const placesByRule = new Map();
   for (const [markup] of html.matchAll(COMMENT_OR_START_TAG)) {
     // A comment opens no element.
-    const clause = markup.startsWith('<!--') ? undefined : tagScriptingClauseOf(markup);
-    if (clause !== undefined) return clause;
+    if (markup.startsWith('<!--')) continue;
+    for (const { rule, place } of tagFaultsOf(markup)) placesByRule.set(rule, (placesByRule.get(rule) ?? new Set()).add(place));
   }
-  return undefined;
+  return [...placesByRule].map(([rule, places]) => `${rule}: ${firstPlacesOf([...places])}.`);
 };
 /** The quote a changed attribute value is printed in: the author's single quotes, and double quotes otherwise, also where the author wrote the value bare, because the changed text may hold a space, which would end a bare value. Called by {@link withAttributeValues}. @example quoteOf('a') // => "'"; quoteOf(undefined) // => '"' */
 const quoteOf = single => single === undefined ? '"' : "'";
@@ -461,14 +508,14 @@ export const withAttributeValues = (html, rewrite) => html.replace(COMMENT_OR_ST
     return rewritten === text ? attribute : `${lead}${name}${equals}${quoteOf(single)}${escapeHtml(rewritten)}${quoteOf(single)}`;
   });
 });
-/** Lists the ids the elements of authored HTML carry, as a browser reads them: from start tags alone, with character references read. Called by {@link renderWikiDiagrams} for the ids a diagram generates, and by the page renderer for a page's outline and for the ids the reader uses itself. @example contentIdsOf('<h2 id="flow">Flow</h2><p id=note>…</p><!-- <p id="old"> --><code>&lt;p id="shown"&gt;</code>') // => Set { 'flow', 'note' } */
+/** Lists the ids the elements of authored HTML carry, as a browser reads them: from start tags alone, with character references read. Called by {@link slotProblemsOf} for the ids a diagram generates, and by the page renderer for a page's outline and for the ids the reader uses itself. @example contentIdsOf('<h2 id="flow">Flow</h2><p id=note>…</p><!-- <p id="old"> --><code>&lt;p id="shown"&gt;</code>') // => Set { 'flow', 'note' } */
 export const contentIdsOf = html => {
   const ids = new Set();
   withAttributeValues(html, (name, value) => { if (name === 'id') ids.add(value); return value; });
   return ids;
 };
 /** The attribute of the empty figure an agent writes where a diagram belongs. */
-const DIAGRAM_SLOT = 'data-codebook-diagram';
+export const DIAGRAM_SLOT = 'data-codebook-diagram';
 /**
  * Builds the pattern of an empty figure slot whose attribute names a record; its second group is the record's id.
  * Called by {@link slotMarkupOf} for diagrams and for Explainer Patterns (`explainer-patterns.mjs`), so both read a slot alike.
@@ -533,42 +580,73 @@ export function slotAncestorsOf(html, attribute) {
 }
 /** Whether an element of the content carries the id of a generated figure, or one that starts like the ids inside it. Called for each figure by {@link renderWikiDiagrams} and `renderWikiExplainers`. @example isFigureIdTaken(['codebook-diagram-4-flow-title'], 'codebook-diagram-4-flow') // => true */
 export const isFigureIdTaken = (contentIds, figureId) => contentIds.some(id => id === figureId || id.startsWith(`${figureId}-`));
-/** A diagram record with the words of its drawing as a drawing shows them: without Markdown's backticks around code. Its caption is article text and keeps them ({@link withInlineCode}). Called by {@link renderWikiDiagrams} for a record {@link validateDiagram} accepted. */
+/** A diagram record with the words of its drawing as a drawing shows them: without Markdown's backticks around code. Its caption is article text and keeps them ({@link withInlineCode}). Called by {@link figureOf} for a record in which {@link diagramProblemsOf} found nothing wrong. */
 const withPlainLabels = diagram => {
   const plain = part => ({ ...part, label: withoutCodeMarks(part.label), ...(part.condition === undefined ? {} : { condition: withoutCodeMarks(part.condition) }) });
   return { ...diagram, title: withoutCodeMarks(diagram.title), nodes: diagram.nodes.map(plain), edges: diagram.edges.map(plain) };
 };
-/** The list under a drawing: what each node and each arrow says, with the source lines it stands on. Called by {@link renderWikiDiagrams}. @param resolveReference - Answers a citation's link after it compared the quote with the source. */
-async function evidenceOf(diagram, resolveReference) {
+/** Whether what an author writes needs no other language than Codebook's own words, which are English; so it is for a Wiki that names none. Called by {@link figureOf} and `renderWikiExplainers`. @example isEnglish('en-GB') // => true */
+export const isEnglish = (language = 'en') => /^en(?:-|$)/i.test(language);
+/** The most characters of one line of cited code that a page shows. A minified or generated line holds thousands, and nobody reads past them to the next one; the link beside the code opens the whole line. Read by {@link shownQuote} and by `CODE_LIMITS` of the figures. */
+export const MOST_LINE_CHARACTERS = 400;
+/** What stands behind a line that is cut. It is text and no decoration, so somebody who copies the line, or hears it, learns that it goes on. Called by {@link shownQuote} and by `cutNote` of the figures. @example cutNoteOf(3214) // => ' [cut: this line has 3,214 characters]' */
+export const cutNoteOf = length => ` [cut: this line has ${length.toLocaleString('en-US')} characters]`;
+/** A piece of a line without the half of a character that a cut left at one of its ends. Called wherever a line is cut. @example withoutHalfCharacters('a\ud83d') // => 'a' */
+export const withoutHalfCharacters = piece => piece.replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g, '');
+/** The quotation of a citation as HTML, a very long line cut with a note of its length ({@link MOST_LINE_CHARACTERS}). Called by {@link evidenceOf}. @example shownQuote('a < b') // => 'a &lt; b' */
+const shownQuote = quote => quote.split('\n').map(line => line.length <= MOST_LINE_CHARACTERS ? escapeHtml(line) : `${escapeHtml(withoutHalfCharacters(line.slice(0, MOST_LINE_CHARACTERS - 1)))}…<i class="line-cut" lang="en">${cutNoteOf(line.length)}</i>`).join('\n');
+/** The list under a drawing: what each node and each arrow says, with the source lines it stands on. Called by {@link figureOf}. @param resolveReference - Answers a citation's link after it compared the quote with the source. @param problems - Takes what is wrong with a citation; the ones after it are looked at all the same. */
+async function evidenceOf(diagram, resolveReference, problems) {
   const labels = new Map(diagram.nodes.map(({ id, label }) => [id, label])), entries = [];
   for (const element of [...diagram.nodes, ...diagram.edges]) {
     const links = [];
-    for (const reference of element.sources) links.push(`${await resolveReference(reference, true)}<pre><code>${escapeHtml(reference.quote)}</code></pre>`);
+    for (const reference of element.sources) {
+      const link = await resolveReference(reference, true).catch(error => { problems.push(error.message); });
+      links.push(`${link}<pre><code>${shownQuote(reference.quote)}</code></pre>`);
+    }
     const meaning = 'from' in element ? `${labels.get(element.from)} → ${labels.get(element.to)}: ${meaningOf(element)}` : element.label;
     entries.push(`<li><strong>${escapeHtml(meaning)}</strong><div>${links.join('')}</div></li>`);
   }
   return entries.join('');
 }
-/** Replaces exact article slots after verifying each graph's cited source through the page resolver. The slots, the elements that carry the slot attribute and the ids of the content are read from the content's start tags, never from its text or its comments. @example await renderWikiDiagrams(page, resolveReference) */
+/** The id of a printed diagram; the ids inside it begin with it. The length keeps one diagram's ids from starting like another's. Called by {@link slotProblemsOf} and {@link figureOf}. @example diagramFigureIdOf('flow') // => 'codebook-diagram-4-flow' */
+const diagramFigureIdOf = id => `codebook-diagram-${id.length}-${id}`;
+/** Splits the diagrams of a page into those that can be drawn and what is wrong with the others. Called by {@link renderWikiDiagrams}. */
+function drawableIn(diagrams) {
+  const drawable = [], problems = [];
+  for (const [index, record] of diagrams.entries()) {
+    const found = diagramProblemsOf(record);
+    problems.push(...found.map(problem => `Diagram ${typeof record?.id === 'string' ? record.id : index + 1}: ${problem}`));
+    if (!found.length) drawable.push(record);
+  }
+  return { drawable, problems };
+}
+/** Says why the diagrams of a page do not fit the figure slots of its content, once every record has its form. Called by {@link renderWikiDiagrams}. @returns The sentence, or none where each diagram has one slot of its own. */
+function slotProblemsOf(diagrams, slots, contentHtml) {
+  const contentIds = [...contentIdsOf(contentHtml)], ids = new Set(diagrams.map(({ id }) => id));
+  if (ids.size !== diagrams.length || slots.some(slot => !ids.has(slot)) || new Set(slots).size !== slots.length) return ['Diagram IDs and slots must match exactly once.'];
+  // The ids the elements of the content really carry: an id a code example or a comment only shows collides with nothing.
+  return diagrams.some(({ id }) => isFigureIdTaken(contentIds, diagramFigureIdOf(id))) ? ['Article IDs must not collide with generated diagram IDs.'] : [];
+}
+/** Prints one diagram as a figure: its drawing, its caption and its sources. Called by {@link renderWikiDiagrams} for a record in which {@link diagramProblemsOf} found nothing wrong. @param tools - `language` of the page, and `resolveReference` and `problems` as {@link evidenceOf} takes them. */
+async function figureOf(record, { language, resolveReference, problems }) {
+  const diagram = withPlainLabels(record), prefix = diagramFigureIdOf(diagram.id), graph = drawingSvg(diagram, prefix);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${graph.width}" height="${graph.height}" viewBox="0 0 ${graph.width} ${graph.height}" role="img" aria-labelledby="${prefix}-title"><title id="${prefix}-title">${escapeHtml(diagram.title)}</title><defs><marker id="${prefix}-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="var(--link)"/></marker></defs>${graph.content}</svg>`;
+  return `<figure class="codebook-diagram" id="${prefix}"><div class="diagram-canvas" tabindex="0" role="region" aria-label="${escapeHtml(diagram.title)}">${svg}</div><figcaption>${withInlineCode(escapeHtml(diagram.caption))}</figcaption><details><summary${isEnglish(language) ? '' : ' lang="en"'}>Diagram relationships and sources</summary><ul>${await evidenceOf(diagram, resolveReference, problems)}</ul></details></figure>`;
+}
+/** Replaces exact article slots after verifying each graph's cited source through the page resolver. The slots, the elements that carry the slot attribute and the ids of the content are read from the content's start tags, never from its text or its comments. @throws Naming everything that is wrong with the diagrams of the page at once. @example await renderWikiDiagrams(page, resolveReference) */
 export async function renderWikiDiagrams(page, resolveReference) {
   const diagrams = page.diagrams ?? [];
   if (!Array.isArray(diagrams) || diagrams.length > LIMITS.diagrams) throw new Error('A Wiki page supports at most 24 diagrams.');
   const { ids: slots, hasCommentedSlot, attributeCount } = figureSlotsOf(page.contentHtml, DIAGRAM_SLOT);
   // A commented slot would hide its generated figure from the learner, also in a comment that never ends.
   if (hasCommentedSlot) throw new Error('Diagram figure slots must not be inside HTML comments.');
-  if (attributeCount !== slots.length || slots.length !== diagrams.length) throw new Error('Every diagram needs exactly one empty figure slot.');
-  // The ids the elements of the content really carry: an id a code example or a comment only shows collides with nothing.
-  const ids = new Set(), rendered = new Map(), contentIds = [...contentIdsOf(page.contentHtml)];
-  for (const record of diagrams) {
-    validateDiagram(record);
-    const diagram = withPlainLabels(record);
-    if (ids.has(diagram.id) || slots.filter(slot => slot === diagram.id).length !== 1) throw new Error('Diagram IDs and slots must match exactly once.');
-    ids.add(diagram.id);
-    const prefix = `codebook-diagram-${diagram.id.length}-${diagram.id}`;
-    if (isFigureIdTaken(contentIds, prefix)) throw new Error('Article IDs must not collide with generated diagram IDs.');
-    const graph = drawingSvg(diagram, prefix);
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${graph.width}" height="${graph.height}" viewBox="0 0 ${graph.width} ${graph.height}" role="img" aria-labelledby="${prefix}-title"><title id="${prefix}-title">${escapeHtml(diagram.title)}</title><defs><marker id="${prefix}-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="var(--link)"/></marker></defs>${graph.content}</svg>`;
-    rendered.set(diagram.id, `<figure class="codebook-diagram" id="${prefix}"><div class="diagram-canvas" tabindex="0" role="region" aria-label="${escapeHtml(diagram.title)}">${svg}</div><figcaption>${withInlineCode(escapeHtml(diagram.caption))}</figcaption><details><summary>Diagram relationships and sources</summary><ul>${await evidenceOf(diagram, resolveReference)}</ul></details></figure>`);
-  }
+  // Everything is told at once, each with its diagram.
+  const { drawable, problems } = drawableIn(diagrams), rendered = new Map(), hasOtherCount = attributeCount !== slots.length || slots.length !== diagrams.length;
+  if (hasOtherCount) problems.push('Every diagram needs exactly one empty figure slot.');
+  // An id that is refused cannot match its slot either, so that is told once the records have their form.
+  else if (!problems.length) problems.push(...slotProblemsOf(diagrams, slots, page.contentHtml));
+  for (const record of drawable) rendered.set(record.id, await figureOf(record, { language: page.language, resolveReference, problems }));
+  if (problems.length) throw new Error([...new Set(problems)].join('\n  '));
   return withFilledSlots(page.contentHtml, DIAGRAM_SLOT, rendered);
 }

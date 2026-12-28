@@ -3,7 +3,7 @@
  *
  * It knows no family and no page: a family's module (`explainer-lines.mjs`, `explainer-models.mjs`, …) imports from here, `explainer-families.mjs` lists the families, and `explainer-patterns.mjs` reads a page's records with that list. A new family changes nothing here, unless it needs a check or a part of a drawing that others need as well.
  */
-import { escapeHtml } from './render-wiki-diagrams.mjs';
+import { cutNoteOf, escapeHtml, MOST_LINE_CHARACTERS, withoutHalfCharacters } from './render-wiki-diagrams.mjs';
 
 /**
  * Bounds of a record's texts, in characters.
@@ -20,7 +20,7 @@ export const PIECE_MIN = 3;
  * Bounds of shown code: the most lines a figure shows as one piece (`shown`) and lights at once (`lit`), the lines shown around lit ones, and the characters shown of one line.
  * They keep the code beside the words that explain it: `lit` is about what a window shows without scrolling, `shown` five times as much, which a reader still finds their way in. A larger piece is refused with the last line that fits. Figures that leave lines out by themselves have no such bound; the elements of a page end them.
  */
-export const CODE_LIMITS = { shown: 200, lit: 40, around: 2, line: 240 };
+export const CODE_LIMITS = { shown: 200, lit: 40, around: 2, line: MOST_LINE_CHARACTERS };
 /** The most parts that stand side by side in a drawing, each with its name above a lane of its own. In the width of an article eight lanes keep about four letters' width each, enough for a name that wraps; with more, names and arrows run into each other. */
 export const MOST_LANES = 8;
 /** Stands for the largest number of a list that needs none of its own: the characters and the elements a page may hold (`explainer-patterns.mjs`) end it. */
@@ -231,7 +231,7 @@ export function checkPlace(item, place, read, report, needsReason = true) {
 /** The elements every figure may be drawn with; a family adds its own with {@link elementWith}. */
 const TAGS = ['a', 'b', 'button', 'code', 'figcaption', 'figure', 'i', 'li', 'ol', 'p', 'div', 'pre', 'span', 'strong', 'table', 'tbody', 'td', 'th', 'thead', 'tr', 'wbr'];
 /** The attributes every drawn element may carry. None holds a style or runs a script, and `href` takes only the address the caller makes for a cited line. */
-const ATTRIBUTES = ['aria-disabled', 'aria-hidden', 'aria-labelledby', 'aria-live', 'class', 'colspan', 'data-condition', 'data-control', 'data-count', 'data-explainer', 'data-go', 'data-line', 'data-move', 'data-note', 'data-panel', 'data-press', 'data-said', 'data-step', 'data-when', 'hidden', 'href', 'id', 'scope', 'type'];
+const ATTRIBUTES = ['aria-disabled', 'aria-hidden', 'aria-labelledby', 'aria-live', 'class', 'colspan', 'data-condition', 'data-control', 'data-count', 'data-explainer', 'data-go', 'data-line', 'data-move', 'data-note', 'data-panel', 'data-press', 'data-said', 'data-step', 'data-when', 'hidden', 'href', 'id', 'lang', 'scope', 'type'];
 /** What no family may add: an element that loads or runs something, and an attribute that holds a style, an address or a script. */
 const REFUSED_TAG = /^(?:script|style|link|meta|base|iframe|object|embed|form|img|image|use|foreignobject|animate.*|set)$/i, REFUSED_ATTRIBUTE = /^(?:on|style$|src|href$|xlink|action$|formaction$|srcdoc$|ping$|target$)/i;
 /** The elements that hold nothing and have no end tag. */
@@ -298,6 +298,27 @@ export function behindGate(node, isHidden) {
   drawnElements.add(shown);
   return shown;
 }
+/** Says whose words an element holds: `own` for Codebook's alone, `author` where the record's stand among them, undefined for none. Code belongs to nobody's language. Called by {@link withOwnWordsDeclared}. @example wordsOwnerOf(element('b', {}, 'Reasoning'), () => false) // => 'own' */
+function wordsOwnerOf(node, isAuthored) {
+  if (!drawnElements.has(node)) return !/\p{L}/u.test(node) ? undefined : isAuthored(String(node)) ? 'author' : 'own';
+  if (node.tag === 'code') return undefined;
+  const owners = node.children.map(child => wordsOwnerOf(child, isAuthored));
+  return owners.includes('author') ? 'author' : owners.find(Boolean);
+}
+/**
+ * Declares the words Codebook itself puts into a figure (“Reasoning”, “Next”) as English, for a page in another language: a screen reader then changes its voice for them, and a browser its font.
+ * Called by `explainer-patterns.mjs` for every figure of such a page. A text that holds the author's words too keeps the language of the page.
+ * @param isAuthored - Whether a text holds words of the record.
+ * @returns The figure with `lang` on the outermost elements whose words are all Codebook's.
+ * @example withOwnWordsDeclared(element('p', {}, element('b', {}, 'Reasoning'), ' 時刻は世界時'), text => text.includes('時刻')) // draws <p><b lang="en">Reasoning</b> 時刻は世界時</p>
+ */
+export function withOwnWordsDeclared(node, isAuthored) {
+  const owner = drawnElements.has(node) ? wordsOwnerOf(node, isAuthored) : undefined;
+  if (owner === undefined) return node;
+  const declared = Object.freeze(owner === 'own' ? { ...node, attributes: { ...node.attributes, lang: 'en' } } : { ...node, children: node.children.map(child => withOwnWordsDeclared(child, isAuthored)) });
+  drawnElements.add(declared);
+  return declared;
+}
 /** The number of elements of a drawn figure, for the bound of a page. Called by `explainer-patterns.mjs`. @example elementCountOf(element('p', {}, element('b', {}, 'a'))) // => 2 */
 export const elementCountOf = node => drawnElements.has(node) ? 1 + node.children.reduce((sum, child) => sum + elementCountOf(child), 0) : 0;
 /** The longest name that stays on one line in a table or a list. */
@@ -325,23 +346,23 @@ function placeOf(text, piece) {
  * Cuts a very long line so that the piece a figure cites of it, or the place where it changed, stays in view.
  * Called by {@link shownLinesOf}.
  * @param piece - The cited piece, or the number of characters before the place; undefined for a line of which the start is shown.
- * @example cutLine('a'.repeat(300), undefined).length // => 240
+ * @example cutLine('a'.repeat(500), undefined).length // => 400
  */
 function cutLine(text, piece) {
   const most = CODE_LIMITS.line, width = most - 2;
   if (text.length <= most) return text;
   const { start, end } = typeof piece === 'number' ? { start: piece, end: piece + 1 } : placeOf(text, piece);
-  if (!start || end < most) return `${text.slice(0, most - 1)}…`;
+  if (!start || end < most) return `${withoutHalfCharacters(text.slice(0, most - 1))}…`;
   // The piece stands in the middle, or as far right as the line's end lets it.
   const from = Math.min(start, Math.max(1, Math.round((start + end - width) / 2)), text.length - width);
-  return `…${text.slice(from, from + width)}${from + width < text.length ? '…' : ''}`;
+  return `…${withoutHalfCharacters(text.slice(from, from + width))}${from + width < text.length ? '…' : ''}`;
 }
 /**
  * Reads lines of a file as a figure shows them: possible secrets hidden, the indentation they share taken off, a very long line cut around the piece the figure cites.
  * Called by {@link codeOf} and by the source column of {@link drawDecisionTable}.
  * @param shown - The file's lines, already with possible secrets hidden.
  * @param cited - What has to stay in view of these lines, each with `line` and the cited piece as `has`, or with `at`, the number of characters before the place.
- * @returns Each line with its number.
+ * @returns Each line with its number; one that is cut also with `wholeLength`, the characters the line has in its file, which {@link cutNote} says behind it.
  * @example shownLinesOf(['a', '  b', '    c'], 2, 3, []) // => [{ number: 2, text: 'b' }, { number: 3, text: '  c' }]
  */
 export function shownLinesOf(shown, first, last, cited) {
@@ -350,14 +371,20 @@ export function shownLinesOf(shown, first, last, cited) {
   return lines.map((line, index) => {
     const number = first + index;
     const { has, at } = cited.find(item => item.line === number) ?? {};
-    return { number, text: cutLine(line.slice(shared).trimEnd(), at === undefined ? has : Math.max(0, at - shared)) };
+    const own = line.slice(shared).trimEnd();
+    return { number, text: cutLine(own, at === undefined ? has : Math.max(0, at - shared)), ...(own.length > CODE_LIMITS.line ? { wholeLength: line.length } : {}) };
   });
 }
+/** Says behind a cut line how long it is; nothing behind a whole one. Called wherever a line of {@link shownLinesOf} is drawn. @example cutNote({ number: 2, text: 'b' }) // => undefined */
+export const cutNote = ({ wholeLength }) => wholeLength === undefined ? undefined : element('i', { class: 'line-cut', lang: 'en' }, cutNoteOf(wholeLength));
+/** The same as one text, for a line that a figure moves as a whole. Called by the drawing of a Parsons Problem. @example cutText({ text: 'a…', wholeLength: 900 }) // => 'a… [cut: this line has 900 characters]' */
+export const cutText = ({ text, wholeLength }) => wholeLength === undefined ? text : text + cutNoteOf(wholeLength);
 /** Draws lines of code. `lineOf` gives a line its class, attributes and mark; an entry with `leftOut` stands for so many lines that are not shown, and says it. Called by {@link drawNumberedCallouts} and {@link drawCodeStepTour}. @example codeOf(lines, () => ({ class: 'xp-line' })) */
-export const codeOf = (lines, lineOf) => element('pre', { class: 'xp-code' }, element('code', {}, lines.map(({ number, text, leftOut }) => {
+export const codeOf = (lines, lineOf) => element('pre', { class: 'xp-code' }, element('code', {}, lines.map(line => {
+  const { number, text, leftOut } = line;
   if (leftOut) return element('span', { class: 'xp-cut' }, `⋯ ${leftOut} lines not shown\n`);
   const { mark, ...attributes } = lineOf(number);
-  return element('span', { 'data-line': number, ...attributes }, mark, `${text}\n`);
+  return element('span', { 'data-line': number, ...attributes }, mark, text, cutNote(line), '\n');
 })));
 /** Draws the lines something cites, lit, with a few lines around them. Called by the drawing of a tour's step and of what a sketch shows. @param cited - `path`, `line`, `has` and, for several lines, `endLine`. @example codeAround(read, { path: 'tide.rs', line: 12, has: 'Tide::High' }) */
 export function codeAround(read, cited) {
