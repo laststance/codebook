@@ -1481,10 +1481,10 @@ test('Cursor Wiki update starts its project-bound agent without leaving an unsen
     assert.equal(agentRuns.length, 1)
     assert.equal(agentRuns[0]?.root, projectRoot)
     assert.match(agentRuns[0]?.prompt ?? '', /\/codebook Update LLM Wiki/)
-    // The request is the one of a folder without Git: no commit hash is asked for.
+    // The request is the one of a folder without Git.
     assert.match(
       agentRuns[0]?.prompt ?? '',
-      / every includedSources sha256 equals the file on disk\. This folder has no Git repository: record no revision and do not create one\. /,
+      / for 20 minutes\. Do not create a Git repository\. /,
     )
     assert.deepEqual(chatCommands, [])
     assert.match(

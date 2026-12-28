@@ -11,6 +11,7 @@
  *
  * --language, --topic   what GitHub's search filters by; one of them is required
  * --path                a regular expression that one file's path in the repository has to match; may be repeated
+ * --files               how many files each --path has to match at least, 1 without it: a trial on a large repository
  * --cycle, --use        written into the ledger beside the draw
  * --dry-run             draws without writing the ledger
  *
@@ -46,6 +47,7 @@ const { values: options } = parseArgs({
     language: { type: 'string' },
     topic: { type: 'string' },
     path: { type: 'string', multiple: true, default: [] },
+    files: { type: 'string', default: '1' },
     cycle: { type: 'string' },
     use: { type: 'string' },
     'dry-run': { type: 'boolean', default: false },
@@ -53,10 +55,11 @@ const { values: options } = parseArgs({
 })
 if (
   !(options.language || options.topic) ||
+  !/^[1-9]\d{0,5}$/.test(options.files) ||
   !(options['dry-run'] || (options.cycle && options.use))
 ) {
   console.error(
-    'Usage: pick.mjs --language <language> [--topic <topic>] [--path <pattern>] --cycle <N> --use "<what is tried>" [--dry-run]',
+    'Usage: pick.mjs --language <language> [--topic <topic>] [--path <pattern> [--files <least number>]] --cycle <N> --use "<what is tried>" [--dry-run]',
   )
   process.exit(2)
 }
@@ -134,14 +137,17 @@ async function draw() {
     : (await search(terms, randomInt(found) + 1))?.items?.[0]
 }
 
-/** Whether each `--path` matches a file of the repository, at any depth. Of a very large one GitHub lists only a part. */
+/** Whether each `--path` matches as many files of the repository as `--files` asks for, at any depth. Of a very large one GitHub lists only a part. */
 function holdsPaths(name, revision) {
   if (options.path.length === 0) return true
   const tree = api(`repos/${name}/git/trees/${revision}?recursive=1`)?.tree
   const paths = (tree ?? []).map((entry) => entry.path)
   return options.path.every((path) => {
     const pattern = new RegExp(path)
-    return paths.some((candidate) => pattern.test(candidate))
+    return (
+      paths.filter((candidate) => pattern.test(candidate)).length >=
+      Number(options.files)
+    )
   })
 }
 

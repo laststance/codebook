@@ -56,7 +56,7 @@ test('every page carries the headings of all pages with their links and first se
   // Assert
   assert.equal(
     fromTheOverview,
-    '<li hidden><a class="hit-page" href="index.html">The cache</a><ul><li hidden><a href="index.html#part">An entry &amp; its limit</a><span class="hit-sentence">It expires after limit tries.</span></li></ul></li><li hidden><a class="hit-page" href="question.html">A question</a><ul><li hidden><a href="question.html#page-qa-input">How ask reads</a><span class="hit-sentence">Once.</span></li><li hidden><a href="question.html#page-theme-toggle">Who answers</a><span class="hit-sentence">The editor.</span></li></ul></li><li hidden><a class="hit-page" href="parts/queue.html">The queue</a><ul><li hidden><a href="parts/queue.html#page-qa-form">A full queue refuses the job</a><span class="hit-sentence">&lt;b&gt;Nobody&lt;/b&gt; waits.</span></li></ul></li>',
+    '<li hidden data-cited="0"><a class="hit-page" href="index.html">The cache</a><ul><li hidden><a href="index.html#part">An entry &amp; its limit</a><span class="hit-sentence">It expires after limit tries.</span></li></ul></li><li hidden data-cited="0"><a class="hit-page" href="question.html">A question</a><ul><li hidden><a href="question.html#page-qa-input">How ask reads</a><span class="hit-sentence">Once.</span></li><li hidden><a href="question.html#page-theme-toggle">Who answers</a><span class="hit-sentence">The editor.</span></li></ul></li><li hidden data-cited="0"><a class="hit-page" href="parts/queue.html">The queue</a><ul><li hidden><a href="parts/queue.html#page-qa-form">A full queue refuses the job</a><span class="hit-sentence">&lt;b&gt;Nobody&lt;/b&gt; waits.</span></li></ul></li>',
   )
   assert.ok(
     fromTheFolder.includes(

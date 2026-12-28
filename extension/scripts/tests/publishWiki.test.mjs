@@ -339,6 +339,15 @@ async function folderTreeOf(folder) {
   )
 }
 
+/** Lists what stands in scratch folders beside Codebook's own records of the draft (`draft`, `run.json`, `sources.json`), which the draft's tests check. @example await chatFilesOf('/repo/.codebook/scratch') // => { 'run-3f6c…/': 'folder', 'run-3f6c…/notes.md': '…' } */
+async function chatFilesOf(folder) {
+  return Object.fromEntries(
+    Object.entries(await folderTreeOf(folder)).filter(
+      ([path]) => !/(?:^|\/)(?:draft\/.*|run\.json|sources\.json)$/.test(path),
+    ),
+  )
+}
+
 // Value: protects=two Wiki runs started in one second, by one chat or two (a scratch folder named by the UTC time to the second was shared, and the first run's removal deleted the other run's scripts); fails_when=two preparations answer one scratch folder, or a scratch folder is not a new folder below .codebook/scratch named run- and 32 lower-case hex digits that only its owner may open; why_new=Cycle 0169 /gstack-ship pass 2 (Codex P0-1, outside voice 2, Red Team 3); Cycle 0170 (version 4: the name comes from 16 random bytes, no longer from the candidate's name); seam=none (two real preparations at once); no_claim=Windows, whose folders have no mode bits
 test('two preparations started in the same second each get a new scratch folder of their own below .codebook/scratch, named by a random run id and open to its owner alone', async () => {
   // Arrange
@@ -366,16 +375,16 @@ test('two preparations started in the same second each get a new scratch folder 
     assert.deepEqual(
       {
         scratchFolders: (await readdir(join(root, '.codebook/scratch'))).sort(),
-        firstFiles: await readdir(first.scratch),
-        secondFiles: await readdir(second.scratch),
+        firstFiles: (await readdir(first.scratch)).sort(),
+        secondFiles: (await readdir(second.scratch)).sort(),
       },
       {
         scratchFolders: [
           basename(first.scratch),
           basename(second.scratch),
         ].sort(),
-        firstFiles: [],
-        secondFiles: [],
+        firstFiles: ['draft', 'run.json', 'sources.json'],
+        secondFiles: ['draft', 'run.json', 'sources.json'],
       },
     )
     // The mode bits are POSIX's: a folder on Windows keeps none of them, so they are checked on POSIX alone.
@@ -1337,7 +1346,7 @@ for (const output of ['.codebook/wiki', '.codebook/scratch-wiki']) {
         {
           output: published.output,
           publishedFiles: published.publishedFiles,
-          scratchTree: await folderTreeOf(join(root, '.codebook/scratch')),
+          scratchTree: await chatFilesOf(join(root, '.codebook/scratch')),
         },
         {
           output: join(root, output),
@@ -1388,7 +1397,7 @@ test('a publish leaves its run’s scratch folder, the script and the learner’
         answerNamesScratch: ['scratchKept', 'removedScratch'].filter(
           (key) => key in published,
         ),
-        scratchTree: await folderTreeOf(join(root, '.codebook/scratch')).catch(
+        scratchTree: await chatFilesOf(join(root, '.codebook/scratch')).catch(
           () => 'removed',
         ),
       },
@@ -1452,7 +1461,7 @@ test('a publish stopped right after its swap and the --recover of it leave the r
         },
       ],
     })
-    const afterTheStop = await folderTreeOf(prepared.scratch).catch(
+    const afterTheStop = await chatFilesOf(prepared.scratch).catch(
       () => 'removed',
     )
 
@@ -1471,7 +1480,7 @@ test('a publish stopped right after its swap and the --recover of it leave the r
         killed,
         recovery,
         afterTheStop,
-        afterTheRecovery: await folderTreeOf(prepared.scratch).catch(
+        afterTheRecovery: await chatFilesOf(prepared.scratch).catch(
           () => 'removed',
         ),
       },
@@ -1654,7 +1663,7 @@ test('a publish of a candidate whose 0.2.165 record names its scratch folder suc
     assert.deepEqual(
       {
         published,
-        scratchTree: await folderTreeOf(join(root, '.codebook/scratch')).catch(
+        scratchTree: await chatFilesOf(join(root, '.codebook/scratch')).catch(
           () => 'removed',
         ),
       },
@@ -1754,7 +1763,7 @@ test('two --prepare runs with the same --stage, the second after the first was p
         stderr: second.stderr,
         secondStage: secondAnswer.stage,
         isAnotherFolder: secondAnswer.scratch !== first.scratch,
-        firstRun: await folderTreeOf(first.scratch).catch(() => 'removed'),
+        firstRun: await chatFilesOf(first.scratch).catch(() => 'removed'),
       },
       {
         code: 0,
@@ -1992,8 +2001,8 @@ for (const swapped of [
   })
 }
 
-// Value: protects=a learner whose clone carries .codebook as a link, for whom the publisher's refusals and the README give a Wiki output outside the project as the remedy, which the scratch folder broke (the preparation was refused for the link again); fails_when=a preparation for an output outside the project is refused for a .codebook link, makes anything behind the link, or answers a scratch folder; why_new=Cycle 0169 /gstack-ship pass 3 (Codex P1-5, outside voice 5, native 1, Red Team 1; probe case A, which c69f0ddf4's publisher prepared); seam=none (a real preparation); no_claim=a project the learner cannot write
-test('a preparation for a Wiki outside the project whose .codebook is a link prepares the candidate as before, makes no scratch folder and answers scratch null', async () => {
+// Value: protects=a learner whose clone carries .codebook as a link, for whom the publisher's refusals and the README give a Wiki output outside the project as the remedy, which the scratch folder broke (the preparation was refused for the link again); fails_when=a preparation for an output outside the project is refused for a .codebook link, makes anything behind the link, or answers no scratch folder, so that a chat has no place for its draft; why_new=Cycle 0169 /gstack-ship pass 3 (Codex P1-5, outside voice 5, native 1, Red Team 1; probe case A, which c69f0ddf4's publisher prepared); seam=none (a real preparation); no_claim=a project the learner cannot write
+test('a preparation for a Wiki outside the project whose .codebook is a link prepares the candidate as before and makes its scratch folder beside the Wiki', async () => {
   // Arrange
   const directory = await realpath(
     await mkdtemp(join(tmpdir(), 'codebook-wiki-scratch-outside-output-')),
@@ -2023,7 +2032,9 @@ test('a preparation for a Wiki outside the project whose .codebook is a link pre
         manifest: prepared.manifest,
         output: prepared.output,
         legacyAdopted: prepared.legacyAdopted,
-        scratch: prepared.scratch,
+        scratchBeside: /^wiki\.scratch-[0-9a-f]{32}$/.test(
+          relative(dirname(output), prepared.scratch),
+        ),
         inCandidate: await readdir(prepared.stage),
         behindTheLink: await readdir(elsewhere),
       },
@@ -2032,7 +2043,7 @@ test('a preparation for a Wiki outside the project whose .codebook is a link pre
         manifest: join(prepared.stage, 'codebook-wiki.json'),
         output,
         legacyAdopted: false,
-        scratch: null,
+        scratchBeside: true,
         inCandidate: ['codebook-publication.json'],
         behindTheLink: [],
       },
@@ -2325,7 +2336,9 @@ test('the publisher’s usage text names no --discard and its module exports no 
         'chapterTreeOf',
         'prepareWikiStage',
         'publishWiki',
+        'publishWikiDraft',
         'recoverWikiPublication',
+        'wikiDraftStatus',
       ],
     },
   )
@@ -4046,7 +4059,7 @@ test('an outline entry whose id stands only in an escaped code example or inside
         }),
         {
           message:
-            'Wiki page index.html has an invalid or missing outline anchor.',
+            'Wiki page index.html: the id “flow” stands in the outline, but no element of the page carries it.',
         },
       )
   } finally {
@@ -4259,7 +4272,7 @@ const invalidReaderCases = [
     (manifest) => {
       manifest.pages[0].outline[0].id = 'absent'
     },
-    /outline anchor/,
+    /the id “absent” stands in the outline, but no element of the page carries it/,
   ],
   [
     'an unknown source',
@@ -4280,7 +4293,7 @@ const invalidReaderCases = [
     (manifest) => {
       manifest.pages[0].parent = 'index.html'
     },
-    /cyclic/,
+    /stands below itself/,
   ],
   [
     'a duplicate page',
@@ -7267,41 +7280,6 @@ test('a Wiki published into an output folder outside the project is prepared, pu
   }
 })
 
-// Value: protects=the editor agent that writes a Wiki with the bundled skill, which reads the publisher's rules there before it writes; fails_when=the skill no longer tells the agent that a page's content carries no event attribute and links only to the schemes the publisher accepts, or that the publisher refuses a link on the output's path inside the project, so the agent learns each rule only from a refused publish; why_new=Cycle 0046 /ship follow-up N4 (findings F1 and F2 added the refusals); seam=none
-test('the bundled skill tells the agent the publisher’s refusals of event attributes, of addresses of other schemes and of a link on the output’s path inside the project', async () => {
-  // Arrange / Act
-  const skill = await readWikiReference()
-
-  // Assert
-  assert.deepEqual(
-    [
-      skill.includes(
-        '`data-codebook-explainer`, and `src` on an image. Every other one is refused, event attributes first of all.',
-      ),
-      skill.includes(
-        '`href`, `src` and `cite` name a relative path, a `#fragment`, an `http`, `https` or `mailto` address, or a Codebook editor link.',
-      ),
-      skill.includes(
-        'The output folder and every folder on its path inside the project must be real folders; the publisher refuses a link there: report the path it names, and let the learner replace it or choose another output.',
-      ),
-    ],
-    [true, true, true],
-  )
-})
-
-// Value: protects=the editor agent that lists a Wiki's assets with the bundled skill; fails_when=the skill still lets any local file be an asset, so the agent learns that only raster images are accepted from a refused publish; why_new=Cycle 0046 /ship finding AF9 (the publisher accepts only raster images as assets); seam=none
-test('the bundled skill tells the agent that an asset is a PNG, JPEG, GIF, WebP or AVIF image with the bytes of its format', async () => {
-  // Arrange / Act
-  const skill = await readWikiReference()
-
-  // Assert
-  assert.ok(
-    skill.includes(
-      '`assets`: only the raster images the pages show (PNG, JPEG, GIF, WebP or AVIF, with the name and the bytes of that format).',
-    ),
-  )
-})
-
 // Value: protects=the editor agent whose --recover is refused for a publish that ran in a place that cannot come back (a rebuilt dev container, a machine that is gone); fails_when=the skill does not tell the agent the options --gone-host and --gone-space, or lets it add them without the learner's confirmation that no publisher runs there, so the agent either leaves the Wiki locked for good or ends a publish that may still run, or lets it pass the host name and the space on its command line other than as literals, or in single quotes, which cmd.exe passes on as part of the value, or does not tell it to add one more pair for a stopped recovery of a second such place, or leaves it running --recover again where the refusal says that no recovery can look at the publisher, or names other places than a pair may name; why_new=Cycle 0047 row 62 (ADV-3 = CORE-2 = RT-1), row 112 (CORE2-1 = P2OCR1-1) for the quotes, row 114 (P2SM-14 = ADV2-5 = CXA2-3 = CXS2-1) for one pair per place, row 138 (P3CLA-3) for a space that names no pid namespace, row 141 (P3CLA-8) for double quotes, which cmd.exe takes as quotes too, row 208 for the publish lock, which the agent keeps as it keeps the journal, and row 247 for the writer of a file a stopped run left, which a pair may name where neither a journal nor a lock stands; seam=none
 test('the bundled skill tells the agent to recover a publish of a place that cannot come back with --gone-host and --gone-space, one pair for each such place, only after the learner confirms that no publisher runs there, and never on its own', async () => {
   // Arrange / Act
@@ -7622,28 +7600,28 @@ const invalidDiagramCases = [
     (diagram) => {
       diagram.nodes[1].id = 'request'
     },
-    /node IDs/,
+    /Diagram [\w-]+: Node request: node ids have to be distinct/,
   ],
   [
     'duplicate edge IDs',
     (diagram) => {
       diagram.edges.push(diagram.edges[0])
     },
-    /edge IDs/,
+    /Edge [\w-]+: edge ids have to be distinct/,
   ],
   [
     'a missing pending condition',
     (diagram) => {
       diagram.edges[0].kind = 'pending'
     },
-    /edge condition/,
+    /The condition of edge [\w-]+, which its kind “pending” has to have/,
   ],
   [
     'a misspelled operation field',
     (diagram) => {
       diagram.edges[0].operation = 'ignored'
     },
-    /edge fields/,
+    /Edge [\w-]+ has no field “operation”; its fields are id, from, to/,
   ],
   [
     'an unsupported relationship',
@@ -7664,7 +7642,7 @@ const invalidDiagramCases = [
     (diagram) => {
       delete diagram.edges[0].sources[0].quote
     },
-    /source quote/,
+    /The quotation of Edge [\w-]+ needs/,
   ],
   [
     'an unindexed diagram source',
@@ -7693,14 +7671,14 @@ const invalidDiagramCases = [
     (diagram) => {
       diagram.id = 'a"b'
     },
-    /unique id/,
+    /A diagram needs an id of its own/,
   ],
   [
     'too many edges',
     (diagram) => {
       diagram.edges = Array(65).fill(diagram.edges[0])
     },
-    /24 nodes and 64 edges/,
+    /“nodes”, 1–24, and “edges”, at most 64/,
   ],
 ]
 for (const [label, invalidate, error] of invalidDiagramCases) {
@@ -7911,7 +7889,11 @@ for (const [form, content, sentence] of [
   [
     'a button that submits the reader’s form to a javascript: address',
     '<h2 id="flow">Source flow</h2><p><button form="qa-form" formaction="javascript:run()">Ask</button></p>',
-    'Wiki page index.html must link only to a relative path, a #fragment, an http, https or mailto address, or Codebook’s own vscode://laststance.codebook/, cursor://laststance.codebook/, devin://laststance.codebook/ or antigravity-ide://laststance.codebook/ address: its <button> holds formaction="javascript:run()".',
+    [
+      'The pages of the Wiki have these problems. Correct them all:',
+      '- Wiki page index.html must give its elements only the attributes an article needs (id, class, href, alt, title, width, height, colspan, rowspan, scope, headers, lang, dir, role, aria-*, open, start, reversed, datetime, cite, data-codebook-diagram and data-codebook-explainer, and src on an image): its <button> holds form.',
+      '- Wiki page index.html must link only to a relative path, a #fragment, an http, https or mailto address, or Codebook’s own vscode://laststance.codebook/, cursor://laststance.codebook/, devin://laststance.codebook/ or antigravity-ide://laststance.codebook/ address: its <button> holds formaction="javascript:run()".',
+    ].join('\n'),
   ],
   [
     'an xlink:href to a data: address',
@@ -7996,6 +7978,8 @@ for (const [form, content, sentence] of [
     )
     try {
       const manifest = await readerInput(root)
+      // The image that some of these contents show, so that its address alone is no mistake.
+      manifest.assets = ['flow.png']
       manifest.pages[0].contentHtml = content
 
       // Act / Assert
@@ -8061,6 +8045,7 @@ for (const [form, content, tag, name] of [
     )
     try {
       const manifest = await readerInput(root)
+      manifest.assets = ['a.png']
       manifest.pages[0].contentHtml = content
 
       // Act
@@ -8116,7 +8101,7 @@ test('a page whose elements carry every attribute an article may carry is publis
 })
 
 // Value: protects=the learner who opens a published page from disk, where no reader sends a Content-Security-Policy; fails_when=the page carries no policy of its own, so an event attribute or a javascript: address its content holds (a page published before the publisher refused them, or edited by hand) runs, or the policy does not name the hash of the shell's own script, so the theme button and the offline question note stop working; why_new=Cycle 0046 /ship follow-up N5 (finding F2's offline side); seam=none
-test('a published page carries a Content-Security-Policy that lets only the shell’s own script run, by its hash, before anything of its content', async () => {
+test('a published page carries a Content-Security-Policy that lets only the shell’s two own scripts run, by their hashes, before anything of its content', async () => {
   // Arrange
   const root = await realpath(
     await mkdtemp(join(tmpdir(), 'codebook-reader-page-policy-')),
@@ -8130,19 +8115,24 @@ test('a published page carries a Content-Security-Policy that lets only the shel
       outputDirectory: join(root, '.codebook/wiki'),
     })
 
-    // Assert: the policy stands in the head, before the title and the article, and the shell's one script is the one its hash names.
+    // Assert: the policy stands in the head, before the title and the article, and the shell's two scripts are the ones its hashes name.
     const page = pages.get('index.html')
-    const shellScript = /<script>([\s\S]*?)<\/script>/.exec(page)?.[1] ?? ''
+    const scriptHashes = [
+      ...page.matchAll(/<script>([\s\S]*?)<\/script>/g),
+    ].map(([, script]) => createHash('sha256').update(script).digest('base64'))
     assert.deepEqual(
       {
         head: page.slice(0, page.indexOf('<title>')),
-        scriptHash: createHash('sha256').update(shellScript).digest('base64'),
+        scriptHashes,
         scripts: page.match(/<script\b/g)?.length,
       },
       {
-        head: "<!doctype html>\n<html lang=\"en\" data-codebook-reader=\"2\">\n<head>\n<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src 'self' data: file:; media-src 'self' file:; style-src 'self' 'unsafe-inline' file:; font-src 'self' file:; connect-src 'self'; frame-src 'none'; form-action 'self'; script-src 'self' 'sha256-rlXOXAU6GL3z297hQbhJwGffqesrVDcthGl7PGPsdKI='; object-src 'none'; base-uri 'none'\">\n",
-        scriptHash: 'rlXOXAU6GL3z297hQbhJwGffqesrVDcthGl7PGPsdKI=',
-        scripts: 1,
+        head: "<!doctype html>\n<html lang=\"en\" data-codebook-reader=\"2\">\n<head>\n<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src 'self' data: file:; media-src 'self' file:; style-src 'self' 'unsafe-inline' file:; font-src 'self' file:; connect-src 'self'; frame-src 'none'; form-action 'self'; script-src 'self' 'sha256-Ev9FlG2ow6jTOdDV3N7XfasRFO6nfhkfaugjKDFySu4=' 'sha256-erzWsfPvWSeYYofg9/xp+qptva4KNuOfv342eXyXpyQ='; object-src 'none'; base-uri 'none'\">\n",
+        scriptHashes: [
+          'Ev9FlG2ow6jTOdDV3N7XfasRFO6nfhkfaugjKDFySu4=',
+          'erzWsfPvWSeYYofg9/xp+qptva4KNuOfv342eXyXpyQ=',
+        ],
+        scripts: 2,
       },
     )
   } finally {
@@ -8151,7 +8141,7 @@ test('a published page carries a Content-Security-Policy that lets only the shel
 })
 
 // Value: protects=the theme button and the offline note of every page published from a Windows checkout with core.autocrlf=true, or from a VSIX packaged from one, where the reader shell has CRLF line endings; fails_when=the publisher hashes and writes the shell's script with its CRLF bytes, while a browser's HTML parser reads every CRLF and lone CR as LF before a Content-Security-Policy hashes an inline script, so the page's own policy names a hash that matches nothing and the shell's script is blocked, opened from disk and under the reader alike, and the reader's known hash no longer names it either; why_new=Cycle 0046 /ship Codex structured review CX5 (P2); seam=a copy of the page renderer whose `node:fs/promises` reads the reader shell with CRLF line endings, by the loader hook of scripts/tests/utils/markedCopyHooks.mjs (`?crlf-shell`)
-test('a page rendered from a reader shell with CRLF line endings is written with LF line endings, and its policy names the hash of its script as a browser reads it, the known one', async () => {
+test('a page rendered from a reader shell with CRLF line endings is written with LF line endings, and its policy names the hashes of its scripts as a browser reads them, the known ones', async () => {
   // Arrange: a copy of the page renderer that reads the shell as a Windows checkout with core.autocrlf=true holds it.
   const { renderWikiPages: renderFromCrlfShell } = await loadMarkedCopy(
     'render-wiki.mjs',
@@ -8171,8 +8161,10 @@ test('a page rendered from a reader shell with CRLF line endings is written with
       })
     ).pages.get('index.html')
 
-    // Assert: no carriage return anywhere in the page, the policy in the head, and the script the policy names as a browser hashes it.
-    const shellScript = /<script>([\s\S]*?)<\/script>/.exec(page)?.[1] ?? ''
+    // Assert: no carriage return anywhere in the page, the policy in the head, and the scripts the policy names as a browser hashes them.
+    const scriptHashes = [
+      ...page.matchAll(/<script>([\s\S]*?)<\/script>/g),
+    ].map(([, script]) => createHash('sha256').update(script).digest('base64'))
     assert.deepEqual(
       {
         hasCarriageReturn: page.includes('\r'),
@@ -8180,13 +8172,16 @@ test('a page rendered from a reader shell with CRLF line endings is written with
           /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(
             page,
           )?.[1],
-        scriptHash: createHash('sha256').update(shellScript).digest('base64'),
+        scriptHashes,
       },
       {
         hasCarriageReturn: false,
         policy:
-          "default-src 'none'; img-src 'self' data: file:; media-src 'self' file:; style-src 'self' 'unsafe-inline' file:; font-src 'self' file:; connect-src 'self'; frame-src 'none'; form-action 'self'; script-src 'self' 'sha256-rlXOXAU6GL3z297hQbhJwGffqesrVDcthGl7PGPsdKI='; object-src 'none'; base-uri 'none'",
-        scriptHash: 'rlXOXAU6GL3z297hQbhJwGffqesrVDcthGl7PGPsdKI=',
+          "default-src 'none'; img-src 'self' data: file:; media-src 'self' file:; style-src 'self' 'unsafe-inline' file:; font-src 'self' file:; connect-src 'self'; frame-src 'none'; form-action 'self'; script-src 'self' 'sha256-Ev9FlG2ow6jTOdDV3N7XfasRFO6nfhkfaugjKDFySu4=' 'sha256-erzWsfPvWSeYYofg9/xp+qptva4KNuOfv342eXyXpyQ='; object-src 'none'; base-uri 'none'",
+        scriptHashes: [
+          'Ev9FlG2ow6jTOdDV3N7XfasRFO6nfhkfaugjKDFySu4=',
+          'erzWsfPvWSeYYofg9/xp+qptva4KNuOfv342eXyXpyQ=',
+        ],
       },
     )
   } finally {
@@ -8330,8 +8325,8 @@ for (const [element, sentence] of [
     }
   })
 
-// Value: protects=the agent's way from the refusal to the place in a long page; fails_when=the refusal for an element a page must not hold no longer names the element it found, so the agent has to search the page for two dozen names, or names another than the first one, or copies the page's capitals or the slash of an end tag into the name; why_new=Cycle 0046 row 205 (the sentence named the page alone); seam=none
-test('the refusal for an element a page must not hold names the first one it found, in small letters and without the slash of an end tag', async () => {
+// Value: protects=the agent's way from the refusal to the place in a long page; fails_when=the refusal for an element a page must not hold no longer names the elements it found, so the agent has to search the page for two dozen names, or names the first one alone, so that the next one takes another try, or copies the page's capitals or the slash of an end tag into the name, or tells an attribute of such an element as a second mistake; why_new=Cycle 0046 row 205 (the sentence named the page alone); seam=none
+test('the refusal for elements a page must not hold names each of them once, in small letters and without the slash of an end tag', async () => {
   // Arrange: a page whose first such tag is the end tag of a form in capitals inside a comment, with a template after it; and a page that holds a meta element.
   const root = await realpath(
     await mkdtemp(join(tmpdir(), 'codebook-reader-names-element-')),
@@ -8359,7 +8354,7 @@ test('the refusal for an element a page must not hold names the first one it fou
 
     // Assert
     assert.deepEqual(refusals, [
-      'Wiki page index.html must contain article sections, not a document, form or script: it holds <form>.',
+      'Wiki page index.html must contain article sections, not a document, form or script: it holds <form>, <template>.',
       'Wiki page index.html must contain article sections, not a document, form or script: it holds <meta>.',
     ])
   } finally {
@@ -8573,7 +8568,7 @@ test('a page whose elements are closed out of order, or which a browser would cl
     const contents = [
       '<h2 id="flow">Source flow</h2><p><b><i>x</b></i></p>',
       '<h2 id="flow">Source flow</h2><ul><li><div>a<li>b</div></ul>',
-      '<h2 id="flow">Source flow</h2><button type="button"><span>a<button type="button">b</button></span></button>',
+      '<h2 id="flow">Source flow</h2><button><span>a<button>b</button></span></button>',
       '<h2 id="flow">Source flow</h2><table><tr><table><tr><td>x</td></tr></table></tr></table>',
       '<h2 id="flow">Source flow</h2><table><tr><td><div>a<tr><td>b</div></table>',
       '<h2 id="flow">Source flow</h2><math><mrow><mi>x</mi></math>',
@@ -8821,7 +8816,7 @@ test('a page that holds <select> is refused like a page that holds a form or a s
 })
 
 // Value: protects=a published page, whose tags and ids the publisher and a browser must read alike, and the reader's own form, rail and script after the article; fails_when=a page with an element whose content a browser reads as text (or keeps out of the document, as a template's) is published: the publisher reads tags in that content that are none, and one such element that is never closed takes everything after it; why_new=Cycle 0046 row 193; seam=none
-for (const [name, element] of [
+for (const [name, element, names = `<${name}>`] of [
   ['textarea', '<textarea>Notes</textarea>'],
   ['xmp', '<xmp><b>shown as text</b></xmp>'],
   ['noembed', '<noembed>No plug-in</noembed>'],
@@ -8830,7 +8825,11 @@ for (const [name, element] of [
   ['noscript', '<noscript><p>No script</p></noscript>'],
   ['template', '<template><h3 id="hidden">Not in the page</h3></template>'],
   ['frame', '<frame src="other.html" id="pane"></frame>'],
-  ['frameset', '<frameset><frame src="other.html"></frameset>'],
+  [
+    'frameset',
+    '<frameset><frame src="other.html"></frameset>',
+    '<frameset>, <frame>',
+  ],
 ])
   test(`a page that holds <${name}> is refused like a page that holds a form or a script`, async () => {
     // Arrange
@@ -8848,7 +8847,7 @@ for (const [name, element] of [
           outputDirectory: join(root, '.codebook/wiki'),
         }),
         {
-          message: `Wiki page index.html must contain article sections, not a document, form or script: it holds <${name}>.`,
+          message: `Wiki page index.html must contain article sections, not a document, form or script: it holds ${names}.`,
         },
       )
     } finally {
@@ -8917,7 +8916,10 @@ for (const [form, element] of [
           projectRoot: root,
           outputDirectory: join(root, '.codebook/wiki'),
         }),
-        { message: 'Article IDs must not collide with generated diagram IDs.' },
+        {
+          message:
+            'index.html: Article IDs must not collide with generated diagram IDs.',
+        },
       )
     } finally {
       await rm(root, { recursive: true, force: true })
@@ -11322,7 +11324,7 @@ const PUBLISHER_COMMAND = fileURLToPath(
 
 /** What the shipped publisher prints to stderr, whole, when its command line is refused with the usage: the three forms of the command and a line end. Written out here, not read from the publisher, so a changed or lost option of the usage fails the tests that expect it. */
 const PUBLISHER_USAGE_STDERR =
-  'Usage: node publish-wiki.mjs --prepare --project ROOT --output WIKI [--stage NEW_STAGE] [--adopt-existing]\n       node publish-wiki.mjs --project ROOT --output WIKI --stage STAGE [--render-only]\n       node publish-wiki.mjs --recover --project ROOT --output WIKI [--stage PREPARED_STAGE] [--gone-host HOST --gone-space SPACE]...\n'
+  'Usage: node publish-wiki.mjs --prepare --project ROOT --output WIKI [--resume [--draft DRAFT]] [--stage NEW_STAGE] [--adopt-existing]\n       node publish-wiki.mjs --status --project ROOT --output WIKI\n       node publish-wiki.mjs --project ROOT --output WIKI --draft DRAFT [--render-only] [--read-again FILE]...\n       node publish-wiki.mjs --project ROOT --output WIKI --stage STAGE [--render-only]\n       node publish-wiki.mjs --recover --project ROOT --output WIKI [--stage PREPARED_STAGE] [--gone-host HOST --gone-space SPACE]...\n'
 
 for (const { when, rewrite, named, outcome, ended } of [
   {
@@ -23977,6 +23979,8 @@ test('the publisher started through a linked skill folder prints its usage and e
           'output',
           'legacyAdopted',
           'scratch',
+          'draft',
+          'repository',
           'planFirst',
         ],
         preparedOutput: output,

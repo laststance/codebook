@@ -109,6 +109,11 @@ test('the last write of a run is read from the prepared Wiki and the scratch fol
   await write('.codebook/wiki.stage-1/codebook-publication.json', 5)
   await write('.codebook/wiki.stage-1/pages/start.html', 20)
   const inPreparedWiki = await lastWriteMinute()
+  // A Wiki outside the project whose own scratch folder cannot be used.
+  await write('.codebook/wiki.scratch-1/draft/index.html', 25)
+  await utimes(join(root, '.codebook/wiki.scratch-1/draft'), 1, 1)
+  await utimes(join(root, '.codebook/wiki.scratch-1'), 1, 1)
+  const inScratchBesideTheWiki = await lastWriteMinute()
   // Year 2100: a file unpacked with a date of its own.
   await write('.codebook/scratch/run-1/unpacked.mjs', 68_374_080)
   const besideAFileOfTheFuture = await lastWriteMinute()
@@ -118,5 +123,6 @@ test('the last write of a run is read from the prepared Wiki and the scratch fol
   assert.equal(besideTheRun, 0)
   assert.equal(inScratch, 10)
   assert.equal(inPreparedWiki, 20)
-  assert.equal(besideAFileOfTheFuture, 20)
+  assert.equal(inScratchBesideTheWiki, 25)
+  assert.equal(besideAFileOfTheFuture, 25)
 })

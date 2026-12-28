@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
@@ -7,9 +10,11 @@ import {
   readLlmWikiViewFacts,
   type LlmWikiViewFactsDependencies,
 } from '../utils/readLlmWikiViewFacts'
+import { readOpenWikiDraft } from '../utils/readOpenWikiDraft'
 import type { WikiUpdateStatus } from '../utils/wikiUpdateRun'
 
 import { defer } from './utils/defer'
+import { removeTestFolder } from './utils/removeTestFolder'
 
 const NOW_MS = 1_790_000_000_000
 const GENERATE_BOUND_MS = 1_200_000
@@ -35,6 +40,8 @@ function dependencies(
     ownWindowId: 'this-window',
     isStartUnderWay: () => false,
     hasPublishEndedWait: async () => false,
+    readOpenDraft: async () => undefined,
+    endedRun: () => undefined,
     runStatus: () => ({ state: 'idle' }),
     isMarkerChangePending: () => false,
     isAwaitingChat: () => false,
@@ -473,4 +480,130 @@ test('a marker read while its change was pending is settling when the change was
       : 'not ready',
     { isRunShown: false, isMarkerSettling: true },
   )
+})
+
+/** A draft whose chat wrote last `restedMs` ago. */
+const draftRested = (restedMs: number) => ({
+  folder: '/repo/.codebook/scratch/run-1/draft',
+  writtenCount: 7,
+  plannedCount: 10,
+  lastWriteMs: NOW_MS - restedMs,
+})
+const NO_WIKI: Partial<LlmWikiViewFactsDependencies> = {
+  readPublishToken: async () => undefined,
+  readPublication: async () => undefined,
+}
+
+// Value: protects=the learner is told of a generation that stopped, and never of one that is still at work; fails_when=a chat that wrote a moment ago reads as stopped, also after a generation of this window failed, or the view is not told when to look again; no_claim=how the draft is found (readOpenWikiDraft.test.ts); seam=the facts reader with a fixed clock
+test('a draft counts as stopped 10 minutes after its last page was written, or as soon as the generation that wrote it ended in this window', async () => {
+  // Arrange
+  const factsWith = (overrides: Partial<LlmWikiViewFactsDependencies>) =>
+    readLlmWikiViewFacts(dependencies({ ...NO_WIKI, ...overrides }))
+  const failedRun: WikiUpdateStatus = {
+    state: 'failed',
+    host: 'cursor',
+    finishedAt: new Date(NOW_MS - 1_000).toISOString(),
+    reason: 'The agent ended without a Wiki.',
+    site: 'missing',
+    runKind: 'generate',
+    outputDirectory: '/repo/.codebook/wiki',
+    outputLabel: '.codebook/wiki',
+  }
+
+  // Act
+  const writing = await factsWith({
+    readOpenDraft: async () => draftRested(599_999),
+  })
+  const rested = await factsWith({
+    readOpenDraft: async () => draftRested(600_000),
+  })
+  const ended = await factsWith({
+    readOpenDraft: async () => draftRested(1_000),
+    runStatus: () => failedRun,
+    endedRun: () => ({
+      startedAtMs: NOW_MS - 300_000,
+      endedAtMs: NOW_MS - 1_000,
+    }),
+  })
+  // Another chat went on writing after this window's generation had failed.
+  const writtenByAnother = await factsWith({
+    readOpenDraft: async () => draftRested(500),
+    runStatus: () => failedRun,
+    endedRun: () => ({
+      startedAtMs: NOW_MS - 300_000,
+      endedAtMs: NOW_MS - 1_000,
+    }),
+  })
+
+  // Assert
+  assert.deepEqual(
+    [writing, rested, ended, writtenByAnother].map((facts) =>
+      facts.kind === 'ready'
+        ? [facts.draft, facts.draftRestLeftMs]
+        : 'not ready',
+    ),
+    [
+      [undefined, 1],
+      [draftRested(600_000), undefined],
+      [draftRested(1_000), undefined],
+      [undefined, 599_500],
+    ],
+  )
+})
+
+// Value: protects=the row of a stopped draft whose plan holds a mistake; fails_when=its written pages count as all that were planned; no_claim=when the publisher's module says that a plan cannot be read; seam=a module that answers as the publisher's does for such a draft
+test('a stopped draft whose plan cannot be read has its written pages and no number of planned ones', async (context) => {
+  // Arrange
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'codebook-draft-')))
+  context.after(() => removeTestFolder(root))
+  await writeFile(
+    join(root, 'wiki-draft.mjs'),
+    `export const openDraftsOf = async () => [{
+      draft: '/repo/.codebook/scratch/run-1/draft',
+      written: ['index.html', 'queue.html', 'post.html'],
+      notWritten: [],
+      planProblem: 'wiki.json is no JSON: line 3.',
+      lastWriteMs: ${NOW_MS - 600_000},
+    }]`,
+  )
+
+  // Act
+  const facts = await readLlmWikiViewFacts(
+    dependencies({
+      ...NO_WIKI,
+      readOpenDraft: () =>
+        readOpenWikiDraft(root, root, join(root, '.codebook')),
+    }),
+  )
+
+  // Assert
+  assert.deepEqual(facts.kind === 'ready' && facts.draft, {
+    folder: '/repo/.codebook/scratch/run-1/draft',
+    writtenCount: 3,
+    plannedCount: undefined,
+    lastWriteMs: NOW_MS - 600_000,
+  })
+})
+
+// Value: protects=a published Wiki and a running generation are never shown as stopped; fails_when=an old draft is read beside them; seam=the facts reader
+test('no draft is looked for while a Wiki is published or somebody works on one', async () => {
+  // Arrange
+  let looks = 0
+  const readOpenDraft = async () => {
+    looks += 1
+    return draftRested(3_600_000)
+  }
+
+  // Act
+  await readLlmWikiViewFacts(dependencies({ readOpenDraft }))
+  await readLlmWikiViewFacts(
+    dependencies({
+      ...NO_WIKI,
+      readOpenDraft,
+      readMarker: async () => reservationLook(60_000),
+    }),
+  )
+
+  // Assert
+  assert.equal(looks, 0)
 })

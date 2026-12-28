@@ -42,6 +42,12 @@ import { practising } from './wiki-figures/practising.mjs'
 import { reading } from './wiki-figures/reading.mjs'
 import { smallModels } from './wiki-figures/smallModels.mjs'
 import { structure } from './wiki-figures/structure.mjs'
+import { checkWay } from './wiki-way/check.mjs'
+import {
+  LONG_LINE_PAGE,
+  publishWayWiki,
+  WAY_WIKIS,
+} from './wiki-way/sample.mjs'
 
 /** What the check expects of its cases: `verify` that all pass, `red` that at least one fails (a new case shown failing before its fix). */
 const mode = process.argv[2] ?? 'verify'
@@ -748,6 +754,7 @@ async function publishWikiFromCrlfShell() {
       'render-wiki.mjs',
       'render-wiki-diagrams.mjs',
       'diagram-layout.mjs',
+      'wiki-draft.mjs',
       ...EXPLAINER_MODULES,
       'reader-shell.html',
     ]) {
@@ -818,6 +825,14 @@ async function check(page, options, collected) {
   const { errors } = collected
   page.on('pageerror', (error) => errors.push(String(error)))
   page.setDefaultTimeout(5_000)
+  // A theme that one case chose would hold on the pages of the next one and of the families' flows, which use the same page: each page starts with the system's. The cases of the theme itself (wiki-way) have browser contexts of their own.
+  await page.addInitScript(() => {
+    try {
+      localStorage.removeItem('codebook-wiki-theme')
+    } catch {
+      // about:blank has no store.
+    }
+  })
   /** The page of the sample Wiki the steps of a page open, and what the name of a case says of it: the overview as this publisher printed it, then the same content in the shell of 0.2.29.0. The stills of the second page go into a folder of their own. */
   let wikiPage = 'index.html'
   let caseSuffix = ''
@@ -2121,11 +2136,18 @@ async function check(page, options, collected) {
       [960, 800],
     ]) {
       await openWiki(width, height)
+      // A page stands 14.4 px (0.9rem) into its chapter; the style sheet of 0.2.29.0 has it at 8 px.
+      const chapterStartPx =
+        wikiPage === options.pageInTheShellOf02290 ? 8 : 14.4
       for (const [name, selector, listStartPx] of [
         ['outline', '.outline li:nth-child(1) a', 0],
         ['unbreakableOutline', '.outline li:nth-child(2) a', 0],
-        ['chapter', '.chapters a[href$="chapter-1.html"]', 8],
-        ['unbreakableChapter', '.chapters a[href$="chapter-6.html"]', 8],
+        ['chapter', '.chapters a[href$="chapter-1.html"]', chapterStartPx],
+        [
+          'unbreakableChapter',
+          '.chapters a[href$="chapter-6.html"]',
+          chapterStartPx,
+        ],
       ]) {
         await focusWithKeyboard(selector)
         measured[`${name}At${width}`] = {
@@ -3905,15 +3927,16 @@ async function check(page, options, collected) {
     page.off('console', note)
     // Assert
     record(
-      'a page without a figure, as this publisher prints it and as a Wiki published by 0.2.29.0 holds it, is served without a part or a script of the figures, runs its one script and has nothing refused',
+      'a page without a figure, as this publisher prints it and as a Wiki published by 0.2.29.0 holds it, is served without a part or a script of the figures, runs only the scripts of its shell and has nothing refused',
       { read, refusals },
       {
         areThemesWorking: Object.values(read).every(
           (entry) => entry.theme === 'dark',
         ),
-        hasOnlyTheShellScript: Object.values(read).every(
-          (entry) => entry.inlineScripts === 1 && entry.figureParts === 0,
-        ),
+        hasOnlyTheScriptsOfItsShell:
+          read['index.html'].inlineScripts === 2 &&
+          read[options.pageInTheShellOf02290].inlineScripts === 1 &&
+          Object.values(read).every((entry) => entry.figureParts === 0),
         isNothingRefused: refusals.length === 0,
       },
     )
@@ -3984,9 +4007,10 @@ const report = {
     'Real Chromium and a Wiki published by the shipped publisher, served by the compiled reader; no editor takes part, so this is not native acceptance.',
   cases: [],
 }
-/** The sample Wiki and the Wiki published from a reader shell with CRLF line endings, each set once it is published, so the release removes only what exists. */
+/** The sample Wiki, the Wiki published from a reader shell with CRLF line endings and those of the cases on finding the way, each set once it is published, so the release removes only what exists. */
 let wiki
 let crlfWiki
+const wayWikis = {}
 /** The update states the check's reader can answer, each as the extension's window would hold it when the page asks; an ended run ends at the moment it is chosen, after the sample Wiki was published, so no publish counts as one that came after it. */
 const updateStatuses = {
   idle: () => ({ state: 'idle' }),
@@ -4053,11 +4077,14 @@ const otherHost = createServer((request, response) => {
 let reader
 let antigravityReader
 let crlfReader
+const wayReaders = {}
 let isBrowserOpen = false
 // Every step that makes a resource runs inside the try, so a failed publish, listen or page rewrite still releases what was made before it.
 try {
   wiki = await publishSampleWiki()
   crlfWiki = await publishWikiFromCrlfShell()
+  for (const [name, wayWiki] of Object.entries(WAY_WIKIS))
+    wayWikis[name] = await publishWayWiki(wayWiki)
   // `once` rejects on the server's `error`, so a listen that fails ends the setup instead of waiting forever.
   updateStatusControl.listen(0, '127.0.0.1')
   await once(updateStatusControl, 'listening')
@@ -4178,6 +4205,37 @@ try {
     report.cases.push(...cases)
     report.errors.push(...errors)
   }
+  // Two Wikis of their own show how a reader finds the way: a large one in Japanese and a small one in English.
+  const wayAddresses = {}
+  for (const [name, { outputDirectory, projectRoot }] of Object.entries(
+    wayWikis,
+  )) {
+    wayReaders[name] = await startDeepWikiReader(
+      outputDirectory,
+      projectRoot,
+      async () => ANSWER,
+      'vscode',
+    )
+    wayAddresses[name] = {
+      served: new URL('.', wayReaders[name].url).href,
+      fromDisk: pathToFileURL(`${outputDirectory}/`).href,
+    }
+  }
+  await mkdir(join(output, 'way'), { recursive: true })
+  await writeFile(
+    `${output}/flow-way.js`,
+    figureFlowText(checkWay, {
+      ...wayAddresses,
+      withoutLanguage: reader.url,
+      longLinePage: LONG_LINE_PAGE,
+      output: join(output, 'way'),
+    }),
+  )
+  const way = flowReportOf(
+    await command(['run-code', `--filename=${output}/flow-way.js`], 'flow-way'),
+  )
+  report.cases.push(...way.cases)
+  report.errors.push(...way.errors)
   assertExpectedOutcome(report)
 } finally {
   // The report is kept and each owned resource released on its own, also after a failed assertion or browser call.
@@ -4195,6 +4253,7 @@ try {
     async () => {
       if (crlfReader) await crlfReader.close()
     },
+    ...Object.values(wayReaders).map((wayReader) => () => wayReader.close()),
     // A server whose listen failed, or never ran, has nothing to close.
     async () => {
       if (updateStatusControl.listening)
@@ -4212,6 +4271,7 @@ try {
     async () => {
       if (crlfWiki) await crlfWiki.remove()
     },
+    ...Object.values(wayWikis).map((wayWiki) => () => wayWiki.remove()),
   ])
 }
 console.log(

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { Module, createRequire, isBuiltin } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -326,6 +326,23 @@ export async function loadBuiltExtension(entries) {
       wikiFigure,
       { code: 0, stdout: '["const token = [masked]"]', stderr: '' },
       'The packaged Wiki publisher did not draw a figure with its possible secrets hidden outside the checkout.',
+    )
+    // An editor may copy the skill's folder alone and have the chat run the publisher there.
+    const alone = join(directory, 'skill-alone')
+    await cp(
+      join(directory, 'skills/codebook'),
+      join(alone, 'skills/codebook'),
+      { recursive: true },
+    )
+    await writeFile(join(alone, 'figure-probe.mjs'), WIKI_FIGURE_PROBE)
+    const figureOfSkillAlone = await runPackagedNode(
+      [join(alone, 'figure-probe.mjs')],
+      alone,
+    )
+    assert.deepEqual(
+      figureOfSkillAlone,
+      { code: 0, stdout: '["const token = [masked]"]', stderr: '' },
+      'The packaged Wiki publisher did not draw a figure from a copy of the skill folder alone.',
     )
     /** Compiles one bundled file of the extracted package with a require that finds only the editor and Node's own modules. */
     const loadIsolated = async (file) => {

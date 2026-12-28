@@ -323,22 +323,6 @@ test('the preview and the publish of a candidate whose page renders larger than 
   }
 })
 
-// Value: protects=the editor agent that writes a Wiki with the bundled skill, which reads there how to write pages before it writes: without the reader's page limits it learns the 2 MiB limit only from a refused publish, and that a dense page needs more memory than the reader gives one page only from the learner's refusal page; fails_when=the skill no longer names the publisher's refusal of a page that renders to more than 2 MiB, or the reader's refusal of a page too dense to prepare, or no longer says to split such a page; seam=none; no_claim=the publisher's and the reader's refusals themselves (the tests above, deepWikiReader.test.ts)
-test('the bundled skill tells the agent that the publisher refuses a page over 2 MiB and the reader a page too dense to prepare, and to split such a page', async () => {
-  // Arrange / Act
-  const skill = await readFile(
-    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
-    'utf8',
-  )
-
-  // Assert
-  assert.ok(
-    skill.includes(
-      "A page that renders to more than 2 MiB is refused, and so is one too dense for the reader's memory. Split it.",
-    ),
-  )
-})
-
 // Cycle 0048 task 8 (S11-N4): a page whose text already holds CRLF line ends.
 
 // Value: protects=every learner whose agent writes CRLF line ends into a page's text, as an editor on Windows may: the page is written with LF only, so a checkout with CRLF line ends changes it by the one rule the D13 refusal and its way out know; fails_when=the renderer keeps the CR of a page's text, so the published page holds CRLF before any checkout and no LF-read digest of it matches the publication record; why_new=Cycle 0048 task 8 (S11-N4); seam=none (the real renderer); no_claim=Git's own conversion, and the refusal of the publisher (publishWiki.test.mjs)

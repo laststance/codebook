@@ -328,6 +328,10 @@ import { readDevinInstallationId } from './utils/readDevinInstallationId'
 import { readDevinInstallationIdWithin } from './utils/readDevinInstallationIdWithin'
 import { readLiveWikiUpdateMarker } from './utils/readLiveWikiUpdateMarker'
 import { readLlmWikiViewFacts } from './utils/readLlmWikiViewFacts'
+import {
+  readOpenWikiDraft,
+  type OpenWikiDraft,
+} from './utils/readOpenWikiDraft'
 import { readStandingDevinInstallationId } from './utils/readStandingDevinInstallationId'
 import { readWikiFileToOpen } from './utils/readWikiFileToOpen'
 import { readWikiPublicationIdentity } from './utils/readWikiPublicationIdentity'
@@ -389,6 +393,7 @@ import { waitWithin } from './utils/waitWithin'
 import { watchWikiUpdateSigns } from './utils/watchWikiUpdateSigns'
 import { wikiChatQuestion } from './utils/wikiChatQuestion'
 import { wikiDraftChatOf } from './utils/wikiDraftChatOf'
+import { wikiDraftRestLeftMs } from './utils/wikiDraftRestLeftMs'
 import { wikiEditorSchemeOf } from './utils/wikiEditorSchemeOf'
 import { earlierQuestionsOf } from './utils/wikiFollowUp'
 import { wikiGenerateNotice } from './utils/wikiGenerateNotice'
@@ -4007,7 +4012,7 @@ export function activate(
           published.sources,
           published.revision,
           published.excludedPaths,
-          { outputDirectory },
+          { outputDirectory, indexedKinds: published.indexedKinds },
         ),
       }
     } catch {
@@ -5429,15 +5434,22 @@ export function activate(
           folderGeneration: startFolderGeneration,
           removalsBefore,
         })
+        const draft = await stoppedWikiDraftOf(
+          projectRoot,
+          wikiOutput.outputDirectory,
+          // The token names the manifest by its hash and its inode; a draft was begun from the hash.
+          start.tokenAtStart?.split('@')[0],
+        )
         await launchWikiRun(run, () =>
           buildWikiUpdatePrompt({
-            manifestPath: join(wikiOutput.outputDirectory, WIKI_MANIFEST_FILE),
+            outputDirectory: wikiOutput.outputDirectory,
             timeoutMs: run.timeoutMs,
             // Nothing shows the Cursor CLI's reply to the learner, so its report is not asked for.
             isReplyRead: !isCursorHost,
             hasGitRepository,
             uncoveredPaths: run.uncoveredAtStart,
             skillCommand: isDevinHost ? DEVIN_SKILL_COMMAND : undefined,
+            draftFolder: draft?.folder,
           }),
         )
       },
@@ -5527,6 +5539,42 @@ export function activate(
     refusedAttempt: Promise<void> | undefined,
   ): Promise<void> | undefined =>
     wikiStart?.attempt === refusedAttempt ? refusedAttempt : undefined
+  /** Finds what an unfinished generation of the Wiki left, or an unfinished update of the published one its manifest's hash names ({@link readOpenWikiDraft}), with the publisher's module of this extension; asked by the view and by {@link stoppedWikiDraftOf}. @example await openWikiDraftOf('/repo', '/repo/.codebook/wiki') // => undefined */
+  const openWikiDraftOf = (
+    projectRoot: string,
+    outputDirectory: string,
+    publishedManifestSha256?: string,
+  ): Promise<OpenWikiDraft | undefined> =>
+    readOpenWikiDraft(
+      join(context.extensionPath, 'skills', 'codebook'),
+      projectRoot,
+      outputDirectory,
+      publishedManifestSha256,
+    )
+  /** Names this window's last run of a Wiki where it ended together with its agent, so nobody writes its draft any more; none after a stopped watch, whose chat may still write. Read by the rule that says which draft was left ({@link wikiDraftRestLeftMs}). @example endedWikiRunOf('/repo/.codebook/wiki') // => undefined */
+  const endedWikiRunOf = (outputDirectory: string): WikiLastRun | undefined => {
+    const lastRun = lastWikiRuns.get(outputDirectory)
+    return lastRun?.mayAgentStillWork ? undefined : lastRun
+  }
+  /** Finds the draft the next run goes on with, by the view's own rule: one that a chat may still write is named neither to the learner nor to another chat, and the publisher answers about it. Asked by a generation's confirmation and by the requests. @param publishedManifestSha256 - For an update: the hash of the manifest it starts from. @example await stoppedWikiDraftOf('/repo', '/repo/.codebook/wiki') // => undefined while a chat writes it */
+  const stoppedWikiDraftOf = async (
+    projectRoot: string,
+    outputDirectory: string,
+    publishedManifestSha256?: string,
+  ): Promise<OpenWikiDraft | undefined> => {
+    const draft = await openWikiDraftOf(
+      projectRoot,
+      outputDirectory,
+      publishedManifestSha256,
+    )
+    if (!draft) return undefined
+    const restLeftMs = wikiDraftRestLeftMs(
+      draft,
+      endedWikiRunOf(outputDirectory),
+      Date.now(),
+    )
+    return restLeftMs === 0 ? draft : undefined
+  }
   /** Asks the learner to confirm a generation with the folder, the runner and when Codebook stops waiting ({@link describeWikiGenerateConfirmation}). @returns `generate`, `change-location`, or `undefined` for a dismissal. @example await confirmWikiGenerate('/repo', wikiOutput) // => 'generate' */
   const confirmWikiGenerate = async (
     projectRoot: string,
@@ -5549,6 +5597,7 @@ export function activate(
       outputDirectory: wikiOutput.outputDirectory,
       chatHandOver,
       timeoutMs: WIKI_RUN_SILENCE_LIMIT_MS,
+      draft: await stoppedWikiDraftOf(projectRoot, wikiOutput.outputDirectory),
     })
     const choice = await vscode.window.showWarningMessage(
       confirmation.title,
@@ -5942,6 +5991,8 @@ export function activate(
             removalsBefore,
           },
         )
+        // Read again: the learner may have looked at the confirmation while a chat of another window went on writing.
+        const draft = await stoppedWikiDraftOf(projectRoot, outputDirectory)
         await launchWikiRun(run, () =>
           buildWikiGeneratePrompt({
             outputDirectory,
@@ -5950,6 +6001,7 @@ export function activate(
             isReplyRead: !isCursorHost,
             hasGitRepository: start.hasGitRepository,
             skillCommand: isDevinHost ? DEVIN_SKILL_COMMAND : undefined,
+            draftFolder: draft?.folder,
           }),
         )
       },
@@ -6713,6 +6765,8 @@ export function activate(
           ownWindowId: wikiWindowId,
           isStartUnderWay: () => wikiStart !== undefined,
           hasPublishEndedWait: hasWikiPublishEndedWait,
+          readOpenDraft: openWikiDraftOf,
+          endedRun: endedWikiRunOf,
           runStatus: () => wikiUpdateRun.status(),
           // A change is registered in the turn the run's end is recorded, and its end (made or given up) makes the view read again.
           isMarkerChangePending: (outputDirectory) =>

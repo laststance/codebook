@@ -5,7 +5,7 @@
  * Its style and its script are printed into every page that holds a figure, because the style holds what all figures share; the script leaves the figures of other families alone.
  * Listed in `explainer-families.mjs`.
  */
-import { ANY_NUMBER, checkCitation, checkDistinctIds, checkPlace, checkRange, CITED_FIELDS, CODE_LIMITS, codeAround, codeOf, drawnEnd, element, excerptOf, holdsParts, identifier, INFERRED_FIELD, isCited, isCounted, isRecord, lineNumber, listOf, marked, markOf, MOST_LANES, newerField, objectOf, optional, pageScriptOf, PLACE_FIELDS, placeLink, reasoningOf, shownLinesOf, TEXT_LIMITS, textOf, toButton, WHOLE_PART, wrappable } from './explainer-kit.mjs';
+import { ANY_NUMBER, checkCitation, checkDistinctIds, checkPlace, checkRange, CITED_FIELDS, CODE_LIMITS, codeAround, codeOf, cutNote, drawnEnd, element, excerptOf, holdsParts, identifier, INFERRED_FIELD, isCited, isCounted, isRecord, lineNumber, listOf, marked, markOf, MOST_LANES, newerField, objectOf, optional, pageScriptOf, PLACE_FIELDS, placeLink, reasoningOf, shownLinesOf, TEXT_LIMITS, textOf, toButton, WHOLE_PART, wrappable } from './explainer-kit.mjs';
 
 // ---- Decision Table ----
 
@@ -187,7 +187,8 @@ function drawDecisionTable({ conditions, rows }, read) {
   const tried = element('tr', { class: 'xp-try', 'data-control': true, hidden: true },
     conditions.map((condition, index) => element('td', {}, element('button', { type: 'button', 'data-condition': index }, element('span', { class: 'sr-only' }, `${condition.label}: `), element('span', {}, 'yes')))),
     element('td', { colspan: 2 }, 'Press yes or no: the row that fits lights up.'));
-  const drawnSource = row => isCited(row) ? [element('code', {}, shownLinesOf(read.sourceOf(row.path).shown, row.line, row.line, [row])[0].text), element('span', { class: 'xp-at' }, placeLink(read, row))] : undefined;
+  const drawnLine = row => { const [line] = shownLinesOf(read.sourceOf(row.path).shown, row.line, row.line, [row]); return element('code', {}, line.text, cutNote(line)); };
+  const drawnSource = row => isCited(row) ? [drawnLine(row), element('span', { class: 'xp-at' }, placeLink(read, row))] : undefined;
   const drawnRow = row => element('tr', { 'data-when': answersTextOf(row.when, conditions) },
     conditions.map(({ id }) => element('td', {}, words[row.when[id]])),
     element('td', {}, row.cannotHappen ? element('i', {}, 'This cannot happen.') : row.result, reasoningOf(row)),

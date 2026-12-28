@@ -166,6 +166,10 @@ function entryOf(outcome: Map<string, string> | string): string {
   return outcome.get('index.html') ?? ''
 }
 
+/** A page without the hidden list that every page carries for the search of the whole Wiki, which names the files and lines of other pages' figures too. */
+const withoutSearchList = (page: string): string =>
+  page.replace(/<ul class="heading-hits"[^>]*>[\s\S]*?<\/ul><\/nav>/, '</nav>')
+
 /** The invented project's files as text. */
 const DOOR_FILES = Object.fromEntries(
   Object.entries(DOOR_SOURCES).map(([path, lines]) => [
@@ -201,7 +205,7 @@ test('the script of a page with figures is the one the reader lets run, and the 
       { source: 'src/bell.ts', records: [DOOR_CALLOUTS] },
     ]),
   )
-  const [shellHash, figureHash] = scriptHashesOf(page)
+  const [headHash, shellHash, figureHash] = scriptHashesOf(page)
 
   // Assert
   assert.equal(
@@ -211,7 +215,7 @@ test('the script of a page with figures is the one the reader lets run, and the 
   assert.ok(WIKI_FIGURE_SCRIPT_HASHES.includes(figureHash ?? ''))
   assert.ok(
     page.includes(
-      `script-src 'self' 'sha256-${shellHash}' 'sha256-${figureHash}';`,
+      `script-src 'self' 'sha256-${headHash}' 'sha256-${shellHash}' 'sha256-${figureHash}';`,
     ),
   )
 })
@@ -233,10 +237,10 @@ test('a page without a figure carries nothing of the figures, also beside a page
   )
 
   // Assert
-  assert.equal(besideFigures, alone)
-  assert.equal(scriptHashesOf(alone).length, 1)
+  assert.equal(withoutSearchList(besideFigures), withoutSearchList(alone))
+  assert.equal(scriptHashesOf(alone).length, 2)
   assert.equal(alone.match(/<style>/g)?.length, 1)
-  assert.doesNotMatch(alone, /explainer|xp-/)
+  assert.doesNotMatch(besideFigures, /explainer|xp-/)
 })
 
 // Value: protects=the learner who operates a small model in the reader or from disk; fails_when=the models' script changed and its hash is not on the reader's list, or the page's own policy does not name it beside the other scripts, so the model cannot be operated; why_new=Cycle 0208; seam=none (the real renderer); surviving=the browser's own check (Reader DOM check)
@@ -252,7 +256,7 @@ test('a page with a small model carries the modelsâ€™ script after the figuresâ€
       [{ records: [BELL_MODEL], version: 2 }],
     ),
   )
-  const [shellHash, figureHash, modelHash] = scriptHashesOf(page)
+  const [headHash, shellHash, figureHash, modelHash] = scriptHashesOf(page)
 
   // Assert
   assert.equal(
@@ -266,7 +270,7 @@ test('a page with a small model carries the modelsâ€™ script after the figuresâ€
   )
   assert.ok(
     page.includes(
-      `script-src 'self' 'sha256-${shellHash}' 'sha256-${figureHash}' 'sha256-${modelHash}';`,
+      `script-src 'self' 'sha256-${headHash}' 'sha256-${shellHash}' 'sha256-${figureHash}' 'sha256-${modelHash}';`,
     ),
   )
   // The hash of the script before the small models stays, so Wikis published with it stay operable.
@@ -306,9 +310,9 @@ test('a page whose figures are all drawn from source carries nothing of the smal
   )
 
   // Assert
-  assert.equal(besideAModel, alone)
-  assert.equal(scriptHashesOf(alone).length, 2)
-  assert.doesNotMatch(alone, /xp-model|xp-field|data-model/)
+  assert.equal(withoutSearchList(besideAModel), withoutSearchList(alone))
+  assert.equal(scriptHashesOf(alone).length, 3)
+  assert.doesNotMatch(besideAModel, /xp-model|xp-field|data-model/)
 })
 
 // Value: protects=the chat that explains a file with a small model, and the learner who reads which code no page cites; fails_when=the source of a model does not count as cited, or a name the author gave a constant does; seam=none (the real renderer)
@@ -412,7 +416,7 @@ test('a publisher without the search for secrets draws no figure, and still rend
   // Assert
   assert.equal(
     withFigure,
-    'Codebook could not load its search for secrets, so it draws no figure from source. Install the verified Codebook VSIX again, or build the extension in a checkout of Codebook.',
+    'index.html: Codebook could not load its search for secrets, so it draws no figure from source. Install the verified Codebook VSIX again, or build the extension in a checkout of Codebook.',
   )
   assert.match(entryOf(without), /<p>About the door\.<\/p>/)
 })

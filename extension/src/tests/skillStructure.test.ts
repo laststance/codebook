@@ -122,6 +122,7 @@ test('the references that SKILL.md and its list of patterns name are exactly the
     'explainer-structure.md',
     'laravel-runs.md',
     'test-extension-script-runs.md',
+    'wiki-check.md',
     'wiki-recovery.md',
   ])
   assert.deepEqual(files, [
@@ -136,6 +137,7 @@ test('the references that SKILL.md and its list of patterns name are exactly the
     'explainer-structure.md',
     'laravel-runs.md',
     'test-extension-script-runs.md',
+    'wiki-check.md',
     'wiki-recovery.md',
   ])
 })
@@ -166,6 +168,7 @@ test('the docs tests’ list of skill files is SKILL.md plus every file of the r
     'references/explainer-structure.md',
     'references/laravel-runs.md',
     'references/test-extension-script-runs.md',
+    'references/wiki-check.md',
     'references/wiki-recovery.md',
   ])
 })
@@ -256,12 +259,16 @@ test('the run kinds of SKILL.md send each kind of question to its profile and re
 })
 
 // Value: protects=a chat that opens a reference is sent to SKILL.md first and told that SKILL.md's rules for this kind of request hold there too, so the live-run rules of SKILL.md do not bind a Wiki request; fails_when=a reference's opening loses its title or the read-after sentence, or again says every rule of SKILL.md holds there; no_claim=that a chat reads SKILL.md first (native checks)
-test('each reference of the bundled skill opens by sending the chat to SKILL.md first, whose rules for that kind of request hold there too', async () => {
+test('each reference of the bundled skill opens by sending the chat to SKILL.md first, whose rules for that kind of request hold there too; the one for the agent that checks a Wiki does not', async () => {
   // Arrange
+  // An agent that only checks pages would write a Wiki of its own after SKILL.md.
+  const forTheChat = SKILL_REFERENCES.filter(
+    (file) => file !== 'references/wiki-check.md',
+  )
 
   // Act
   const openings = await Promise.all(
-    SKILL_REFERENCES.map(async (file) => ({
+    forTheChat.map(async (file) => ({
       file,
       opening: (await readBundledSkillFile(file)).split('\n').slice(0, 3),
     })),
@@ -279,6 +286,10 @@ test('each reference of the bundled skill opens by sending the chat to SKILL.md 
       file,
     )
   }
+  assert.doesNotMatch(
+    await readBundledSkillFile('references/wiki-check.md'),
+    /SKILL\.md/,
+  )
 })
 
 // Value: protects=a Wiki request reaches the DeepWiki reference both from the routing bullet and from the Wiki heading, and reads it whole before any Wiki step; fails_when=either place stops naming references/deepwiki.md or loses its read-it-whole sentence; no_claim=that a chat reads it (native check N3)
@@ -305,7 +316,7 @@ test('the Wiki routing bullet and the Wiki pointer of SKILL.md both send the cha
   )
   assert.equal(
     pointer,
-    "Read `references/deepwiki.md` in Codebook's skill folder, whole, before any Wiki step; before you decide on figures `references/explainer-patterns.md`, and after a refusal about a lock, a journal or line ends `references/wiki-recovery.md`.",
+    'Read `references/deepwiki.md`, whole, before any Wiki step; before figures `references/explainer-patterns.md`, before publishing `references/wiki-check.md`, and after a refusal about a lock, a journal or line ends `references/wiki-recovery.md`.',
   )
 })
 

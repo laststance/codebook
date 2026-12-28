@@ -1,6 +1,6 @@
 import { WIKI_FIGURE_FORMS, type WikiFigureForm } from '../explainerFamilies'
 
-/** Gives the form of a value, chosen by its `type` where the form asks for one. Called by {@link holdsOnlyKnown} and {@link citedPathsOfFigure}. @returns The form, or `undefined` for a type this version does not have. @example resolvedFormOf({ type: 'map' }, { byType: { bars: {} } }) // => undefined */
+/** Gives the form of a value, chosen by its `type` where the form asks for one. Called by {@link holdsOnlyKnown} and {@link citedPlacesOfFigure}. @returns The form, or `undefined` for a type this version does not have. @example resolvedFormOf({ type: 'map' }, { byType: { bars: {} } }) // => undefined */
 export function resolvedFormOf(
   value: unknown,
   form: WikiFigureForm,

@@ -13,6 +13,8 @@ type ConversationWindow = Pick<
   | 'clearTimeout'
   | 'performance'
   | 'sessionStorage'
+  | 'location'
+  | 'innerHeight'
   | 'addEventListener'
 >
 
@@ -33,7 +35,12 @@ type ConversationPageSettings = {
   retryLimit: number
   /** How often a page without a running question looks whether another tab, or a new publish of the Wiki, changed what it shows. */
   idleMs: number
+  /** How many sections of the Wiki an answer names at most. */
+  explainedInLimit: number
 }
+
+/** A section of the Wiki that explains lines an answer cites. */
+type Explained = WikiTurnView['explainedIn'][number]
 
 /** One turn on the page: the view it shows and the parts of its article. */
 type ShownTurn = {
@@ -45,6 +52,8 @@ type ShownTurn = {
   answer: HTMLElement
   /** What the learner has to know before they rely on the answer. */
   notes: HTMLElement
+  /** The links to the sections of the Wiki that explain the cited lines. */
+  explained: HTMLElement
   /** The disclosure of the cited files and of what was not read, and its line. */
   basis: HTMLElement
   basisLine: HTMLElement
@@ -72,6 +81,8 @@ export function installWikiConversation(
   const FOLDED_KEY = 'codebook-wiki-conversation-folded'
   const GONE_SENTENCE =
     'Codebook does not answer. Run Codebook: Open LLM Wiki in Browser in your editor to go on.'
+  /** How far below the upper edge of the article a heading may stand and count as reached: a link leaves 16 px above it, and a line of text goes along. */
+  const HEADING_REACH_PX = 40
   const askLabel = submit.textContent
   // The longer label keeps the button's width while the shorter one shows, so its edge stays under the pointer.
   submit.setAttribute('data-codebook-widest-label', askLabel)
@@ -306,6 +317,57 @@ export function installWikiConversation(
     return item
   }
 
+  /**
+   * Tells whether the reader has a section open: its page is this one, and its heading is the last that has reached the upper edge of the article. Where none has, it is what stands above the first heading, or the first section when it begins in the upper half of the window.
+   * Why the scroll position: a reader mostly scrolls to a section, and only a link writes it into the address.
+   */
+  const isOpen = ({ address }: Explained): boolean => {
+    const [path = '', id] = address.split('#').map(decodeURIComponent)
+    const article = document.querySelector('.wiki-article')
+    const isThisPage =
+      decodeURIComponent(page.location.pathname) ===
+      settings.readerPrefix + path
+    if (!article || !isThisPage) return false
+    // In a narrow window the page scrolls as a whole, and the article begins above it.
+    const edge =
+      Math.max(0, article.getBoundingClientRect().top) + HEADING_REACH_PX
+    const topOf = (heading: Element): number =>
+      heading.getBoundingClientRect().top
+    const headings = [...article.querySelectorAll('h2[id],h3[id]')].filter(
+      // One in a closed disclosure is drawn nowhere.
+      (heading) => heading.getClientRects().length > 0,
+    )
+    const reached = headings.findLast((heading) => topOf(heading) <= edge)
+    if (reached) return reached.id === id
+    const [first] = headings
+    const isFirstInSight =
+      first !== undefined && topOf(first) < page.innerHeight / 2
+    return id === undefined || (isFirstInSight && first.id === id)
+  }
+  /** Names the sections that explain the cited lines, without the one the reader has open: they asked while they read it, so it alone leads nowhere new. It is named when there is no other. */
+  const showExplained = (
+    line: HTMLElement,
+    { explainedIn, explainedInLanguage }: WikiTurnView,
+  ): void => {
+    const elsewhere = explainedIn.filter((section) => !isOpen(section))
+    const named = elsewhere.length ? elsewhere : explainedIn
+    const links = named
+      .slice(0, settings.explainedInLimit)
+      .map(({ address, label }) => {
+        const link = make('a', '', label)
+        link.setAttribute('href', settings.readerPrefix + address)
+        // The names are the Wiki's; the words around them are the reader's own.
+        if (explainedInLanguage) link.setAttribute('lang', explainedInLanguage)
+        return link
+      })
+    line.replaceChildren(
+      ...links.flatMap((link, index) => [
+        index === 0 ? 'Explained in: ' : ' · ',
+        link,
+      ]),
+    )
+  }
+
   /** Fills a list with new items when what it lists changed. */
   const showList = <Entry>(
     list: HTMLElement,
@@ -322,7 +384,7 @@ export function installWikiConversation(
     const turn = known ?? makeTurn(view)
     const before = known
       ? known.view
-      : { blocks: [], sources: [], notes: [], gaps: [] }
+      : { blocks: [], sources: [], explainedIn: [], notes: [], gaps: [] }
     const noteItem = (note: string): HTMLElement => make('li', '', note)
     const wasRunning = known !== undefined && known.view.state === 'running'
     turn.view = view
@@ -330,6 +392,9 @@ export function installWikiConversation(
     turn.state.textContent = stateSentence(turn)
     showBlocks(turn.answer, before.blocks, view.blocks)
     showList(turn.notes, before.notes, view.notes, noteItem)
+    // Drawn when it comes and not at each scroll, so a link stays under the pointer.
+    if (JSON.stringify(before.explainedIn) !== JSON.stringify(view.explainedIn))
+      showExplained(turn.explained, view)
     showList(turn.sources, before.sources, view.sources, sourceItem)
     showList(turn.gaps, before.gaps, view.gaps, noteItem)
     turn.basisLine.textContent = view.basis
@@ -357,6 +422,7 @@ export function installWikiConversation(
       state: make('p', 'wiki-turn-state'),
       answer: make('div', 'wiki-answer'),
       notes: make('ul', 'wiki-notes'),
+      explained: make('p', 'wiki-explained'),
       basis: make('details', 'wiki-basis'),
       basisLine: make('summary', ''),
       sources: make('ul', 'wiki-sources'),
@@ -366,7 +432,14 @@ export function installWikiConversation(
     turn.gaps.setAttribute('aria-label', 'What was not read')
     // The answer links each line it rests on, so the list of files waits for a press.
     turn.basis.append(turn.basisLine, turn.sources, turn.gaps)
-    article.append(question, turn.state, turn.answer, turn.notes, turn.basis)
+    article.append(
+      question,
+      turn.state,
+      turn.answer,
+      turn.notes,
+      turn.explained,
+      turn.basis,
+    )
     turnList.append(article)
     shown.set(view.id, turn)
     return turn

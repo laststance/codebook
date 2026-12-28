@@ -38,3 +38,27 @@ test('the Generate confirmation names the project, the resolved folder, the host
     },
   })
 })
+
+// Value: protects=the learner knows before they confirm that the earlier work is used; fails_when=the confirmation says nothing of an unfinished draft; seam=none
+test('the confirmation says that the generation goes on with the work of one that stopped', () => {
+  // Act
+  const { detail } = describeWikiGenerateConfirmation({
+    host: 'cursor',
+    projectName: 'recipes',
+    outputDirectory: '/repo/.codebook/wiki',
+    chatHandOver: '',
+    timeoutMs: 1_200_000,
+    draft: {
+      folder: '/repo/.codebook/scratch/run-1/draft',
+      writtenCount: 7,
+      plannedCount: 10,
+      lastWriteMs: 0,
+    },
+  })
+
+  // Assert
+  assert.equal(
+    detail.split('\n')[0],
+    'It is written to /repo/.codebook/wiki. An earlier generation stopped before it was published; this one goes on with its notes and pages.',
+  )
+})

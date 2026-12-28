@@ -18,6 +18,7 @@ import { hiddenWikiTurns } from './utils/hiddenWikiTurns'
 import { pathsOfWikiTurn } from './utils/storedWikiConversation'
 import type { WikiEditorScheme } from './utils/wikiEditorSchemeOf'
 import { wikiPageGuideOf, type WikiPageGuide } from './utils/wikiPageGuideOf'
+import { wikiSectionsOf, type WikiSection } from './utils/wikiSectionsOf'
 import { wikiTurnViewOf, type WikiTurnView } from './utils/wikiTurnView'
 import { withoutExcludedSources } from './utils/withoutExcludedSources'
 import type {
@@ -39,10 +40,16 @@ type WikiManifest = {
   sources: WikiIncludedSource[]
   excludedPaths: string[]
   pages: unknown[]
+  /** The language the pages are written in, where the Wiki declares it. */
+  language?: string
 }
 
 /** What a Wiki covers, which decides which turns may be shown and told. */
 type WikiCoverage = Pick<WikiManifest, 'sources' | 'excludedPaths'>
+
+/** What the page needs of the manifest on disk: the Wiki's coverage, and the sections that an answer can name. */
+type PresentWiki = WikiCoverage &
+  Pick<WikiManifest, 'language'> & { sections: WikiSection[] }
 
 /** The conversation at one moment, with the turns of it that are hidden. */
 type JudgedConversation = {
@@ -139,20 +146,25 @@ export function createWikiConversationRoutes(
 ): WikiConversationRoutes {
   const { conversation, projectRoot, sendJson } = input
   /** What the manifest on disk names, read again only when another one is there. */
-  let present: { stamp: string; manifest: Promise<WikiCoverage> } | undefined
+  let present: { stamp: string; manifest: Promise<PresentWiki> } | undefined
   /** The turns that were hidden when the pages were last told. */
   let hiddenTurns: ReadonlySet<number> = new Set()
 
-  /** Gives what the manifest on disk includes and excludes. @throws When no manifest can be read, as while a publish replaces it; the page then keeps what it shows and asks again. */
-  const presentCoverage = async (): Promise<WikiCoverage> => {
+  /** Gives what the manifest on disk includes and excludes, and the sections of its pages. @throws When no manifest can be read, as while a publish replaces it; the page then keeps what it shows and asks again. */
+  const presentWiki = async (): Promise<PresentWiki> => {
     const stamp = await input.manifestStamp()
     if (present?.stamp !== stamp)
       present = {
         stamp,
-        // The pages of a manifest can be large and are not needed here, so they are not kept.
+        // The pages of a manifest can be large, so only what their sections cite is kept.
         manifest: input
           .readPresentManifest()
-          .then(({ sources, excludedPaths }) => ({ sources, excludedPaths })),
+          .then(({ sources, excludedPaths, pages, language }) => ({
+            sources,
+            excludedPaths,
+            sections: wikiSectionsOf(pages, sources),
+            language,
+          })),
       }
     try {
       return await present.manifest
@@ -280,25 +292,34 @@ export function createWikiConversationRoutes(
     const gone = new AbortController()
     response.on('close', () => gone.abort())
     // Looked at before the wait too: a page must not wait while it shows what the Wiki leaves out.
-    await judgedTurnsBy(presentCoverage)
+    await judgedTurnsBy(presentWiki)
     await conversation.waitForChange(after, gone.signal)
     // What this look itself changes comes with the next request, which is answered at once.
-    const { revision, entries, hidden } = await judgedTurnsBy(presentCoverage)
+    const { revision, entries, hidden } = await judgedTurnsBy(presentWiki)
+    // A page that names no revision of this conversation gets every turn.
+    const changed = entries.filter(
+      (entry) => !(after <= revision) || entry.revision > after,
+    )
+    // Only a finished answer names sections, so no manifest is read for a page without one.
+    const { sections, language } = changed.some(
+      ({ turn }) => turn.state === 'done',
+    )
+      ? await presentWiki()
+      : { sections: [], language: undefined }
     if (response.destroyed) return
     sendJson(response, 200, {
       revision,
       turnIds: entries.map(({ turn }) => turn.id),
-      turns: entries
-        // A page that names no revision of this conversation gets every turn.
-        .filter((entry) => !(after <= revision) || entry.revision > after)
-        .map(({ turn }) =>
-          wikiTurnViewOf(turn, {
-            projectRoot,
-            editorScheme: input.editorScheme,
-            now: Date.now(),
-            isHidden: hidden.has(turn.id),
-          }),
-        ),
+      turns: changed.map(({ turn }) =>
+        wikiTurnViewOf(turn, {
+          projectRoot,
+          editorScheme: input.editorScheme,
+          now: Date.now(),
+          isHidden: hidden.has(turn.id),
+          sections,
+          language,
+        }),
+      ),
     } satisfies WikiConversationAnswer)
   }
 

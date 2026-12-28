@@ -2494,7 +2494,7 @@ test('a quote, an inline quote and an edit whose cite names another scheme or a 
 // Value: protects=the parity of the reader's and the publisher's address rules, so a page reads alike published today and served; fails_when=one of the two copies of the address attributes gains or loses an attribute and the other does not, as `cite` drifted unseen; why_new=Cycle 0046 second /ship MAINT2 (no test held the two sets together); seam=none (the shipped publisher and the compiled reader); no_claim=attributes outside the listed address-valued ones of HTML and SVG
 test('the reader takes the effect from an address of another scheme in exactly the attributes in which the shipped publisher refuses it', async () => {
   // Arrange: the publisher's refusal of a page's content, and every attribute HTML or SVG reads as an address.
-  const { scriptingClauseOf } = (await import(
+  const { scriptingClausesOf } = (await import(
     pathToFileURL(
       join(
         __dirname,
@@ -2505,7 +2505,7 @@ test('the reader takes the effect from an address of another scheme in exactly t
         'render-wiki-diagrams.mjs',
       ),
     ).href
-  )) as { scriptingClauseOf: (html: string) => string | undefined }
+  )) as { scriptingClausesOf: (html: string) => string[] }
   const addressValuedNames = [
     'action',
     'archive',
@@ -2537,7 +2537,7 @@ test('the reader takes the effect from an address of another scheme in exactly t
   // Act: the attributes whose `javascript:` address each side judges as an address.
   const publisherRefuses = addressValuedNames.filter(
     (name) =>
-      scriptingClauseOf(`<p ${name}="javascript:run()">x</p>`)?.startsWith(
+      scriptingClausesOf(`<p ${name}="javascript:run()">x</p>`)[0]?.startsWith(
         'must link only to',
       ) === true,
   )

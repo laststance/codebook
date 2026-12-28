@@ -94,7 +94,7 @@ test('the Wiki reader DOM check measures the open control and its states, the ro
     'a figure whose printed parts are not whole, as a hand-edited page may hold it, stays as printed without its controls, and the two figures beside it still start',
     'the three figures keep inside the article at 1600, 1280 and 720 px in the light and the dark theme, the reader itself does not move with its article, and the words of a lit row, a lit step and a step still ahead and the number of every code line keep a contrast of at least 4.5',
     'a flow of an older record, a flow with a decision and two ways back in Japanese and a sequence of four parts stand whole in the article at 800, 1100 and 1600 px in the light theme, the dark theme and forced colours, and a sequence of eight parts scrolls in the narrow ones and shows that it goes on: no arrow passes behind a node it neither leaves nor reaches, no label or box covers another one, the words stay inside their boxes at 13 px, every line and word differs from the paper, and code a chat marked with backticks is shown as code',
-    'a page without a figure, as this publisher prints it and as a Wiki published by 0.2.29.0 holds it, is served without a part or a script of the figures, runs its one script and has nothing refused',
+    'a page without a figure, as this publisher prints it and as a Wiki published by 0.2.29.0 holds it, is served without a part or a script of the figures, runs only the scripts of its shell and has nothing refused',
   ])
 })
 
@@ -341,4 +341,36 @@ test('the Wiki reader DOM check runs the cases of every family of figures, each 
       'on paper the four figures show everything: the reasons of a Quiz and of a Parsons Problem, every scene below the one before, and every part of a text with its own lines',
     ],
   })
+})
+
+// Value: protects=the measured cases on finding the way through a Wiki, which no unit suite can see; fails_when=a case is taken out, or the check no longer runs their file; why_new=Cycle 0209; seam=none; no_claim=that the cases pass (the check itself)
+test('the Wiki reader DOM check opens a large and a small Wiki and measures the theme, the chapters, the path, the search by files, the languages, the folders left out, cut lines and the look', async () => {
+  // Arrange
+  const script = await readFile(scriptUrl, 'utf8')
+  const way = await readFile(
+    new URL('../wiki-way/check.mjs', import.meta.url),
+    'utf8',
+  )
+
+  // Act
+  const caseNames = [...way.matchAll(/^ {4}record\(\n {6}'([^'\n]+)',$/gm)].map(
+    ([, name]) => name,
+  )
+
+  // Assert
+  assert.ok(script.includes("from './wiki-way/check.mjs'"))
+  assert.ok(script.includes('figureFlowText(checkWay, {'))
+  assert.deepEqual(caseNames, [
+    'the first page of a Wiki has the theme of the system, a chosen theme holds on the next page, in another tab and on the way back, served and opened from disk, and no page draws a frame in the other theme',
+    'in a browser that keeps nothing for a page each page has the theme of the system and follows it, the theme button works on the page that is open, and nothing fails',
+    'a Wiki of sixteen pages opens the chapter of the open page alone, the pointer and the keyboard open and close the others with a visible focus ring, a page of an opened chapter is reached by the keyboard, a Wiki of six pages shows all its chapters open, and the open page stands in view in the list, also in a low window at 640, 960 and 1280 px',
+    'without a script the chapters open and close by the pointer and the keyboard, the page has the theme of the system, and no button or field stands there that does nothing',
+    'a path stands above the title: the chapter, the page above this one as a link that opens it, and this page; a page below no other one shows its chapter and itself',
+    'the field above the chapters finds a section by the file, the folder and the name it cites and says by which file, also by a call, a member and a line number as code and tools write them, where every piece has to be cited together; a word inside a name and signs alone find nothing, a hit by its own words names no file, and a page opened from disk finds the same',
+    'the title, the article, the path, the chapters, the pages of the list, the outline, the hits and the words of a figure declare the language the Wiki is written in, Codebook’s own words among them stay declared as English, and a Wiki that names no language declares none',
+    'Index details names the folders with indexed files of which no page cites one',
+    'the panel of Index details, opened by the keyboard, stands whole in the window below its button at 640 to 1600 px, with a project folder of thirty characters, and nothing covers it',
+    'a line of cited code longer than 400 characters is cut in a figure and in the quotation of a diagram, says there how many characters it has, and whoever copies it copies that too',
+    'the chapters, the path, the hits and a cut line keep inside their column at 640, 960, 1280 and 1600 px in the light and the dark theme with a contrast of at least 4.5, and nothing moves',
+  ])
 })

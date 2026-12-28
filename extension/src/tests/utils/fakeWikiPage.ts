@@ -74,6 +74,8 @@ class PageElement {
   scrollHeight = 0
   clientHeight = 0
   offsetTop = 0
+  /** Where the element's upper edge stands in the window, as a test places it. */
+  top = 0
 
   constructor(
     readonly tagName: string,
@@ -176,6 +178,9 @@ class PageElement {
   }
   getClientRects(): unknown[] {
     return [{}]
+  }
+  getBoundingClientRect(): { top: number } {
+    return { top: this.top }
   }
 
   append(...nodes: PageNode[]): void {
@@ -743,6 +748,7 @@ export async function openFakeWikiPage(
         },
       },
       location,
+      innerHeight: 800,
       setTimeout: (callback: () => void, delayMs: number): number => {
         const id = clock.setTimeout(() => {
           pendingTimers.delete(id)

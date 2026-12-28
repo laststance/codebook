@@ -4,6 +4,7 @@ import { basename, dirname, join } from 'node:path'
 import {
   WIKI_PUBLICATION_RECEIPT_FILE,
   WIKI_SCRATCH_FOLDER,
+  WIKI_SCRATCH_SIBLING_INFIX,
   WIKI_UPDATE_MARKER_CLOCK_TOLERANCE_MS,
 } from '../constants'
 
@@ -31,8 +32,27 @@ async function preparedFoldersOf(outputDirectory: string): Promise<string[]> {
   return folders
 }
 
+/** Lists the scratch folders that the publisher made beside a Wiki outside the project, whose `.codebook/scratch` it could not use. Called by {@link lastWikiRunWriteMs}. @example await scratchFoldersBeside('/srv/wiki') // => ['/srv/wiki.scratch-3f6c'] */
+async function scratchFoldersBeside(
+  outputDirectory: string,
+): Promise<string[]> {
+  const parent = dirname(outputDirectory)
+  const siblings = await readdir(parent, { withFileTypes: true }).catch(
+    () => [],
+  )
+  return siblings
+    .filter(
+      (sibling) =>
+        sibling.isDirectory() &&
+        sibling.name.startsWith(
+          basename(outputDirectory) + WIKI_SCRATCH_SIBLING_INFIX,
+        ),
+    )
+    .map((sibling) => join(parent, sibling.name))
+}
+
 /**
- * Reads when a file was last written into the folders an LLM Wiki run works in: the new Wiki that the publisher prepared beside the published one, and the scratch folders of the chats.
+ * Reads when a file was last written into the folders an LLM Wiki run works in: the new Wiki that the publisher prepared beside the published one, and the scratch folders of the chats, which hold the draft's pages.
  *
  * Why: Codebook does not see a chat work, only what it writes. A file dated further ahead than two clocks differ, such as one unpacked from an archive, says nothing about when it was written, and must not stand before the ones the chat writes after it.
  * Called through {@link wikiRunSilence} when a run seems to stand still.
@@ -51,6 +71,7 @@ export async function lastWikiRunWriteMs(
   const folders = [
     join(projectRoot, WIKI_SCRATCH_FOLDER),
     ...(await preparedFoldersOf(outputDirectory)),
+    ...(await scratchFoldersBeside(outputDirectory)),
   ]
   let latestMs = 0
   for (const folder of folders) {

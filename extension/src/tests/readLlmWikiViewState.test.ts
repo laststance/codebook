@@ -672,3 +672,63 @@ test('a publication time that is not a number leaves the date out of the generat
     'Generated from 1936e41\nClick to open the Wiki in the browser.',
   )
 })
+
+// Value: protects=somebody who comes back to a project learns that its Wiki is unfinished and that nothing is lost; fails_when=the row names no progress, a number of planned pages it does not know, reads as a finished Wiki, or offers no way on; no_claim=the request that goes on (buildWikiGeneratePrompt.test.ts); seam=the pure row function
+test('an unfinished draft shows its written pages, where they lie and the way to go on, with the cause where this window saw the end', () => {
+  // Arrange
+  const draft = {
+    folder: '/work/shop/.codebook/scratch/run-1/draft',
+    writtenCount: 7,
+    plannedCount: 10,
+    lastWriteMs: 0,
+  }
+  const rowOf = (facts: Partial<ReadyFacts>) =>
+    readLlmWikiViewState(
+      ready({ projectRoot: '/work/shop', ...facts }),
+      wording,
+    ).rows.find((row) => row.id === 'last-attempt')
+
+  // Act
+  const alone = rowOf({ draft })
+  const notesOnly = rowOf({
+    draft: { ...draft, writtenCount: 0, plannedCount: 0 },
+  })
+  // A plan that cannot be read says nothing of the pages that are missing.
+  const withoutPlan = [0, 1, 3].map((writtenCount) =>
+    rowOf({ draft: { ...draft, writtenCount, plannedCount: undefined } }),
+  )
+  const afterRun = rowOf({
+    draft,
+    lastAttempt: {
+      state: 'failed',
+      host: 'cursor',
+      agentExitCode: 1,
+      sentence: 'Cursor Agent ended with exit code 1.',
+    },
+  })
+
+  // Assert
+  assert.deepEqual(
+    [alone?.label, alone?.description, alone?.actions, alone?.detail],
+    [
+      'Last generation stopped',
+      '7 of 10 pages written',
+      ['try-again'],
+      'A generation of this LLM Wiki stopped before it was published. Its work is kept in .codebook/scratch/run-1/draft (7 of 10 pages written). Generate LLM Wiki goes on from there.',
+    ],
+  )
+  assert.equal(notesOnly?.description, 'notes written, no page yet')
+  assert.deepEqual(
+    withoutPlan.map((row) => row?.description),
+    ['notes written, no page yet', '1 page written', '3 pages written'],
+  )
+  assert.equal(
+    withoutPlan[2]?.detail,
+    'A generation of this LLM Wiki stopped before it was published. Its work is kept in .codebook/scratch/run-1/draft (3 pages written). Generate LLM Wiki goes on from there.',
+  )
+  assert.equal(afterRun?.description, 'agent exit 1 · 7 of 10 pages written')
+  assert.equal(
+    afterRun?.detail,
+    'Cursor Agent ended with exit code 1. Its work is kept in .codebook/scratch/run-1/draft (7 of 10 pages written). Generate LLM Wiki goes on from there.',
+  )
+})

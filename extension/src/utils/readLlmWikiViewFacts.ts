@@ -18,6 +18,9 @@ import type {
   LlmWikiStoppedGeneration,
   LlmWikiViewFacts,
 } from './readLlmWikiViewState'
+import type { OpenWikiDraft } from './readOpenWikiDraft'
+import type { WikiLastRun } from './selectActiveWikiCandidate'
+import { wikiDraftRestLeftMs } from './wikiDraftRestLeftMs'
 import { wikiGenerateNotice } from './wikiGenerateNotice'
 import { wikiMarkerHostOf } from './wikiMarkerHostOf'
 import { wikiOutputLabel } from './wikiOutputLabel'
@@ -64,6 +67,15 @@ export type LlmWikiViewFactsDependencies = {
     outputDirectory: string,
     awaited: AwaitedWikiChat,
   ) => Promise<boolean>
+  /** The draft that an unfinished generation left ({@link readOpenWikiDraft}). */
+  readOpenDraft: (
+    projectRoot: string,
+    outputDirectory: string,
+  ) => Promise<OpenWikiDraft | undefined>
+  /** This window's last run of the Wiki, where it ended together with its agent; `undefined` while the chat of a stopped watch may still write. */
+  endedRun: (
+    outputDirectory: string,
+  ) => Pick<WikiLastRun, 'startedAtMs' | 'endedAtMs'> | undefined
   /** This window's run state. */
   runStatus: () => WikiUpdateStatus
   /** Whether this window's change of the output's marker (its removal, or its turn into a stopped watch's reservation) is still pending: from the run's end until it is made or given up, retries included. */
@@ -313,6 +325,50 @@ async function readManifestFacts(
 }
 
 /**
+ * Reads how far an unfinished generation came, for the row that says so, or when a draft that may still be written has rested ({@link wikiDraftRestLeftMs}).
+ *
+ * Called by {@link readLlmWikiViewFacts} when the other facts are read.
+ *
+ * @param dependencies - The editor window's closures.
+ * @param place - The project and its Wiki folder.
+ * @param facts - What is known of the Wiki and its runs.
+ * @returns
+ * - A generation that stopped: its draft
+ * - A draft written to a moment ago: only how long it still has to rest, so that the view looks again then
+ * - Nothing while a Wiki is published, something blocks a start, or a run or a reservation stands
+ * @example await readDraftFacts(dependencies, place, {}) // => { draft: { folder: '…', writtenCount: 7, plannedCount: 10, lastWriteMs: 1_790_000_000_000 } }
+ */
+async function readDraftFacts(
+  dependencies: LlmWikiViewFactsDependencies,
+  place: { projectRoot: string; outputDirectory: string },
+  facts: Pick<
+    Extract<LlmWikiViewFacts, { kind: 'ready' }>,
+    'wiki' | 'attention' | 'run' | 'elsewhere' | 'reservation'
+  >,
+): Promise<
+  Pick<
+    Extract<LlmWikiViewFacts, { kind: 'ready' }>,
+    'draft' | 'draftRestLeftMs'
+  >
+> {
+  const isWorkPossible = Boolean(
+    facts.run ?? facts.elsewhere ?? facts.reservation,
+  )
+  if (facts.wiki || facts.attention || isWorkPossible) return {}
+  const draft = await dependencies.readOpenDraft(
+    place.projectRoot,
+    place.outputDirectory,
+  )
+  if (!draft) return {}
+  const draftRestLeftMs = wikiDraftRestLeftMs(
+    draft,
+    dependencies.endedRun(place.outputDirectory),
+    dependencies.now(),
+  )
+  return draftRestLeftMs === 0 ? { draft } : { draftRestLeftMs }
+}
+
+/**
  * Reads every fact the LLM Wiki view's rows are made of, without the slow freshness check: folder and trust, the manifest, the start block, the marker beside the Wiki and this window's run.
  *
  * Why: the view must show a published Wiki at once and read its freshness afterwards, so the read that decides the rows stays fast.
@@ -354,6 +410,11 @@ export async function readLlmWikiViewFacts(
       outputDirectory,
       wasReadBeforeSettled === true,
     )
+  const draftFacts = await readDraftFacts(
+    dependencies,
+    { projectRoot, outputDirectory },
+    { ...manifestFacts, ...runFacts, ...markerRows },
+  )
   return {
     kind: 'ready',
     host: dependencies.host,
@@ -366,6 +427,7 @@ export async function readLlmWikiViewFacts(
     ...manifestFacts,
     ...runFacts,
     ...markerRows,
+    ...draftFacts,
     ...(isMarkerSettling ? { isMarkerSettling: true } : {}),
   }
 }

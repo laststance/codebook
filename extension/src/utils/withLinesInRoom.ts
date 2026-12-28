@@ -1,5 +1,6 @@
 import {
   WIKI_BLOCK_ROOM_SHARE,
+  WIKI_CUT_FILE_ROOM_SHARE,
   WIKI_CONTEXT_LINE_MAX_CHARS,
 } from '../constants'
 
@@ -175,10 +176,16 @@ export function withLinesInRoom<Source extends ChosenSource>(
       ({ role }) => (role === 'context') === isContext,
     )
     // A whole file answers without a gap, so files that fit whole come first; one alone takes at most three quarters of the room.
+    let leftOut = 0
     for (const source of group) {
       const every = [...source.lines.keys()]
       const bytes = bytesOfLines(source.lines, every) - ownBytes.get(source)!
-      if (bytes > Math.min(room, (limitBytes * 3) / 4)) continue
+      // A better match that does not fit whole keeps room for its lines, or the files after it would push it out.
+      const kept = leftOut * (limitBytes / WIKI_CUT_FILE_ROOM_SHARE)
+      if (bytes > Math.min(room - kept, (limitBytes * 3) / 4)) {
+        leftOut++
+        continue
+      }
       room -= bytes
       linesOf.set(source, every)
     }

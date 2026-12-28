@@ -15,6 +15,7 @@ import {
   WIKI_CONVERSATION_ROUTE,
   WIKI_CONVERSATION_STYLE,
   WIKI_ENTRY_FILE,
+  WIKI_EXPLAINED_IN_LIMIT,
   WIKI_FRESHNESS_MIN_INTERVAL_MS,
   WIKI_FRESHNESS_ROUTE,
   WIKI_LOOPBACK_HOSTS,
@@ -166,7 +167,7 @@ const qaClientTail = `
   // The answer box of the published page stays hidden, also when the shell's own script opens it for a question: the conversation above the field takes its place.
   var answerBox = form.querySelector('.qa-answer, [data-codebook-answer]');
   if (answerBox) (answerBox.closest('details') || answerBox).style.display = 'none';
-  if (field && submit) (${installWikiConversation.toString()})(window, { readerPrefix: prefix, routes: ${JSON.stringify({ ask: WIKI_QUESTION_ROUTE, conversation: WIKI_CONVERSATION_ROUTE, stop: WIKI_STOP_ROUTE, clear: WIKI_CLEAR_ROUTE })}, form: form, field: field, submit: submit, status: questionStatus, firstQuestionStatus: ${JSON.stringify(WIKI_QUESTION_WAITING_STATUS)}, styles: ${JSON.stringify(WIKI_CONVERSATION_STYLE)}, retryMs: ${WIKI_CONVERSATION_RETRY_MS}, retryLimit: ${WIKI_CONVERSATION_RETRY_LIMIT}, idleMs: ${WIKI_UPDATE_IDLE_POLL_MS} });
+  if (field && submit) (${installWikiConversation.toString()})(window, { readerPrefix: prefix, routes: ${JSON.stringify({ ask: WIKI_QUESTION_ROUTE, conversation: WIKI_CONVERSATION_ROUTE, stop: WIKI_STOP_ROUTE, clear: WIKI_CLEAR_ROUTE })}, form: form, field: field, submit: submit, status: questionStatus, firstQuestionStatus: ${JSON.stringify(WIKI_QUESTION_WAITING_STATUS)}, styles: ${JSON.stringify(WIKI_CONVERSATION_STYLE)}, retryMs: ${WIKI_CONVERSATION_RETRY_MS}, retryLimit: ${WIKI_CONVERSATION_RETRY_LIMIT}, idleMs: ${WIKI_UPDATE_IDLE_POLL_MS}, explainedInLimit: ${WIKI_EXPLAINED_IN_LIMIT} });
 })();`
 
 /** The fetch directives of every page the reader serves: a page fetches its images (and `data:` images), media, styles, fonts and requests from the reader's own address alone, opens no frame and submits a form only to that address. An address of another host (`//host`, `http://other`) or a frame that the filter left therefore fetches nothing under the reader; the reader's own features (the question route, the update panel, the theme, the keyboard help, inline styles and the Wiki's images) all stay on its address. */
@@ -175,7 +176,13 @@ const SERVED_PAGE_FETCH_DIRECTIVES =
 /** The policy of every page the reader serves, a refusal page included: a script runs only from a file of this origin, where the reader's own is the one served as script, or as the shell's own or the one that operates a page's figures, by its hash; never one the page's content or a hand-written file carries. Everything else the page fetches, frames or submits stays on this origin ({@link SERVED_PAGE_FETCH_DIRECTIVES}). */
 const SERVED_PAGE_POLICY = `${SERVED_PAGE_FETCH_DIRECTIVES}; script-src 'self' ${[...WIKI_SHELL_SCRIPT_HASHES, ...WIKI_FIGURE_SCRIPT_HASHES].map((hash) => `'sha256-${hash}'`).join(' ')}; object-src 'none'; base-uri 'none'`
 
-/** Validates the generated output owner before the reader serves files or accepts repository questions; the manifest is read as a regular file of bounded size and never through a link ({@link readWikiFileToOpen}), and only when there is none at the Wiki folder or on its path in the project (a link, a file, or a folder whose real path leaves the project; {@link assertNoLinkOnWikiPath}), which the publisher refuses too. @param outputDirectory - Resolved Wiki output. @param projectRoot - Canonical opened repository. @returns The published file allowlist, the included sources and the manifest's `pages` as published, from which the question route builds the guide a routed question lists ({@link wikiPageGuideOf}) for questions alone. @throws When the Wiki folder or a folder on its path in the project is a link, a file, or a folder whose real path leaves the project, and when the manifest is missing, no regular file, no JSON or does not identify a complete Wiki of this project. @example await readDeepWikiManifest('/repo/.codebook/wiki', '/repo') */
+/** Reads the language a Wiki declares for its pages, for {@link readDeepWikiManifest}. @returns `undefined` when it declares none, as a Wiki of an earlier version. @example languageOf({ language: 'ja' }) // => 'ja' */
+const languageOf = (manifest: object): string | undefined =>
+  'language' in manifest && typeof manifest.language === 'string'
+    ? manifest.language
+    : undefined
+
+/** Validates the generated output owner before the reader serves files or accepts repository questions; the manifest is read as a regular file of bounded size and never through a link ({@link readWikiFileToOpen}), and only when there is none at the Wiki folder or on its path in the project (a link, a file, or a folder whose real path leaves the project; {@link assertNoLinkOnWikiPath}), which the publisher refuses too. @param outputDirectory - Resolved Wiki output. @param projectRoot - Canonical opened repository. @returns The published file allowlist, the included sources and the manifest's `pages` as published, from which the question route builds the guide a routed question lists ({@link wikiPageGuideOf}) for questions alone, and the language they are written in, where the manifest declares it. @throws When the Wiki folder or a folder on its path in the project is a link, a file, or a folder whose real path leaves the project, and when the manifest is missing, no regular file, no JSON or does not identify a complete Wiki of this project. @example await readDeepWikiManifest('/repo/.codebook/wiki', '/repo') */
 export async function readDeepWikiManifest(
   outputDirectory: string,
   projectRoot: string,
@@ -184,7 +191,10 @@ export async function readDeepWikiManifest(
   sources: WikiIncludedSource[]
   revision?: string
   excludedPaths: string[]
+  /** The extensions the index was made by; none in a Wiki of an earlier version. */
+  indexedKinds: string[]
   pages: unknown[]
+  language?: string
 }> {
   await assertNoLinkOnWikiPath(outputDirectory, projectRoot)
   // The manifest is read as a file of the Wiki folder, never through a link and never past its bound.
@@ -269,12 +279,20 @@ export async function readDeepWikiManifest(
           (path: unknown): path is string => typeof path === 'string',
         )
       : []
+  const indexedKinds =
+    'indexedKinds' in manifest && Array.isArray(manifest.indexedKinds)
+      ? manifest.indexedKinds.filter(
+          (kind: unknown): kind is string => typeof kind === 'string',
+        )
+      : []
   return {
     files: new Set(paths),
     sources,
     revision,
     excludedPaths,
+    indexedKinds,
     pages,
+    language: languageOf(manifest),
   }
 }
 
@@ -304,7 +322,10 @@ export async function startDeepWikiReader(
     const indexedPaths = new Set(manifest.sources.map((source) => source.path))
     coveredSource = {
       indexedPaths,
-      sourceExtensions: wikiSourceExtensionsOf(indexedPaths),
+      sourceExtensions: wikiSourceExtensionsOf(
+        indexedPaths,
+        manifest.indexedKinds,
+      ),
       excludedPaths: manifest.excludedPaths,
     }
     return manifest
@@ -401,13 +422,14 @@ export async function startDeepWikiReader(
     if (freshnessInspection?.generation === generation)
       return freshnessInspection.result
     const result = (async (): Promise<WikiFreshness> => {
-      const { sources, revision, excludedPaths } = await readManifest()
+      const { sources, revision, excludedPaths, indexedKinds } =
+        await readManifest()
       return inspectDeepWikiFreshness(
         projectRoot,
         sources,
         revision,
         excludedPaths,
-        { outputDirectory },
+        { outputDirectory, indexedKinds },
       )
     })()
     const inspection = {

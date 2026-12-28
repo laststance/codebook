@@ -1295,8 +1295,8 @@ test('an older notice’s Update LLM Wiki pressed while another Cursor run of th
   )
 })
 
-// Value: protects=Step 11 of the /ship review of Cycle 0055 pt1 (Claude adversarial): a generation where Git is missing or does not answer; fails_when=the request asks the agent for the full commit hash of HEAD it cannot get, as if the folder were a repository Git answered for, so the generation fails at its publish up to 55 minutes later; no_claim=the agent's own Git; seam=the freshness look answers that Git could not be asked
-test('a generation where Git could not be asked hands a request that asks for a revision only where Git answers', async (context) => {
+// Value: protects=Step 11 of the /ship review of Cycle 0055 pt1 (Claude adversarial): a generation where Git is missing or does not answer; fails_when=the request lets the agent create a repository in the learner's project, or claims that the folder has none; no_claim=the agent's own Git; seam=the freshness look answers that Git could not be asked
+test('a generation where Git could not be asked hands a request that tells the chat not to create a repository', async (context) => {
   // Arrange
   const project = await openProjectWithoutWiki()
   context.after(() => project.close())
@@ -1314,14 +1314,12 @@ test('a generation where Git could not be asked hands a request that asks for a 
   // Assert
   assert.deepEqual(
     {
-      asksRevisionOnlyWhereGitAnswers: project.chatRequests[0]?.query.includes(
-        'Codebook could not ask Git about this folder: record generated.revision only if Git gives you the full commit hash of HEAD',
+      forbidsRepository: project.chatRequests[0]?.query.includes(
+        'Do not create a Git repository.',
       ),
-      asksHeadOutright: project.chatRequests[0]?.query.includes(
-        'generated.revision is the full commit hash of HEAD',
-      ),
+      claimsNoRepository: project.chatRequests[0]?.query.includes('has no Git'),
     },
-    { asksRevisionOnlyWhereGitAnswers: true, asksHeadOutright: false },
+    { forbidsRepository: true, claimsNoRepository: false },
   )
 })
 

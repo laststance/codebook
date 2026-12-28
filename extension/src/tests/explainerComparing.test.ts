@@ -44,7 +44,7 @@ const textOf = (html: string): string =>
 const codeLinesOf = (html: string): string[] =>
   [
     ...html.matchAll(
-      /<(span|del|ins) class="xp-line"(?: data-line="(\d+)")?([^>]*)>([^<]*)\n<\/\1>/g,
+      /<(span|del|ins) class="xp-line"(?: data-line="(\d+)")?([^>]*)>((?:[^<]|<\/?i\b[^>]*>)*)\n<\/\1>/g,
     ),
   ].map(([, tag, line = '', more = '', text = '']) => {
     const sign = { del: '-', ins: '+' }[tag ?? ''] ?? ' '
@@ -848,9 +848,9 @@ test('a Before / After Toggle is refused where no reader could see what changed'
 
 // Value: protects=the reader of a very long line, such as a list of classes, who has to see what changed in it; fails_when=the line is cut at its end and both versions look alike; why_new=review of Cycle 0211; seam=none
 test('a changed line that is too long to be shown whole is cut around what changed in it', async () => {
-  // Arrange: the change stands behind 320 characters that repeat.
+  // Arrange: the change stands behind 540 characters that repeat.
   const longLine = (last: string): string =>
-    `const names = '${'flex items-center '.repeat(18)}${last}'`
+    `const names = '${'flex items-center '.repeat(30)}${last}'`
 
   // Act
   const lines = codeLinesOf(
@@ -864,8 +864,14 @@ test('a changed line that is too long to be shown whole is cut around what chang
   )
 
   // Assert
-  assert.match(lines[0]!, /^-1\|….*items-center p-2'$/)
-  assert.match(lines[1]!, /^\+1\|….*items-center p-4'$/)
+  assert.match(
+    lines[0]!,
+    /^-1\|….*items-center p-2' \[cut: this line has 559 characters\]$/,
+  )
+  assert.match(
+    lines[1]!,
+    /^\+1\|….*items-center p-4' \[cut: this line has 559 characters\]$/,
+  )
 })
 
 /** The cells of a drawn Comparison Matrix by row, without the name each carries for a narrow page. */

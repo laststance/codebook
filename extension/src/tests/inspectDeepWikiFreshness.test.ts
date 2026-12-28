@@ -1369,3 +1369,57 @@ test('Wiki freshness reports added code of other languages and scripts without a
     'tool',
   ])
 })
+
+// Value: protects=a Wiki that indexes documents hears of the first one a project gets; fails_when=only code counts as added although the index was made with documents, or an earlier Wiki turns outdated by a README it never indexed; seam=none (a real Git repository)
+test('the first document of a project makes a Wiki outdated only when its index was made with documents', async (context) => {
+  // Arrange
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'codebook-kinds-')))
+  context.after(() => removeTestFolder(root))
+  const original = 'export const value = 1\n'
+  await writeFile(join(root, 'source.ts'), original)
+  await runGit('git', ['init', '-q'], { cwd: root })
+  await runGit('git', ['add', '-A'], { cwd: root })
+  await runGit(
+    'git',
+    [
+      '-c',
+      'user.name=T',
+      '-c',
+      'user.email=t@example.com',
+      'commit',
+      '-qm',
+      'one',
+    ],
+    { cwd: root },
+  )
+  const { stdout } = await runGit('git', ['rev-parse', 'HEAD'], { cwd: root })
+  await writeFile(join(root, 'README.md'), '# What it is for\n')
+  const sources = [
+    {
+      path: 'source.ts',
+      sha256: createHash('sha256').update(original).digest('hex'),
+    },
+  ]
+
+  // Act
+  const withDocuments = await inspectDeepWikiFreshness(
+    root,
+    sources,
+    stdout.trim(),
+    [],
+    { indexedKinds: ['.md', '.ts'] },
+  )
+  const earlierWiki = await inspectDeepWikiFreshness(
+    root,
+    sources,
+    stdout.trim(),
+    [],
+  )
+
+  // Assert
+  assert.deepEqual(
+    [withDocuments.status, withDocuments.addedPaths],
+    ['changed', ['README.md']],
+  )
+  assert.equal(earlierWiki.status, 'current')
+})

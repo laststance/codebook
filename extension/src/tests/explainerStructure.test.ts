@@ -134,6 +134,21 @@ test('a file tree links a folder to the line of another file that tells its role
   )
   const cited = await drawnAt(treeOf(folder), 4)
   const bare = await drawnAt(treeOf({ path: 'ui/', role: 'The screen' }), 3)
+  const bareOnes = await drawnAt(
+    treeOf(
+      { path: 'ui/', role: 'The screen' },
+      { path: 'ui/cover.tsx', role: 'One book' },
+    ),
+    3,
+  )
+  const someBare = await drawnAt(
+    treeOf(
+      folder,
+      { path: 'ui/', role: 'The screen' },
+      { path: 'ui/cover.tsx', role: 'One book' },
+    ),
+    4,
+  )
   const wrong = await drawnAt(
     withValueAt(treeOf(folder), 'files.0.source.line', 1),
     4,
@@ -144,10 +159,21 @@ test('a file tree links a folder to the line of another file that tells its role
   assert.match(mixed, /<a href="vscode:\/\/sample\/README\.md:2">/)
   assert.match(
     mixed,
-    /<b>Reasoning<\/b> No line is cited for the role of ui\/\./,
+    /<b>Reasoning<\/b> The role of ui\/ is told without a line that shows it\./,
   )
-  assert.doesNotMatch(cited, /No line is cited/)
-  assert.match(bare, /<b>Reasoning<\/b> No line is cited for these roles\./)
+  assert.doesNotMatch(cited, /without a line/)
+  assert.match(
+    bare,
+    /<b>Reasoning<\/b> The role of ui\/ is told without a line that shows it\./,
+  )
+  assert.match(
+    bareOnes,
+    /<b>Reasoning<\/b> These roles are told without a line that shows them\./,
+  )
+  assert.match(
+    someBare,
+    /<b>Reasoning<\/b> The roles of ui\/ and ui\/cover\.tsx are told without a line that shows them\./,
+  )
   assert.deepEqual(refusalsOf(wrong), [
     '“where-to-read” files[0].source.line: README.md:1 does not hold the piece in “has”. It stands on line 2.',
   ])

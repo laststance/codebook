@@ -103,11 +103,12 @@ function foldersOf(files, paths) {
 }
 /** The number of indexed files a folder holds that no row below it stands for. Called by {@link drawFileTree} and {@link joined}. @example leftOutOf({ path: 'src/', rows: [{ path: 'src/a.ts' }] }, ['src/a.ts', 'src/b.ts']) // => 1 */
 const leftOutOf = ({ path, rows }, paths) => paths.filter(held => held.startsWith(path) && !rows.some(row => held === row.path || (isFolder(row.path) && held.startsWith(row.path)))).length;
-/** Names once, for the whole figure, the roles that no line shows and that give no reason of their own: they are how the author reads the names and the code. Called by {@link drawFileTree}. @returns The sentence, or undefined when every role has its line or its reason. @example drawUnproven([{ path: 'ui/', role: 'What is seen' }]) // draws "Reasoning No line is cited for these roles." */
+/** Names once, for the whole figure, the roles for which no line is cited and that give no reason of their own. Codebook knows no more of them, so the sentence says neither where the author has a role from nor that the code is silent on it. Called by {@link drawFileTree}. @returns The sentence, or undefined when every role has its line or its reason. @example drawUnproven([{ path: 'ui/', role: 'What is seen' }]) // draws "Reasoning The role of ui/ is told without a line that shows it." */
 function drawUnproven(files) {
   const unproven = files.filter(({ line, source, inferred }) => [line, source, inferred].every(proof => proof === undefined));
   if (!unproven.length) return undefined;
-  return noteOf(element('b', {}, 'Reasoning'), ` No line is cited for ${unproven.length === files.length ? 'these roles' : `the role of ${listedAs(unproven.map(({ path }) => path))}`}.`);
+  const sentence = unproven.length === 1 ? `The role of ${unproven[0].path} is told without a line that shows it.` : `${unproven.length === files.length ? 'These roles' : `The roles of ${listedAs(unproven.map(({ path }) => path))}`} are told without a line that shows them.`;
+  return noteOf(element('b', {}, 'Reasoning'), ` ${sentence}`);
 }
 /** Draws an Annotated File Tree: folders with their files, each with its role, and how many files a folder holds that are not named. Called for its records. @example drawFileTree(record, read) */
 function drawFileTree({ files }, read) {

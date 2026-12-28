@@ -8,6 +8,7 @@ export const PUBLISHER_PARTS: readonly string[] = [
   'skills/codebook/render-wiki.mjs',
   'skills/codebook/render-wiki-diagrams.mjs',
   'skills/codebook/diagram-layout.mjs',
+  'skills/codebook/wiki-draft.mjs',
   ...WIKI_FIGURE_MODULES.map((name) => `skills/codebook/${name}`),
   'skills/codebook/reader-shell.html',
   'dist/wikiFigureSource.js',

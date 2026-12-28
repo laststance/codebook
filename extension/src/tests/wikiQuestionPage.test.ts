@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -29,7 +30,7 @@ import { writeMinimalWiki } from './utils/writeMinimalWiki'
 import { writeWikiSources } from './utils/writeWikiSources'
 
 /**
- * Reads the one inline script of a reader shell as a browser runs it: every CRLF and lone CR read as LF. Tests run from `dist/tests`.
+ * Reads the inline script at the end of a reader shell, the one of its question field, as a browser runs it: every CRLF and lone CR read as LF. Tests run from `dist/tests`.
  * @param pathFromExtension - The shell's path under `extension/`.
  * @returns The script's text between its tags.
  * @throws When the shell holds no inline script.
@@ -39,7 +40,9 @@ async function shellScriptOf(pathFromExtension: string): Promise<string> {
   const shell = (
     await readFile(join(__dirname, '..', '..', pathFromExtension), 'utf8')
   ).replace(/\r\n?/g, '\n')
-  const script = /<script>([\s\S]*?)<\/script>/.exec(shell)?.[1]
+  const script = [...shell.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(
+    -1,
+  )?.[1]
   if (script === undefined)
     throw new Error(`The shell ${pathFromExtension} holds no inline script.`)
   return script
@@ -63,6 +66,8 @@ function questionStatusOf(page: FakeWikiPage) {
     : 'no question status line'
 }
 
+const ORDER_SOURCE =
+  'import { save } from "./store"\n\nexport const order = save()\n'
 /** The answer of most tests: one sentence and one cited line. */
 const ORDER_ANSWER: WikiAnswer = {
   answer: 'The order is created in src/order.ts.',
@@ -77,6 +82,14 @@ const ORDER_ANSWER: WikiAnswer = {
   ],
   ...WHOLE_READING,
 }
+/** The same answer from the version of the file that the served Wiki indexes. */
+const INDEXED_ORDER_ANSWER: WikiAnswer = {
+  ...ORDER_ANSWER,
+  citations: ORDER_ANSWER.citations.map((citation) => ({
+    ...citation,
+    sha256: createHash('sha256').update(ORDER_SOURCE).digest('hex'),
+  })),
+}
 
 /**
  * Serves a Wiki whose questions a test answers by hand.
@@ -90,21 +103,25 @@ async function serveAskedWiki(context: TestContext): Promise<{
   answerAtOnce(result: WikiAnswer): void
   /** Publishes the Wiki without one file. */
   leaveOut(path: string): Promise<void>
+  /** Publishes the Wiki with pages of one section each, in Japanese; each section cites this many lines of the file that {@link ORDER_ANSWER} cites. */
+  publishSections(citedLines: Record<string, number>): Promise<void>
   /** Lets the model write: the whole text so far with its citations. */
   write(text: string, citations?: WikiTurn['citations']): void
 }> {
   const { root, sources } = await writeWikiSources(context, {
-    'src/order.ts':
-      'import { save } from "./store"\n\nexport const order = save()\n',
+    'src/order.ts': ORDER_SOURCE,
   })
   const { outputDirectory, manifestPath } = await writeMinimalWiki(root)
-  const publish = (excludedPaths: string[]): Promise<void> =>
+  const publish = (
+    excludedPaths: string[],
+    written: { pages: unknown[]; language?: string } = { pages: [] },
+  ): Promise<void> =>
     writeFile(
       manifestPath,
       JSON.stringify({
         schemaVersion: 1,
         repositoryRoot: root,
-        pages: [],
+        ...written,
         assets: [],
         excludedPaths,
         includedSources: sources,
@@ -144,6 +161,26 @@ async function serveAskedWiki(context: TestContext): Promise<{
       readyAnswer = result
     },
     leaveOut: (path): Promise<void> => publish([path]),
+    publishSections: (citedLines): Promise<void> =>
+      publish([], {
+        language: 'ja',
+        pages: Object.entries(citedLines).map(([address, count]) => {
+          const [path, heading] = address.split('#')
+          return {
+            path,
+            title: `ページ ${path}`,
+            outline: heading ? [{ id: heading, label: `節 ${heading}` }] : [],
+            contentHtml: [
+              ...(heading ? [`<h2 id="${heading}">節</h2>`] : []),
+              ...Array.from(
+                { length: count },
+                (_, index) =>
+                  `<a href="vscode://laststance.codebook/source?path=src%2Forder.ts&amp;line=${index + 1}">行</a>`,
+              ),
+            ].join(''),
+          }
+        }),
+      }),
     write(text, citations = {}): void {
       if (!running) throw new Error('No question runs.')
       running.onReading({ readSources: [], notSeen: WHOLE_READING.notSeen })
@@ -173,6 +210,7 @@ const installInProcess: NonNullable<FakeWikiPageLoad['install']> = (window) => {
     retryMs: 1_000,
     retryLimit: 2,
     idleMs: 15_000,
+    explainedInLimit: 2,
   })
 }
 
@@ -799,4 +837,130 @@ test('an open tab takes an answer away within fifteen seconds after the Wiki lea
     'This answer was written from a file that this Wiki leaves out now, or after an answer that was, so it is not shown. Ask the question again.',
   ])
   assert.deepEqual(texts(page, '.wiki-sources'), [''])
+})
+
+/** Reads what an answer says of the Wiki's sections: its words, and each link with its address and its language. */
+function explainedOn(page: FakeWikiPage) {
+  const line = page.find('.wiki-explained')
+  return {
+    text: line?.textContent,
+    links: line
+      ?.querySelectorAll('a')
+      .map((link) => [link.getAttribute('href'), link.getAttribute('lang')]),
+  }
+}
+
+// Protects: the way from an answer to the chapter that explains more. Fails when the links lead out of this reader, when more than two stand there, or when the names are declared as English.
+test('below a finished answer stand links to the two sections that cite most of its lines, in the language of the Wiki', async (context) => {
+  // Arrange
+  const wiki = await serveAskedWiki(context)
+  await wiki.publishSections({
+    'one.html#a': 1,
+    'three.html#b': 3,
+    'two parts.html': 2,
+  })
+  wiki.answerAtOnce(INDEXED_ORDER_ANSWER)
+  const page = await openPage(wiki.url)
+
+  // Act
+  await page.ask('Where is the order created?')
+  await page.until(() => texts(page, '.wiki-explained').some(Boolean))
+
+  // Assert
+  assert.deepEqual(explainedOn(page), {
+    text: 'Explained in: ページ three.html › 節 b · ページ two parts.html',
+    links: [
+      ['/w/fake-reader-token/three.html#b', 'ja'],
+      ['/w/fake-reader-token/two%20parts.html', 'ja'],
+    ],
+  })
+})
+
+// Protects: a reader who asks about what they read. Fails when the first link leads to the place where they are.
+test('the section the reader has open is not named when there is another one, and is named when it is the only one', async (context) => {
+  // Arrange: the overview has two sections; the first one has reached the upper edge of the article, the second one stands below it.
+  const wiki = await serveAskedWiki(context)
+  wiki.answerAtOnce(INDEXED_ORDER_ANSWER)
+  const openOverview = async (): Promise<FakeWikiPage> => {
+    const page = await openPage(wiki.url, {
+      articleHeadingIds: ['open', 'below'],
+    })
+    page.find('.wiki-article')!.top = 60
+    page.find('#open')!.top = 76
+    page.find('#below')!.top = 300
+    return page
+  }
+  await wiki.publishSections({
+    'index.html#open': 3,
+    'index.html#below': 2,
+    'other.html#open': 1,
+  })
+
+  // Act
+  const page = await openOverview()
+  await page.ask('Where is the order created?')
+  await page.until(() => texts(page, '.wiki-explained').some(Boolean))
+  await wiki.publishSections({ 'index.html#open': 3 })
+  const later = await openOverview()
+  await later.until(() => texts(later, '.wiki-explained').some(Boolean))
+
+  // Assert
+  assert.equal(
+    explainedOn(page).text,
+    'Explained in: ページ index.html › 節 below · ページ other.html › 節 open',
+  )
+  assert.equal(
+    explainedOn(later).text,
+    'Explained in: ページ index.html › 節 open',
+  )
+})
+
+// Protects: a reader who opens a page and asks at once. Fails when the first link leads to the section that already stands below the title, or when one that begins out of sight is left out.
+test('at the top of a page the section that begins in the upper half of the window counts as open, and one that begins lower is named', async (context) => {
+  // Arrange: a window of 800 px whose article begins at 60 px and is not scrolled.
+  const wiki = await serveAskedWiki(context)
+  await wiki.publishSections({ 'index.html#first': 3, 'other.html#a': 2 })
+  wiki.answerAtOnce(INDEXED_ORDER_ANSWER)
+  const openAtTheTop = async (
+    firstHeadingTop: number,
+  ): Promise<FakeWikiPage> => {
+    const page = await openPage(wiki.url, { articleHeadingIds: ['first'] })
+    page.find('.wiki-article')!.top = 60
+    page.find('#first')!.top = firstHeadingTop
+    return page
+  }
+
+  // Act
+  const inSight = await openAtTheTop(180)
+  await inSight.ask('Where is the order created?')
+  await inSight.until(() => texts(inSight, '.wiki-explained').some(Boolean))
+  const outOfSight = await openAtTheTop(700)
+  await outOfSight.until(() =>
+    texts(outOfSight, '.wiki-explained').some(Boolean),
+  )
+
+  // Assert
+  assert.equal(
+    explainedOn(inSight).text,
+    'Explained in: ページ other.html › 節 a',
+  )
+  assert.equal(
+    explainedOn(outOfSight).text,
+    'Explained in: ページ index.html › 節 first · ページ other.html › 節 a',
+  )
+})
+
+test('an answer whose lines no section of the Wiki cites says nothing of a section', async (context) => {
+  // Arrange: the Wiki cites the file in its present version, the answer an earlier one.
+  const wiki = await serveAskedWiki(context)
+  await wiki.publishSections({ 'one.html#a': 3 })
+  wiki.answerAtOnce(ORDER_ANSWER)
+  const page = await openPage(wiki.url)
+
+  // Act
+  await page.ask('Where is the order created?')
+  await page.until(() => texts(page, '.wiki-sources').length > 0)
+
+  // Assert
+  assert.deepEqual(explainedOn(page), { text: '', links: [] })
 })

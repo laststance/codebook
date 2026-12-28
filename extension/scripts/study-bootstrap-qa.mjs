@@ -15901,10 +15901,17 @@ function wikiShellPage(shell) {
     EXCLUSIONS: 'none',
     OUTPUT: '/home/learner/sample/.codebook/wiki',
     OUTPUT_LABEL: '.codebook/wiki',
+    // A Wiki whose manifest names no language declares none.
+    LANGUAGE: '',
+    ENGLISH: '',
     NAVIGATION:
-      '<ul><li><a href="index.html" aria-current="page">Overview</a></li></ul>',
-    // The headings the search of a Wiki lists; wiki-reader-dom-qa.mjs checks it.
+      '<details class="chapter-group" open><summary class="group-label">Guide</summary><ul><li><a href="index.html" aria-current="page">Overview</a></li></ul></details>',
+    PATH: '<li>Guide</li><li aria-current="page">Overview</li>',
+    // The headings the search of a Wiki lists, and the files they cite; wiki-reader-dom-qa.mjs checks it.
     HEADINGS: '',
+    CITED: '',
+    // The sentence of the Index details on folders of which no page tells.
+    NOT_CITED: '',
     SOURCES: '<li>src/a.ts</li>',
     ARTICLE: '<h2 id="rendering">Rendering</h2><p>How a page is rendered.</p>',
     UPDATE: '#update',
@@ -15913,10 +15920,13 @@ function wikiShellPage(shell) {
     OPEN_SOURCE:
       '<p class="open-in-editor"><a href="#source" aria-describedby="codebook-open-target">Open in VS Code</a> <span class="open-target" aria-hidden="true">src/<wbr>utils/<wbr>a.ts<wbr>:12</span><span class="sr-only" id="codebook-open-target">src/utils/a.ts:12</span></p>',
     SETTINGS: '#settings',
-    // The policy in the page's head names the shell's one script by its hash, as the publisher fills it.
-    SHELL_SCRIPT_HASH: `'sha256-${createHash('sha256')
-      .update(/<script>([\s\S]*?)<\/script>/.exec(shell)?.[1] ?? '')
-      .digest('base64')}'`,
+    // The policy in the page's head names the shell's two scripts by their hashes, as the publisher fills it.
+    SHELL_SCRIPT_HASHES: [...shell.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+      .map(
+        ([, script]) =>
+          `'sha256-${createHash('sha256').update(script).digest('base64')}'`,
+      )
+      .join(' '),
     // Both are empty on a page without a figure of an Explainer Pattern.
     FIGURE_STYLE: '',
     FIGURE_SCRIPT: '',

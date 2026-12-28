@@ -708,6 +708,162 @@ test('a hidden view does not poll and a shown view reads once and polls again', 
   )
 })
 
+/** A stopped generation that left seven of ten pages. */
+const STOPPED_DRAFT = {
+  folder: '/project/.codebook/scratch/run-1/draft',
+  writtenCount: 7,
+  plannedCount: 10,
+  lastWriteMs: 0,
+}
+
+// Value: protects=somebody who looks at the view while a chat writes, and learns there that it stopped; fails_when=nothing reads the state again once the draft has rested, the view reads before that time, or a chat that wrote on meanwhile is not waited for again; no_claim=how long a draft rests (wikiDraftRestLeftMs.test.ts); seam=mocked timers
+test('a draft that a chat may still be writing is looked at once when it has rested, and again after the next rest where the chat wrote on', async (context) => {
+  // Arrange
+  context.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  const answers: Array<Partial<ReadyFacts>> = [
+    { draftRestLeftMs: 300 },
+    { draftRestLeftMs: 200 },
+    { draft: STOPPED_DRAFT },
+  ]
+  let reads = 0
+  const { fake, view } = openView(context, {
+    readFacts: async () => {
+      reads += 1
+      return readyFacts(answers.shift() ?? { draft: STOPPED_DRAFT })
+    },
+    // The first read makes the watcher and is followed by another one in the project; a folder nobody can watch keeps the count plain.
+    findWatchedFolder: async () => '/',
+  })
+  await view.whenIdle()
+  const seen: Array<[number, string | undefined]> = []
+  const lookAfter = async (elapsedMs: number): Promise<void> => {
+    context.mock.timers.tick(elapsedMs)
+    await view.whenIdle()
+    seen.push([reads, rowOf(fake, 'last-attempt')?.description])
+  }
+
+  // Act
+  await lookAfter(299)
+  await lookAfter(1)
+  await lookAfter(199)
+  await lookAfter(1)
+
+  // Assert
+  assert.deepEqual(seen, [
+    [1, undefined],
+    [2, undefined],
+    [2, undefined],
+    [3, '7 of 10 pages written'],
+  ])
+})
+
+// Value: protects=the row of a stopped generation that a chat takes up again; fails_when=the row stays although the work goes on, because no watched file changes, or the poll goes on after the row went; no_claim=the 30 second value; seam=mocked timers
+test('Last generation stopped goes at the next poll once a chat goes on with its pages, and the poll ends with it', async (context) => {
+  // Arrange
+  context.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  let isTakenUp = false
+  let reads = 0
+  const { fake, view } = openView(context, {
+    readFacts: async () => {
+      reads += 1
+      return readyFacts(
+        isTakenUp ? { draftRestLeftMs: 600_000 } : { draft: STOPPED_DRAFT },
+      )
+    },
+  })
+  await view.whenIdle()
+  const idsWhileStopped = idsOf(fake)
+  isTakenUp = true
+
+  // Act
+  context.mock.timers.tick(50)
+  await view.whenIdle()
+  const readsOnceTakenUp = reads
+  context.mock.timers.tick(5_000)
+  await view.whenIdle()
+
+  // Assert
+  assert.deepEqual(
+    [idsWhileStopped, idsOf(fake), reads - readsOnceTakenUp],
+    [['last-attempt', 'output'], [], 0],
+  )
+})
+
+// Value: protects=no background work for a view nobody sees; fails_when=a hidden or closed view still waits for a draft's rest or polls for a stopped one, or a view shown again waits no more; seam=mocked timers, the fake view's visibility
+test('a hidden view and a closed one read nothing for a draft, and a view shown again waits for its rest anew', async (context) => {
+  // Arrange
+  context.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  let facts: Partial<ReadyFacts> = { draftRestLeftMs: 300 }
+  let reads = 0
+  const { fake, view } = openView(context, {
+    readFacts: async () => {
+      reads += 1
+      return readyFacts(facts)
+    },
+  })
+  await view.whenIdle()
+  /** Counts the reads that a second of waiting causes. */
+  const readsInASecond = async (): Promise<number> => {
+    const readsBefore = reads
+    context.mock.timers.tick(1_000)
+    await view.whenIdle()
+    return reads - readsBefore
+  }
+
+  // Act
+  fake.setVisible(false)
+  const whileHidden = await readsInASecond()
+  fake.setVisible(true)
+  await view.whenIdle()
+  const whileShown = await readsInASecond()
+  facts = { draft: STOPPED_DRAFT }
+  await view.refresh()
+  fake.setVisible(false)
+  const stoppedWhileHidden = await readsInASecond()
+  facts = { draftRestLeftMs: 300 }
+  fake.setVisible(true)
+  await view.whenIdle()
+  view.dispose()
+  const afterClose = await readsInASecond()
+
+  // Assert
+  assert.deepEqual(
+    { whileHidden, whileShown, stoppedWhileHidden, afterClose },
+    { whileHidden: 0, whileShown: 1, stoppedWhileHidden: 0, afterClose: 0 },
+  )
+})
+
+// Value: protects=the one look at the end of a draft's rest against a disk that fails just then; fails_when=the error row stays until somebody presses Refresh; no_claim=the 30 second value; seam=mocked timers, a read that throws once
+test('a read that fails when a draft has rested is tried again at the next poll', async (context) => {
+  // Arrange
+  context.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  let step: 'fresh' | 'fail' | 'rested' = 'fresh'
+  const { fake, view } = openView(context, {
+    readFacts: async () => {
+      if (step === 'fail') throw new Error('disk busy')
+      return readyFacts(
+        step === 'fresh' ? { draftRestLeftMs: 300 } : { draft: STOPPED_DRAFT },
+      )
+    },
+  })
+  await view.whenIdle()
+  step = 'fail'
+  context.mock.timers.tick(300)
+  await view.whenIdle()
+  const rowsAfterFailure = fake.rows().map((row) => row.label)
+  step = 'rested'
+
+  // Act
+  context.mock.timers.tick(50)
+  await view.whenIdle()
+
+  // Assert
+  assert.deepEqual(
+    [rowsAfterFailure, rowOf(fake, 'last-attempt')?.description],
+    [[ERROR_ROW_LABEL], '7 of 10 pages written'],
+  )
+})
+
 // Value: protects=item 8, an output outside the project whose parent is missing; fails_when=the watcher walks up to an ancestor (the home folder or the root) and watches it recursively, or the Output row does not say the view refreshes on visibility and Refresh only, or the cause is recorded more than once; no_claim=the editor's cost of a recursive watch; seam=a findWatchedFolder that answers a far ancestor
 test('an output outside the project with a missing parent gets no watcher, an Output tooltip that says so and one record in Output', async (context) => {
   // Arrange
@@ -1448,6 +1604,8 @@ test('the message stays the watching message from the run’s end until the stop
         }),
         readPublishToken: async () => undefined,
         readPublication: async () => undefined,
+        readOpenDraft: async () => undefined,
+        endedRun: () => undefined,
         findStartBlock: async () => undefined,
         readGeneration: async () => ({}),
         isWikiOwnedBy: async () => true,
@@ -1513,6 +1671,8 @@ function ownMarkerFacts(state: {
       }),
       readPublishToken: async () => undefined,
       readPublication: async () => undefined,
+      readOpenDraft: async () => undefined,
+      endedRun: () => undefined,
       findStartBlock: async () => undefined,
       readGeneration: async () => ({}),
       isWikiOwnedBy: async () => true,
