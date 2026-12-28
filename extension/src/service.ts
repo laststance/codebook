@@ -43,6 +43,7 @@ import {
   CHROME_EXTENSION_START_ANSWER_MS,
   CONTINUE_ANSWER_CALL_BUDGET_MS,
   CONTINUE_ANSWER_GRACE_MS,
+  ENDED_HISTORY_WAIT_MS,
   MAINTENANCE_INTERVAL_MS,
   MAX_EXPLANATIONS,
   MAX_RUNS,
@@ -1830,6 +1831,8 @@ export class StudyService {
   oneTimeRunHistoryStartBoundMs = ONE_TIME_RUN_HISTORY_START_BOUND_MS
   /** How long the seal of a node-server history may take before it is abandoned; a test sets a short one. */
   nodeServerHistorySealBoundMs = NODE_SERVER_HISTORY_SEAL_BOUND_MS
+  /** The longest an answer waits for the recording of a run that is over ({@link StudyService.settleEndedHistory}); a test shortens it. */
+  endedHistoryWaitMs = ENDED_HISTORY_WAIT_MS
   /** How long a chrome-extension run waits for its history to start, and for it to seal; a test sets short ones. */
   chromeExtensionHistoryStartBoundMs = EXTENSION_HISTORY_START_BOUND_MS
   chromeExtensionHistorySealBoundMs = EXTENSION_HISTORY_SEAL_BOUND_MS
@@ -5023,14 +5026,27 @@ export class StudyService {
   }
 
   /**
-   * Waits until the history of a run that is over stands whole on the disk.
+   * Waits until the history of a run that is over stands whole on the disk, for {@link ENDED_HISTORY_WAIT_MS} at most.
    *
    * Why: the seal begins as the run ends and goes on by itself. A chat that was told `ended` before it was through read a history without its last stop, and a run that did not know yet of the explanation the chat had just saved (seen on a busy computer, 2026-12-28).
-   * Called for the answer of a continuation, and by {@link readResource} for a run and for a history. A run that still goes on, and one without a history, has nothing to wait for; a seal ends within its own bound and never rejects.
+   * Called for the answer of a continuation, and by {@link readResource} for a run and for a history. A run that still goes on, and one without a history, has nothing to wait for.
    *
+   * @param record - Any run.
+   * @param withinMs - What is left of the caller's own time; none for a read.
    * @example await service.settleEndedHistory(record)
    */
-  async settleEndedHistory(record: StudyRecord): Promise<void> {
+  async settleEndedHistory(
+    record: StudyRecord,
+    withinMs = Number.POSITIVE_INFINITY,
+  ): Promise<void> {
+    await settledWithin(
+      this.wholeHistoryOf(record),
+      Math.max(0, Math.min(withinMs, this.endedHistoryWaitMs)),
+    )
+  }
+
+  /** Gives what the history of a run that is over waits for: its seal or, where the run is released first (a script, a page of an extension, a stopped run), that release, which ends with the seal. `undefined` for a run that goes on or has none. Called by {@link StudyService.settleEndedHistory}. */
+  private wholeHistoryOf(record: StudyRecord): Promise<unknown> | undefined {
     const statesByProfile = [
       record.nodeServer,
       record.nodeScript,
@@ -5042,7 +5058,12 @@ export class StudyService {
       record.chromeExtension,
     ]
     // A run has one profile, so one of them at most has a history.
-    for (const state of statesByProfile) await state?.history?.whenSealed()
+    const history = statesByProfile.find((state) => state?.history)?.history
+    if (history?.status !== 'recording') return history?.whenSealed()
+    // A release that fails tells the run so itself; the wait only ends.
+    return record.stopPromise
+      ? record.stopPromise.catch(() => undefined)
+      : history.whenSealed()
   }
 
   /** Waits as {@link StudyService.settleEndedHistory} for the run of a history, where this window holds it. Called before a history is read for a chat. @example await service.settleHistoryOf(studyId) */
@@ -10083,7 +10104,7 @@ export class StudyService {
       startedAtMs,
       signal,
     )
-    return this.answerOfContinuation(record, receipt, next)
+    return this.answerOfContinuation(record, receipt, next, startedAtMs)
   }
 
   /** Gives the answer of a continuation once the run did something; an ended run is told with its history whole ({@link StudyService.settleEndedHistory}). */
@@ -10091,8 +10112,13 @@ export class StudyService {
     record: StudyRecord,
     receipt: Receipt,
     next: string | undefined,
+    startedAtMs: number,
   ) {
-    await this.settleEndedHistory(record)
+    // The wait takes what the call has left of its own time.
+    await this.settleEndedHistory(
+      record,
+      startedAtMs + CONTINUE_ANSWER_CALL_BUDGET_MS - this.now(),
+    )
     return { ...receipt, ...(next && { next }), state: this.state(record) }
   }
 
@@ -10418,7 +10444,7 @@ export class StudyService {
       startedAtMs,
       signal,
     )
-    return this.answerOfContinuation(record, receipt, next)
+    return this.answerOfContinuation(record, receipt, next, startedAtMs)
   }
 
   /**
@@ -11231,7 +11257,7 @@ export class StudyService {
       startedAtMs,
       signal,
     )
-    return this.answerOfContinuation(record, receipt, next)
+    return this.answerOfContinuation(record, receipt, next, startedAtMs)
   }
 
   /**
@@ -11599,7 +11625,7 @@ export class StudyService {
       startedAtMs,
       signal,
     )
-    return this.answerOfContinuation(record, receipt, next)
+    return this.answerOfContinuation(record, receipt, next, startedAtMs)
   }
 
   /**

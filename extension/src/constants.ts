@@ -4414,6 +4414,8 @@ export const NATIVE_TRIAL_HOLD_LIMIT_MS = 60_000
 export const CONTINUE_ANSWER_GRACE_MS = 2_000
 /** The longest a `codebook_continue` sent with `answer: "next"` may take in total, counted from the call's start. The time the runtime needs before it acknowledges the continuation (arming the next stop, the acknowledgement) is bounded by the runtime's own deadlines and counts against this budget, so the wait after it only gets shorter. Well below the smallest MCP client timeout found for a tool call (120 s idle in Cursor 3.23 and in Codebook's Cursor bridge, {@link CURSOR_MCP_BRIDGE_REQUEST_TIMEOUT_MS}; none in VS Code 1.140). */
 export const CONTINUE_ANSWER_CALL_BUDGET_MS = 45_000
+/** The longest an answer about a run that is over is held until the run's recording is whole ({@link StudyService.settleEndedHistory}). A seal takes milliseconds, on a busy computer some hundred; behind this bound the answer comes as it is, so a disk that does not answer holds no chat. Together with a read that waited 45 s and the read of the summary (10 s) it stays below the 60 s after which the MCP SDK gives a request up. */
+export const ENDED_HISTORY_WAIT_MS = 3_000
 /** The longest a `rust-test` or `rust-bin` run may take in all: the longest build, then the time every other run has. */
 export const RUST_WHOLE_RUN_TIMEOUT_MS =
   RUST_BUILD_TIMEOUT_MS + REPOSITORY_RUN_TIMEOUT_MS

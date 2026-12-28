@@ -193,6 +193,7 @@ test('a confirmed PHP test run pauses twice with its values, ends with the exit 
 test('an ended PHP test run is told, and its history read, only once its recording is whole', async (context) => {
   // Arrange
   const { service, start } = await createPhpTestHarness(context)
+  service.endedHistoryWaitMs = 60_000
   const { run, record, studyId } = await start()
   run.pauseAt(0)
   const paused = await readRun(service, record)
@@ -236,6 +237,40 @@ test('an ended PHP test run is told, and its history read, only once its recordi
   // The words of a recording that is whole and explained by nobody yet.
   assert.equal(state.phpTest.learningCoverage, 'none')
   assert.equal(ended.phpTest.learningCoverage, 'none')
+})
+
+// Value: protects=a chat whose learner's disk does not answer: it hears of the end all the same; fails_when=the answer of a continuation, a read of the run or a read of its history waits for a seal without a bound of its own; no_claim=what becomes of that recording, which the seal's own bound decides
+test('an ended PHP test run is told also while the disk does not answer', async (context) => {
+  // Arrange
+  const { service, start } = await createPhpTestHarness(context)
+  service.endedHistoryWaitMs = 40
+  const { run, record, studyId } = await start()
+  run.pauseAt(0)
+  const paused = await readRun(service, record)
+  const { writer } = record.phpTest!.history!
+  const seal = writer.seal.bind(writer)
+  const disk = defer<void>()
+  writer.seal = async (end) => {
+    await disk.promise
+    return seal(end)
+  }
+
+  // Act
+  const continued = service.continueToNextState(
+    paused.phpTest.continueArguments,
+  )
+  await waitUntil(() => run.calls.includes('continue:1'), 'the test goes on')
+  run.exit(0)
+  const { state } = (await continued) as { state: Record<string, any> }
+  const ended = await readRun(service, record)
+  await readResource(service, `codebook://node-history/${studyId}`)
+  const isStillSealing = record.phpTest!.history!.isRecording
+  disk.resolve()
+
+  // Assert
+  assert.equal(state.state, 'ended')
+  assert.equal(ended.state, 'ended')
+  assert.equal(isStillSealing, true)
 })
 
 // Value: protects=the learner's secrets: the history hides with the run's one mask, which can learn a secret after the question; fails_when=the service makes a mask of its own and a secret read later stands in a file; no_claim=which texts the run's mask finds

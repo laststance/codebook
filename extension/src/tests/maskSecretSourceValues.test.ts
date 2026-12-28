@@ -369,25 +369,6 @@ test('a password that a function returns is hidden, whether the function has its
   assert.deepEqual(shown, [])
 })
 
-// Value: protects=what a name says in one language is not taken for another; fails_when=a name judged once is remembered without its language; no_claim=which names are secret
-test('the key of a PHP application is hidden and an app key of another language is shown, whichever is read first', () => {
-  // Arrange
-  const paths = ['a.ts', 'a.php', 'a.ts', 'a.php']
-
-  // Act
-  const masked = paths.map((path) =>
-    maskSecretSourceValues(["$appKey = 'plum';"], path),
-  )
-
-  // Assert
-  assert.deepEqual(masked, [
-    ["$appKey = 'plum';"],
-    ['$appKey = [masked];'],
-    ["$appKey = 'plum';"],
-    ['$appKey = [masked];'],
-  ])
-})
-
 // Bug: a file built to be slow (one long line of names, quotes or blanks) stopped the editor's extension host.
 for (const path of ['src/a.ts', 'run.sh', 'a.json', 'a.md', 'a.ini'])
   test(`a megabyte in one line of ${path} is masked at once, whatever it repeats`, () => {

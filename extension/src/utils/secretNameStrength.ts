@@ -35,11 +35,6 @@ const LIKELY: ReadonlySet<string> = new Set([
 /** The key that Rails and Phoenix sign their cookies with. */
 const KEY_BASE = /secret_?key_?base$/i
 const PHP_PATH = /\.php$/i
-/** How many judged names are remembered, and how long one may be: a file names the same few again and again, and a list of made-up ones takes no more room than this. */
-const REMEMBERED_NAMES = 1_000,
-  REMEMBERED_NAME_CHARS = 200
-/** The names judged last, each with what it says; those of PHP stand apart. Read by {@link secretNameStrength}. */
-const judgedNames = new Map<string, SecretNameStrength | undefined>()
 
 /** Whether a name holds a secret by the words of its language. Called by {@link secretNameStrength}. @example isNamedForSecret('app.key', 'config/app.php') // => true */
 const isNamedForSecret = (name: string, path: string): boolean =>
@@ -55,20 +50,6 @@ const strengthOfWeak = (
 ): 'likely' | undefined => {
   const isOpen = words.at(-1) === 'id' || words.at(-2) === 'public'
   return isOpen && !isNamed ? undefined : 'likely'
-}
-
-/** Judges a name that holds a word for a secret. Called by {@link secretNameStrength} for one it does not remember. */
-function judge(name: string, path: string): SecretNameStrength | undefined {
-  if (KEY_BASE.test(name)) return 'certain'
-  const words = splitNameIntoWords(name)
-  const last = words.at(-1) ?? ''
-  const isNamed = isNamedForSecret(name, path)
-  // `apiKey` is a key of a secret kind, `key` alone is any.
-  const isKindOfKey = isNamed && last.startsWith('key')
-  if (LIKELY.has(last) && !isKindOfKey) return strengthOfWeak(words, isNamed)
-  if (!isNamed) return undefined
-  const isPlural = EACH.test(last) || last === 'keys'
-  return isPlural && !DOES.test(words[0]!) ? 'each' : 'certain'
 }
 
 /**
@@ -90,10 +71,14 @@ export function secretNameStrength(
   path = '',
 ): SecretNameStrength | undefined {
   if (!SECRET_WORD.test(name)) return undefined
-  const key = `${PHP_PATH.test(path) ? 'php' : ''}:${name}`
-  if (judgedNames.has(key)) return judgedNames.get(key)
-  const strength = judge(name, path)
-  if (judgedNames.size >= REMEMBERED_NAMES) judgedNames.clear()
-  if (name.length <= REMEMBERED_NAME_CHARS) judgedNames.set(key, strength)
-  return strength
+  if (KEY_BASE.test(name)) return 'certain'
+  const words = splitNameIntoWords(name)
+  const last = words.at(-1) ?? ''
+  const isNamed = isNamedForSecret(name, path)
+  // `apiKey` is a key of a secret kind, `key` alone is any.
+  const isKindOfKey = isNamed && last.startsWith('key')
+  if (LIKELY.has(last) && !isKindOfKey) return strengthOfWeak(words, isNamed)
+  if (!isNamed) return undefined
+  const isPlural = EACH.test(last) || last === 'keys'
+  return isPlural && !DOES.test(words[0]!) ? 'each' : 'certain'
 }
