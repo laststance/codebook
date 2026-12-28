@@ -57,6 +57,7 @@ import type { ResolveSwiftToolchainDependencies } from './utils/resolveSwiftTool
 import { swiftBuildError } from './utils/swiftBuildError'
 import { SwiftHitCounter } from './utils/swiftHitCounter'
 import { swiftTestIdentityOf } from './utils/swiftTestIdentityOf'
+import { swiftTestResultOf } from './utils/swiftTestResultOf'
 import type { RustLldbLaunchInput } from './vscodeRustLldbDebugger'
 
 /** What {@link OwnedSwiftTestRun} runs with; everything but the declaration has a stand-in in tests. */
@@ -467,17 +468,14 @@ export class OwnedSwiftTestRun
 
   protected handleEnded(exitCode: number | null): void {
     if (!this.beginNaturalEnd()) return
-    // A package's runner runs the declared test alone, so a stop that paused was that test's.
-    const isReached =
-      this.deps.configuration.adapter === 'swift-package'
-        ? this.testLines.hasStarted?.() === true || this.stopsReached.length > 0
-        : this.testFunction !== undefined
-    const result: SwiftTestResult = {
-      testReached: isReached,
-      ...(this.testFunction ? { testFunction: this.testFunction } : {}),
+    const result = swiftTestResultOf({
+      isOfPackage: this.deps.configuration.adapter === 'swift-package',
+      hasRunnerStartedIt: this.testLines.hasStarted?.() === true,
+      hasPaused: this.stopsReached.length > 0,
+      testFunction: this.testFunction,
       exitCode,
       testLines: this.testLines.lines(),
-    }
+    })
     this.result = result
     this.endWithResult((history, elapsedMs, stops) =>
       history.end(elapsedMs, { kind: 'exited', result, ...stops }),
